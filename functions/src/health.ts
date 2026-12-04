@@ -20,6 +20,22 @@ const METADATA_URL = "http://metadata.google.internal/computeMetadata/v1/instanc
 const METADATA_TTL_MS = 300_000
 const METADATA_TIMEOUT_MS = 500
 const DEPLOYED_API_INGRESS: Ingress = "ALLOW_INTERNAL_AND_GCLB"
+/**
+ * Cloud Run / Functions gen2 `instance/region` is
+ * `projects/<project-number>/regions/<region-id>`. The region id is the single
+ * segment after `/regions/`. Anything else is not parsed into a region.
+ */
+const INSTANCE_REGION_RESOURCE = /^projects\/[0-9]+\/regions\/([^/]+)$/
+
+function regionVerdictFromMetadata(raw: string | undefined): Verdict {
+  if (!raw) return "unknown"
+  const resource = INSTANCE_REGION_RESOURCE.exec(raw)
+  if (resource) return resource[1] === REGION ? "ok" : "violated"
+  // A bare region id is still compared exactly. A slash-bearing value that is
+  // not the resource name above is malformed and fails closed.
+  if (raw.includes("/")) return "violated"
+  return raw === REGION ? "ok" : "violated"
+}
 
 function deployedGcpProjectId(env: Record<string, string | undefined>): string | undefined {
   const gcloud = env.GCLOUD_PROJECT?.trim()
@@ -78,7 +94,10 @@ async function defaultMetadataProbe(): Promise<Metadata> {
       clearTimeout(timer)
     }
   }
-  const [region, serviceAccount] = await Promise.all([read("region"), read("service-account/default/email")])
+  const [region, serviceAccount] = await Promise.all([
+    read("region"),
+    read("service-accounts/default/email"),
+  ])
   return { region, serviceAccount }
 }
 
@@ -232,7 +251,7 @@ export async function contractReport(deps?: {
   )
 
   const locationId = await resolveDatabaseLocation(env, deps?.firestoreLocationIO)
-  const regionVerdict: Verdict = meta.region ? (meta.region === REGION ? "ok" : "violated") : "unknown"
+  const regionVerdict = regionVerdictFromMetadata(meta.region)
   const dbVerdict: Verdict = locationId ? (locationId === REGION ? "ok" : "violated") : "unknown"
   const profileBind = runtimeProjectMatchesDeployProfile(env)
   const expectedSa = expectedRuntimeServiceAccountEmail(env, deployed)

@@ -685,4 +685,225 @@ describe("database_location without FIREBASE_CONFIG.locationId", () => {
     expect(body.status).toBe("unhealthy")
     expect(body.dependencies).toEqual({ firestore: "failed", job_queue: "ok" })
   })
+
+  it("HLTH-299-002 returns 503 when no project env is set (mutant M1)", async () => {
+    const { createHealthHandler } = await import("../src/health")
+    let queried = false
+    const handler = createHealthHandler({
+      env: {
+        SIKANDER_INGRESS_SETTINGS: "ALLOW_INTERNAL_AND_GCLB",
+        TRUSTED_PROXY_HOPS: "1",
+        SIKANDER_DEPLOY_PROFILE: "staging",
+      },
+      deployed: true,
+      ...healthyDependencyProbes,
+      metadata: async () => ({
+        region: "projects/123456789012/regions/asia-south1",
+        serviceAccount: "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com",
+      }),
+      now: () => 0,
+      firestoreLocationIO: {
+        getAccessToken: async () => locationProbeMarker(),
+        fetchImpl: async () => {
+          queried = true
+          return { ok: true, json: async () => ({ locationId: "asia-south1" }) }
+        },
+      },
+    })
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(queried).toBe(false)
+    expect(res.status).toHaveBeenCalledWith(503)
+    const body = res.json.mock.calls[0]?.[0] as {
+      status: string
+      failed?: string[]
+      dependencies?: Record<string, string>
+    }
+    expect(body.status).toBe("unhealthy")
+    expect(body.failed).toEqual(["database_location", "runtime_identity"])
+    expect(body.dependencies).toEqual({ firestore: "ok", job_queue: "ok" })
+  })
+})
+
+const METADATA_BASE = "http://metadata.google.internal/computeMetadata/v1/instance/"
+const OFFICIAL_REGION = "projects/123456789012/regions/asia-south1"
+const STAGING_SA = "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com"
+const PLURAL_SA_URL = `${METADATA_BASE}service-accounts/default/email`
+const SINGULAR_SA_URL = `${METADATA_BASE}service-account/default/email`
+
+function deployedStagingEnv() {
+  return {
+    SIKANDER_INGRESS_SETTINGS: "ALLOW_INTERNAL_AND_GCLB",
+    TRUSTED_PROXY_HOPS: "1",
+    FIREBASE_CONFIG: '{"locationId":"asia-south1"}',
+    SIKANDER_DEPLOY_PROFILE: "staging",
+    GCLOUD_PROJECT: "sikander-legal-os-stg",
+  }
+}
+
+describe("GCP metadata region resource and runtime identity", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.resetModules()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  async function reportAndRespond(metadata: () => Promise<{ region?: string; serviceAccount?: string }>) {
+    const { contractReport, createHealthHandler } = await import("../src/health")
+    const deps = {
+      env: deployedStagingEnv(),
+      deployed: true as const,
+      ...healthyDependencyProbes,
+      metadata,
+      now: () => 0,
+    }
+    const report = await contractReport(deps)
+    const handler = createHealthHandler(deps)
+    const res = mockRes()
+    await handler({} as never, res as never)
+    const body = res.json.mock.calls[0]?.[0] as { status: string; failed?: string[] }
+    return { report, res, body }
+  }
+
+  it("accepts the official instance/region resource name", async () => {
+    const { report, res, body } = await reportAndRespond(async () => ({
+      region: OFFICIAL_REGION,
+      serviceAccount: STAGING_SA,
+    }))
+    expect(report.region).toBe("ok")
+    expect(res.status).toHaveBeenCalledWith(200)
+    expect(body.status).toBe("ok")
+    expect(body).not.toHaveProperty("failed")
+  })
+
+  it("rejects a resource name whose region id is not asia-south1", async () => {
+    const { report, res, body } = await reportAndRespond(async () => ({
+      region: "projects/123456789012/regions/us-central1",
+      serviceAccount: STAGING_SA,
+    }))
+    expect(report.region).toBe("violated")
+    expect(res.status).toHaveBeenCalledWith(503)
+    expect(body.failed).toEqual(["region"])
+  })
+
+  it.each([
+    "foo/regions/asia-south1",
+    "projects/not-a-number/regions/asia-south1",
+    "projects/123456789012/region/asia-south1",
+    "projects/123456789012/regions/asia-south1/extra",
+    "projects/123456789012/regions/",
+    "/projects/123456789012/regions/asia-south1",
+  ])("rejects malformed region metadata %s", async (region) => {
+    const { report, res, body } = await reportAndRespond(async () => ({
+      region,
+      serviceAccount: STAGING_SA,
+    }))
+    expect(report.region).toBe("violated")
+    expect(res.status).toHaveBeenCalledWith(503)
+    expect(body.failed).toEqual(["region"])
+  })
+
+  it("rejects a service account email that does not match the deploy profile", async () => {
+    const { report, res, body } = await reportAndRespond(async () => ({
+      region: OFFICIAL_REGION,
+      serviceAccount: "sikander-functions@attacker-proj.iam.gserviceaccount.com",
+    }))
+    expect(report.runtime_identity).toBe("violated")
+    expect(report.region).toBe("ok")
+    expect(res.status).toHaveBeenCalledWith(503)
+    expect(body.failed).toEqual(["runtime_identity"])
+  })
+
+  it("requests the plural service-accounts metadata path and accepts its email", async () => {
+    const urls: string[] = []
+    const flavors: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: { headers?: { "Metadata-Flavor"?: string } }) => {
+        urls.push(String(input))
+        flavors.push(init?.headers?.["Metadata-Flavor"] ?? "")
+        const url = String(input)
+        if (url.endsWith("/instance/region")) return new Response(`${OFFICIAL_REGION}\n`)
+        if (url === PLURAL_SA_URL) return new Response(`${STAGING_SA}\n`)
+        return new Response("missing", { status: 404 })
+      }),
+    )
+    const { createHealthHandler } = await import("../src/health")
+    const handler = createHealthHandler({
+      env: deployedStagingEnv(),
+      deployed: true,
+      ...healthyDependencyProbes,
+      now: () => 0,
+    })
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(urls).toContain(`${METADATA_BASE}region`)
+    expect(urls).toContain(PLURAL_SA_URL)
+    expect(urls).not.toContain(SINGULAR_SA_URL)
+    expect(flavors.every((flavor) => flavor === "Google")).toBe(true)
+    expect(res.status).toHaveBeenCalledWith(200)
+  })
+
+  it("returns 503 when metadata answers 404 (region and identity stay unknown)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("not found", { status: 404 })),
+    )
+    const { contractReport, createHealthHandler } = await import("../src/health")
+    const deps = {
+      env: deployedStagingEnv(),
+      deployed: true as const,
+      ...healthyDependencyProbes,
+      now: () => 0,
+    }
+    const report = await contractReport(deps)
+    expect(report.region).toBe("unknown")
+    expect(report.runtime_identity).toBe("unknown")
+    const handler = createHealthHandler(deps)
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(res.status).toHaveBeenCalledWith(503)
+    const body = res.json.mock.calls[0]?.[0] as { status: string; failed?: string[] }
+    expect(body.status).toBe("unhealthy")
+    expect(body.failed).toEqual(["region", "runtime_identity"])
+  })
+
+  it("returns 503 when the metadata probe times out (unknown, fail closed)", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: string, init?: { signal?: AbortSignal }) => {
+        return new Promise((_resolve, reject) => {
+          const signal = init?.signal
+          if (!signal) return
+          if (signal.aborted) {
+            reject(new Error("aborted"))
+            return
+          }
+          signal.addEventListener("abort", () => reject(new Error("aborted")))
+        })
+      }),
+    )
+    const { contractReport, createHealthHandler } = await import("../src/health")
+    const deps = {
+      env: deployedStagingEnv(),
+      deployed: true as const,
+      ...healthyDependencyProbes,
+      now: () => 0,
+    }
+    const pending = contractReport(deps)
+    await vi.advanceTimersByTimeAsync(600)
+    const report = await pending
+    expect(report.region).toBe("unknown")
+    expect(report.runtime_identity).toBe("unknown")
+    const handler = createHealthHandler(deps)
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(res.status).toHaveBeenCalledWith(503)
+    const body = res.json.mock.calls[0]?.[0] as { status: string; failed?: string[] }
+    expect(body.status).toBe("unhealthy")
+    expect(body.failed).toEqual(["region", "runtime_identity"])
+  })
 })

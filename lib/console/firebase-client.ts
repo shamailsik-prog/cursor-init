@@ -1,21 +1,45 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app"
 import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth"
+import {
+  FirebaseWebConfigError,
+  resolveFirebaseWebConfig,
+} from "@/lib/console/firebase-web-config"
 
-function emulatorProjectId(): string {
-  return (
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() ||
-    process.env.FIREBASE_PROJECT_ID?.trim() ||
-    "demo-sikander"
-  )
+/**
+ * Read each variable as its own member so the client bundle inlines
+ * NEXT_PUBLIC_* and NODE_ENV. Passing `process.env` through would not.
+ * Server-only names are referenced so a server render can compare them.
+ * They are not NEXT_PUBLIC_, so the browser bundle does not receive them.
+ */
+function firebaseWebEnv(): NodeJS.ProcessEnv {
+  return {
+    NODE_ENV: process.env.NODE_ENV,
+    NEXT_PUBLIC_FIREBASE_PROJECT_ID: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+    NEXT_PUBLIC_FIREBASE_API_KEY: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+    NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST: process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST,
+    VERCEL: process.env.VERCEL,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    K_SERVICE: process.env.K_SERVICE,
+    FUNCTION_TARGET: process.env.FUNCTION_TARGET,
+    FIREBASE_CONFIG: process.env.FIREBASE_CONFIG,
+    GAE_SERVICE: process.env.GAE_SERVICE,
+    FIREBASE_AUTH_EMULATOR_HOST: process.env.FIREBASE_AUTH_EMULATOR_HOST,
+    FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
+    GOOGLE_CLOUD_PROJECT: process.env.GOOGLE_CLOUD_PROJECT,
+    GCLOUD_PROJECT: process.env.GCLOUD_PROJECT,
+  }
 }
 
 export function firebaseWebApp(): FirebaseApp {
+  const config = resolveFirebaseWebConfig(firebaseWebEnv())
   const existing = getApps()[0]
-  if (existing) return existing
-  const authEmulator = process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST?.trim()
+  if (existing) {
+    if (existing.options.projectId !== config.projectId) throw new FirebaseWebConfigError("mismatch")
+    return existing
+  }
   return initializeApp({
-    projectId: emulatorProjectId(),
-    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim() || "demo-api-key",
+    projectId: config.projectId,
+    apiKey: config.apiKey,
   })
 }
 

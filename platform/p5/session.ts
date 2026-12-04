@@ -164,8 +164,9 @@ function firebaseConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
  * GOOGLE_APPLICATION_CREDENTIALS path (application default reads the file),
  * then application default with no explicit credential (the SDK applies ADC).
  * A present JSON value that is blank or does not parse is 503 "auth not configured".
- * That body does not name the variable. FIREBASE_PROJECT_ID does not override
- * the JSON project id: a different value is the same 503.
+ * That body does not name the variable. A non-blank FIREBASE_PROJECT_ID,
+ * GOOGLE_CLOUD_PROJECT, or GCLOUD_PROJECT must equal the JSON project id.
+ * Whitespace is unset. A different value is the same 503, not an override.
  */
 async function getVerifier(): Promise<IdTokenVerifier> {
   if (verifierForTests) return verifierForTests

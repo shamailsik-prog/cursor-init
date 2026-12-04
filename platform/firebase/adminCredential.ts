@@ -11,8 +11,9 @@
  * (application default reads that file), then application default itself
  * (metadata / ADC). A present value that is blank, the wrong account type, or
  * otherwise unusable fails closed and does not fall through. When
- * FIREBASE_PROJECT_ID is also set it must equal the JSON project id; a
- * different value is the same failure, not an override. This module never logs
+ * FIREBASE_PROJECT_ID, GOOGLE_CLOUD_PROJECT, or GCLOUD_PROJECT is set to a
+ * non-blank value it must equal the JSON project id. A whitespace-only value
+ * is unset. Any mismatch is the same failure, not an override. This module never logs
  * the value, and the error it throws does not contain it or name the variable.
  *
  * The `server-only` import is the Next.js guard: a client component that
@@ -72,13 +73,17 @@ export function selectFirebaseAdminCredential(env: NodeJS.ProcessEnv = process.e
   return { source: "application-default" }
 }
 
-/** A set FIREBASE_PROJECT_ID must be the JSON project id. Blank means unset. */
+const PROJECT_ID_ENVS = ["FIREBASE_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"] as const
+
+/** Each set, non-blank project-id variable must be the JSON project id. Whitespace is unset. */
 function assertProjectIdAgrees(env: NodeJS.ProcessEnv, projectId: string): void {
-  const fromEnv = env.FIREBASE_PROJECT_ID
-  if (typeof fromEnv !== "string") return
-  const trimmed = fromEnv.trim()
-  if (trimmed === "" || trimmed === projectId) return
-  throw new FirebaseServiceAccountParseError()
+  for (const name of PROJECT_ID_ENVS) {
+    const fromEnv = env[name]
+    if (typeof fromEnv !== "string") continue
+    const trimmed = fromEnv.trim()
+    if (trimmed === "" || trimmed === projectId) continue
+    throw new FirebaseServiceAccountParseError()
+  }
 }
 
 function parseServiceAccount(trimmed: string): ServiceAccountCertFields {
