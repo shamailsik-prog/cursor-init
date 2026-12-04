@@ -5,7 +5,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 const repoRoot = process.cwd()
-const STAGING_PROJECT_ID = "demo-sikander"
+const STAGING_PROJECT_ID = "sikander-legal-os-stg"
 
 function cloneWorkspace(): string {
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "f32-preflight-repo-"))
@@ -106,7 +106,7 @@ describe("F32 deploy preflight (R3-001 / R3-004)", () => {
     )
   })
 
-  it("does not mutate the committed repo functions/.env.demo-sikander", () => {
+  it("does not mutate the committed repo functions/.env.<staging project id>", () => {
     const committed = path.join(repoRoot, "functions", `.env.${STAGING_PROJECT_ID}`)
     const before = fs.existsSync(committed) ? fs.readFileSync(committed, "utf8") : null
     const canonical = path.join(isolatedRoot, "functions", `.env.${STAGING_PROJECT_ID}`)
