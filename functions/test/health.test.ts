@@ -29,13 +29,13 @@ describe("health contract report (F32 R9)", () => {
         TRUSTED_PROXY_HOPS: "1",
         FIREBASE_CONFIG: '{"locationId":"asia-south1"}',
         SIKANDER_DEPLOY_PROFILE: "staging",
-        GCLOUD_PROJECT: "demo-sikander",
+        GCLOUD_PROJECT: "sikander-legal-os-stg",
       },
       deployed: true,
       ...healthyDependencyProbes,
       metadata: async () => ({
         region: "asia-south1",
-        serviceAccount: "sikander-functions@demo-sikander.iam.gserviceaccount.com",
+        serviceAccount: "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com",
       }),
       now: () => 0,
     })
@@ -61,7 +61,7 @@ describe("health contract report (F32 R9)", () => {
       ...healthyDependencyProbes,
       metadata: async () => ({
         region: "asia-south1",
-        serviceAccount: "sikander-functions@demo-sikander.iam.gserviceaccount.com",
+        serviceAccount: "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com",
       }),
       now: () => 0,
     })
@@ -113,7 +113,7 @@ describe("health contract report (F32 R9)", () => {
         TRUSTED_PROXY_HOPS: "1",
         FIREBASE_CONFIG: '{"locationId":"asia-south1"}',
         SIKANDER_DEPLOY_PROFILE: "staging",
-        GCLOUD_PROJECT: "demo-sikander",
+        GCLOUD_PROJECT: "sikander-legal-os-stg",
       },
       deployed: true,
       ...healthyDependencyProbes,
@@ -207,13 +207,13 @@ describe("health contract report (F32 R9)", () => {
         TRUSTED_PROXY_HOPS: "1",
         FIREBASE_CONFIG: '{"locationId":"asia-south1"}',
         SIKANDER_DEPLOY_PROFILE: "staging",
-        GOOGLE_CLOUD_PROJECT: "demo-sikander",
+        GOOGLE_CLOUD_PROJECT: "sikander-legal-os-stg",
       },
       deployed: true,
       ...healthyDependencyProbes,
       metadata: async () => ({
         region: "asia-south1",
-        serviceAccount: "sikander-functions@demo-sikander.iam.gserviceaccount.com",
+        serviceAccount: "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com",
       }),
       now: () => 0,
     })
@@ -290,12 +290,12 @@ describe("health dependency readiness (F44)", () => {
     TRUSTED_PROXY_HOPS: "1",
     FIREBASE_CONFIG: '{"locationId":"asia-south1"}',
     SIKANDER_DEPLOY_PROFILE: "staging",
-    GCLOUD_PROJECT: "demo-sikander",
+    GCLOUD_PROJECT: "sikander-legal-os-stg",
   }
 
   const metadata = async () => ({
     region: "asia-south1",
-    serviceAccount: "sikander-functions@demo-sikander.iam.gserviceaccount.com",
+    serviceAccount: "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com",
   })
 
   it("responds 200 with dependency ok map when deployed probes succeed", async () => {

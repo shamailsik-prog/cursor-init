@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PROFILE="${1:?profile}"
 PROJECT_ID="${2:?project-id}"
-ENV_PROJECT_ID="demo-sikander"
+ENV_PROJECT_ID="sikander-legal-os-stg"
 CANONICAL="$ROOT/functions/.env.$ENV_PROJECT_ID"
 if [ ! -f "$CANONICAL" ]; then
   echo "ERROR: missing deploy env file $CANONICAL" >&2

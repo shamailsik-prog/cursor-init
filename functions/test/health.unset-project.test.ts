@@ -30,7 +30,7 @@ describe("health runtime identity without GCP project (R117-005)", () => {
       ...healthyDependencyProbes,
       metadata: async () => ({
         region: "asia-south1",
-        serviceAccount: "sikander-functions@demo-sikander.iam.gserviceaccount.com",
+        serviceAccount: "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com",
       }),
       now: () => 0,
     })
@@ -46,13 +46,13 @@ describe("health runtime identity without GCP project (R117-005)", () => {
         SIKANDER_INGRESS_SETTINGS: "ALLOW_INTERNAL_AND_GCLB",
         TRUSTED_PROXY_HOPS: "1",
         FIREBASE_CONFIG: '{"locationId":"asia-south1"}',
-        GCLOUD_PROJECT: "demo-sikander",
+        GCLOUD_PROJECT: "sikander-legal-os-stg",
       },
       deployed: true,
       ...healthyDependencyProbes,
       metadata: async () => ({
         region: "asia-south1",
-        serviceAccount: "sikander-functions@demo-sikander.iam.gserviceaccount.com",
+        serviceAccount: "sikander-functions@sikander-legal-os-stg.iam.gserviceaccount.com",
       }),
       now: () => 0,
     })
