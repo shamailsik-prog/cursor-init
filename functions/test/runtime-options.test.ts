@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { gcpProjectIdForDeployProfile } from "../src/deployManifestProfile"
+import { NON_PROD_LIKE_PROFILES } from "../src/deployRuntimeProfile"
 import {
   deployProjectIdFromEnv,
   isBareServiceAccountShorthand,
@@ -40,23 +43,49 @@ describe("runtime service account email", () => {
     expect(() => runtimeServiceAccountEmailForProject("")).toThrow(/project id/i)
   })
 
-  it("prefers a known manifest profile, then GCLOUD_PROJECT, then FIREBASE_CONFIG", () => {
+  it("uses a known profile when every injected project id agrees, then GCLOUD_PROJECT, then FIREBASE_CONFIG", () => {
     const staging = gcpProjectIdForDeployProfile("staging")
     const production = gcpProjectIdForDeployProfile("production")
     expect(staging).toBeTruthy()
     expect(production).toBeTruthy()
     expect(staging).not.toBe(production)
-    expect(deployProjectIdFromEnv({ SIKANDER_DEPLOY_PROFILE: "staging", GCLOUD_PROJECT: "other-project" })).toBe(staging)
+    expect(staging).not.toBe("demo-sikander")
+    expect(deployProjectIdFromEnv({ SIKANDER_DEPLOY_PROFILE: "staging", GCLOUD_PROJECT: staging })).toBe(staging)
     expect(deployProjectIdFromEnv({ SIKANDER_DEPLOY_PROFILE: "production" })).toBe(production)
-    expect(deployProjectIdFromEnv({ SIKANDER_DEPLOY_PROFILE: "no-such-profile", GCLOUD_PROJECT: "unit-project-a" })).toBe("unit-project-a")
     expect(deployProjectIdFromEnv({ GOOGLE_CLOUD_PROJECT: "unit-project-b" })).toBe("unit-project-b")
     expect(deployProjectIdFromEnv({ FIREBASE_CONFIG: JSON.stringify({ projectId: "emulator-project" }) })).toBe("emulator-project")
     expect(deployProjectIdFromEnv({ FIREBASE_CONFIG: "not-json", GCLOUD_PROJECT: "unit-project-c" })).toBe("unit-project-c")
-    expect(deployProjectIdFromEnv({})).toBeUndefined()
     expect(runtimeServiceAccountEmail({ GCLOUD_PROJECT: "unit-project-a" })).toBe(fullRuntimeServiceAccount("unit-project-a"))
     expect(runtimeServiceAccountEmail({ SIKANDER_DEPLOY_PROFILE: "production" })).toBe(fullRuntimeServiceAccount(production!))
-    expect(isBareServiceAccountShorthand(runtimeServiceAccountEmail({}))).toBe(false)
-    expect(runtimeServiceAccountEmail({})).toContain("{{ params.PROJECT_ID }}")
+    expect(runtimeServiceAccountEmail({ SIKANDER_DEPLOY_PROFILE: "local", GCLOUD_PROJECT: "demo-sikander" })).toBe(
+      fullRuntimeServiceAccount("demo-sikander"),
+    )
+  })
+
+  it("throws when a known profile conflicts with an injected project id", () => {
+    const staging = gcpProjectIdForDeployProfile("staging")!
+    for (const env of [
+      { SIKANDER_DEPLOY_PROFILE: "staging", GCLOUD_PROJECT: "demo-sikander" },
+      { SIKANDER_DEPLOY_PROFILE: "staging", GOOGLE_CLOUD_PROJECT: "demo-sikander" },
+      { SIKANDER_DEPLOY_PROFILE: "staging", FIREBASE_CONFIG: JSON.stringify({ projectId: "demo-sikander" }) },
+      { SIKANDER_DEPLOY_PROFILE: "staging", GCLOUD_PROJECT: staging, FIREBASE_CONFIG: JSON.stringify({ projectId: "demo-sikander" }) },
+    ]) {
+      expect(() => runtimeServiceAccountEmail(env)).toThrow(/conflicts with process project demo-sikander/)
+    }
+  })
+
+  it("throws at bake time for an unknown profile and for a missing project", () => {
+    expect(() => runtimeServiceAccountEmail({ SIKANDER_DEPLOY_PROFILE: "stagng", GCLOUD_PROJECT: "demo-sikander" })).toThrow(
+      /unknown deploy profile: stagng/,
+    )
+    expect(() => deployProjectIdFromEnv({})).toThrow(/project id is missing/)
+    try {
+      runtimeServiceAccountEmail({})
+      throw new Error("missing project must throw")
+    } catch (error) {
+      expect(String(error)).toMatch(/project id is missing/)
+      expect(String(error)).not.toContain("params.PROJECT_ID")
+    }
   })
 })
 
@@ -90,8 +119,8 @@ describe("F32 runtime options on every export", () => {
   }
 
   // Audit F34 adds p1TraceExportReconciler, FA-D3C-002 adds p1CorpusEmbedding, audit F43 adds alertChecker and
-  // alertEscalator, audit F36 adds eventFanoutReconciler, F44 adds healthLive, W1-L91 adds bulkUploadStagingSweep: 21 exports.
-  it("pins memory, concurrency, identity, caps and ingress on all 21 exports", async () => {
+  // alertEscalator, audit F36 adds eventFanoutReconciler, F44 adds healthLive, W1-L91 adds bulkUploadStagingSweep: 23 exports.
+  it("pins memory, concurrency, identity, caps and ingress on all 23 exports", async () => {
     process.env.GCLOUD_PROJECT = "unit-project-a"
     delete process.env.SIKANDER_DEPLOY_PROFILE
     delete process.env.GOOGLE_CLOUD_PROJECT
@@ -171,14 +200,46 @@ describe("F32 runtime options on every export", () => {
     }
   })
 
-  it("resolves the emulator project from FIREBASE_CONFIG and GCLOUD_PROJECT without throwing", async () => {
-    delete process.env.SIKANDER_DEPLOY_PROFILE
+  it("throws when the module loads with profile staging and GCLOUD_PROJECT demo-sikander", async () => {
+    process.env.SIKANDER_DEPLOY_PROFILE = "staging"
+    process.env.GCLOUD_PROJECT = "demo-sikander"
+    delete process.env.GOOGLE_CLOUD_PROJECT
+    delete process.env.FIREBASE_CONFIG
+    await expect(loadIndex()).rejects.toThrow(/conflicts with process project demo-sikander/)
+  })
+
+  it("throws when the module loads with an unknown profile", async () => {
+    process.env.SIKANDER_DEPLOY_PROFILE = "stagng"
+    process.env.GCLOUD_PROJECT = "demo-sikander"
+    await expect(loadIndex()).rejects.toThrow(/unknown deploy profile: stagng/)
+  })
+
+  it("throws when the module loads with no project", async () => {
+    for (const key of PROJECT_ENV_KEYS) delete process.env[key]
+    await expect(loadIndex()).rejects.toThrow(/project id is missing/)
+  })
+
+  it("bakes the emulator service account for demo-sikander, not the staging project", async () => {
+    const envFile = readFileSync(path.resolve(__dirname, "../.env.demo-sikander"), "utf8")
+    const profile = envFile
+      .split("\n")
+      .find((line) => line.startsWith("SIKANDER_DEPLOY_PROFILE="))
+      ?.slice("SIKANDER_DEPLOY_PROFILE=".length)
+      .trim()
+    expect(profile).toBeTruthy()
+    expect(profile).not.toBe("staging")
+    expect(NON_PROD_LIKE_PROFILES.has(profile!)).toBe(true)
+    process.env.SIKANDER_DEPLOY_PROFILE = profile
     process.env.GCLOUD_PROJECT = "demo-sikander"
     process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: "demo-sikander" })
+    delete process.env.GOOGLE_CLOUD_PROJECT
     const index = await loadIndex()
-    expect(index.jobSweeper.__endpoint?.serviceAccountEmail).toBe(fullRuntimeServiceAccount("demo-sikander"))
-    expect(index.api.__endpoint?.serviceAccountEmail).toBe(fullRuntimeServiceAccount("demo-sikander"))
-    expect(index.jobWorker.__endpoint?.serviceAccountEmail).toBe(fullRuntimeServiceAccount("demo-sikander"))
-    expect(index.onJobCreated.__endpoint?.serviceAccountEmail).toBe(fullRuntimeServiceAccount("demo-sikander"))
+    const emulatorAccount = fullRuntimeServiceAccount("demo-sikander")
+    const stagingAccount = fullRuntimeServiceAccount(gcpProjectIdForDeployProfile("staging")!)
+    expect(emulatorAccount).not.toBe(stagingAccount)
+    expect(index.jobSweeper.__endpoint?.serviceAccountEmail).toBe(emulatorAccount)
+    expect(index.api.__endpoint?.serviceAccountEmail).toBe(emulatorAccount)
+    expect(index.jobWorker.__endpoint?.serviceAccountEmail).toBe(emulatorAccount)
+    expect(index.onJobCreated.__endpoint?.serviceAccountEmail).toBe(emulatorAccount)
   })
 })

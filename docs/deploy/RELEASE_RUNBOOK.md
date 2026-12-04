@@ -16,12 +16,13 @@ Operators run this before promoting Functions to staging or production. Live dep
 
 Cloud Scheduler rejects a service account that is not a full email. `firebase-tools` 15.36 and 15.38 copy the function's `serviceAccount` straight into the scheduler job's `oidcToken.serviceAccountEmail`. They still expand a trailing `@` for the Cloud Function resource (`formatServiceAccount`) and for an invoker list (`getInvokerMembers`). They do not expand it for the scheduler job (`jobFromEndpoint`). A shorthand `sikander-functions@` makes every scheduled function's job upsert return HTTP 400.
 
-The functions bundle therefore sets every function's runtime service account to `sikander-functions@<projectId>.iam.gserviceaccount.com`. The project id is chosen when the functions module loads, not hardcoded to one project:
+The functions bundle therefore sets every function's runtime service account to `sikander-functions@<projectId>.iam.gserviceaccount.com`. The project id is chosen when the functions module loads, not hardcoded to one project, and the load throws rather than guessing:
 
-1. `SIKANDER_DEPLOY_PROFILE`, when it names a manifest profile (`staging` or `production`), from that profile's `gcpProjectId`.
-2. Otherwise `GCLOUD_PROJECT`, then `GOOGLE_CLOUD_PROJECT`, then `FIREBASE_CONFIG.projectId`.
+1. `SIKANDER_DEPLOY_PROFILE` `staging` or `production` uses that profile's `gcpProjectId`. If `GCLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT` or `FIREBASE_CONFIG.projectId` names a different project, the module throws.
+2. `local`, `dev`, `development` and `test` are emulator profiles. They do not name a project. The email comes from `GCLOUD_PROJECT`, then `GOOGLE_CLOUD_PROJECT`, then `FIREBASE_CONFIG.projectId`.
+3. Any other profile value throws. So does a process with no project at all. The bundle does not emit `{{ params.PROJECT_ID }}`.
 
-`firebase deploy` and the Functions emulator both set `GCLOUD_PROJECT` before loading the code, and the deploy env file sets `SIKANDER_DEPLOY_PROFILE`. Preflight loads that env file and fails if any function's `serviceAccountEmail` is still the bare shorthand or is not the full email for the selected profile. The same resolver is on scheduled (`onSchedule`), HTTPS, task-queue and Eventarc functions because they all spread `RUNTIME_DEFAULTS`. `jobWorker`'s invoker list may stay the shorthand: the CLI still expands invokers.
+`firebase deploy` sets `GCLOUD_PROJECT` to the project being deployed before loading the code, and `functions/.env.<projectId>` sets `SIKANDER_DEPLOY_PROFILE` to that project's profile. Those two must name the same project. The emulator project `demo-sikander` loads `functions/.env.demo-sikander`, whose profile is `local`, so the baked account is `sikander-functions@demo-sikander.iam.gserviceaccount.com` and not the staging account. Preflight fails if any function's `serviceAccountEmail` is still the bare shorthand or is not the full email for the selected profile. The same resolver is on scheduled (`onSchedule`), HTTPS, task-queue and Eventarc functions because they all spread `RUNTIME_DEFAULTS`. `jobWorker`'s invoker list may stay the shorthand: the CLI still expands invokers.
 
 The account must already exist in the deploy project (terraform stage 1) before `firebase deploy`. The emulator does not call Cloud Scheduler and does not require the account to exist locally.
 

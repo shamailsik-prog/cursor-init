@@ -206,6 +206,21 @@ class BundleTier(unittest.TestCase):
         hits = gate.compare_endpoints(manifest, endpoints, "staging", {})
         self.assertTrue(any("shorthand" in f.message for f in hits), msg=[f.message for f in hits])
 
+    def test_compare_endpoints_rejects_full_email_for_a_different_project(self) -> None:
+        """Kills a mutant that drops the serviceAccountEmail equality check."""
+        manifest = gate.load_manifest(ROOT)
+        expected = gate.runtime_service_account_email(manifest, "staging")
+        endpoints = {
+            "jobSweeper": {
+                "region": ["asia-south1"],
+                "serviceAccountEmail": "sikander-functions@other-project.iam.gserviceaccount.com",
+                "scheduleTrigger": {"schedule": "every 1 minutes"},
+            }
+        }
+        hits = gate.compare_endpoints(manifest, endpoints, "staging", {})
+        self.assertNotEqual("sikander-functions@other-project.iam.gserviceaccount.com", expected)
+        self.assertTrue(any(f.message == "jobSweeper service account mismatch" for f in hits), msg=[f.message for f in hits])
+
     def test_compare_endpoints_accepts_full_service_account_email(self) -> None:
         manifest = gate.load_manifest(ROOT)
         email = gate.runtime_service_account_email(manifest, "staging")
