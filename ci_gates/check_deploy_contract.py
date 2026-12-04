@@ -15,6 +15,10 @@ PRIMITIVE_ROLES = {"roles/owner", "roles/editor", "roles/viewer"}
 EXPORT_RE = re.compile(r"^\s*export\s+\{([^}]+)\}\s+from", re.M)
 ERROR_EVENT_RE = re.compile(r'(?:logRegisteredError|\.error)\(\s*["\']([a-z][a-z0-9_.]+)["\']')
 MAX_DURATION_RE = re.compile(r"export\s+const\s+maxDuration\s*=\s*(\d+)")
+BARE_SA_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*@$")
+BARE_SA_ASSIGN_RE = re.compile(
+    r"""serviceAccount\s*:\s*(?:RUNTIME_SERVICE_ACCOUNT\b|["'][A-Za-z][A-Za-z0-9-]*@["'])"""
+)
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,7 @@ def run_static(root: Path, manifest: dict) -> list[Finding]:
     findings.extend(_check_next(root, manifest))
     findings.extend(_check_next_corpus_research(root, manifest))
     findings.extend(_check_iam(manifest))
+    findings.extend(_check_runtime_service_account_source(root))
     findings.extend(_check_runbook(root, manifest))
     findings.extend(_check_terraform(root, manifest))
     return findings
@@ -152,6 +157,27 @@ PRINT_ENV_DERIVE_RE = re.compile(r"print-e(?:nv)?", re.I)
 
 def profile_gcp_project_id(manifest: dict, profile: str) -> str | None:
     return manifest.get("environments", {}).get(profile, {}).get("gcpProjectId")
+
+
+def bare_service_account_assignments(text: str) -> list[str]:
+    return BARE_SA_ASSIGN_RE.findall(text)
+
+
+def _check_runtime_service_account_source(root: Path) -> list[Finding]:
+    out: list[Finding] = []
+    base = root / "functions/src"
+    if not base.is_dir():
+        return [_fail("service-account", "functions/src missing")]
+    for path in sorted(base.rglob("*.ts")):
+        if bare_service_account_assignments(path.read_text(encoding="utf-8")):
+            rel = path.relative_to(root).as_posix()
+            out.append(
+                _fail(
+                    "service-account",
+                    f"{rel} passes a bare service-account shorthand; Cloud Scheduler requires the full email",
+                )
+            )
+    return out
 
 
 def runtime_service_account_email(manifest: dict, profile: str) -> str:
@@ -407,10 +433,16 @@ def compare_endpoints(manifest: dict, endpoints: dict, profile: str, bundle_env:
             out.append(_fail("endpoints", f"{name} concurrency mismatch"))
         if ep.get("minInstances") != spec.get("minInstances"):
             out.append(_fail("endpoints", f"{name} minInstances mismatch"))
-        expected_sa = spec.get("serviceAccount")
-        if isinstance(expected_sa, str) and expected_sa.endswith("@") and ".iam.gserviceaccount.com" not in expected_sa:
-            expected_sa = runtime_service_account_email(manifest, profile)
-        if ep.get("serviceAccountEmail") not in (expected_sa, spec.get("serviceAccount")):
+        expected_sa = runtime_service_account_email(manifest, profile)
+        got_sa = ep.get("serviceAccountEmail")
+        if isinstance(got_sa, str) and BARE_SA_RE.fullmatch(got_sa):
+            out.append(
+                _fail(
+                    "endpoints",
+                    f"{name} service account is the bare shorthand; Cloud Scheduler requires {expected_sa}",
+                )
+            )
+        elif got_sa != expected_sa:
             out.append(_fail("endpoints", f"{name} service account mismatch"))
         ingress = spec.get("ingress")
         if ingress == "env:SIKANDER_INGRESS_SETTINGS":

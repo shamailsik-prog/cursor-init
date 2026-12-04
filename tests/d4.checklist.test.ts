@@ -1235,7 +1235,7 @@ describe("flag and wiring seam", () => {
   })
 
   it("is not referenced by the gate, the functions entrypoint or the router", () => {
-    const files = ["functions/src/d4/gateOps.ts", "functions/src/index.ts", "functions/src/http/router.ts"]
+    const files = ["functions/src/d4/gateOps.ts", "functions/src/index.ts", "functions/src/http/router.ts", "functions/src/http/routes.ts"]
     for (const file of files) {
       const source = readFileSync(path.join(root, file), "utf8")
       expect(source, file).not.toMatch(/blockIfIncomplete|getChecklistForType|getReadiness|D4_CHECKLIST|checklistProfiles/)

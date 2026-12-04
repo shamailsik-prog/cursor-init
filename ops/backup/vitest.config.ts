@@ -17,6 +17,9 @@ export default defineConfig({
     hookTimeout: 180_000,
   },
   resolve: {
-    alias: { "@": path.resolve(__dirname, "../..") },
+    alias: {
+      "@": path.resolve(__dirname, "../.."),
+      "server-only": path.resolve(__dirname, "../../node_modules/next/dist/compiled/server-only/empty.js"),
+    },
   },
 })

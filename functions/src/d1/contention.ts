@@ -1,4 +1,4 @@
-import { FUNCTION_TIMEOUT_SECONDS } from "../health"
+import { FUNCTION_TIMEOUT_SECONDS } from "../functionTimeout"
 import { HttpError } from "../http/errors"
 
 /**

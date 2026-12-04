@@ -99,9 +99,29 @@ describe("firebase auth mode (default)", () => {
     vi.stubEnv("FIREBASE_PROJECT_ID", "")
     vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "")
     vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", undefined)
     const res = await mattersGet(authed("http://127.0.0.1/api/d1/matters?userId=partner_a"))
     expect(res.status).toBe(503)
-    expect(((await res.json()) as { code: string }).code).toBe("AUTH_NOT_CONFIGURED")
+    const body = (await res.json()) as { code: string; error: string }
+    expect(body.code).toBe("AUTH_NOT_CONFIGURED")
+    expect(body.error).toBe("auth not configured")
+    expect(body.error.includes("FIREBASE_")).toBe(false)
+  })
+
+  it("returns a generic 503 body for a blank service-account value and does not name the variable", async () => {
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", "   ")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    const logs: string[] = []
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "))
+    })
+    const res = await mattersGet(authed("http://127.0.0.1/api/d1/matters?userId=partner_a"))
+    spy.mockRestore()
+    expect(res.status).toBe(503)
+    const body = (await res.json()) as { code: string; error: string }
+    expect(body).toEqual({ code: "AUTH_NOT_CONFIGURED", error: "auth not configured" })
+    expect(JSON.stringify(body).includes("FIREBASE_")).toBe(false)
+    expect(logs.join("\n").includes("FIREBASE_")).toBe(false)
   })
 
   it("fails closed on an unknown auth mode", async () => {

@@ -31,7 +31,7 @@ fi
 echo "=== Gate G-4 (Phase 2a): matter spine and conflict engine ==="
 
 echo "--- [1] every D1 route is exercised by a test"
-python3 ci_gates/check_route_coverage.py functions/src/http/router.ts functions/test
+python3 ci_gates/check_route_coverage.py functions/src/http/routes.ts functions/test
 
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
 export no_proxy="$NO_PROXY"

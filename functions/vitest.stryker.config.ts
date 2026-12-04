@@ -19,6 +19,11 @@ export default mergeConfig(
   defineConfig({
     // Every Stryker worker claims its own emulator set (test/setup/stryker-emulators.ts).
     test: { setupFiles: ["test/setup/stryker-emulators.ts"] },
-    resolve: { alias: { "@": repoRoot(__dirname) } },
+    resolve: {
+      alias: {
+        "@": repoRoot(__dirname),
+        "server-only": path.join(repoRoot(__dirname), "node_modules/next/dist/compiled/server-only/empty.js"),
+      },
+    },
   })
 )

@@ -13,6 +13,7 @@
  * record is 401 CLAIMS_STALE (it was ignored with a warning), and firms/{firmId} is read for the
  * MFA policy (a failed read is 503 IDENTITY_UNAVAILABLE).
  */
+import { generateKeyPairSync } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { User } from "@/platform/spine/store"
 
@@ -20,6 +21,7 @@ const admin = vi.hoisted(() => ({
   apps: [] as unknown[],
   initializeApp: vi.fn((opts: unknown) => ({ name: "app", opts })),
   applicationDefault: vi.fn(() => ({ kind: "adc" })),
+  cert: vi.fn((fields: unknown) => ({ kind: "cert", fields })),
   getAuth: vi.fn(),
   verifyIdToken: vi.fn(),
 }))
@@ -27,6 +29,7 @@ vi.mock("firebase-admin/app", () => ({
   getApps: () => admin.apps,
   initializeApp: admin.initializeApp,
   applicationDefault: admin.applicationDefault,
+  cert: admin.cert,
 }))
 vi.mock("firebase-admin/auth", () => ({ getAuth: admin.getAuth }))
 
@@ -68,6 +71,54 @@ import {
 } from "@/platform/p5/session"
 import { newStore } from "@/platform/spine/store"
 
+const LEAK_MARKER = "leak-marker-7c2e"
+
+function rsaPem(): string {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  })
+  if (typeof privateKey !== "string") throw new Error("expected a pem string")
+  return privateKey
+}
+
+function serviceAccountJson(privateKey: string): string {
+  return JSON.stringify({
+    type: "service_account",
+    project_id: "proj-json",
+    client_email: "runtime@proj-json.iam.gserviceaccount.com",
+    private_key: privateKey,
+  })
+}
+
+function dumped(err: unknown): string {
+  const parts: string[] = []
+  const seen = new Set<unknown>()
+  const walk = (value: unknown, depth: number) => {
+    if (value === null || value === undefined || depth > 5) return
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      parts.push(String(value))
+      return
+    }
+    if (typeof value !== "object" || seen.has(value)) return
+    seen.add(value)
+    for (const key of Object.getOwnPropertyNames(value)) {
+      parts.push(key)
+      walk((value as Record<string, unknown>)[key], depth + 1)
+    }
+  }
+  walk(err, 0)
+  return parts.join("\n")
+}
+
+function joinedLogs(): string {
+  const calls: unknown[][] = [warn.mock.calls, errorLog.mock.calls, logSpy.mock.calls].flat()
+  return calls
+    .map((args) => args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "))
+    .join("\n")
+}
+
 const partner: User = { id: "partner_a", firmId: "firmA", role: "partner", clearanceLevel: "privileged-restricted", active: true }
 /** The verified token of `partner`: all three identity claims, as the identity policy requires. */
 const partnerToken = { uid: "partner_a", firmId: "firmA", role: "partner", clearanceLevel: "privileged-restricted" }
@@ -89,6 +140,7 @@ async function authError(p: Promise<unknown>): Promise<AuthError> {
 
 let warn: ReturnType<typeof vi.spyOn>
 let errorLog: ReturnType<typeof vi.spyOn>
+let logSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   resetSessionStateForTests()
@@ -101,6 +153,7 @@ beforeEach(() => {
   admin.apps = []
   admin.initializeApp.mockClear()
   admin.applicationDefault.mockClear()
+  admin.cert.mockClear()
   admin.verifyIdToken.mockReset()
   admin.verifyIdToken.mockResolvedValue(partnerToken)
   admin.getAuth.mockReset()
@@ -108,9 +161,12 @@ beforeEach(() => {
   vi.stubEnv("SIKANDER_AUTH_MODE", "firebase")
   vi.stubEnv("FIREBASE_PROJECT_ID", "demo-p")
   vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
+  vi.stubEnv("GCLOUD_PROJECT", "")
   vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "")
+  vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", undefined)
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
   errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
 })
 
 afterEach(() => {
@@ -198,7 +254,12 @@ describe("resolveAuthMode", () => {
 })
 
 describe("firebase-admin initialisation", () => {
-  it.each(["FIREBASE_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS"])(
+  it.each([
+    "FIREBASE_PROJECT_ID",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "FIREBASE_SERVICE_ACCOUNT_JSON",
+  ])(
     "is not configured when every variable is blank (%s whitespace only)",
     async (name) => {
       vi.stubEnv("FIREBASE_PROJECT_ID", "")
@@ -213,6 +274,7 @@ describe("firebase-admin initialisation", () => {
     vi.stubEnv("FIREBASE_PROJECT_ID", undefined)
     vi.stubEnv("GOOGLE_CLOUD_PROJECT", undefined)
     vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", undefined)
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", undefined)
     const err = await authError(resolveSession(good()))
     expect(err).toMatchObject({ status: 503, code: "AUTH_NOT_CONFIGURED" })
   })
@@ -261,6 +323,98 @@ describe("firebase-admin initialisation", () => {
     vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", " /k.json ")
     await resolveSession(good())
     expect(admin.initializeApp).toHaveBeenCalledWith({ credential: { kind: "adc" } })
+    expect(admin.cert).not.toHaveBeenCalled()
+  })
+
+  it("loads cert() from FIREBASE_SERVICE_ACCOUNT_JSON and does not call application default", async () => {
+    const pem = rsaPem()
+    const raw = serviceAccountJson(pem.replace(/\n/g, "\\n"))
+    vi.stubEnv("FIREBASE_PROJECT_ID", "")
+    vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", raw)
+    await resolveSession(good())
+    expect(admin.cert).toHaveBeenCalledWith({
+      projectId: "proj-json",
+      clientEmail: "runtime@proj-json.iam.gserviceaccount.com",
+      privateKey: pem,
+    })
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+    expect(admin.initializeApp).toHaveBeenCalledWith({
+      credential: { kind: "cert", fields: admin.cert.mock.calls[0][0] },
+      projectId: "proj-json",
+    })
+    expect(joinedLogs()).not.toContain(raw)
+    expect(joinedLogs()).not.toContain(pem)
+  })
+
+  it("accepts base64 FIREBASE_SERVICE_ACCOUNT_JSON on the session path", async () => {
+    const pem = rsaPem()
+    const b64 = Buffer.from(serviceAccountJson(pem), "utf8").toString("base64")
+    vi.stubEnv("FIREBASE_PROJECT_ID", "proj-json")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", b64)
+    await resolveSession(good())
+    expect(admin.cert).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-json", privateKey: pem }))
+    expect(admin.initializeApp).toHaveBeenCalledWith({
+      credential: { kind: "cert", fields: admin.cert.mock.calls[0][0] },
+      projectId: "proj-json",
+    })
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+  })
+
+  it.each(["FIREBASE_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"])(
+    "fails closed with 503 when %s differs from the JSON project id",
+    async (name) => {
+      const pem = rsaPem()
+      const raw = serviceAccountJson(pem)
+      vi.stubEnv("FIREBASE_PROJECT_ID", "")
+      vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
+      vi.stubEnv("GCLOUD_PROJECT", "")
+      vi.stubEnv(name, "env-project")
+      vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+      vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", raw)
+      const err = await authError(resolveSession(good()))
+      expect(err).toMatchObject({ status: 503, code: "AUTH_NOT_CONFIGURED", message: "auth not configured" })
+      expect(err.message.includes(name)).toBe(false)
+      expect(err.message.includes("env-project")).toBe(false)
+      expect(dumped(err)).not.toContain(raw)
+      expect(dumped(err)).not.toContain(pem)
+      expect(joinedLogs()).not.toContain(raw)
+      expect(joinedLogs()).not.toContain(pem)
+      expect(admin.initializeApp).not.toHaveBeenCalled()
+      expect(admin.cert).not.toHaveBeenCalled()
+      expect(admin.applicationDefault).not.toHaveBeenCalled()
+    }
+  )
+
+  it("does not cache a failed credential load, so the next call retries", async () => {
+    vi.stubEnv("FIREBASE_PROJECT_ID", "")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", "   ")
+    const first = await authError(resolveSession(good()))
+    expect(first).toMatchObject({ status: 503, code: "AUTH_NOT_CONFIGURED", message: "auth not configured" })
+    expect(admin.initializeApp).not.toHaveBeenCalled()
+    const pem = rsaPem()
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", serviceAccountJson(pem))
+    await expect(resolveSession(good())).resolves.toMatchObject({ userId: "partner_a" })
+    expect(admin.cert).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-json", privateKey: pem }))
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+  })
+
+  it("fails closed with 503 auth not configured when the JSON is malformed, without leaking it", async () => {
+    const raw = `{"project_id":"p","client_email":"a@b.c","private_key":"${LEAK_MARKER}"}`
+    vi.stubEnv("FIREBASE_PROJECT_ID", "demo-p")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", raw)
+    const err = await authError(resolveSession(good()))
+    expect(err).toMatchObject({ status: 503, code: "AUTH_NOT_CONFIGURED", message: "auth not configured" })
+    expect(err.cause).toBeUndefined()
+    expect(dumped(err)).not.toContain(LEAK_MARKER)
+    expect(joinedLogs()).not.toContain(LEAK_MARKER)
+    expect(joinedLogs()).not.toContain(raw)
+    expect(admin.initializeApp).not.toHaveBeenCalled()
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+    expect(admin.cert).not.toHaveBeenCalled()
   })
 
   it("reuses an existing firebase-admin app", async () => {

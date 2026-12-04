@@ -1,21 +1,16 @@
 import { onRequest } from "firebase-functions/v2/https"
 import type { Request } from "firebase-functions/v2/https"
 import type { Response } from "express"
+import { GoogleAuth } from "google-auth-library"
 import { deployContractViolations, INGRESS_SETTINGS, isDeployedRuntime, type Ingress } from "./deployConfig"
 import { gcpProjectIdForDeployProfile } from "./deployManifestProfile"
 import { dependencyReport, type DependencyKey, type DependencyVerdict } from "./healthDependencies"
-import { REGION, RUNTIME_DEFAULTS, RUNTIME_SERVICE_ACCOUNT } from "./runtimeOptions"
+import { REGION, RUNTIME_DEFAULTS, runtimeServiceAccountEmailForProject } from "./runtimeOptions"
 
 export type { DependencyKey, DependencyVerdict } from "./healthDependencies"
 
 export { REGION } from "./runtimeOptions"
-
-/**
- * Pinned timeout for `api`. The idempotency lease
- * (http/idempotency.ts) must outlive it, or a slow but live request could be
- * taken over and run twice; that module asserts this when it loads.
- */
-export const FUNCTION_TIMEOUT_SECONDS = 120
+export { FUNCTION_TIMEOUT_SECONDS } from "./functionTimeout"
 
 export type Verdict = "ok" | "violated" | "unknown"
 
@@ -25,6 +20,22 @@ const METADATA_URL = "http://metadata.google.internal/computeMetadata/v1/instanc
 const METADATA_TTL_MS = 300_000
 const METADATA_TIMEOUT_MS = 500
 const DEPLOYED_API_INGRESS: Ingress = "ALLOW_INTERNAL_AND_GCLB"
+/**
+ * Cloud Run / Functions gen2 `instance/region` is
+ * `projects/<project-number>/regions/<region-id>`. The region id is the single
+ * segment after `/regions/`. Anything else is not parsed into a region.
+ */
+const INSTANCE_REGION_RESOURCE = /^projects\/[0-9]+\/regions\/([^/]+)$/
+
+function regionVerdictFromMetadata(raw: string | undefined): Verdict {
+  if (!raw) return "unknown"
+  const resource = INSTANCE_REGION_RESOURCE.exec(raw)
+  if (resource) return resource[1] === REGION ? "ok" : "violated"
+  // A bare region id is still compared exactly. A slash-bearing value that is
+  // not the resource name above is malformed and fails closed.
+  if (raw.includes("/")) return "violated"
+  return raw === REGION ? "ok" : "violated"
+}
 
 function deployedGcpProjectId(env: Record<string, string | undefined>): string | undefined {
   const gcloud = env.GCLOUD_PROJECT?.trim()
@@ -51,7 +62,7 @@ function expectedRuntimeServiceAccountEmail(
 ): string | undefined {
   const projectId = expectedGcpProjectId(env, deployed)
   if (!projectId) return undefined
-  return `${RUNTIME_SERVICE_ACCOUNT}${projectId}.iam.gserviceaccount.com`
+  return runtimeServiceAccountEmailForProject(projectId)
 }
 
 function runtimeProjectMatchesDeployProfile(env: Record<string, string | undefined>): Verdict {
@@ -83,7 +94,10 @@ async function defaultMetadataProbe(): Promise<Metadata> {
       clearTimeout(timer)
     }
   }
-  const [region, serviceAccount] = await Promise.all([read("region"), read("service-account/default/email")])
+  const [region, serviceAccount] = await Promise.all([
+    read("region"),
+    read("service-accounts/default/email"),
+  ])
   return { region, serviceAccount }
 }
 
@@ -99,14 +113,118 @@ async function metadataWithCache(now: () => number, probe: () => Promise<Metadat
   return value
 }
 
-function parseLocationId(env: Record<string, string | undefined>): string | undefined {
+export const FIRESTORE_LOCATION_TIMEOUT_MS = 2_000
+
+export type FirestoreLocationIO = {
+  getAccessToken: () => Promise<string | undefined>
+  fetchImpl: (
+    url: string,
+    init: { method: "GET"; headers: { Authorization: string }; signal: AbortSignal },
+  ) => Promise<{ ok: boolean; json: () => Promise<unknown> }>
+}
+
+function parseFirebaseConfig(env: Record<string, string | undefined>): { locationId?: string; projectId?: string } | undefined {
   const raw = env.FIREBASE_CONFIG
   if (!raw) return undefined
   try {
-    const parsed = JSON.parse(raw) as { locationId?: string }
-    return typeof parsed.locationId === "string" ? parsed.locationId : undefined
+    const parsed = JSON.parse(raw) as { locationId?: unknown; projectId?: unknown }
+    return {
+      locationId: typeof parsed.locationId === "string" ? parsed.locationId : undefined,
+      projectId: typeof parsed.projectId === "string" ? parsed.projectId : undefined,
+    }
   } catch {
     return undefined
+  }
+}
+
+function parseLocationId(env: Record<string, string | undefined>): string | undefined {
+  return parseFirebaseConfig(env)?.locationId
+}
+
+/** Runtime project for the (default) database. Never a hardcoded project id. */
+function projectIdForDatabaseLocation(env: Record<string, string | undefined>): string | undefined {
+  const fromRuntime = deployedGcpProjectId(env)
+  if (fromRuntime) return fromRuntime
+  const projectId = parseFirebaseConfig(env)?.projectId?.trim()
+  return projectId || undefined
+}
+
+function databaseLocationUrl(projectId: string): string {
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent("(default)")}`
+}
+
+async function defaultAccessToken(): Promise<string | undefined> {
+  const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] })
+  const client = await auth.getClient()
+  const token = await client.getAccessToken()
+  const value = typeof token === "string" ? token : token?.token
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+async function defaultLocationFetch(
+  url: string,
+  init: { method: "GET"; headers: { Authorization: string }; signal: AbortSignal },
+): Promise<{ ok: boolean; json: () => Promise<unknown> }> {
+  const res = await fetch(url, { method: init.method, headers: init.headers, signal: init.signal })
+  if (!res.ok) {
+    await res.body?.cancel()
+    return { ok: false, json: async () => ({}) }
+  }
+  return { ok: true, json: () => res.json() as Promise<unknown> }
+}
+
+async function readLiveDatabaseLocation(
+  reader: FirestoreLocationIO,
+  projectId: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const accessToken = await reader.getAccessToken()
+  if (!accessToken) return undefined
+  const res = await reader.fetchImpl(databaseLocationUrl(projectId), {
+    method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal,
+  })
+  if (!res.ok) return undefined
+  const body = (await res.json()) as { locationId?: unknown }
+  if (typeof body.locationId !== "string") return undefined
+  const locationId = body.locationId.trim()
+  return locationId || undefined
+}
+
+/**
+ * FIREBASE_CONFIG.locationId when the project has one; otherwise the live
+ * (default) database location. A failed or timed-out read stays unknown
+ * (fail closed). SIKANDER_FIRESTORE_LOCATION / FIRESTORE_LOCATION are not
+ * deploy-contract inputs, so they are not a source.
+ */
+async function resolveDatabaseLocation(
+  env: Record<string, string | undefined>,
+  io: FirestoreLocationIO | undefined,
+): Promise<string | undefined> {
+  const configured = parseLocationId(env)?.trim()
+  if (configured) return configured
+  const projectId = projectIdForDatabaseLocation(env)
+  if (!projectId) return undefined
+  const reader = io ?? { getAccessToken: defaultAccessToken, fetchImpl: defaultLocationFetch }
+  const controller = new AbortController()
+  let finishTimeout: (value: undefined) => void = () => undefined
+  const timedOut = new Promise<undefined>((resolve) => {
+    finishTimeout = resolve
+  })
+  const timer = setTimeout(() => {
+    controller.abort()
+    finishTimeout(undefined)
+  }, FIRESTORE_LOCATION_TIMEOUT_MS)
+  try {
+    return await Promise.race([readLiveDatabaseLocation(reader, projectId, controller.signal), timedOut])
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+    finishTimeout(undefined)
   }
 }
 
@@ -115,6 +233,7 @@ export async function contractReport(deps?: {
   deployed?: boolean
   metadata?: () => Promise<Metadata>
   now?: () => number
+  firestoreLocationIO?: FirestoreLocationIO
 }): Promise<Record<ContractKey, Verdict>> {
   const env = deps?.env ?? process.env
   const deployed = deps?.deployed ?? isDeployedRuntime(env)
@@ -131,8 +250,8 @@ export async function contractReport(deps?: {
     (c) => c === "proxy_hops_invalid" || c === "proxy_trust_with_open_ingress" || c === "gclb_ingress_without_trusted_hop"
   )
 
-  const locationId = parseLocationId(env)
-  const regionVerdict: Verdict = meta.region ? (meta.region === REGION ? "ok" : "violated") : "unknown"
+  const locationId = await resolveDatabaseLocation(env, deps?.firestoreLocationIO)
+  const regionVerdict = regionVerdictFromMetadata(meta.region)
   const dbVerdict: Verdict = locationId ? (locationId === REGION ? "ok" : "violated") : "unknown"
   const profileBind = runtimeProjectMatchesDeployProfile(env)
   const expectedSa = expectedRuntimeServiceAccountEmail(env, deployed)
@@ -200,14 +319,20 @@ export function createHealthHandler(deps?: HealthHandlerDeps) {
     const dependencyFailed =
       dependencies !== null && Object.values(dependencies).some((v) => v === "failed")
     const unhealthy = violated || unknownWhenDeployed || dependencyFailed
+    const failed = (Object.keys(contract) as ContractKey[]).filter((key) => {
+      const verdict = contract[key]
+      return verdict === "violated" || (deployed && verdict === "unknown")
+    })
     const body: {
       status: "ok" | "unhealthy"
       region: string
+      failed?: ContractKey[]
       dependencies?: Record<DependencyKey, DependencyVerdict>
     } = {
       status: unhealthy ? "unhealthy" : "ok",
       region: REGION,
     }
+    if (unhealthy && failed.length > 0) body.failed = failed
     if (dependencies) body.dependencies = dependencies
     res.status(unhealthy ? 503 : 200).json(body)
   }

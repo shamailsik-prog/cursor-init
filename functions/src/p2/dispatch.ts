@@ -1,6 +1,6 @@
 import { getFunctions } from "firebase-admin/functions"
 import { adminApp } from "../admin"
-import { REGION } from "../health"
+import { REGION } from "../runtimeOptions"
 import { JOB_HANDLER_BUDGET_MS } from "./constants"
 import { logDeadLetterAlert, type DeadLetterAlert } from "./jobEvents"
 

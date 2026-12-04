@@ -6,7 +6,7 @@ export default defineConfig({
     environment: "node",
     include: ["test/**/*.test.ts"],
     // Spec P3-20: fails any test in which functions/src writes a registry collection without bumping the registry version.
-    setupFiles: ["test/setup/registryWriteRecorder.ts"],
+    setupFiles: ["test/setup/deployProject.ts", "test/setup/registryWriteRecorder.ts"],
     // The Gate G-2 suite runs once, inside `npm run gate:g2` (ci_gates/gate_g2.sh sets G2_GATE=1), not again in test:emu.
     // The F05 authority suites need real Postgres and run only in `npm run test:f05-authority` (F05_AUTHORITY_SUITE=1,
     // plan D14); there a missing SIKANDER_POSTGRES_URL fails the run (test/corpusPg.ts), it never skips.
@@ -26,5 +26,12 @@ export default defineConfig({
     // Tests never run on GCE: skip the metadata-server probe google-auth does on first Admin call.
     env: { METADATA_SERVER_DETECTION: "none" },
   },
-  resolve: { alias: { "@": path.resolve(__dirname, "..") } },
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, ".."),
+      // Next's server-only marker throws under Node's default condition.
+      // Functions tests load the Next router, which is server code.
+      "server-only": path.resolve(__dirname, "../node_modules/next/dist/compiled/server-only/empty.js"),
+    },
+  },
 })
