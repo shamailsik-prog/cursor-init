@@ -99,6 +99,7 @@ describe("firebase auth mode (default)", () => {
     vi.stubEnv("FIREBASE_PROJECT_ID", "")
     vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "")
     vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", "")
     const res = await mattersGet(authed("http://127.0.0.1/api/d1/matters?userId=partner_a"))
     expect(res.status).toBe(503)
     expect(((await res.json()) as { code: string }).code).toBe("AUTH_NOT_CONFIGURED")

@@ -27,6 +27,12 @@ import type { FirmRecord, Role, SpineStore, User } from "@/platform/spine/store"
 import { bindClaims, bindRecords, hasSecondFactor, type IdentityRefusal } from "@/platform/p5/identityPolicy"
 import { getRuntimeStore } from "@/platform/spine/runtimeStore"
 import { getRuntimeRepositories } from "@/platform/persistence/runtimeRepositories"
+import {
+  FirebaseServiceAccountParseError,
+  selectFirebaseAdminCredential,
+  serviceAccountJsonConfigured,
+  type AdminCredentialPlan,
+} from "@/platform/firebase/adminCredential"
 
 export type AuthMode = "firebase" | "insecure-dev"
 
@@ -145,31 +151,59 @@ function refuseAuthEmulatorInProduction(env: NodeJS.ProcessEnv = process.env): v
 
 function firebaseConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(
-    env.GOOGLE_APPLICATION_CREDENTIALS?.trim() ||
+    serviceAccountJsonConfigured(env) ||
+      env.GOOGLE_APPLICATION_CREDENTIALS?.trim() ||
       env.FIREBASE_PROJECT_ID?.trim() ||
       env.GOOGLE_CLOUD_PROJECT?.trim()
   )
 }
 
-/** Lazily initialises firebase-admin from standard env. Never called in insecure-dev. */
+/**
+ * Lazily initialises firebase-admin. Never called in insecure-dev.
+ * Credential precedence: FIREBASE_SERVICE_ACCOUNT_JSON (cert), then the
+ * GOOGLE_APPLICATION_CREDENTIALS path (application default reads the file),
+ * then application default with no explicit credential (the SDK applies ADC).
+ * A set JSON value that does not parse is 503 "auth not configured".
+ */
 async function getVerifier(): Promise<IdTokenVerifier> {
   if (verifierForTests) return verifierForTests
   refuseAuthEmulatorInProduction()
+  let plan: AdminCredentialPlan
+  try {
+    plan = selectFirebaseAdminCredential()
+  } catch (err) {
+    if (err instanceof FirebaseServiceAccountParseError) {
+      throw new AuthError(503, "AUTH_NOT_CONFIGURED", "auth not configured")
+    }
+    throw err
+  }
   if (!firebaseConfigured()) {
     throw new AuthError(503, "AUTH_NOT_CONFIGURED", "auth not configured")
   }
   if (!verifierPromise) {
     verifierPromise = (async () => {
-      const { getApps, initializeApp, applicationDefault } = await import("firebase-admin/app")
+      const firebaseApp = await import("firebase-admin/app")
       const { getAuth } = await import("firebase-admin/auth")
       const projectId =
-        process.env.FIREBASE_PROJECT_ID?.trim() || process.env.GOOGLE_CLOUD_PROJECT?.trim()
+        process.env.FIREBASE_PROJECT_ID?.trim() ||
+        process.env.GOOGLE_CLOUD_PROJECT?.trim() ||
+        (plan.source === "service-account-json" ? plan.cert.projectId : "")
+      // Read cert only when the JSON credential is selected. A mock of
+      // firebase-admin/app that does not export cert must still serve ADC.
+      const credential =
+        plan.source === "service-account-json"
+          ? firebaseApp.cert({
+              projectId: plan.cert.projectId,
+              clientEmail: plan.cert.clientEmail,
+              privateKey: plan.cert.privateKey,
+            })
+          : plan.source === "google-application-credentials"
+            ? firebaseApp.applicationDefault()
+            : undefined
       const app =
-        getApps()[0] ??
-        initializeApp({
-          ...(process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim()
-            ? { credential: applicationDefault() }
-            : {}),
+        firebaseApp.getApps()[0] ??
+        firebaseApp.initializeApp({
+          ...(credential ? { credential } : {}),
           ...(projectId ? { projectId } : {}),
         })
       const auth = getAuth(app)

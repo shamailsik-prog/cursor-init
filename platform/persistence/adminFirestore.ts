@@ -1,5 +1,10 @@
 import type { Firestore } from "firebase-admin/firestore"
 import { PersistenceConfigurationError } from "@/platform/persistence/errors"
+import {
+  FirebaseServiceAccountParseError,
+  selectFirebaseAdminCredential,
+  serviceAccountJsonConfigured,
+} from "@/platform/firebase/adminCredential"
 
 function isProductionRuntime(env: NodeJS.ProcessEnv): boolean {
   return env.NODE_ENV === "production"
@@ -16,6 +21,7 @@ export function firestorePersistenceConfigured(env: NodeJS.ProcessEnv = process.
     // Cloud Run / GCE: firebase-admin initializeApp() + applicationDefault() resolve project via ADC.
     return true
   }
+  if (serviceAccountJsonConfigured(env)) return true
   if (env.GOOGLE_APPLICATION_CREDENTIALS?.trim()) return true
   return false
 }
@@ -30,8 +36,9 @@ export async function getProductionFirestore(): Promise<Firestore> {
   if (!firestorePersistenceConfigured()) {
     throw new PersistenceConfigurationError(
       "SIKANDER_PERSISTENCE_MODE=firestore but no Firestore database is configured. " +
-        "Set FIRESTORE_EMULATOR_HOST for the emulator (non-production only), or configure " +
-        "Application Default Credentials / GOOGLE_APPLICATION_CREDENTIALS for Admin SDK access."
+        "Set FIRESTORE_EMULATOR_HOST for the emulator (non-production only), or set " +
+        "FIREBASE_SERVICE_ACCOUNT_JSON, Application Default Credentials, or " +
+        "GOOGLE_APPLICATION_CREDENTIALS for Admin SDK access."
     )
   }
   const emulator = process.env.FIRESTORE_EMULATOR_HOST?.trim()
@@ -42,16 +49,42 @@ export async function getProductionFirestore(): Promise<Firestore> {
   }
   if (!dbPromise) {
     dbPromise = (async () => {
-      const { getApps, initializeApp, applicationDefault } = await import("firebase-admin/app")
+      // Parse before opening the SDK. A set but unusable JSON fails closed and
+      // does not fall through to a key file or ADC. The emulator does not use
+      // the credential, but a malformed value is still refused.
+      let plan: ReturnType<typeof selectFirebaseAdminCredential> | null = null
+      if (!emulator || serviceAccountJsonConfigured()) {
+        try {
+          plan = selectFirebaseAdminCredential()
+        } catch (err) {
+          if (err instanceof FirebaseServiceAccountParseError) {
+            throw new PersistenceConfigurationError(
+              "SIKANDER_PERSISTENCE_MODE=firestore but FIREBASE_SERVICE_ACCOUNT_JSON could not be loaded."
+            )
+          }
+          throw err
+        }
+      }
+      const firebaseApp = await import("firebase-admin/app")
       const { getFirestore } = await import("firebase-admin/firestore")
       const projectId =
         process.env.FIREBASE_PROJECT_ID?.trim() ||
         process.env.GOOGLE_CLOUD_PROJECT?.trim() ||
-        process.env.GCLOUD_PROJECT?.trim()
+        process.env.GCLOUD_PROJECT?.trim() ||
+        (!emulator && plan?.source === "service-account-json" ? plan.cert.projectId : "")
+      const credential = emulator
+        ? undefined
+        : plan?.source === "service-account-json"
+          ? firebaseApp.cert({
+              projectId: plan.cert.projectId,
+              clientEmail: plan.cert.clientEmail,
+              privateKey: plan.cert.privateKey,
+            })
+          : firebaseApp.applicationDefault()
       const app =
-        getApps()[0] ??
-        initializeApp({
-          ...(emulator ? {} : { credential: applicationDefault() }),
+        firebaseApp.getApps()[0] ??
+        firebaseApp.initializeApp({
+          ...(credential ? { credential } : {}),
           ...(projectId ? { projectId } : {}),
         })
       return getFirestore(app)
