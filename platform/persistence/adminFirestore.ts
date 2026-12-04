@@ -59,7 +59,7 @@ export async function getProductionFirestore(): Promise<Firestore> {
         } catch (err) {
           if (err instanceof FirebaseServiceAccountParseError) {
             throw new PersistenceConfigurationError(
-              "SIKANDER_PERSISTENCE_MODE=firestore but FIREBASE_SERVICE_ACCOUNT_JSON could not be loaded."
+              "SIKANDER_PERSISTENCE_MODE=firestore but the Admin credential could not be loaded."
             )
           }
           throw err

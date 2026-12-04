@@ -162,7 +162,7 @@ beforeEach(() => {
   vi.stubEnv("FIREBASE_PROJECT_ID", "demo-p")
   vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
   vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "")
-  vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", "")
+  vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", undefined)
   warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
   errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined)
   logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined)
@@ -350,14 +350,46 @@ describe("firebase-admin initialisation", () => {
   it("accepts base64 FIREBASE_SERVICE_ACCOUNT_JSON on the session path", async () => {
     const pem = rsaPem()
     const b64 = Buffer.from(serviceAccountJson(pem), "utf8").toString("base64")
-    vi.stubEnv("FIREBASE_PROJECT_ID", "env-project")
+    vi.stubEnv("FIREBASE_PROJECT_ID", "proj-json")
     vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", b64)
     await resolveSession(good())
     expect(admin.cert).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-json", privateKey: pem }))
     expect(admin.initializeApp).toHaveBeenCalledWith({
       credential: { kind: "cert", fields: admin.cert.mock.calls[0][0] },
-      projectId: "env-project",
+      projectId: "proj-json",
     })
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+  })
+
+  it("fails closed with 503 when FIREBASE_PROJECT_ID differs from the JSON project id", async () => {
+    const pem = rsaPem()
+    const raw = serviceAccountJson(pem)
+    vi.stubEnv("FIREBASE_PROJECT_ID", "env-project")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", raw)
+    const err = await authError(resolveSession(good()))
+    expect(err).toMatchObject({ status: 503, code: "AUTH_NOT_CONFIGURED", message: "auth not configured" })
+    expect(err.message.includes("FIREBASE_")).toBe(false)
+    expect(dumped(err)).not.toContain(raw)
+    expect(dumped(err)).not.toContain(pem)
+    expect(joinedLogs()).not.toContain(raw)
+    expect(joinedLogs()).not.toContain(pem)
+    expect(admin.initializeApp).not.toHaveBeenCalled()
+    expect(admin.cert).not.toHaveBeenCalled()
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+  })
+
+  it("does not cache a failed credential load, so the next call retries", async () => {
+    vi.stubEnv("FIREBASE_PROJECT_ID", "")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", "   ")
+    const first = await authError(resolveSession(good()))
+    expect(first).toMatchObject({ status: 503, code: "AUTH_NOT_CONFIGURED", message: "auth not configured" })
+    expect(admin.initializeApp).not.toHaveBeenCalled()
+    const pem = rsaPem()
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", serviceAccountJson(pem))
+    await expect(resolveSession(good())).resolves.toMatchObject({ userId: "partner_a" })
+    expect(admin.cert).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-json", privateKey: pem }))
     expect(admin.applicationDefault).not.toHaveBeenCalled()
   })
 

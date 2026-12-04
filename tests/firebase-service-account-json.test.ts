@@ -114,6 +114,7 @@ describe("selectFirebaseAdminCredential", () => {
   it("accepts camelCase service-account fields", () => {
     const pem = rsaPem()
     const raw = JSON.stringify({
+      type: "service_account",
       projectId: "proj-camel",
       clientEmail: "runtime@proj-camel.iam.gserviceaccount.com",
       privateKey: pem,
@@ -149,11 +150,19 @@ describe("selectFirebaseAdminCredential", () => {
         env({ FIREBASE_SERVICE_ACCOUNT_JSON: raw, GOOGLE_APPLICATION_CREDENTIALS: "/no/such/key.json" })
       ).source
     ).toBe("service-account-json")
-    expect(
-      selectFirebaseAdminCredential(
-        env({ FIREBASE_SERVICE_ACCOUNT_JSON: "   ", GOOGLE_APPLICATION_CREDENTIALS: " /k.json " })
-      )
-    ).toEqual({ source: "google-application-credentials" })
+    for (const blank of ["", "   ", "\n\t"]) {
+      let thrown: unknown
+      try {
+        selectFirebaseAdminCredential(
+          env({ FIREBASE_SERVICE_ACCOUNT_JSON: blank, GOOGLE_APPLICATION_CREDENTIALS: " /k.json " })
+        )
+      } catch (err) {
+        thrown = err
+      }
+      expect(thrown).toBeInstanceOf(FirebaseServiceAccountParseError)
+      expect((thrown as Error).message).toBe("firebase service account credential is not configured")
+      expect((thrown as Error).message.includes("FIREBASE_")).toBe(false)
+    }
     expect(
       selectFirebaseAdminCredential(env({ GOOGLE_APPLICATION_CREDENTIALS: "/k.json" }))
     ).toEqual({ source: "google-application-credentials" })
@@ -189,6 +198,10 @@ describe("selectFirebaseAdminCredential", () => {
     ["missing key", JSON.stringify({ project_id: "p", client_email: "a@b.c" })],
     ["non-string project", JSON.stringify({ project_id: 1, client_email: "a@b.c", private_key: "x" })],
     ["base64 of garbage", Buffer.from(MARKER, "utf8").toString("base64")],
+    ["wrong type", JSON.stringify({ type: "authorized_user", project_id: "p", client_email: "a@b.c", private_key: "x" })],
+    ["blank project id", JSON.stringify({ type: "service_account", project_id: "  ", client_email: "a@b.c", private_key: "x" })],
+    ["blank client email", JSON.stringify({ type: "service_account", project_id: "p", client_email: "", private_key: "x" })],
+    ["blank private key", JSON.stringify({ type: "service_account", project_id: "p", client_email: "a@b.c", private_key: "  " })],
   ])("rejects %s without echoing the value", (_label, raw) => {
     const logs = spyConsole()
     let thrown: unknown
@@ -203,11 +216,67 @@ describe("selectFirebaseAdminCredential", () => {
   })
 })
 
+describe("project id field names and FIREBASE_PROJECT_ID", () => {
+  it("accepts project_id and projectId when they name the same project", () => {
+    const pem = rsaPem()
+    const raw = JSON.stringify({
+      type: "service_account",
+      project_id: "proj-json",
+      projectId: "proj-json",
+      client_email: "runtime@proj-json.iam.gserviceaccount.com",
+      privateKey: pem,
+    })
+    const plan = selectFirebaseAdminCredential(
+      env({ FIREBASE_SERVICE_ACCOUNT_JSON: raw, FIREBASE_PROJECT_ID: "proj-json" })
+    )
+    expect(plan).toMatchObject({ source: "service-account-json", cert: { projectId: "proj-json" } })
+  })
+
+  it("rejects project_id and projectId when they differ, without echoing either", () => {
+    const pem = rsaPem()
+    const raw = JSON.stringify({
+      type: "service_account",
+      project_id: "proj-snake",
+      projectId: "proj-camel",
+      client_email: "runtime@proj-json.iam.gserviceaccount.com",
+      private_key: pem,
+    })
+    let thrown: unknown
+    try {
+      selectFirebaseAdminCredential(env({ FIREBASE_SERVICE_ACCOUNT_JSON: raw }))
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(FirebaseServiceAccountParseError)
+    assertNoLeak([dumped(thrown), (thrown as Error).message], [raw, pem, "proj-snake", "proj-camel", "FIREBASE_"])
+  })
+
+  it("rejects a FIREBASE_PROJECT_ID that differs from the JSON project id and does not fall through", () => {
+    const pem = rsaPem()
+    const raw = accountJson(pem)
+    let thrown: unknown
+    try {
+      selectFirebaseAdminCredential(
+        env({
+          FIREBASE_SERVICE_ACCOUNT_JSON: raw,
+          FIREBASE_PROJECT_ID: "env-project",
+          GOOGLE_APPLICATION_CREDENTIALS: "/k.json",
+        })
+      )
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(FirebaseServiceAccountParseError)
+    assertNoLeak([dumped(thrown), (thrown as Error).message], [raw, pem, "FIREBASE_SERVICE_ACCOUNT_JSON", "FIREBASE_PROJECT_ID"])
+  })
+})
+
 describe("FIREBASE_SERVICE_ACCOUNT_JSON stays off the client", () => {
   it("is not a NEXT_PUBLIC_ variable and is not imported by a client component", () => {
     const modulePath = path.join(ROOT, "platform/firebase/adminCredential.ts")
     const source = readFileSync(modulePath, "utf8")
     expect(source).not.toContain("NEXT_PUBLIC_")
+    expect(source).toContain('import "server-only"')
 
     const clientFiles = sourceFiles().filter((rel) => {
       const text = readFileSync(path.join(ROOT, rel), "utf8")

@@ -39,9 +39,10 @@ function rsaPem(): string {
   return privateKey
 }
 
-function serviceAccountJson(privateKey: string): string {
+function serviceAccountJson(privateKey: string, projectId = "proj-json"): string {
   return JSON.stringify({
-    project_id: "proj-json",
+    type: "service_account",
+    project_id: projectId,
     client_email: "runtime@proj-json.iam.gserviceaccount.com",
     private_key: privateKey,
   })
@@ -59,7 +60,7 @@ beforeEach(() => {
   vi.stubEnv("FIREBASE_PROJECT_ID", "")
   vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
   vi.stubEnv("GCLOUD_PROJECT", "")
-  vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", "")
+  vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", undefined)
 })
 
 afterEach(() => {
@@ -126,6 +127,7 @@ describe("getProductionFirestore credential precedence", () => {
     const message = (err as Error).message
     expect(message).not.toContain(MARKER)
     expect(message).not.toContain(raw)
+    expect(message.includes("FIREBASE_")).toBe(false)
     expect(logs.join("\n")).not.toContain(MARKER)
     expect(admin.initializeApp).not.toHaveBeenCalled()
     expect(admin.applicationDefault).not.toHaveBeenCalled()
@@ -136,16 +138,63 @@ describe("getProductionFirestore credential precedence", () => {
     const pem = rsaPem()
     vi.stubEnv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8080")
     vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", serviceAccountJson(pem))
-    vi.stubEnv("FIREBASE_PROJECT_ID", "demo-sikander")
+    vi.stubEnv("FIREBASE_PROJECT_ID", "proj-json")
     await getProductionFirestore()
     expect(admin.cert).not.toHaveBeenCalled()
     expect(admin.applicationDefault).not.toHaveBeenCalled()
-    expect(admin.initializeApp).toHaveBeenCalledWith({ projectId: "demo-sikander" })
+    expect(admin.initializeApp).toHaveBeenCalledWith({ projectId: "proj-json" })
 
     resetProductionFirestoreForTests()
     admin.initializeApp.mockClear()
     vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", MARKER)
     await expect(getProductionFirestore()).rejects.toBeInstanceOf(PersistenceConfigurationError)
     expect(admin.initializeApp).not.toHaveBeenCalled()
+  })
+
+  it("refuses a FIREBASE_PROJECT_ID that differs from the JSON project id", async () => {
+    const pem = rsaPem()
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", serviceAccountJson(pem))
+    vi.stubEnv("FIREBASE_PROJECT_ID", "env-project")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    const err = await getProductionFirestore().then(
+      () => null,
+      (caught: unknown) => caught
+    )
+    expect(err).toBeInstanceOf(PersistenceConfigurationError)
+    expect((err as Error).message.includes("FIREBASE_")).toBe(false)
+    expect(admin.initializeApp).not.toHaveBeenCalled()
+    expect(admin.cert).not.toHaveBeenCalled()
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+  })
+
+  it("accepts projectId as well as project_id, and retries after a failed load", async () => {
+    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", " ")
+    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+    await expect(getProductionFirestore()).rejects.toBeInstanceOf(PersistenceConfigurationError)
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
+
+    resetProductionFirestoreForTests()
+    const pem = rsaPem()
+    vi.stubEnv(
+      "FIREBASE_SERVICE_ACCOUNT_JSON",
+      JSON.stringify({
+        type: "service_account",
+        projectId: "proj-camel",
+        clientEmail: "runtime@proj-camel.iam.gserviceaccount.com",
+        privateKey: pem,
+      })
+    )
+    vi.stubEnv("FIREBASE_PROJECT_ID", "proj-camel")
+    await getProductionFirestore()
+    expect(admin.cert).toHaveBeenCalledWith({
+      projectId: "proj-camel",
+      clientEmail: "runtime@proj-camel.iam.gserviceaccount.com",
+      privateKey: pem,
+    })
+    expect(admin.initializeApp).toHaveBeenCalledWith({
+      credential: { kind: "cert", fields: admin.cert.mock.calls[0][0] },
+      projectId: "proj-camel",
+    })
+    expect(admin.applicationDefault).not.toHaveBeenCalled()
   })
 })

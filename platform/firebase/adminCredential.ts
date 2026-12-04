@@ -2,18 +2,24 @@
  * Server-only Firebase Admin credentials for the Next.js runtime.
  *
  * Vercel has no file to point GOOGLE_APPLICATION_CREDENTIALS at. When
- * FIREBASE_SERVICE_ACCOUNT_JSON is set (the service-account JSON, or base64 of
- * that JSON when the value does not start with `{`), callers pass the parsed
- * fields to firebase-admin `cert({ projectId, clientEmail, privateKey })`.
+ * FIREBASE_SERVICE_ACCOUNT_JSON is present (including a blank value), it is the
+ * credential: the service-account JSON, or base64 of that JSON when the value
+ * does not start with `{`. Callers pass the parsed fields to firebase-admin
+ * `cert({ projectId, clientEmail, privateKey })`.
  *
  * Precedence: this variable, then the GOOGLE_APPLICATION_CREDENTIALS path
  * (application default reads that file), then application default itself
- * (metadata / ADC). A set value that does not parse fails closed. This module
- * never logs the value, and the error it throws does not contain it.
+ * (metadata / ADC). A present value that is blank, the wrong account type, or
+ * otherwise unusable fails closed and does not fall through. When
+ * FIREBASE_PROJECT_ID is also set it must equal the JSON project id; a
+ * different value is the same failure, not an override. This module never logs
+ * the value, and the error it throws does not contain it or name the variable.
  *
- * Do not import this from a client component. The variable is not prefixed for
- * the browser bundle, and it is read only here.
+ * The `server-only` import is the Next.js guard: a client component that
+ * reaches this module fails the build. The variable is not prefixed for the
+ * browser bundle, and it is read only here.
  */
+import "server-only"
 import { createPrivateKey } from "node:crypto"
 
 const SERVICE_ACCOUNT_JSON = "FIREBASE_SERVICE_ACCOUNT_JSON"
@@ -30,7 +36,7 @@ export type AdminCredentialPlan =
   | { source: "google-application-credentials" }
   | { source: "application-default" }
 
-/** Thrown when FIREBASE_SERVICE_ACCOUNT_JSON is set but unusable. The message is fixed. */
+/** Thrown when the JSON variable is present but unusable. The message is fixed and names nothing. */
 export class FirebaseServiceAccountParseError extends Error {
   constructor() {
     super(PARSE_MESSAGE)
@@ -38,20 +44,25 @@ export class FirebaseServiceAccountParseError extends Error {
   }
 }
 
-/** True when the env var is set to something other than whitespace. Does not parse it. */
+/**
+ * True when the variable is present, including a blank or whitespace value.
+ * A present value is set-but-invalid until it parses; it is not "unset".
+ */
 export function serviceAccountJsonConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  return typeof env[SERVICE_ACCOUNT_JSON] === "string" && env[SERVICE_ACCOUNT_JSON].trim() !== ""
+  return typeof env[SERVICE_ACCOUNT_JSON] === "string"
 }
 
 /**
  * Choose the credential source. Throws FirebaseServiceAccountParseError when the
- * JSON variable is set but unusable, instead of falling through to a key file or ADC.
+ * JSON variable is present but unusable, instead of falling through to a key file or ADC.
  */
 export function selectFirebaseAdminCredential(env: NodeJS.ProcessEnv = process.env): AdminCredentialPlan {
   const raw = env[SERVICE_ACCOUNT_JSON]
-  if (typeof raw === "string" && raw.trim() !== "") {
+  if (typeof raw === "string") {
     try {
-      return { source: "service-account-json", cert: parseServiceAccount(raw.trim()) }
+      const certFields = parseServiceAccount(raw.trim())
+      assertProjectIdAgrees(env, certFields.projectId)
+      return { source: "service-account-json", cert: certFields }
     } catch (err) {
       if (err instanceof FirebaseServiceAccountParseError) throw err
       throw new FirebaseServiceAccountParseError()
@@ -59,6 +70,15 @@ export function selectFirebaseAdminCredential(env: NodeJS.ProcessEnv = process.e
   }
   if (env.GOOGLE_APPLICATION_CREDENTIALS?.trim()) return { source: "google-application-credentials" }
   return { source: "application-default" }
+}
+
+/** A set FIREBASE_PROJECT_ID must be the JSON project id. Blank means unset. */
+function assertProjectIdAgrees(env: NodeJS.ProcessEnv, projectId: string): void {
+  const fromEnv = env.FIREBASE_PROJECT_ID
+  if (typeof fromEnv !== "string") return
+  const trimmed = fromEnv.trim()
+  if (trimmed === "" || trimmed === projectId) return
+  throw new FirebaseServiceAccountParseError()
 }
 
 function parseServiceAccount(trimmed: string): ServiceAccountCertFields {
@@ -74,6 +94,7 @@ function parseServiceAccount(trimmed: string): ServiceAccountCertFields {
     throw new FirebaseServiceAccountParseError()
   }
   const rec = value as Record<string, unknown>
+  if (rec.type !== "service_account") throw new FirebaseServiceAccountParseError()
   return {
     projectId: pickString(rec, "project_id", "projectId"),
     clientEmail: pickString(rec, "client_email", "clientEmail"),
