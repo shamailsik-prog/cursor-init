@@ -177,6 +177,36 @@ describe("getProductionFirestore credential precedence", () => {
     }
   )
 
+  it.each([
+    ["proj", "proj-stg"],
+    ["proj-stg", "proj"],
+    ["Proj-Stg", "proj-stg"],
+  ])(
+    "refuses FIREBASE_PROJECT_ID %s against JSON %s when NODE_ENV is production",
+    async (envProject, jsonProject) => {
+      const pem = rsaPem()
+      vi.stubEnv("NODE_ENV", "production")
+      vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", serviceAccountJson(pem, jsonProject))
+      vi.stubEnv("FIREBASE_PROJECT_ID", envProject)
+      vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
+      vi.stubEnv("GCLOUD_PROJECT", "")
+      vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+      const err = await getProductionFirestore().then(
+        () => null,
+        (caught: unknown) => caught
+      )
+      expect(err).toBeInstanceOf(PersistenceConfigurationError)
+      expect((err as Error).message).toBe(
+        "SIKANDER_PERSISTENCE_MODE=firestore but the Admin credential could not be loaded."
+      )
+      expect((err as Error).message.includes(envProject)).toBe(false)
+      expect((err as Error).message.includes(jsonProject)).toBe(false)
+      expect(admin.initializeApp).not.toHaveBeenCalled()
+      expect(admin.cert).not.toHaveBeenCalled()
+      expect(admin.applicationDefault).not.toHaveBeenCalled()
+    }
+  )
+
   it("accepts projectId as well as project_id, and retries after a failed load", async () => {
     vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", " ")
     vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")

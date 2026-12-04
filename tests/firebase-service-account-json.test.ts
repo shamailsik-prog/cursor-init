@@ -327,6 +327,59 @@ describe("project id field names and FIREBASE_PROJECT_ID", () => {
       )
     ).toThrow(FirebaseServiceAccountParseError)
   })
+
+  it.each([
+    ["FIREBASE_PROJECT_ID", "proj", "proj-stg"],
+    ["GOOGLE_CLOUD_PROJECT", "proj", "proj-stg"],
+    ["GCLOUD_PROJECT", "proj", "proj-stg"],
+    ["FIREBASE_PROJECT_ID", "proj-stg", "proj"],
+    ["GOOGLE_CLOUD_PROJECT", "proj-stg", "proj"],
+    ["GCLOUD_PROJECT", "proj-stg", "proj"],
+    ["FIREBASE_PROJECT_ID", "Proj-Stg", "proj-stg"],
+    ["GOOGLE_CLOUD_PROJECT", "Proj-Stg", "proj-stg"],
+    ["GCLOUD_PROJECT", "Proj-Stg", "proj-stg"],
+  ])(
+    "rejects %s %s against JSON project %s when NODE_ENV is production",
+    (name, envProject, jsonProject) => {
+      const pem = rsaPem()
+      const raw = JSON.stringify({
+        type: "service_account",
+        project_id: jsonProject,
+        client_email: "runtime@proj-json.iam.gserviceaccount.com",
+        private_key: pem,
+      })
+      let thrown: unknown
+      try {
+        selectFirebaseAdminCredential(
+          env({
+            NODE_ENV: "production",
+            FIREBASE_SERVICE_ACCOUNT_JSON: raw,
+            [name]: envProject,
+            GOOGLE_APPLICATION_CREDENTIALS: "/k.json",
+          })
+        )
+      } catch (err) {
+        thrown = err
+      }
+      expect(thrown).toBeInstanceOf(FirebaseServiceAccountParseError)
+      expect((thrown as Error).message).toBe("firebase service account credential is not configured")
+      assertNoLeak([dumped(thrown), (thrown as Error).message], [raw, pem, envProject, jsonProject, name])
+    }
+  )
+
+  it("accepts an equal project id when NODE_ENV is production", () => {
+    const pem = rsaPem()
+    const plan = selectFirebaseAdminCredential(
+      env({
+        NODE_ENV: "production",
+        FIREBASE_SERVICE_ACCOUNT_JSON: accountJson(pem),
+        FIREBASE_PROJECT_ID: "proj-json",
+        GOOGLE_CLOUD_PROJECT: "proj-json",
+        GCLOUD_PROJECT: "proj-json",
+      })
+    )
+    expect(plan).toMatchObject({ source: "service-account-json", cert: { projectId: "proj-json" } })
+  })
 })
 
 describe("FIREBASE_SERVICE_ACCOUNT_JSON stays off the client", () => {
