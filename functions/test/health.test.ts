@@ -1,3 +1,4 @@
+import { logger } from "firebase-functions"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Verdict } from "../src/health"
 
@@ -350,5 +351,280 @@ describe("health dependency readiness (F44)", () => {
     expect(res.status).toHaveBeenCalledWith(503)
     const body = res.json.mock.calls[0]?.[0] as { dependencies?: Record<string, string> }
     expect(body.dependencies).toEqual({ firestore: "ok", job_queue: "failed" })
+  })
+})
+
+/** Not a credential. Slashes keep it off generic token scanners. */
+function locationProbeMarker(): string {
+  return ["location", "probe", "marker"].join("/")
+}
+
+function captureLogLines(): string[] {
+  const lines: string[] = []
+  const push = (...args: unknown[]) => {
+    lines.push(args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "))
+  }
+  for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, method).mockImplementation(push)
+  }
+  for (const method of ["log", "info", "warn", "error", "debug", "write"] as const) {
+    vi.spyOn(logger, method).mockImplementation(push as never)
+  }
+  return lines
+}
+
+describe("database_location without FIREBASE_CONFIG.locationId", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+    vi.restoreAllMocks()
+  })
+
+  const metadata = async () => ({
+    region: "asia-south1",
+    serviceAccount: "sikander-functions@demo-sikander.iam.gserviceaccount.com",
+  })
+
+  const configWithLocation = JSON.stringify({
+    projectId: "demo-sikander",
+    storageBucket: "demo-sikander.appspot.com",
+    locationId: "asia-south1",
+  })
+
+  const configWithoutLocation = JSON.stringify({
+    projectId: "demo-sikander",
+    storageBucket: "demo-sikander.appspot.com",
+  })
+
+  function deployedEnv(firebaseConfig: string, extra?: Record<string, string | undefined>) {
+    return {
+      SIKANDER_INGRESS_SETTINGS: "ALLOW_INTERNAL_AND_GCLB",
+      TRUSTED_PROXY_HOPS: "1",
+      FIREBASE_CONFIG: firebaseConfig,
+      SIKANDER_DEPLOY_PROFILE: "staging",
+      GCLOUD_PROJECT: "demo-sikander",
+      ...extra,
+    }
+  }
+
+  it("does not let a live database read override a mismatched FIREBASE_CONFIG.locationId", async () => {
+    const { contractReport } = await import("../src/health")
+    let queried = false
+    const report = await contractReport({
+      env: deployedEnv(JSON.stringify({ projectId: "demo-sikander", locationId: "us-central1" })),
+      deployed: true,
+      metadata,
+      now: () => 0,
+      firestoreLocationIO: {
+        getAccessToken: async () => locationProbeMarker(),
+        fetchImpl: async () => {
+          queried = true
+          return { ok: true, json: async () => ({ locationId: "asia-south1" }) }
+        },
+      },
+    })
+    expect(queried).toBe(false)
+    expect(report.database_location).toBe("violated")
+  })
+
+  it("uses FIREBASE_CONFIG.locationId when it is present and does not query Firestore", async () => {
+    const { createHealthHandler } = await import("../src/health")
+    let queried = false
+    const handler = createHealthHandler({
+      env: deployedEnv(configWithLocation),
+      deployed: true,
+      ...healthyDependencyProbes,
+      metadata,
+      now: () => 0,
+      firestoreLocationIO: {
+        getAccessToken: async () => locationProbeMarker(),
+        fetchImpl: async () => {
+          queried = true
+          return { ok: true, json: async () => ({ locationId: "us-central1" }) }
+        },
+      },
+    })
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(queried).toBe(false)
+    expect(res.status).toHaveBeenCalledWith(200)
+  })
+
+  it("is healthy when locationId is absent and the Firestore database location is the region", async () => {
+    const { contractReport, createHealthHandler } = await import("../src/health")
+    const marker = locationProbeMarker()
+    const lines = captureLogLines()
+    let authorization = ""
+    let url = ""
+    const firestoreLocationIO = {
+      getAccessToken: async () => marker,
+      fetchImpl: async (requested: string, init: { headers: { Authorization: string } }) => {
+        url = requested
+        authorization = init.headers.Authorization
+        return { ok: true, json: async () => ({ locationId: " asia-south1 " }) }
+      },
+    }
+    const env = deployedEnv(configWithoutLocation)
+    const report = await contractReport({
+      env,
+      deployed: true,
+      metadata,
+      now: () => 0,
+      firestoreLocationIO,
+    })
+    expect(report.database_location).toBe("ok")
+    const handler = createHealthHandler({
+      env,
+      deployed: true,
+      ...healthyDependencyProbes,
+      metadata,
+      now: () => 1_000_000,
+      firestoreLocationIO,
+    })
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(res.status).toHaveBeenCalledWith(200)
+    const body = res.json.mock.calls[0]?.[0] as { status: string; dependencies?: Record<string, string> }
+    expect(body.status).toBe("ok")
+    expect(body.dependencies).toEqual({ firestore: "ok", job_queue: "ok" })
+    expect(url).toBe(
+      "https://firestore.googleapis.com/v1/projects/demo-sikander/databases/(default)",
+    )
+    expect(url).not.toContain("sikander-legal-os-stg")
+    expect(authorization).toBe(`Bearer ${marker}`)
+    const logged = lines.join("\n")
+    expect(logged).not.toContain(marker)
+    expect(logged).not.toContain(configWithoutLocation)
+  })
+
+  it("reads the project id from FIREBASE_CONFIG when GCLOUD_PROJECT is unset", async () => {
+    const { contractReport } = await import("../src/health")
+    let url = ""
+    const report = await contractReport({
+      env: {
+        SIKANDER_INGRESS_SETTINGS: "ALLOW_INTERNAL_AND_GCLB",
+        TRUSTED_PROXY_HOPS: "1",
+        FIREBASE_CONFIG: JSON.stringify({ projectId: "demo-location-probe", storageBucket: "demo-location-probe.appspot.com" }),
+        SIKANDER_DEPLOY_PROFILE: "staging",
+        GOOGLE_CLOUD_PROJECT: "",
+      },
+      deployed: true,
+      metadata: async () => ({
+        region: "asia-south1",
+        serviceAccount: "sikander-functions@demo-location-probe.iam.gserviceaccount.com",
+      }),
+      now: () => 0,
+      firestoreLocationIO: {
+        getAccessToken: async () => locationProbeMarker(),
+        fetchImpl: async (requested: string) => {
+          url = requested
+          return { ok: true, json: async () => ({ locationId: "asia-south1" }) }
+        },
+      },
+    })
+    expect(report.database_location).toBe("ok")
+    expect(url).toContain("/projects/demo-location-probe/databases/(default)")
+  })
+
+  it("is violated when the Firestore database location is not the function region", async () => {
+    const { contractReport } = await import("../src/health")
+    const report = await contractReport({
+      env: deployedEnv(configWithoutLocation),
+      deployed: true,
+      metadata,
+      now: () => 0,
+      firestoreLocationIO: {
+        getAccessToken: async () => locationProbeMarker(),
+        fetchImpl: async () => ({ ok: true, json: async () => ({ locationId: "us-central1" }) }),
+      },
+    })
+    expect(report.database_location).toBe("violated")
+  })
+
+  it("stays unknown and unhealthy when the Firestore location cannot be read", async () => {
+    const { contractReport, createHealthHandler } = await import("../src/health")
+    const marker = locationProbeMarker()
+    const lines = captureLogLines()
+    let queried = false
+    const firestoreLocationIO = {
+      getAccessToken: async () => marker,
+      fetchImpl: async () => {
+        queried = true
+        throw new Error(`location read failed ${marker}`)
+      },
+    }
+    const env = deployedEnv(configWithoutLocation, {
+      SIKANDER_FIRESTORE_LOCATION: "asia-south1",
+      FIRESTORE_LOCATION: "asia-south1",
+    })
+    const report = await contractReport({
+      env,
+      deployed: true,
+      metadata,
+      now: () => 0,
+      firestoreLocationIO,
+    })
+    expect(report.database_location).toBe("unknown")
+    const handler = createHealthHandler({
+      env,
+      deployed: true,
+      ...healthyDependencyProbes,
+      metadata,
+      now: () => 0,
+      firestoreLocationIO,
+    })
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(queried).toBe(true)
+    expect(res.status).toHaveBeenCalledWith(503)
+    const logged = lines.join("\n")
+    expect(logged).not.toContain(marker)
+    expect(logged).not.toContain(env.FIREBASE_CONFIG ?? "")
+  })
+
+  it("treats a hanging Firestore location read as unknown", async () => {
+    vi.useFakeTimers()
+    try {
+      const { contractReport, FIRESTORE_LOCATION_TIMEOUT_MS } = await import("../src/health")
+      const pending = contractReport({
+        env: deployedEnv(configWithoutLocation),
+        deployed: true,
+        metadata,
+        now: () => 0,
+        firestoreLocationIO: {
+          getAccessToken: () => new Promise(() => undefined),
+          fetchImpl: async () => ({ ok: true, json: async () => ({ locationId: "asia-south1" }) }),
+        },
+      })
+      await vi.advanceTimersByTimeAsync(FIRESTORE_LOCATION_TIMEOUT_MS + 100)
+      const report = await pending
+      expect(report.database_location).toBe("unknown")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("stays unhealthy when Firestore is down even if a location would otherwise resolve", async () => {
+    const { createHealthHandler } = await import("../src/health")
+    const handler = createHealthHandler({
+      env: deployedEnv(configWithoutLocation),
+      deployed: true,
+      probeFirestore: async () => {
+        throw new Error("firestore down")
+      },
+      probeJobQueue: async () => {},
+      metadata,
+      now: () => 0,
+      firestoreLocationIO: {
+        getAccessToken: async () => locationProbeMarker(),
+        fetchImpl: async () => ({ ok: true, json: async () => ({ locationId: "asia-south1" }) }),
+      },
+    })
+    const res = mockRes()
+    await handler({} as never, res as never)
+    expect(res.status).toHaveBeenCalledWith(503)
+    const body = res.json.mock.calls[0]?.[0] as { status: string; dependencies?: Record<string, string> }
+    expect(body.status).toBe("unhealthy")
+    expect(body.dependencies).toEqual({ firestore: "failed", job_queue: "ok" })
   })
 })
