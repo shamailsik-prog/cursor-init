@@ -306,14 +306,20 @@ export function createHealthHandler(deps?: HealthHandlerDeps) {
     const dependencyFailed =
       dependencies !== null && Object.values(dependencies).some((v) => v === "failed")
     const unhealthy = violated || unknownWhenDeployed || dependencyFailed
+    const failed = (Object.keys(contract) as ContractKey[]).filter((key) => {
+      const verdict = contract[key]
+      return verdict === "violated" || (deployed && verdict === "unknown")
+    })
     const body: {
       status: "ok" | "unhealthy"
       region: string
+      failed?: ContractKey[]
       dependencies?: Record<DependencyKey, DependencyVerdict>
     } = {
       status: unhealthy ? "unhealthy" : "ok",
       region: REGION,
     }
+    if (unhealthy && failed.length > 0) body.failed = failed
     if (dependencies) body.dependencies = dependencies
     res.status(unhealthy ? 503 : 200).json(body)
   }
