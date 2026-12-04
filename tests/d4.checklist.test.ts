@@ -1234,9 +1234,13 @@ describe("flag and wiring seam", () => {
     expect(asKnown("civil_suit").documentTypeId).toBe("civil_suit")
   })
 
-  it("is not referenced by the gate, the functions entrypoint or the router", () => {
-    const files = ["functions/src/d4/gateOps.ts", "functions/src/index.ts", "functions/src/http/router.ts", "functions/src/http/routes.ts"]
-    for (const file of files) {
+  it("approval calls the checklist gate, and the entrypoint does not reimplement it", () => {
+    const gate = readFileSync(path.join(root, "functions/src/d4/filingChecklistGate.ts"), "utf8")
+    expect(gate).toMatch(/blockIfIncomplete/)
+    const ops = readFileSync(path.join(root, "functions/src/d4/gateOps.ts"), "utf8")
+    expect(ops).toMatch(/requireFilingChecklistForRelease/)
+    expect(ops).not.toMatch(/D4_CHECKLIST|checklistProfiles/)
+    for (const file of ["functions/src/index.ts", "functions/src/http/router.ts", "functions/src/http/routes.ts"]) {
       const source = readFileSync(path.join(root, file), "utf8")
       expect(source, file).not.toMatch(/blockIfIncomplete|getChecklistForType|getReadiness|D4_CHECKLIST|checklistProfiles/)
     }

@@ -242,6 +242,39 @@ describe("drafts and draft_versions: readable by a cleared member, writable by n
     }
   })
 
+  it("a direct client write cannot approve a draft and bypass the filing checklist (A-6)", async () => {
+    const db = await as(PARTNER)
+    const forgedChecklist = {
+      documentTypeId: "constitutional_petition_199",
+      ready: true,
+      reason: null,
+      missingMandatory: [],
+    }
+    const bypass = {
+      status: "approved",
+      locked: true,
+      approvedBy: PARTNER.uid,
+      approvedAt: new Date(),
+      approvedVersion: 1,
+      filingChecklist: forgedChecklist,
+    }
+    await assertFails(updateDoc(doc(db, "drafts", "d1"), bypass))
+    await assertFails(setDoc(doc(db, "drafts", "forged-approved"), draftRow(bypass)))
+    await assertFails(
+      (async () => {
+        const batch = writeBatch(db)
+        batch.update(doc(db, "drafts", "d1"), { status: "approved", filingChecklist: forgedChecklist })
+        await batch.commit()
+      })()
+    )
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const row = (await getDoc(doc(ctx.firestore(), "drafts", "d1"))).data()
+      expect(row?.status).toBe("draft")
+      expect(row?.filingChecklist).toBeUndefined()
+      expect((await getDoc(doc(ctx.firestore(), "drafts", "forged-approved"))).exists()).toBe(false)
+    })
+  })
+
   it("no client overwrites or deletes a draft or a version", async () => {
     for (const c of EVERYONE) {
       const db = await as(c)

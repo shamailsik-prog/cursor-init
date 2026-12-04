@@ -6,6 +6,7 @@ import { InMemoryAuthorityStore, setAuthorityStoreForTests, type AuthorityStore 
 import { getDocumentType } from "../src/d4/doctypes"
 import { requireStillPermitted } from "../src/d4/drafts"
 import { approvalPasses, clearedItemsOf, normaliseEvaluation, parseTemporalChecks } from "../src/d4/gateOps"
+import { completeFilingProduced } from "./filingChecklistFixture"
 import type { GateEvaluation } from "../src/d4/types"
 import { ApiError, apiErrorOf, viaApi } from "./api"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
@@ -191,7 +192,15 @@ const override = async (f: Firm, m: Member, draftId: string, version: unknown, r
 const FULL_CHECKLIST = [...new Set(getDocumentType(TYPE)?.checklist ?? [])].map((item, i) => ({ item, evidence: `Checked against the file by the partner, point ${i + 1}.` }))
 /** An approval of the result the partner reviewed, with the type's complete review checklist: the stored result's id unless `extra` names one (R9). */
 const approve = async (f: Firm, m: Member, draftId: string, version: unknown, extra: Record<string, unknown> = {}) =>
-  send(approveApi, f, m, { draftId, version, resultId: await currentResultId(draftId, version), reviewChecklist: FULL_CHECKLIST, ...extra })
+  send(approveApi, f, m, {
+    draftId,
+    version,
+    resultId: await currentResultId(draftId, version),
+    reviewChecklist: FULL_CHECKLIST,
+    // A-6: the petition's filing checklist is mandatory. These tests answer it, then the gate decides.
+    filingProduced: completeFilingProduced(TYPE),
+    ...extra,
+  })
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -1160,6 +1169,48 @@ describe.skipIf(!EMULATORS)("approveDraft (P4-8)", () => {
     expect(a.gateResult.resultId).toMatch(UUID)
     expect(stored?.gateResult.resultId).toBe(a.gateResult.resultId)
     expect(await eventsNamed(f.firmId, d.draftId, "draft.gated")).toHaveLength(1)
+    expect(stored?.filingChecklist).toEqual({ documentTypeId: TYPE, ready: true, reason: null, missingMandatory: [] })
+  })
+
+  it("an incomplete filing checklist refuses approval and stores nothing (A-6)", async () => {
+    const f = await newFirm()
+    const d = await create(f, f.A, BODY_VERIFIED)
+    const g = await gate(f, f.A, d.draftId, 1)
+    const err = await apiErrorOf(approve(f, f.P, d.draftId, 1, { filingProduced: {} }))
+    expectErr(err, 422, "filing_checklist_incomplete")
+    expect(err.details?.reason).toMatch(/^filing_incomplete: /)
+    expect(err.details?.missingMandatory).toEqual(expect.arrayContaining(["pleading", "vakalatnama", "court_fee"]))
+    const stored = await draftDoc(d.draftId)
+    expect(stored).toMatchObject({ status: "draft", locked: false })
+    expect(stored).not.toHaveProperty("approvedBy")
+    expect(stored).not.toHaveProperty("filingChecklist")
+    expect((await resultDoc(d.draftId, 1))?.resultId).toBe(g.resultId)
+    expect(await eventsNamed(f.firmId, d.draftId, "draft.approved")).toHaveLength(0)
+    expect((await auditRows("draft.approve", `drafts/${d.draftId}`)).map((row) => [row.decision, row.reason])).toEqual([["deny", "filing_checklist_incomplete"]])
+  })
+
+  it("omitting filingProduced fails closed the same way (A-6)", async () => {
+    const f = await newFirm()
+    const d = await create(f, f.A, BODY_VERIFIED)
+    await gate(f, f.A, d.draftId, 1)
+    const err = await apiErrorOf(
+      send(approveApi, f, f.P, {
+        draftId: d.draftId,
+        version: 1,
+        resultId: await currentResultId(d.draftId, 1),
+        reviewChecklist: FULL_CHECKLIST,
+      })
+    )
+    expectErr(err, 422, "filing_checklist_incomplete")
+    expect((await draftDoc(d.draftId))?.status).toBe("draft")
+  })
+
+  it("a filingProduced that claims completion by an unknown field is 400 and approves nothing (A-6)", async () => {
+    const f = await newFirm()
+    const d = await create(f, f.A, BODY_VERIFIED)
+    await gate(f, f.A, d.draftId, 1)
+    expectErr(await apiErrorOf(approve(f, f.P, d.draftId, 1, { filingProduced: { ready: true } })), 400, "invalid_filing_produced")
+    expect((await draftDoc(d.draftId))?.status).toBe("draft")
   })
 
   it("a blocked approval stores the fresh result and the summary before answering 409 gate_blocked; one deny row, nothing approved", async () => {
@@ -1630,7 +1681,12 @@ describe("approveDraft: a same-key retry of a blocked approval (PR #25 review)",
     expect((await gate(f, f.A, d.draftId, 1)).status).toBe("OVERRULED")
     const reviewed = await currentResultId(d.draftId, 1)
     const key = randomUUID()
-    const call = () => approveApi({ token: f.P.token, headers: { "idempotency-key": key }, data: { firmId: f.firmId, draftId: d.draftId, version: 1, resultId: reviewed, reviewChecklist: FULL_CHECKLIST } } as never)
+    const call = () =>
+      approveApi({
+        token: f.P.token,
+        headers: { "idempotency-key": key },
+        data: { firmId: f.firmId, draftId: d.draftId, version: 1, resultId: reviewed, reviewChecklist: FULL_CHECKLIST, filingProduced: completeFilingProduced(TYPE) },
+      } as never)
     expectErr(await apiErrorOf(call()), 409, "gate_blocked")
     const afterFirst = await currentResultId(d.draftId, 1)
     expect(afterFirst).not.toBe(reviewed)

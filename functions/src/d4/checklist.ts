@@ -5,7 +5,7 @@
  * filing items, or `{ known: false }` when the id is empty, unknown, or the row
  * names no filing accompaniment. `getReadiness` applies an explicit `produced`
  * input. `blockIfIncomplete` returns a refusal when a mandatory item is open.
- * Nothing here is called from `gateOps.ts`; wave 2 wires the refusal with L4.1.
+ * Approval calls it through `requireFilingChecklistForRelease` (`filingChecklistGate.ts`).
  *
  * The env flag is for that later wiring. Unset means off. These functions do
  * not read it, so a unit test can judge the checklist without turning a route on.
@@ -283,7 +283,8 @@ export function getReadiness(documentTypeId: string, produced?: Produced | null)
 
 /**
  * Refusal when the type is not a filing profile or a mandatory item is still open.
- * Exported for wave 2. Not called from the gate.
+ * `requireFilingChecklistForRelease` is the approval and export guard. It refuses a
+ * blocked result other than `no_filing_profile`.
  */
 export function blockIfIncomplete(documentTypeId: string, produced?: Produced | null): BlockResult {
   const readiness = getReadiness(documentTypeId, produced)

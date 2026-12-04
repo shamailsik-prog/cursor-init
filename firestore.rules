@@ -365,7 +365,9 @@ service cloud.firestore {
       allow delete: if false;
     }
     // Phase 4a (P4-11): the draft store is written by Cloud Functions only (the Admin SDK, in transactions with the
-    // audit row and the event), so no client can forge `gateResult`, `status`, `locked` or `approvedBy`. A draft and
+    // audit row and the event), so no client can forge `gateResult`, `status`, `locked` or `approvedBy`. A direct
+    // write therefore cannot skip the filing-checklist gate on approveDraft (A-6): approval state is not
+    // client-writable. A draft and
     // its versions are created, saved, restored and approved through /api/d4/drafting only. Reads follow the API's
     // `draft.read` (P4-10): an author role (partner, associate, clerk; interns stay denied, O-68 closed) who is a
     // member of the draft's matter (R-2) and is cleared for the row's own label and for the matter's current label,

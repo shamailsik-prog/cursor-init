@@ -6,7 +6,7 @@ Pure readiness for one document type. Spec lines 3865–3899. No Firestore, no r
 
 - `getChecklistForType(documentTypeId)` reads the verified row (`doctypes.ts`: posture, `annexureRule`, `checklist`) and returns that type's items, or `{ known: false }`.
 - `getReadiness(documentTypeId, produced)` returns progress, the missing mandatory ids, and `readyToFile`.
-- `blockIfIncomplete(documentTypeId, produced)` returns a refusal when a mandatory item is open. It is exported and not called from `gateOps.ts`. Wave 2 wires it with L4.1.
+- `blockIfIncomplete(documentTypeId, produced)` returns a refusal when a mandatory item is open. `requireFilingChecklistForRelease` (`filingChecklistGate.ts`) calls it from `approveDraft`. An incomplete known checklist, an empty id, or an unknown id refuses approval with 422 `filing_checklist_incomplete`. A type with no filing profile does not, because it has no mandatory accompaniment. Any later export or finalise that requires approval must call the same function.
 
 `produced` is an input, not a stored checklist: an affidavit id, annexure ids, a docket id, and manual ticks that each carry who (`by`) and when (`at`). `at` must be a real ISO date whose written year and whose UTC instant both fall in 1900 through 2100. The written year, month and day round-trip through `Date.UTC`. The clock and the offset are checked separately, so `2026-11-24T03:00:00+05:00` and `2026-11-24T22:00:00-05:00` count. `1900-01-01T00:00:00+05:00`, `1900-01-01T04:59:00+05:00` and `2100-12-31T22:00:00-05:00` do not, because the UTC instant is 1899 or 2101. An offset outside -12:00 through +14:00 does not, including `+15:00`, `-13:00` and `+23:59`. `2026-02-30T00:00:00Z`, `2026-02-31`, `2026-02-29`, `9999-12-31`, `0000-01-01`, `1899-12-31`, `2101-01-01` and `not-a-date` do not. A not-applicable tick closes only an item marked conditional.
 
@@ -36,8 +36,8 @@ A notice, a memo, or a translation whose row names none of the slots is `{ known
 
 ## Flag
 
-`D4_CHECKLIST_FLAG` is `D4_CHECKLIST`. `SIKANDER_FLAG_D4_CHECKLIST` must be `true` (trim, case-insensitive) or `isD4ChecklistEnabled()` is false. The pure functions do not read the flag. Nothing on a route calls them, so the product surface stays off until wave 2.
+`D4_CHECKLIST_FLAG` is `D4_CHECKLIST`. `SIKANDER_FLAG_D4_CHECKLIST` must be `true` (trim, case-insensitive) or `isD4ChecklistEnabled()` is false. The pure functions do not read the flag. Approval does not either: `approveDraft` always runs `requireFilingChecklistForRelease`.
 
 ## Out of scope
 
-Persisted ticks (`markItemDone`), gate wiring, UI, court-fee arithmetic, stamp-duty arithmetic, and electronic filing.
+Persisted ticks (`markItemDone`), UI, court-fee arithmetic, stamp-duty arithmetic, and electronic filing. Approval wiring is `requireFilingChecklistForRelease`.
