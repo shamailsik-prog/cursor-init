@@ -35,6 +35,7 @@ yarn-error.log*
 !.env.example
 !functions/.env
 !functions/.env.demo-sikander
+!functions/.env.sikander-legal-os-stg
 
 # vercel
 .vercel
