@@ -3,7 +3,7 @@
  */
 export const DEPLOY_PROFILE_GCP_PROJECT_ID: Readonly<Record<string, string>> = Object.freeze(
   Object.assign(Object.create(null) as Record<string, string>, {
-    staging: "demo-sikander",
+    staging: "sikander-legal-os-stg",
     production: "sikander-legal-os-prod",
   }),
 )

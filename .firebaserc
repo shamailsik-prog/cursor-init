@@ -1,5 +1,6 @@
 {
   "projects": {
-    "default": "demo-sikander"
+    "default": "demo-sikander",
+    "staging": "sikander-legal-os-stg"
   }
 }
