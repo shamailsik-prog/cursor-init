@@ -417,7 +417,7 @@
   "environments": {
     "local": { "env": {} },
     "staging": {
-      "gcpProjectId": "demo-sikander",
+      "gcpProjectId": "sikander-legal-os-stg",
       "env": {
         "SIKANDER_DEPLOY_PROFILE": "staging",
         "SIKANDER_INGRESS_SETTINGS": "ALLOW_INTERNAL_AND_GCLB",

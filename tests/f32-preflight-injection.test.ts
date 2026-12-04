@@ -5,7 +5,7 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 
 const repoRoot = process.cwd()
-const STAGING_PROJECT_ID = "demo-sikander"
+const STAGING_PROJECT_ID = "sikander-legal-os-stg"
 const VULNERABLE_FIXTURE = path.join(repoRoot, "ci_gates/fixtures/deploy-preflight-heredoc-vulnerable.sh")
 const STAGING_ENV_TEMPLATE = path.join(repoRoot, "functions", `.env.${STAGING_PROJECT_ID}`)
 
@@ -50,7 +50,7 @@ describe("F32 deploy preflight injection (R117-004)", () => {
     expect(fs.existsSync(envPath)).toBe(true)
     const marker = path.join(os.tmpdir(), `f32-preflight-inject-full-${process.pid}`)
     fs.rmSync(marker, { force: true })
-    const evilProjectId = `demo-sikander"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
+    const evilProjectId = `${STAGING_PROJECT_ID}"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
     const res = spawnSync(
       "bash",
       ["ci_gates/fixtures/deploy-preflight-heredoc-vulnerable-full.sh", "staging", evilProjectId],
@@ -66,7 +66,7 @@ describe("F32 deploy preflight injection (R117-004)", () => {
     const root = cloneWorkspace()
     const marker = path.join(os.tmpdir(), `f32-preflight-inject-012be148-${process.pid}`)
     fs.rmSync(marker, { force: true })
-    const evilProjectId = `demo-sikander"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
+    const evilProjectId = `${STAGING_PROJECT_ID}"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
     writeDeployEnvForProjectId(root, evilProjectId)
     const res = spawnSync(
       "bash",
@@ -84,7 +84,7 @@ describe("F32 deploy preflight injection (R117-004)", () => {
     fs.unlinkSync(path.join(root, "functions", `.env.${STAGING_PROJECT_ID}`))
     const marker = path.join(os.tmpdir(), `f32-preflight-inject-noenv-${process.pid}`)
     fs.rmSync(marker, { force: true })
-    const evilProjectId = `demo-sikander"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
+    const evilProjectId = `${STAGING_PROJECT_ID}"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
     spawnSync(
       "bash",
       ["ci_gates/fixtures/deploy-preflight-heredoc-vulnerable-full.sh", "staging", evilProjectId],
@@ -108,7 +108,7 @@ describe("F32 deploy preflight injection (R117-004)", () => {
     const isolatedRoot = cloneWorkspace()
     const marker = path.join(os.tmpdir(), `f32-preflight-inject-safe-project-${process.pid}`)
     fs.rmSync(marker, { force: true })
-    const evilProjectId = `demo-sikander"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
+    const evilProjectId = `${STAGING_PROJECT_ID}"); import pathlib; pathlib.Path(${JSON.stringify(marker)}).write_text("pwned"); #`
     writeDeployEnvForProjectId(isolatedRoot, evilProjectId)
     runPreflight(isolatedRoot, ["--profile", "staging", "--project-id", evilProjectId])
     expect(fs.existsSync(marker)).toBe(false)
