@@ -4,12 +4,16 @@ Schedule items are master rows under ``schedule:L:N``. A schedule-only harvest
 does not repeal body sections. An unscoped div stays quarantined. A heading-only
 schedule does not invent a section and does not retire one. Migration 009 runs
 only against the database this fixture creates.
+
+The harvester clock is ``T_HARVEST``. ``T_SEED`` is earlier and ``T_AMEND`` is
+later. Those three instants are the whole timeline. ``datetime.now`` is not.
 """
 
 from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 
 from test_f20_trust_policy_db import fetch, run
 
@@ -26,8 +30,14 @@ MORTGAGE_AMENDED = "1. Mortgage duty in the second schedule was amended and keep
 FLAT = "1. Flat item after a heading that precedes every body section."
 HEADING = "THE FIRST SCHEDULE"
 SEEDED = "1. Seeded body section that a heading-only schedule must not repeal."
-T_SEED = "2026-11-01T00:00:00+00:00"
-T_AMEND = "2026-12-01T00:00:00+00:00"
+# One fixture timeline. The seed is first, every scrape in this module is frozen
+# at the middle instant, and the amendment is last. Wall time is not an input.
+_SEED_AT = datetime(2026, 11, 1, tzinfo=timezone.utc)
+_HARVEST_AT = _SEED_AT + timedelta(days=14)
+_AMEND_AT = _SEED_AT + timedelta(days=30)
+T_SEED = _SEED_AT.isoformat()
+T_HARVEST = _HARVEST_AT.isoformat()
+T_AMEND = _AMEND_AT.isoformat()
 
 
 def _item_key(label, number, text, repeated, copy=1):
@@ -40,9 +50,32 @@ def _item_key(label, number, text, repeated, copy=1):
     return base
 
 
+def _freeze_harvester_clock(monkeypatch, at=T_HARVEST):
+    """Pin ``scrape_pakistancode``'s ``datetime.now`` to the fixture instant ``at``.
+
+    That call is the ``harvest_at`` stamp. Publish orders it against ``T_SEED``
+    and ``T_AMEND``. The stamp must stay on this timeline when the calendar
+    passes ``T_AMEND``.
+    """
+    from scraper.tasks import pakistancode
+
+    frozen = datetime.fromisoformat(at)
+
+    class _FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return frozen.replace(tzinfo=None)
+            return frozen.astimezone(tz)
+
+    monkeypatch.setattr(pakistancode, "datetime", _FrozenDateTime)
+
+
 def _install_pages(monkeypatch, pages):
     from scraper.net import fetch_policy
     from scraper.tasks import pakistancode
+
+    _freeze_harvester_clock(monkeypatch)
 
     class _Resp:
         def __init__(self, body, status=200):
@@ -229,6 +262,11 @@ def test_fa_17_multi_schedule_items_publish_without_retiring_body(corpus_db, mon
     assert sorted(row[0] for row in item_rows) == sorted(expected)
     assert [json.loads(row[3]) for row in item_rows] == [expected] * 5
     assert Counter(row[1] for row in item_rows) == Counter([ALPHA, BETA, SAME, SAME, MORTGAGE])
+    assert run(fetch(
+        "SELECT DISTINCT parsing_metadata->>'harvest_at' "
+        "FROM statutes_staging WHERE extracted_short_name = :name",
+        name=slug,
+    )) == [(T_HARVEST,)]
 
     outcomes = _gate_and_publish(slug)
     assert [(kind, decision, state) for _key, kind, decision, state, _reason in outcomes] == (
@@ -305,6 +343,11 @@ def test_fa_17_heading_only_schedule_does_not_retire_body_or_invent_items(corpus
         name=slug,
     ))
     assert staged == [("schedule-heading:1", HEADING, True)]
+    assert run(fetch(
+        "SELECT DISTINCT parsing_metadata->>'harvest_at' "
+        "FROM statutes_staging WHERE extracted_short_name = :name",
+        name=slug,
+    )) == [(T_HARVEST,)]
     outcomes = _gate_and_publish(slug)
     assert outcomes == [("schedule-heading:1", "schedule-heading", "promoted", "embedded", None)]
     master = _master(slug)
@@ -340,6 +383,11 @@ def test_fa_17_unscoped_div_is_quarantined_and_does_not_retire_body(corpus_db, m
     assert staged[0][0] == "schedule-heading:1" and staged[0][2] == "schedule-heading" and staged[0][3] is True
     assert staged[1][1] == FLAT and staged[1][2] == "unscoped" and staged[1][0].startswith("unscoped:1-")
     assert staged[1][3] is True
+    assert run(fetch(
+        "SELECT DISTINCT parsing_metadata->>'harvest_at' "
+        "FROM statutes_staging WHERE extracted_short_name = :name",
+        name=slug,
+    )) == [(T_HARVEST,)]
     outcomes = _gate_and_publish(slug)
     assert outcomes[0] == ("schedule-heading:1", "schedule-heading", "promoted", "embedded", None)
     assert outcomes[1][1] == "unscoped" and outcomes[1][2] == "quarantined" and outcomes[1][3] is None
