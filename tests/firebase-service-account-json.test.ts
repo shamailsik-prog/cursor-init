@@ -26,6 +26,19 @@ function rsaPem(): string {
   return privateKey
 }
 
+/** One throwaway key for rejection cases, so a private-key failure is not what the assertion sees. */
+const TEST_PEM = rsaPem()
+
+function rejectedAccount(overrides: Record<string, unknown>): string {
+  return JSON.stringify({
+    type: "service_account",
+    project_id: "p",
+    client_email: "a@b.c",
+    private_key: TEST_PEM,
+    ...overrides,
+  })
+}
+
 function accountJson(pem: string, privateKeyField: string = pem): string {
   return JSON.stringify({
     type: "service_account",
@@ -196,11 +209,11 @@ describe("selectFirebaseAdminCredential", () => {
     ["array", "[1]"],
     ["null", "null"],
     ["missing key", JSON.stringify({ project_id: "p", client_email: "a@b.c" })],
-    ["non-string project", JSON.stringify({ project_id: 1, client_email: "a@b.c", private_key: "x" })],
+    ["non-string project", rejectedAccount({ project_id: 1 })],
     ["base64 of garbage", Buffer.from(MARKER, "utf8").toString("base64")],
-    ["wrong type", JSON.stringify({ type: "authorized_user", project_id: "p", client_email: "a@b.c", private_key: "x" })],
-    ["blank project id", JSON.stringify({ type: "service_account", project_id: "  ", client_email: "a@b.c", private_key: "x" })],
-    ["blank client email", JSON.stringify({ type: "service_account", project_id: "p", client_email: "", private_key: "x" })],
+    ["wrong type", rejectedAccount({ type: "authorized_user" })],
+    ["blank project id", rejectedAccount({ project_id: "  " })],
+    ["blank client email", rejectedAccount({ client_email: "" })],
     ["blank private key", JSON.stringify({ type: "service_account", project_id: "p", client_email: "a@b.c", private_key: "  " })],
   ])("rejects %s without echoing the value", (_label, raw) => {
     const logs = spyConsole()
@@ -251,23 +264,68 @@ describe("project id field names and FIREBASE_PROJECT_ID", () => {
     assertNoLeak([dumped(thrown), (thrown as Error).message], [raw, pem, "proj-snake", "proj-camel", "FIREBASE_"])
   })
 
-  it("rejects a FIREBASE_PROJECT_ID that differs from the JSON project id and does not fall through", () => {
+  it.each(["FIREBASE_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"])(
+    "rejects a differing %s and does not fall through",
+    (name) => {
+      const pem = rsaPem()
+      const raw = accountJson(pem)
+      let thrown: unknown
+      try {
+        selectFirebaseAdminCredential(
+          env({
+            FIREBASE_SERVICE_ACCOUNT_JSON: raw,
+            [name]: "env-project",
+            GOOGLE_APPLICATION_CREDENTIALS: "/k.json",
+          })
+        )
+      } catch (err) {
+        thrown = err
+      }
+      expect(thrown).toBeInstanceOf(FirebaseServiceAccountParseError)
+      expect((thrown as Error).message).toBe("firebase service account credential is not configured")
+      assertNoLeak(
+        [dumped(thrown), (thrown as Error).message],
+        [raw, pem, name, "env-project", "FIREBASE_SERVICE_ACCOUNT_JSON"]
+      )
+    }
+  )
+
+  it.each(["FIREBASE_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"])(
+    "treats a whitespace-only %s as unset",
+    (name) => {
+      const pem = rsaPem()
+      const plan = selectFirebaseAdminCredential(
+        env({ FIREBASE_SERVICE_ACCOUNT_JSON: accountJson(pem), [name]: " \n\t " })
+      )
+      expect(plan).toMatchObject({ source: "service-account-json", cert: { projectId: "proj-json", privateKey: pem } })
+    }
+  )
+
+  it("accepts all three project-id variables when each equals the JSON project id", () => {
     const pem = rsaPem()
-    const raw = accountJson(pem)
-    let thrown: unknown
-    try {
+    const plan = selectFirebaseAdminCredential(
+      env({
+        FIREBASE_SERVICE_ACCOUNT_JSON: accountJson(pem),
+        FIREBASE_PROJECT_ID: "proj-json",
+        GOOGLE_CLOUD_PROJECT: "proj-json",
+        GCLOUD_PROJECT: "proj-json",
+      })
+    )
+    expect(plan).toMatchObject({ source: "service-account-json", cert: { projectId: "proj-json" } })
+  })
+
+  it("rejects when one project-id variable matches and another differs", () => {
+    const pem = rsaPem()
+    expect(() =>
       selectFirebaseAdminCredential(
         env({
-          FIREBASE_SERVICE_ACCOUNT_JSON: raw,
-          FIREBASE_PROJECT_ID: "env-project",
-          GOOGLE_APPLICATION_CREDENTIALS: "/k.json",
+          FIREBASE_SERVICE_ACCOUNT_JSON: accountJson(pem),
+          FIREBASE_PROJECT_ID: "proj-json",
+          GOOGLE_CLOUD_PROJECT: "proj-json",
+          GCLOUD_PROJECT: "other-project",
         })
       )
-    } catch (err) {
-      thrown = err
-    }
-    expect(thrown).toBeInstanceOf(FirebaseServiceAccountParseError)
-    assertNoLeak([dumped(thrown), (thrown as Error).message], [raw, pem, "FIREBASE_SERVICE_ACCOUNT_JSON", "FIREBASE_PROJECT_ID"])
+    ).toThrow(FirebaseServiceAccountParseError)
   })
 })
 
