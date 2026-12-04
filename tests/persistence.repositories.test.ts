@@ -4,6 +4,11 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing"
+import {
+  FilingChecklistIncompleteError,
+  attestFilingChecklistForRelease,
+} from "@/platform/d4/filingChecklistGate"
+import { completeFilingProduced } from "@/functions/test/filingChecklistFixture"
 import { createFirestoreRepositories } from "@/platform/persistence/firestoreSpineRepositories"
 import { testAdminFirestore } from "@/tests/helpers/admin-firestore"
 import { AuditAppendConflictError } from "@/platform/persistence/auditAppendConflictError"
@@ -4987,6 +4992,57 @@ describe("Firestore filings.decideIfPending (final audit F2)", () => {
       expect(stored?.status).toBe(winner.row.status)
       expect(stored?.approvedBy).toBe(winner.row.approvedBy)
       expect(await repos.filings.decideIfPending("pkg_missing", { status: "approved", approvedBy: "partner_a", approvalReason: "ok" })).toEqual({ kind: "missing" })
+    })
+  })
+
+  it("refuses the decision when the draft checklist changes before the transaction re-reads it", async () => {
+    await env.withSecurityRulesDisabled(async () => {
+      const db = testAdminFirestore("sikander-persistence-adapters")
+      const repos = createFirestoreRepositories(db)
+      const typeId = "constitutional_petition_199"
+      const at = "2026-12-04T11:00:00.000Z"
+      const produced = completeFilingProduced(typeId)
+      attestFilingChecklistForRelease(typeId, produced, "partner_a", at)
+      await repos.drafts.create({
+        id: "drf_checklist_race",
+        firmId: "firmA",
+        matterId: "mat_1",
+        templateId: typeId,
+        title: "Race",
+        body: "Body",
+        classification: "internal",
+        createdBy: "associate_a",
+        createdAt: 1,
+        status: "draft",
+      })
+      await repos.filings.create({
+        id: "pkg_checklist_race",
+        firmId: "firmA",
+        matterId: "mat_1",
+        draftId: "drf_checklist_race",
+        classification: "internal",
+        citationStatus: "OK",
+        temporalAllOk: true,
+        status: "pending_partner_approval",
+        createdBy: "associate_a",
+        createdAt: 3,
+        approvedBy: null,
+        approvalReason: null,
+      })
+      await db.collection("drafts").doc("drf_checklist_race").update({ templateId: "" })
+      const patch = { status: "approved" as const, approvedBy: "partner_a", approvalReason: "ok" }
+      await expect(
+        repos.filings.decideIfPending("pkg_checklist_race", patch, {
+          beforeWrite: async (ctx) => {
+            const draft = await ctx.getDraft("drf_checklist_race")
+            return attestFilingChecklistForRelease(draft?.templateId ?? "", produced, "partner_a", at)
+          },
+        }),
+      ).rejects.toBeInstanceOf(FilingChecklistIncompleteError)
+      const stored = await repos.filings.get("pkg_checklist_race", "firmA")
+      expect(stored?.status).toBe("pending_partner_approval")
+      expect(stored?.filingChecklist).toBeUndefined()
+      expect(stored?.approvedBy).toBeNull()
     })
   })
 })

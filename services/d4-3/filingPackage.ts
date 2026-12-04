@@ -7,13 +7,13 @@ import {
   type SpineStore,
 } from "@/platform/spine/store"
 import { PublicError } from "@/platform/http/publicError"
-import type { Produced } from "@/functions/src/d4/checklist"
+import type { Produced } from "@/platform/d4/checklist"
 import {
   attestFilingChecklistForRelease,
   parseFilingProduced,
   requireFilingChecklistForRelease,
   stampFilingProduced,
-} from "@/functions/src/d4/filingChecklistGate"
+} from "@/platform/d4/filingChecklistGate"
 import type { FilingDecisionOutcome, FilingRepository } from "@/platform/persistence/spineRepositories"
 import { isClassification, type Classification } from "@/platform/p1/types"
 import { checkPermission } from "@/platform/p5/checkPermission"

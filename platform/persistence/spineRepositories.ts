@@ -281,12 +281,7 @@ export type FilingDecisionOutcome =
   | { kind: "already_decided" }
   | { kind: "missing" }
 
-/** The draft the decision transaction re-reads before it writes an approval. */
-export type FilingDecisionDraft = { templateId?: string }
-
-export type FilingDecisionContext = {
-  getDraft: (draftId: string) => Promise<FilingDecisionDraft | null>
-}
+export type FilingDecisionContext = { getDraft: (draftId: string) => Promise<{ templateId?: string } | null> }
 
 export type FilingRepository = {
   create(row: FilingPackage): Promise<void>
@@ -2164,19 +2159,13 @@ export function createMemoryRepositories(store: SpineStore): SpineRepositories {
         const current = store.filingPackages.get(id)
         if (!current) return { kind: "missing" }
         if (current.status !== "pending_partner_approval") return { kind: "already_decided" }
-        if (!options?.beforeWrite) {
-          // Check and write with no await between them: atomic in this process.
-          const next = { ...current, ...patch }
-          store.filingPackages.set(id, next)
-          return { kind: "decided", row: next }
-        }
-        const filingChecklist = await options.beforeWrite({
-          getDraft: async (draftId) => store.drafts.get(draftId) ?? null,
-        })
-        const again = store.filingPackages.get(id)
+        const filingChecklist = options?.beforeWrite
+          ? await options.beforeWrite({ getDraft: async (draftId) => store.drafts.get(draftId) ?? null })
+          : undefined
+        const again = filingChecklist === undefined ? current : store.filingPackages.get(id)
         if (!again) return { kind: "missing" }
         if (again.status !== "pending_partner_approval") return { kind: "already_decided" }
-        const next = { ...again, ...patch, filingChecklist }
+        const next = { ...again, ...patch, ...(filingChecklist ? { filingChecklist } : {}) }
         store.filingPackages.set(id, next)
         return { kind: "decided", row: next }
       },

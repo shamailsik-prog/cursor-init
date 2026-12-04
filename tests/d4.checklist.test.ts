@@ -220,7 +220,12 @@ describe("getChecklistForType (L5.4, every verified id)", () => {
   })
 
   it("keeps the court-fee item free of a computed figure, and the module free of fee arithmetic", () => {
-    const source = ["functions/src/d4/checklist.ts", "functions/src/d4/checklistProfiles.ts"]
+    const source = [
+      "platform/d4/checklist.ts",
+      "platform/d4/checklistProfiles.ts",
+      "functions/src/d4/checklist.ts",
+      "functions/src/d4/checklistProfiles.ts",
+    ]
       .map((file) => readFileSync(path.join(root, file), "utf8"))
       .join("\n")
     expect(source).not.toMatch(/\bamount\b/i)
@@ -1235,9 +1240,12 @@ describe("flag and wiring seam", () => {
   })
 
   it("approval calls the checklist gate, and the entrypoint does not reimplement it", () => {
-    const gate = readFileSync(path.join(root, "functions/src/d4/filingChecklistGate.ts"), "utf8")
+    const gate = readFileSync(path.join(root, "platform/d4/filingChecklistGate.ts"), "utf8")
     expect(gate).toMatch(/blockIfIncomplete/)
     expect(gate).toMatch(/requireFilingChecklistForRelease/)
+    const adapter = readFileSync(path.join(root, "functions/src/d4/filingChecklistGate.ts"), "utf8")
+    expect(adapter).toMatch(/requireFilingChecklistForRelease/)
+    expect(adapter).not.toMatch(/blockIfIncomplete|getReadiness/)
     const ops = readFileSync(path.join(root, "functions/src/d4/gateOps.ts"), "utf8")
     expect(ops).toMatch(/attestFilingChecklistForRelease/)
     expect(ops).not.toMatch(/D4_CHECKLIST|checklistProfiles/)
