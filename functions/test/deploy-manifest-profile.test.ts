@@ -26,6 +26,6 @@ describe("deploy manifest profile binding (F32 R5-004 / R5FU-003)", () => {
     expect(() => {
       ;(DEPLOY_PROFILE_GCP_PROJECT_ID as Record<string, string>).staging = "mutated"
     }).toThrow()
-    expect(DEPLOY_PROFILE_GCP_PROJECT_ID.staging).toBe("demo-sikander")
+    expect(DEPLOY_PROFILE_GCP_PROJECT_ID.staging).toBe("sikander-legal-os-stg")
   })
 })
