@@ -1,5 +1,5 @@
 // FA-F13-012: the one Firestore SDK detector (platform/persistence/firestoreDbModular.ts) recognises firebase-admin of
-// either copy (Cloud Functions 13.x, the Next server 14.x), and each instance gets the sentinel of its own copy.
+// either copy (Cloud Functions and the Next server each install 14.x), and each instance gets the sentinel of its own copy.
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
@@ -19,8 +19,8 @@ const fnAdmin = (HAS_FUNCTIONS_ADMIN ? functionsRequire("firebase-admin/firestor
 const version = (dir: string) => (functionsRequire(path.join(process.cwd(), dir, "node_modules", "firebase-admin", "package.json")) as { version: string }).version
 
 describe.runIf(HAS_FUNCTIONS_ADMIN)("FA-F13-012: one Firestore SDK detector across firebase-admin copies", () => {
-  it("the two copies are distinct (13.x in functions, 14.x at the root)", () => {
-    expect(version("functions")).toMatch(/^13\./)
+  it("the two copies are distinct installs of firebase-admin 14.x", () => {
+    expect(version("functions")).toMatch(/^14\./)
     expect(version(".")).toMatch(/^14\./)
     expect(fnAdmin.Firestore).not.toBe(RootFirestore)
   })

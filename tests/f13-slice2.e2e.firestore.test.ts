@@ -1,5 +1,5 @@
 // Audit F13 slice 2 (FA-F13-011..013): the record_case_number close race (one transaction), the server timestamp of
-// a firebase-admin copy other than the root one (Cloud Functions bundles 13.x, the Next server 14.x), and the
+// a firebase-admin copy other than the root one (Cloud Functions and the Next server each install 14.x), and the
 // matter_members type fence in firestore.rules. Both stacks, Auth + Firestore emulators.
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
@@ -226,7 +226,7 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("F13 slice 2: case-number race, adm
     }
   })
 
-  it("FA-F13-012: Next writes a server createdAt through a root (14.x) and a Cloud Functions (13.x) firebase-admin instance", async () => {
+  it("FA-F13-012: Next writes a server createdAt through the root and the Cloud Functions firebase-admin copies", async () => {
     const fnDb = functionsAdminDb()
     // The two are different firebase-admin copies: an instanceof check against the root class cannot see the other.
     expect(fnDb instanceof RootFirestore).toBe(false)

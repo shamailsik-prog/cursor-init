@@ -68,7 +68,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.2.6",
     "eve": "^0.56.0",
-    "firebase-admin": "^14.5.0",
+    "firebase-admin": "^14.5.1",
     "firebase-functions": "^7.4.0",
     "lucide-react": "^1.43.0",
     "next": "16.4.2",
@@ -110,6 +110,9 @@
     "@grpc/grpc-js": "1.14.6",
     "jwks-rsa": {
       "jose": "5.10.0"
-    }
+    },
+    "cross-spawn": "7.1.2",
+    "websocket-driver": "0.8.3",
+    "tar": "8.1.2"
   }
 }
