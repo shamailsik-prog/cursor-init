@@ -3,7 +3,7 @@ import { gcpProjectIdForDeployProfile } from "./deployManifestProfile"
 type Env = Record<string, string | undefined>
 
 /** Manifest profile names and common local buckets that must stay non-prod-like off-bundle. */
-const NON_PROD_LIKE_PROFILES = new Set(["local", "dev", "development", "test"])
+export const NON_PROD_LIKE_PROFILES = new Set(["local", "dev", "development", "test"])
 
 /**
  * Deploy profiles that must behave like the production bundle for fail-closed gates (OCR stub, test seams, etc.).

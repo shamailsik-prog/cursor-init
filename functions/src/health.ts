@@ -5,18 +5,12 @@ import { GoogleAuth } from "google-auth-library"
 import { deployContractViolations, INGRESS_SETTINGS, isDeployedRuntime, type Ingress } from "./deployConfig"
 import { gcpProjectIdForDeployProfile } from "./deployManifestProfile"
 import { dependencyReport, type DependencyKey, type DependencyVerdict } from "./healthDependencies"
-import { REGION, RUNTIME_DEFAULTS, RUNTIME_SERVICE_ACCOUNT } from "./runtimeOptions"
+import { REGION, RUNTIME_DEFAULTS, runtimeServiceAccountEmailForProject } from "./runtimeOptions"
 
 export type { DependencyKey, DependencyVerdict } from "./healthDependencies"
 
 export { REGION } from "./runtimeOptions"
-
-/**
- * Pinned timeout for `api`. The idempotency lease
- * (http/idempotency.ts) must outlive it, or a slow but live request could be
- * taken over and run twice; that module asserts this when it loads.
- */
-export const FUNCTION_TIMEOUT_SECONDS = 120
+export { FUNCTION_TIMEOUT_SECONDS } from "./functionTimeout"
 
 export type Verdict = "ok" | "violated" | "unknown"
 
@@ -52,7 +46,7 @@ function expectedRuntimeServiceAccountEmail(
 ): string | undefined {
   const projectId = expectedGcpProjectId(env, deployed)
   if (!projectId) return undefined
-  return `${RUNTIME_SERVICE_ACCOUNT}${projectId}.iam.gserviceaccount.com`
+  return runtimeServiceAccountEmailForProject(projectId)
 }
 
 function runtimeProjectMatchesDeployProfile(env: Record<string, string | undefined>): Verdict {

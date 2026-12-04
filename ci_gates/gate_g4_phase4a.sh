@@ -525,15 +525,15 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 routes_out="$out/routes.txt"
 echo "--- [1] every D1, platform/jobs, platform/brain and D4 route is exercised by a test"
-python3 ci_gates/check_route_coverage.py functions/src/http/router.ts functions/test | tee "$routes_out"
+python3 ci_gates/check_route_coverage.py functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "d1 routes found: 21; d1 entries in the route table: 21" "$routes_out" || { echo "expected 21 d1 routes (20 + unmergeEntity from 3b)"; exit 1; }
-python3 ci_gates/check_route_coverage.py --domain platform/jobs functions/src/http/router.ts functions/test | tee "$routes_out"
+python3 ci_gates/check_route_coverage.py --domain platform/jobs functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "platform/jobs routes found: 4; platform/jobs entries in the route table: 4" "$routes_out" || { echo "expected 4 platform/jobs routes"; exit 1; }
-python3 ci_gates/check_route_coverage.py --domain platform/brain functions/src/http/router.ts functions/test | tee "$routes_out"
+python3 ci_gates/check_route_coverage.py --domain platform/brain functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "platform/brain routes found: 5; platform/brain entries in the route table: 5" "$routes_out" || { echo "expected 5 platform/brain routes (committeeBrain, getAiUsage, setBudgetAlerts, setAiKillSwitch, setPlatformAiKillSwitch)"; exit 1; }
-python3 ci_gates/check_route_coverage.py --domain d4/drafting functions/src/http/router.ts functions/test | tee "$routes_out"
+python3 ci_gates/check_route_coverage.py --domain d4/drafting functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "d4/drafting routes found: 8; d4/drafting entries in the route table: 8" "$routes_out" || { echo "expected 8 d4/drafting routes (createDraft, saveDraftVersion, restoreDraftVersion, getDraft, listDrafts, listDraftVersions, overrideGate, approveDraft)"; exit 1; }
-python3 ci_gates/check_route_coverage.py --domain d4/intelligence functions/src/http/router.ts functions/test | tee "$routes_out"
+python3 ci_gates/check_route_coverage.py --domain d4/intelligence functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "d4/intelligence routes found: 4; d4/intelligence entries in the route table: 4" "$routes_out" || { echo "expected 4 d4/intelligence routes (listDocumentTypes, getTypeProfile, gateDraft, getVerificationReport)"; exit 1; }
 
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
