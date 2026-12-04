@@ -4,7 +4,7 @@ import type { Response } from "express"
 import { deployContractViolations, INGRESS_SETTINGS, isDeployedRuntime, type Ingress } from "./deployConfig"
 import { gcpProjectIdForDeployProfile } from "./deployManifestProfile"
 import { dependencyReport, type DependencyKey, type DependencyVerdict } from "./healthDependencies"
-import { REGION, RUNTIME_DEFAULTS, RUNTIME_SERVICE_ACCOUNT } from "./runtimeOptions"
+import { REGION, RUNTIME_DEFAULTS, runtimeServiceAccountEmailForProject } from "./runtimeOptions"
 
 export type { DependencyKey, DependencyVerdict } from "./healthDependencies"
 
@@ -51,7 +51,7 @@ function expectedRuntimeServiceAccountEmail(
 ): string | undefined {
   const projectId = expectedGcpProjectId(env, deployed)
   if (!projectId) return undefined
-  return `${RUNTIME_SERVICE_ACCOUNT}${projectId}.iam.gserviceaccount.com`
+  return runtimeServiceAccountEmailForProject(projectId)
 }
 
 function runtimeProjectMatchesDeployProfile(env: Record<string, string | undefined>): Verdict {

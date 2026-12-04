@@ -189,6 +189,36 @@ class PlantedMismatch(unittest.TestCase):
 
 
 class BundleTier(unittest.TestCase):
+    def test_bare_service_account_assignment_pattern(self) -> None:
+        self.assertTrue(gate.bare_service_account_assignments('serviceAccount: "sikander-functions@",'))
+        self.assertTrue(gate.bare_service_account_assignments("serviceAccount: RUNTIME_SERVICE_ACCOUNT,"))
+        self.assertEqual(gate.bare_service_account_assignments("serviceAccount: runtimeServiceAccountEmail(),"), [])
+
+    def test_compare_endpoints_rejects_bare_service_account_shorthand(self) -> None:
+        manifest = gate.load_manifest(ROOT)
+        endpoints = {
+            "jobSweeper": {
+                "region": ["asia-south1"],
+                "serviceAccountEmail": "sikander-functions@",
+                "scheduleTrigger": {"schedule": "every 1 minutes"},
+            }
+        }
+        hits = gate.compare_endpoints(manifest, endpoints, "staging", {})
+        self.assertTrue(any("shorthand" in f.message for f in hits), msg=[f.message for f in hits])
+
+    def test_compare_endpoints_accepts_full_service_account_email(self) -> None:
+        manifest = gate.load_manifest(ROOT)
+        email = gate.runtime_service_account_email(manifest, "staging")
+        endpoints = {
+            "jobSweeper": {
+                "region": ["asia-south1"],
+                "serviceAccountEmail": email,
+                "scheduleTrigger": {"schedule": "every 1 minutes"},
+            }
+        }
+        hits = gate.compare_endpoints(manifest, endpoints, "staging", {})
+        self.assertFalse(any("service account" in f.message for f in hits), msg=[f.message for f in hits])
+
     def test_compare_endpoints_wrong_max_instances(self) -> None:
         manifest = gate.load_manifest(ROOT)
         endpoints = {"api": {"maxInstances": 999, "region": ["asia-south1"]}}
