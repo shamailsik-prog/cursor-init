@@ -39,7 +39,7 @@ export type Firestore = ClientFirestore | AdminFirestore
 
 /**
  * FA-F13-012: the one Firestore SDK detector. Every helper below and serverTimestampFor() ask it, and none checks
- * `instanceof` a class of one firebase-admin copy (Cloud Functions bundles firebase-admin 13.x, the Next server 14.x).
+ * `instanceof` a class of one firebase-admin copy (Cloud Functions and the Next server each install firebase-admin 14.x).
  * - "admin": a firebase-admin Firestore of any copy, recognised by its class's own FieldValue (both copies attach it).
  * - "client-compat": a client-SDK compat instance (a @firebase/rules-unit-testing context, the G-2 wiring). It has the
  *   namespaced `.collection()` API but wraps (`_delegate`) a modular client instance.
