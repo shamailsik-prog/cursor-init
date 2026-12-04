@@ -219,6 +219,14 @@ describe("F32 runtime options on every export", () => {
     await expect(loadIndex()).rejects.toThrow(/project id is missing/)
   })
 
+  it("loads the route table with no project and does not resolve a service account", async () => {
+    for (const key of PROJECT_ENV_KEYS) delete process.env[key]
+    vi.resetModules()
+    const routes = await import("../src/http/routes")
+    expect(routes.ROUTES.length).toBeGreaterThan(0)
+    expect(() => routes.buildRouteTable(routes.ROUTES)).not.toThrow()
+  })
+
   it("bakes the emulator service account for demo-sikander, not the staging project", async () => {
     const envFile = readFileSync(path.resolve(__dirname, "../.env.demo-sikander"), "utf8")
     const profile = envFile

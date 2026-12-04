@@ -13,8 +13,10 @@ const shared = { bundle: true, platform: "node", target: "node22", format: "cjs"
 
 // Static route check (L18 §4.1): load the route table and index it, so a
 // duplicate method + path fails `npm run build` before anything is bundled.
+// The entry is routes.ts, which declares no Cloud Function. router.ts reads
+// the runtime service account when it declares `api`, and this check has no project.
 const routeCheck = path.join(here, "lib", ".route-check.cjs")
-await build({ ...shared, entryPoints: [path.join(here, "src/http/router.ts")], outfile: routeCheck, logLevel: "warning" })
+await build({ ...shared, entryPoints: [path.join(here, "src/http/routes.ts")], outfile: routeCheck, logLevel: "warning" })
 try {
   const { ROUTES, buildRouteTable } = createRequire(import.meta.url)(routeCheck)
   buildRouteTable(ROUTES)

@@ -56,9 +56,9 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 routes_out="$out/routes.txt"
 echo "--- [1] every D1 and platform/jobs route is exercised by a test"
-python3 ci_gates/check_route_coverage.py functions/src/http/router.ts functions/test | tee "$routes_out"
+python3 ci_gates/check_route_coverage.py functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "d1 routes found: 21; d1 entries in the route table: 21" "$routes_out" || { echo "expected 21 d1 routes (20 + unmergeEntity from 3b)"; exit 1; }
-python3 ci_gates/check_route_coverage.py --domain platform/jobs functions/src/http/router.ts functions/test | tee "$routes_out"
+python3 ci_gates/check_route_coverage.py --domain platform/jobs functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "platform/jobs routes found: 4; platform/jobs entries in the route table: 4" "$routes_out" || { echo "expected 4 platform/jobs routes"; exit 1; }
 
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"

@@ -3,7 +3,7 @@ import { FieldValue, Timestamp, type DocumentData, type DocumentReference, type 
 import { matterIdsToCheck, recordedMatterFields, runRecordingMatters } from "@/platform/retention/operationMatters"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
 import { adminDb } from "../admin"
-import { FUNCTION_TIMEOUT_SECONDS } from "../health"
+import { FUNCTION_TIMEOUT_SECONDS } from "../functionTimeout"
 import { logFailure } from "../log"
 import { EFFECT_COMMITTED_HEADER, effectCommittedOperationId, HttpError } from "./errors"
 

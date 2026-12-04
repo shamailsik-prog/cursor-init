@@ -16,7 +16,7 @@ Operators run this before promoting Functions to staging or production. Live dep
 
 Cloud Scheduler rejects a service account that is not a full email. `firebase-tools` 15.36 and 15.38 copy the function's `serviceAccount` straight into the scheduler job's `oidcToken.serviceAccountEmail`. They still expand a trailing `@` for the Cloud Function resource (`formatServiceAccount`) and for an invoker list (`getInvokerMembers`). They do not expand it for the scheduler job (`jobFromEndpoint`). A shorthand `sikander-functions@` makes every scheduled function's job upsert return HTTP 400.
 
-The functions bundle therefore sets every function's runtime service account to `sikander-functions@<projectId>.iam.gserviceaccount.com`. The project id is chosen when the functions module loads, not hardcoded to one project, and the load throws rather than guessing:
+The functions bundle therefore sets every function's runtime service account to `sikander-functions@<projectId>.iam.gserviceaccount.com`. The project id is chosen when a function is declared, not hardcoded to one project, and that declaration throws rather than guessing. `npm run build` only loads the route table (`functions/src/http/routes.ts`) to reject a duplicate path, and that load does not declare a function and does not need a project. Loading the deploy bundle does:
 
 1. `SIKANDER_DEPLOY_PROFILE` `staging` or `production` uses that profile's `gcpProjectId`. If `GCLOUD_PROJECT`, `GOOGLE_CLOUD_PROJECT` or `FIREBASE_CONFIG.projectId` names a different project, the module throws.
 2. `local`, `dev`, `development` and `test` are emulator profiles. They do not name a project. The email comes from `GCLOUD_PROJECT`, then `GOOGLE_CLOUD_PROJECT`, then `FIREBASE_CONFIG.projectId`.

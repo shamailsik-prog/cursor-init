@@ -8,11 +8,13 @@ import { NON_PROD_LIKE_PROFILES } from "./deployRuntimeProfile"
  * Scheduler `oidcToken.serviceAccountEmail` without expanding a trailing `@`
  * (`jobFromEndpoint`). The Cloud Functions resource path still calls
  * `formatServiceAccount`. A bare `sikander-functions@` therefore makes every
- * scheduled upsert return HTTP 400. The value below is the full email for the
- * deploy project, resolved when this module loads. A known profile that
- * disagrees with GCLOUD_PROJECT, GOOGLE_CLOUD_PROJECT or
- * FIREBASE_CONFIG.projectId throws. So does an unknown profile, or no project
- * at all. There is no `{{ params.PROJECT_ID }}` fallback.
+ * scheduled upsert return HTTP 400. The full email is read when a trigger
+ * declares its options (`serviceAccount` is a getter). Importing this module
+ * does not resolve it, so the route-table build check can load without a
+ * project. A known profile that disagrees with GCLOUD_PROJECT,
+ * GOOGLE_CLOUD_PROJECT or FIREBASE_CONFIG.projectId throws when the getter
+ * runs. So does an unknown profile, or no project at all. There is no
+ * `{{ params.PROJECT_ID }}` fallback.
  */
 
 export const REGION = "asia-south1" as const
@@ -93,7 +95,9 @@ export function runtimeServiceAccountEmail(env: Record<string, string | undefine
 
 export const RUNTIME_DEFAULTS = {
   region: REGION,
-  serviceAccount: runtimeServiceAccountEmail(),
+  get serviceAccount(): string {
+    return runtimeServiceAccountEmail()
+  },
   memory: "256MiB" as const,
   concurrency: 1,
   minInstances: 0,

@@ -9,13 +9,7 @@ import { REGION, RUNTIME_DEFAULTS, runtimeServiceAccountEmailForProject } from "
 export type { DependencyKey, DependencyVerdict } from "./healthDependencies"
 
 export { REGION } from "./runtimeOptions"
-
-/**
- * Pinned timeout for `api`. The idempotency lease
- * (http/idempotency.ts) must outlive it, or a slow but live request could be
- * taken over and run twice; that module asserts this when it loads.
- */
-export const FUNCTION_TIMEOUT_SECONDS = 120
+export { FUNCTION_TIMEOUT_SECONDS } from "./functionTimeout"
 
 export type Verdict = "ok" | "violated" | "unknown"
 
