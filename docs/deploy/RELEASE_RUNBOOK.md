@@ -23,6 +23,8 @@ Sensitive values live in the Vercel project environment, not in the tree and not
 | `FIREBASE_PROJECT_ID` | Firebase project id when the service-account JSON is unset. When the JSON is set, leave this unset unless it equals `project_id`. A whitespace-only value is unset. A different non-blank value is 503, not an override. |
 | `GOOGLE_CLOUD_PROJECT` | Same agreement rule as `FIREBASE_PROJECT_ID` when the service-account JSON is set. Leave it unset unless it equals `project_id`. |
 | `GCLOUD_PROJECT` | Same agreement rule as `FIREBASE_PROJECT_ID` when the service-account JSON is set. Leave it unset unless it equals `project_id`. |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Web client project id. Required on Vercel production and preview. Must equal each set `FIREBASE_PROJECT_ID`, `GOOGLE_CLOUD_PROJECT`, and `GCLOUD_PROJECT`. A missing value or a mismatch fails that build and client init. The demo project is only for an explicit local dev/test process or the Auth emulator. |
+| `NEXT_PUBLIC_FIREBASE_API_KEY` | Web client API key. Required on Vercel production and preview. A missing value fails that build and client init. The demo key is only for an explicit local dev/test process or the Auth emulator. Not a server credential. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Key-file path. Not usable on Vercel (no file). Used on a host that has the file, ahead of Application Default Credentials and behind `FIREBASE_SERVICE_ACCOUNT_JSON`. |
 | `SIKANDER_AUTH_MODE` | Unset or `firebase`. `insecure-dev` is refused when `VERCEL` or `VERCEL_ENV` is set. |
 | `SIKANDER_FUNCTIONS_API_BASE_URL` | External HTTPS URL of the load balancer (step 6). |
