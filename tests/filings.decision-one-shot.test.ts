@@ -9,6 +9,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
 import { getDocumentTypes } from "@/lib/foundation-data"
 import { createMemoryRepositories } from "@/platform/persistence/spineRepositories"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 import { newStore, type FilingPackage } from "@/platform/spine/store"
 
 afterEach(() => resetRuntimeStoreForTests())
@@ -45,7 +46,7 @@ async function pendingPackage() {
 }
 
 const decide = (actorId: string, packageId: string, decision: "approve" | "reject", reason: string) =>
-  post({ action: "decide_package", actorId, packageId, decision, reason })
+  post(withPetitionChecklist({ action: "decide_package", actorId, packageId, decision, reason }))
 
 describe("filing package decision is one-shot (final audit F2)", () => {
   it("concurrent approve and reject: exactly one wins, the other gets 409 package_already_decided", async () => {

@@ -5,7 +5,7 @@ import { adminDb } from "../src/admin"
 import { InMemoryAuthorityStore, setAuthorityStoreForTests, type AuthorityStore } from "../src/d4/authority"
 import { getDocumentType } from "../src/d4/doctypes"
 import { requireStillPermitted } from "../src/d4/drafts"
-import { approvalPasses, clearedItemsOf, normaliseEvaluation, parseTemporalChecks } from "../src/d4/gateOps"
+import { approvalPasses, clearedItemsOf, filingReleaseSeam, normaliseEvaluation, parseTemporalChecks } from "../src/d4/gateOps"
 import { completeFilingProduced } from "./filingChecklistFixture"
 import type { GateEvaluation } from "../src/d4/types"
 import { ApiError, apiErrorOf, viaApi } from "./api"
@@ -201,6 +201,19 @@ const approve = async (f: Firm, m: Member, draftId: string, version: unknown, ex
     filingProduced: completeFilingProduced(TYPE),
     ...extra,
   })
+
+function expectAttestedRelease(value: unknown, uid: string): void {
+  const produced = completeFilingProduced(TYPE)
+  const record = value as { ticks?: { itemId: string; by: string; at: string }[] }
+  expect(record).toMatchObject({ documentTypeId: TYPE, ready: true, reason: null, missingMandatory: [] })
+  expect(record.ticks?.map((tick) => tick.itemId).sort()).toEqual(produced?.manualTicks?.map((tick) => tick.itemId).sort())
+  expect(record.ticks?.length).toBeGreaterThan(0)
+  for (const tick of record.ticks ?? []) {
+    expect(tick.by).toBe(uid)
+    expect(tick.at).not.toBe("2026-11-24T00:00:00.000Z")
+  }
+  expect(JSON.stringify(record)).not.toContain("\"by\":\"partner\"")
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -1169,7 +1182,7 @@ describe.skipIf(!EMULATORS)("approveDraft (P4-8)", () => {
     expect(a.gateResult.resultId).toMatch(UUID)
     expect(stored?.gateResult.resultId).toBe(a.gateResult.resultId)
     expect(await eventsNamed(f.firmId, d.draftId, "draft.gated")).toHaveLength(1)
-    expect(stored?.filingChecklist).toEqual({ documentTypeId: TYPE, ready: true, reason: null, missingMandatory: [] })
+    expectAttestedRelease(stored?.filingChecklist, f.P.uid)
   })
 
   it("an incomplete filing checklist refuses approval and stores nothing (A-6)", async () => {
@@ -1187,6 +1200,37 @@ describe.skipIf(!EMULATORS)("approveDraft (P4-8)", () => {
     expect((await resultDoc(d.draftId, 1))?.resultId).toBe(g.resultId)
     expect(await eventsNamed(f.firmId, d.draftId, "draft.approved")).toHaveLength(0)
     expect((await auditRows("draft.approve", `drafts/${d.draftId}`)).map((row) => [row.decision, row.reason])).toEqual([["deny", "filing_checklist_incomplete"]])
+  })
+
+  it("a client by is not stored; the ticks are the caller's and the items that closed the gate (A-6)", async () => {
+    const f = await newFirm()
+    const d = await create(f, f.A, BODY_VERIFIED)
+    await gate(f, f.A, d.draftId, 1)
+    const forged = completeFilingProduced(TYPE, "forged-not-a-caller")
+    await approve(f, f.P, d.draftId, 1, { filingProduced: forged })
+    const stored = await draftDoc(d.draftId)
+    expectAttestedRelease(stored?.filingChecklist, f.P.uid)
+    expect(JSON.stringify(stored?.filingChecklist)).not.toContain("forged-not-a-caller")
+  })
+
+  it("a checklist invalidated between the pre-check and the transaction is refused and stores nothing (A-6)", async () => {
+    const f = await newFirm()
+    const d = await create(f, f.A, BODY_VERIFIED)
+    await gate(f, f.A, d.draftId, 1)
+    filingReleaseSeam.beforeTransaction = async () => {
+      await adminDb().collection("drafts").doc(d.draftId).update({ documentTypeId: "" })
+    }
+    try {
+      const err = await apiErrorOf(approve(f, f.P, d.draftId, 1))
+      expectErr(err, 422, "filing_checklist_incomplete")
+      expect(err.details?.reason).toBe("empty_document_type")
+      const stored = await draftDoc(d.draftId)
+      expect(stored).toMatchObject({ status: "draft", documentTypeId: "" })
+      expect(stored).not.toHaveProperty("filingChecklist")
+      expect(stored).not.toHaveProperty("approvedBy")
+    } finally {
+      delete filingReleaseSeam.beforeTransaction
+    }
   })
 
   it("omitting filingProduced fails closed the same way (A-6)", async () => {

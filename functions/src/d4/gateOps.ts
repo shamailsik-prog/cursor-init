@@ -23,8 +23,9 @@ import {
   type ReviewChecklistEntry,
 } from "./drafts"
 import { getDocumentType, isLawDependent, reviewChecklistOf } from "./doctypes"
-import { requireFilingChecklistForRelease, type FilingReleaseRecord } from "./filingChecklistGate"
-import type { ManualTick, Produced } from "./checklist"
+import { attestFilingChecklistForRelease, parseFilingProduced, type FilingReleaseRecord } from "./filingChecklistGate"
+
+export { parseFilingProduced }
 import { runGate, scopeOf, unpleadedChecks } from "./gate"
 import {
   GATE_SEVERITY,
@@ -182,75 +183,8 @@ export const MAX_CHECKLIST_EVIDENCE = 2_000
 /** The least evidence one checklist item must carry, in characters once trimmed (F06 ruling B): the override reason's floor. */
 export const MIN_CHECKLIST_EVIDENCE = MIN_REASON
 
-/** At most this many manual ticks or annexure ids on an approval (A-6). The longest filing checklist is far smaller. */
-const MAX_FILING_PRODUCED = 100
-const MAX_FILING_ID_CHARS = 200
-const FILING_PRODUCED_KEYS = new Set(["affidavitId", "docketId", "annexureIds", "manualTicks"])
-const TICK_KEYS = new Set(["itemId", "by", "at", "notApplicable"])
-
-function plainObject(value: unknown): Record<string, unknown> | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null
-  const proto = Object.getPrototypeOf(value)
-  if (proto !== Object.prototype && proto !== null) return null
-  return value as Record<string, unknown>
-}
-
-function filingId(value: unknown, invalid: () => HttpError): string {
-  if (typeof value !== "string" || chars(value) < 1 || chars(value) > MAX_FILING_ID_CHARS) throw invalid()
-  return value
-}
-
-/**
- * What the filing already contains, as the approval sends it (A-6). Absent is nothing produced
- * (the checklist then fails closed for a type that has one). Null, an array, a non-plain object,
- * an unknown field, or a field of the wrong shape is 400 `invalid_filing_produced`, checked with
- * the other 400s, before the permission. Only the four fields are kept. A tick whose date the
- * checklist rejects does not close an item; it is not a parse error.
- */
-export function parseFilingProduced(value: unknown): Produced {
-  if (value === undefined) return {}
-  const invalid = () => new HttpError(400, "invalid_filing_produced")
-  const raw = plainObject(value)
-  if (raw === null) throw invalid()
-  for (const key of Object.keys(raw)) {
-    if (!FILING_PRODUCED_KEYS.has(key)) throw invalid()
-  }
-  const out: Produced = {}
-  if ("affidavitId" in raw) {
-    if (raw.affidavitId !== null) out.affidavitId = filingId(raw.affidavitId, invalid)
-    else out.affidavitId = null
-  }
-  if ("docketId" in raw) {
-    if (raw.docketId !== null) out.docketId = filingId(raw.docketId, invalid)
-    else out.docketId = null
-  }
-  if ("annexureIds" in raw) {
-    if (!Array.isArray(raw.annexureIds) || raw.annexureIds.length > MAX_FILING_PRODUCED) throw invalid()
-    out.annexureIds = raw.annexureIds.map((entry) => filingId(entry, invalid))
-  }
-  if ("manualTicks" in raw) {
-    if (!Array.isArray(raw.manualTicks) || raw.manualTicks.length > MAX_FILING_PRODUCED) throw invalid()
-    out.manualTicks = raw.manualTicks.map((entry) => {
-      const tick = plainObject(entry)
-      if (tick === null) throw invalid()
-      for (const key of Object.keys(tick)) {
-        if (!TICK_KEYS.has(key)) throw invalid()
-      }
-      if (!("itemId" in tick) || !("by" in tick) || !("at" in tick)) throw invalid()
-      const parsed: ManualTick = {
-        itemId: filingId(tick.itemId, invalid),
-        by: filingId(tick.by, invalid),
-        at: filingId(tick.at, invalid),
-      }
-      if ("notApplicable" in tick) {
-        if (typeof tick.notApplicable !== "boolean") throw invalid()
-        parsed.notApplicable = tick.notApplicable
-      }
-      return parsed
-    })
-  }
-  return out
-}
+/** Test seam. The approval calls it after the pre-check and before the decision transaction. */
+export const filingReleaseSeam: { beforeTransaction?: () => Promise<void> | void } = {}
 
 /**
  * The approval's review checklist as sent (F06): absent is none (null); otherwise an array of at most 50 entries,
@@ -940,7 +874,8 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     requireGatedSummary(draft, version)
     const reviewChecklist = requireReviewChecklist(draft.documentTypeId, sentChecklist)
     // A-6: refuse before the gate re-run, so an open filing item stores nothing. The transaction calls it again.
-    requireFilingChecklistForRelease(draft.documentTypeId, filingProduced)
+    // The client's `by` is not the attribution: the caller and a server timestamp are.
+    attestFilingChecklistForRelease(draft.documentTypeId, filingProduced, caller.uid, new Date().toISOString())
 
     const resultRef = results().doc(versionId(draftId, version))
     const overrideRef = overrides().doc(versionId(draftId, version))
@@ -957,12 +892,19 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     const fresh = normaliseEvaluation(await runGate({ title: text.title, body: text.body, temporalChecks }, activeAuthorityStore()))
     requireStorable(fresh)
 
+    await filingReleaseSeam.beforeTransaction?.()
     const outcome = await inTransaction(async (tx) => {
       const at = Timestamp.now()
       const current = await rereadDraft(tx, ref, caller, "draft.approve", version, text.bodySha256)
       requireGatedSummary(current, version)
       // A-6: the approving write is unreachable unless this returns. A throw aborts the transaction, so nothing is stored.
-      const filingRelease: FilingReleaseRecord = requireFilingChecklistForRelease(current.documentTypeId, filingProduced)
+      // Re-read the type. A change after the pre-check is this call's input, not the earlier one.
+      const filingRelease: FilingReleaseRecord = attestFilingChecklistForRelease(
+        current.documentTypeId,
+        filingProduced,
+        caller.uid,
+        at.toDate().toISOString(),
+      )
       // A re-gate (other checks) or another approval's run landed since the result was read: decide again on the new one.
       const now = await tx.get(resultRef)
       if (!now.exists || !now.updateTime || !read.updateTime || !now.updateTime.isEqual(read.updateTime)) throw conflict("draft_changed")

@@ -8,12 +8,13 @@ import { composeDraft } from "@/services/d4-1/drafts"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { recordCaseNumber } from "@/services/d6-1/caseNumber"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 
 afterEach(() => resetRuntimeStoreForTests())
 let n = 0
 const key = () => `b8b8b8b8-0000-4000-8000-${String(++n).padStart(12, "0")}`
 const post = (body: unknown) =>
-  FILINGS(new Request("http://127.0.0.1/api/d4/filings", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key() }, body: JSON.stringify(body) }))
+  FILINGS(new Request("http://127.0.0.1/api/d4/filings", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key() }, body: JSON.stringify(withPetitionChecklist(body)) }))
 
 describe("listed judgment ids are pinned on the package and re-checked at approval", () => {
   it("an id listed at creation and overruled later blocks approval", async () => {

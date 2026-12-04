@@ -12,6 +12,7 @@ import {
   POST as workflowPost,
 } from "@/app/api/d1/document-workflow/route"
 import { GET as filingsGet, POST as filingsPost } from "@/app/api/d4/filings/route"
+import { petitionFilingProduced } from "./petitionFilingProduced"
 import { GET as draftsGet, POST as draftsPost } from "@/app/api/d4/drafts/route"
 import { GET as courtOpsGet, POST as courtOpsPost } from "@/app/api/d2/court-ops/route"
 import { GET as opsReportingGet, POST as opsReportingPost } from "@/app/api/d2/ops-reporting/route"
@@ -342,6 +343,7 @@ describe("Runtime persistence mode", () => {
             packageId,
             decision: "approve",
             reason: "Partner approved runtime flow",
+            filingProduced: petitionFilingProduced,
           }),
         })
       )

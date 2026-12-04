@@ -586,17 +586,28 @@ export function createFirestoreRepositories(db: Firestore): SpineRepositories {
       async update(id, firmId, patch) {
         return updateById<FilingPackage>(db, "filing_packages", id, patch, firmId)
       },
-      async decideIfPending(id, patch) {
+      async decideIfPending(id, patch, options) {
         // Final audit F2: the status check and the write are one transaction, so of two
-        // concurrent decisions exactly one applies.
+        // concurrent decisions exactly one applies. The checklist re-check is inside that
+        // transaction, after the status read and before the write.
         const ref = doc(db, "filing_packages", id)
         return runTransaction(db, async (tx) => {
           const snap = await tx.get(ref)
           if (!snap.exists()) return { kind: "missing" as const }
           const current = snap.data() as FilingPackage
           if (current.status !== "pending_partner_approval") return { kind: "already_decided" as const }
-          tx.update(ref, patch as Record<string, unknown>)
-          return { kind: "decided" as const, row: { ...current, ...patch } }
+          const filingChecklist = options?.beforeWrite
+            ? await options.beforeWrite({
+                getDraft: async (draftId) => {
+                  const draftSnap = await tx.get(doc(db, "drafts", draftId))
+                  if (!draftSnap.exists()) return null
+                  return draftSnap.data() as { templateId?: string }
+                },
+              })
+            : undefined
+          const written = filingChecklist ? { ...patch, filingChecklist } : patch
+          tx.update(ref, written as Record<string, unknown>)
+          return { kind: "decided" as const, row: { ...current, ...written } }
         })
       },
       async listByFirm(firmId) {

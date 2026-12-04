@@ -1556,7 +1556,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 3754,
+      "line": 3758,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1567,7 +1567,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 3794,
+      "line": 3798,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1578,7 +1578,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 3827,
+      "line": 3831,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1589,7 +1589,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 3909,
+      "line": 3913,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1600,7 +1600,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 4031,
+      "line": 4035,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1611,7 +1611,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 4065,
+      "line": 4069,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1622,7 +1622,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 4149,
+      "line": 4153,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1633,7 +1633,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 4231,
+      "line": 4235,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1644,7 +1644,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 4296,
+      "line": 4300,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1655,7 +1655,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 4716,
+      "line": 4720,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1666,7 +1666,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6316,
+      "line": 6320,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1677,7 +1677,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6463,
+      "line": 6467,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1688,7 +1688,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6505,
+      "line": 6509,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1699,7 +1699,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6585,
+      "line": 6589,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1710,7 +1710,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6668,
+      "line": 6672,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1721,7 +1721,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6714,
+      "line": 6718,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1732,7 +1732,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6745,
+      "line": 6749,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1743,7 +1743,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6832,
+      "line": 6836,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1754,7 +1754,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6866,
+      "line": 6870,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1765,7 +1765,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 6966,
+      "line": 6970,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1776,7 +1776,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7060,
+      "line": 7064,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1787,7 +1787,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7081,
+      "line": 7085,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1798,7 +1798,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7353,
+      "line": 7360,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1809,7 +1809,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7467,
+      "line": 7474,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1820,7 +1820,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7612,
+      "line": 7619,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1831,7 +1831,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7776,
+      "line": 7783,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1842,7 +1842,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7899,
+      "line": 7906,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1853,7 +1853,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 7968,
+      "line": 7975,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1864,7 +1864,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8059,
+      "line": 8066,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1875,7 +1875,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8126,
+      "line": 8133,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1886,7 +1886,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8200,
+      "line": 8207,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1897,7 +1897,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8329,
+      "line": 8336,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1908,7 +1908,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8458,
+      "line": 8465,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1919,7 +1919,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8590,
+      "line": 8597,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1930,7 +1930,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8673,
+      "line": 8680,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1941,7 +1941,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8751,
+      "line": 8758,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1952,7 +1952,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8852,
+      "line": 8859,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1963,7 +1963,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 8946,
+      "line": 8953,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1974,7 +1974,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9027,
+      "line": 9034,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1985,7 +1985,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9092,
+      "line": 9099,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -1996,7 +1996,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9162,
+      "line": 9169,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2007,7 +2007,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9252,
+      "line": 9259,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2018,7 +2018,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9365,
+      "line": 9372,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2029,7 +2029,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9466,
+      "line": 9473,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2040,7 +2040,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9527,
+      "line": 9534,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2051,7 +2051,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9658,
+      "line": 9665,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2062,7 +2062,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9814,
+      "line": 9821,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2073,7 +2073,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 9972,
+      "line": 9979,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2084,7 +2084,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 10078,
+      "line": 10085,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2095,7 +2095,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 10170,
+      "line": 10177,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2106,7 +2106,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 10255,
+      "line": 10262,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2117,7 +2117,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 10345,
+      "line": 10352,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2128,7 +2128,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 10457,
+      "line": 10464,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2139,7 +2139,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 18608,
+      "line": 18615,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2150,7 +2150,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 18689,
+      "line": 18696,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2161,7 +2161,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 18764,
+      "line": 18771,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2172,7 +2172,7 @@
     },
     {
       "file": "app/api/d4/filings/route.ts",
-      "line": 18852,
+      "line": 18859,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -2604,7 +2604,7 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:363 draft.create, :464 draft.edit; gateOps.ts:552 (rereadDraft's action), :825 draft.override."
+      "note": "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:363 draft.create, :464 draft.edit; gateOps.ts:486 (rereadDraft's action), :759 draft.override."
     },
     {
       "file": "functions/src/d4/drafts.ts",
@@ -2620,7 +2620,7 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:524 and :548 draft.edit, :583 and :696 draft.read; gateOps.ts:697 draft.gate, :752 draft.read, :813 draft.override, :938 draft.approve."
+      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:524 and :548 draft.edit, :583 and :696 draft.read; gateOps.ts:631 draft.gate, :686 draft.read, :747 draft.override, :872 draft.approve."
     },
     {
       "file": "functions/src/d4/drafts.ts",
@@ -2712,7 +2712,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 552,
+      "line": 486,
       "via": "requireStillPermitted",
       "binding": "parameter",
       "action": null,
@@ -2720,11 +2720,11 @@
         "draft.gate",
         "draft.approve"
       ],
-      "note": "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:714 draft.gate, :962 draft.approve."
+      "note": "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:648 draft.gate, :898 draft.approve."
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 697,
+      "line": 631,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.gate",
@@ -2735,7 +2735,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 714,
+      "line": 648,
       "via": "rereadDraft",
       "binding": "literal",
       "action": "draft.gate",
@@ -2746,7 +2746,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 752,
+      "line": 686,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -2757,7 +2757,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 813,
+      "line": 747,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.override",
@@ -2768,7 +2768,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 825,
+      "line": 759,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.override",
@@ -2779,7 +2779,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 938,
+      "line": 872,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.approve",
@@ -2790,7 +2790,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 962,
+      "line": 898,
       "via": "rereadDraft",
       "binding": "literal",
       "action": "draft.approve",
@@ -3261,7 +3261,7 @@
     },
     {
       "file": "services/d4-3/filingPackage.ts",
-      "line": 84,
+      "line": 92,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -3272,7 +3272,7 @@
     },
     {
       "file": "services/d4-3/filingPackage.ts",
-      "line": 173,
+      "line": 192,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -3283,7 +3283,7 @@
     },
     {
       "file": "services/d4-3/filingPackage.ts",
-      "line": 289,
+      "line": 360,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",

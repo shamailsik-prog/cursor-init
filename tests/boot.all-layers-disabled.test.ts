@@ -28,6 +28,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
 import { uploadDocument } from "@/services/d1-6/uploadDocument"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { petitionFilingProduced } from "./petitionFilingProduced"
 import {
   OPS_GET_VIEWS,
   OPS_NOT_IMPLEMENTED_ACTIONS,
@@ -432,6 +433,7 @@ describe("boot with every non-core layer disabled", () => {
         packageId,
         decision: "approve",
         reason: "Partner approved for court filing",
+        filingProduced: petitionFilingProduced,
       },
     })
     expect(decided.status, JSON.stringify(decided.body)).toBe(200)

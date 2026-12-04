@@ -8,6 +8,7 @@ import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/run
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 
 afterEach(() => resetRuntimeStoreForTests())
 let n = 0
@@ -30,7 +31,7 @@ const compose = (matterId: string, body: string, title = "x") =>
 const createPackage = (matterId: string, draftId: string) =>
   post(FILINGS, "/api/d4/filings", { action: "create_package", actorId: "associate_a", matterId, draftId, classification: "internal" })
 const approve = (packageId: string) =>
-  post(FILINGS, "/api/d4/filings", { action: "decide_package", actorId: "partner_a", packageId, decision: "approve", reason: "ok" })
+  post(FILINGS, "/api/d4/filings", withPetitionChecklist({ action: "decide_package", actorId: "partner_a", packageId, decision: "approve", reason: "ok" }))
 async function composed(matterId: string, body = "Relying on the Constitution.", title = "Petition") {
   const res = await compose(matterId, body, title)
   expect(res.status).toBe(200)

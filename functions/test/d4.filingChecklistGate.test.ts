@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { blockIfIncomplete, getChecklistForType } from "../src/d4/checklist"
 import { listDocumentTypes } from "../src/d4/doctypes"
-import { FilingChecklistIncompleteError, requireFilingChecklistForRelease } from "../src/d4/filingChecklistGate"
+import {
+  FilingChecklistIncompleteError,
+  attestFilingChecklistForRelease,
+  requireFilingChecklistForRelease,
+} from "../src/d4/filingChecklistGate"
 import { parseFilingProduced } from "../src/d4/gateOps"
 import { HttpError } from "../src/http/errors"
 import { completeFilingProduced } from "./filingChecklistFixture"
@@ -25,6 +29,7 @@ describe("requireFilingChecklistForRelease", () => {
       ready: true,
       reason: null,
       missingMandatory: [],
+      ticks: [],
     })
   })
 
@@ -49,6 +54,7 @@ describe("requireFilingChecklistForRelease", () => {
       ready: true,
       reason: "no_filing_profile",
       missingMandatory: [],
+      ticks: [],
     })
   })
 
@@ -71,6 +77,23 @@ describe("requireFilingChecklistForRelease", () => {
         expect(requireFilingChecklistForRelease(type.id, {}).ready).toBe(true)
       }
     }
+  })
+})
+
+describe("attestFilingChecklistForRelease", () => {
+  it("stores the server caller and the items that closed the gate, not a client by", () => {
+    const produced = completeFilingProduced("constitutional_petition_199", "forged-not-a-caller")
+    const at = "2026-12-04T11:00:00.000Z"
+    const record = attestFilingChecklistForRelease("constitutional_petition_199", produced, "uid-1", at)
+    const ids = produced?.manualTicks?.map((tick) => tick.itemId).sort()
+    expect(record.ticks.map((tick) => tick.itemId).sort()).toEqual(ids)
+    expect(record.ticks.length).toBeGreaterThan(0)
+    for (const tick of record.ticks) {
+      expect(tick.by).toBe("uid-1")
+      expect(tick.at).toBe(at)
+    }
+    expect(JSON.stringify(record)).not.toContain("forged-not-a-caller")
+    expect(JSON.stringify(record)).not.toContain("2026-11-24T00:00:00.000Z")
   })
 })
 

@@ -281,6 +281,13 @@ export type FilingDecisionOutcome =
   | { kind: "already_decided" }
   | { kind: "missing" }
 
+/** The draft the decision transaction re-reads before it writes an approval. */
+export type FilingDecisionDraft = { templateId?: string }
+
+export type FilingDecisionContext = {
+  getDraft: (draftId: string) => Promise<FilingDecisionDraft | null>
+}
+
 export type FilingRepository = {
   create(row: FilingPackage): Promise<void>
   get(id: string, firmId: string): Promise<FilingPackage | null>
@@ -288,11 +295,15 @@ export type FilingRepository = {
   /**
    * Applies `patch` only while the stored package is still pending_partner_approval (a
    * conditional update; Firestore runs it in a transaction). A package already approved or
-   * rejected is left unchanged.
+   * rejected is left unchanged. `beforeWrite` runs after that status read and before the
+   * write, on the draft re-read inside the same transaction. A throw writes nothing.
    */
   decideIfPending(
     id: string,
-    patch: Pick<FilingPackage, "status" | "approvedBy" | "approvalReason">
+    patch: Pick<FilingPackage, "status" | "approvedBy" | "approvalReason">,
+    options?: {
+      beforeWrite?: (ctx: FilingDecisionContext) => Promise<NonNullable<FilingPackage["filingChecklist"]>>
+    }
   ): Promise<FilingDecisionOutcome>
   listByFirm(firmId: string): Promise<FilingPackage[]>
 }
@@ -2149,12 +2160,23 @@ export function createMemoryRepositories(store: SpineStore): SpineRepositories {
         store.filingPackages.set(id, next)
         return next
       },
-      async decideIfPending(id, patch) {
-        // Check and write with no await between them: atomic in this process.
+      async decideIfPending(id, patch, options) {
         const current = store.filingPackages.get(id)
         if (!current) return { kind: "missing" }
         if (current.status !== "pending_partner_approval") return { kind: "already_decided" }
-        const next = { ...current, ...patch }
+        if (!options?.beforeWrite) {
+          // Check and write with no await between them: atomic in this process.
+          const next = { ...current, ...patch }
+          store.filingPackages.set(id, next)
+          return { kind: "decided", row: next }
+        }
+        const filingChecklist = await options.beforeWrite({
+          getDraft: async (draftId) => store.drafts.get(draftId) ?? null,
+        })
+        const again = store.filingPackages.get(id)
+        if (!again) return { kind: "missing" }
+        if (again.status !== "pending_partner_approval") return { kind: "already_decided" }
+        const next = { ...again, ...patch, filingChecklist }
         store.filingPackages.set(id, next)
         return { kind: "decided", row: next }
       },

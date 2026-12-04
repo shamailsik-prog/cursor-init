@@ -4,6 +4,7 @@ import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/run
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -15,7 +16,7 @@ function post(body: unknown, key: string) {
     new Request("http://127.0.0.1/api/d4/filings", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withPetitionChecklist(body)),
     })
   )
 }

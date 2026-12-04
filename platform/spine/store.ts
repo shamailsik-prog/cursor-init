@@ -514,6 +514,17 @@ export type FilingPackage = {
   draftBodySha256?: string
   /** Judgment ids / citations the caller listed at creation; re-checked at approval (R1 #8). */
   citedRefs?: string[]
+  /**
+   * Present on an approval. The mandatory items that closed the filing checklist, each attributed
+   * to the authenticated caller at a server timestamp. A client-supplied `by` is not stored.
+   */
+  filingChecklist?: {
+    documentTypeId: string
+    ready: true
+    reason: "no_filing_profile" | null
+    missingMandatory: readonly string[]
+    ticks: Array<{ itemId: string; by: string; at: string; notApplicable?: boolean }>
+  }
 }
 
 export type FilingPacketArtifactComponent = {
