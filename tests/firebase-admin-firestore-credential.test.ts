@@ -151,21 +151,31 @@ describe("getProductionFirestore credential precedence", () => {
     expect(admin.initializeApp).not.toHaveBeenCalled()
   })
 
-  it("refuses a FIREBASE_PROJECT_ID that differs from the JSON project id", async () => {
-    const pem = rsaPem()
-    vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", serviceAccountJson(pem))
-    vi.stubEnv("FIREBASE_PROJECT_ID", "env-project")
-    vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
-    const err = await getProductionFirestore().then(
-      () => null,
-      (caught: unknown) => caught
-    )
-    expect(err).toBeInstanceOf(PersistenceConfigurationError)
-    expect((err as Error).message.includes("FIREBASE_")).toBe(false)
-    expect(admin.initializeApp).not.toHaveBeenCalled()
-    expect(admin.cert).not.toHaveBeenCalled()
-    expect(admin.applicationDefault).not.toHaveBeenCalled()
-  })
+  it.each(["FIREBASE_PROJECT_ID", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"])(
+    "refuses a %s that differs from the JSON project id",
+    async (name) => {
+      const pem = rsaPem()
+      vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", serviceAccountJson(pem))
+      vi.stubEnv("FIREBASE_PROJECT_ID", "")
+      vi.stubEnv("GOOGLE_CLOUD_PROJECT", "")
+      vi.stubEnv("GCLOUD_PROJECT", "")
+      vi.stubEnv(name, "env-project")
+      vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")
+      const err = await getProductionFirestore().then(
+        () => null,
+        (caught: unknown) => caught
+      )
+      expect(err).toBeInstanceOf(PersistenceConfigurationError)
+      expect((err as Error).message).toBe(
+        "SIKANDER_PERSISTENCE_MODE=firestore but the Admin credential could not be loaded."
+      )
+      expect((err as Error).message.includes(name)).toBe(false)
+      expect((err as Error).message.includes("env-project")).toBe(false)
+      expect(admin.initializeApp).not.toHaveBeenCalled()
+      expect(admin.cert).not.toHaveBeenCalled()
+      expect(admin.applicationDefault).not.toHaveBeenCalled()
+    }
+  )
 
   it("accepts projectId as well as project_id, and retries after a failed load", async () => {
     vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_JSON", " ")
@@ -173,7 +183,6 @@ describe("getProductionFirestore credential precedence", () => {
     await expect(getProductionFirestore()).rejects.toBeInstanceOf(PersistenceConfigurationError)
     expect(admin.applicationDefault).not.toHaveBeenCalled()
 
-    resetProductionFirestoreForTests()
     const pem = rsaPem()
     vi.stubEnv(
       "FIREBASE_SERVICE_ACCOUNT_JSON",
