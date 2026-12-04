@@ -1,5 +1,7 @@
 "use strict"
 
+/* eslint-disable @typescript-eslint/no-require-imports -- this file is the CJS require() proof */
+
 /**
  * Load firebase-admin/auth with require(), then import one synthetic RSA JWK
  * through jwks-rsa's jose call. Run under Node 22 with
