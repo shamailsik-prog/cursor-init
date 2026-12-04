@@ -232,12 +232,13 @@ import {
   isFilingEscalationRolloverBreachWatchStatus,
 } from "@/platform/persistence/filingEscalationExpiryAndWatchDigests"
 import { checkPermission } from "@/platform/p5/checkPermission"
+import { FilingChecklistIncompleteError, InvalidFilingProducedError } from "@/platform/d4/filingChecklistGate"
 import {
   applyFilingPackageDecision,
+  commitFilingPackageDecision,
   createFilingPackage,
   DraftChangedError,
   draftShouldBeLocked,
-  filingPackageDecisionPatch,
   PackageAlreadyDecidedError,
   planFilingPackageDecision,
 } from "@/services/d4-3/filingPackage"
@@ -268,6 +269,7 @@ type DecideBody = {
   packageId?: string
   decision?: "approve" | "reject"
   reason?: string
+  filingProduced?: unknown
   partnerOverride?: {
     partnerId?: string
     reason?: string
@@ -7257,18 +7259,15 @@ async function handlePost(request: Request, session: HandlerSession | null) {
         packageId: parsed.packageId,
         decision: parsed.decision,
         reason: parsed.reason,
+        filingProduced: parsed.filingProduced,
+        documentTypeId: pendingDraft?.templateId,
+        attestedAt: new Date().toISOString(),
         ...(pendingDraft ? { draftBody: pendingDraft.body, draftTitle: pendingDraft.title } : {}),
         ...(resolvedOverride.override ? { partnerOverride: resolvedOverride.override } : {}),
       })
-      // One-shot: the decision applies only if the durable package is still pending (a
-      // conditional update; a transaction in Firestore mode). A concurrent decision that lost
-      // the race is refused and changes nothing (no lock change, no decision audit row).
-      const won = await repos.filings.decideIfPending(
-        decision.decided.id,
-        filingPackageDecisionPatch(decision.decided)
-      )
+      const won = await commitFilingPackageDecision(repos.filings, decision, async (draftId) =>
+        (await repos.drafts.get(draftId)) ?? store.drafts.get(draftId) ?? null)
       if (won.kind === "already_decided") throw new PackageAlreadyDecidedError()
-      if (won.kind === "missing") await repos.filings.create(decision.decided)
       const filingPackage = applyFilingPackageDecision(store, {
         ...decision,
         decided: won.kind === "decided" ? won.row : decision.decided,
@@ -19075,6 +19074,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
     if (err instanceof DraftChangedError || err instanceof PackageAlreadyDecidedError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 409 })
     }
+    if (err instanceof FilingChecklistIncompleteError || err instanceof InvalidFilingProducedError) return NextResponse.json({ error: err.toErrorBody() }, { status: err.status })
     const message = publicErrorMessage(err, "filing package write failed")
     const status = /preflight blocked/.test(message) ? 422 : 400
     return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status })

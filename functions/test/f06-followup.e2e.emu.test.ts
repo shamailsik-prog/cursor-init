@@ -4,6 +4,7 @@ import { adminDb } from "../src/admin"
 import { InMemoryAuthorityStore, setAuthorityStoreForTests } from "../src/d4/authority"
 import { LAW_DEPENDENT_BY_RULING } from "../src/d4/doctypes"
 import { ApiError, apiErrorOf, viaApi } from "./api"
+import { completeFilingProduced } from "./filingChecklistFixture"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 
 /**
@@ -119,8 +120,17 @@ const reviewedResultId = async (f: Firm, draftId: string): Promise<string> =>
   (await send(reportApi, f, f.P, { draftId })).gateResult?.resultId ?? "no-result"
 const override = async (f: Firm, draftId: string) =>
   send(overrideApi, f, f.P, { draftId, version: 1, reason: REASON, resultId: await reviewedResultId(f, draftId) })
-const approve = async (f: Firm, draftId: string, extra: Record<string, unknown> = {}) =>
-  send(approveApi, f, f.P, { draftId, version: 1, resultId: await reviewedResultId(f, draftId), ...extra })
+const approve = async (f: Firm, draftId: string, extra: Record<string, unknown> = {}) => {
+  const typeId = (await adminDb().collection("drafts").doc(draftId).get()).data()?.documentTypeId
+  const filingProduced = completeFilingProduced(typeId)
+  return send(approveApi, f, f.P, {
+    draftId,
+    version: 1,
+    resultId: await reviewedResultId(f, draftId),
+    ...(filingProduced ? { filingProduced } : {}),
+    ...extra,
+  })
+}
 
 /** The type's seed checklist as the type profile route returns it, each distinct item once, in the seed's order. */
 async function checklistOf(f: Firm, typeId: string): Promise<string[]> {

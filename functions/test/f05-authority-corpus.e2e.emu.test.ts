@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { adminDb } from "../src/admin"
 import { activeAuthorityStore, setAuthorityStoreForTests } from "../src/d4/authority"
 import { ApiError, apiErrorOf, viaApi } from "./api"
+import { completeFilingProduced } from "./filingChecklistFixture"
 import { CORPUS_FIXTURES, type CorpusDb, type PublishSummary, createCorpusDb, resetAuthorityStore, withCorpusReaderEnv } from "./corpusPg"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 
@@ -92,7 +93,7 @@ async function approve(f: Firm, draftId: string): Promise<Approved> {
     evidence: `Reviewed against the file, point ${i + 1}: confirmed by the partner on the record.`,
   }))
   const resultId = (await report(f, draftId)).gateResult?.resultId ?? "no-result"
-  return send(approveApi, f, f.P, { draftId, version: 1, resultId, reviewChecklist })
+  return send(approveApi, f, f.P, { draftId, version: 1, resultId, reviewChecklist, filingProduced: completeFilingProduced(FORUM_TYPE) })
 }
 
 function expectErr(err: ApiError, status: number, code: string): void {

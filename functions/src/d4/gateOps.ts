@@ -23,6 +23,9 @@ import {
   type ReviewChecklistEntry,
 } from "./drafts"
 import { getDocumentType, isLawDependent, reviewChecklistOf } from "./doctypes"
+import { attestFilingChecklistForRelease, parseFilingProduced, type FilingReleaseRecord } from "./filingChecklistGate"
+
+export { parseFilingProduced }
 import { runGate, scopeOf, unpleadedChecks } from "./gate"
 import {
   GATE_SEVERITY,
@@ -58,6 +61,9 @@ import {
  * findings', so nothing outside the domain can pass as OK. A result with no finding at all is NOT_ASSESSED (F06): it
  * assessed nothing, so it never passes as OK either; only the partner override clears it, and approving a
  * law-dependent document type also needs its review checklist with evidence (`requireReviewChecklist`).
+ * A type with a filing checklist also needs that checklist complete (`requireFilingChecklistForRelease`,
+ * A-6): an open mandatory item refuses approval before anything is stored. The same function is the
+ * guard any later export or finalise that requires this approval must call.
  */
 
 const versions = () => adminDb().collection("draft_versions")
@@ -176,6 +182,9 @@ const MAX_CHECKLIST_ITEM = 500
 export const MAX_CHECKLIST_EVIDENCE = 2_000
 /** The least evidence one checklist item must carry, in characters once trimmed (F06 ruling B): the override reason's floor. */
 export const MIN_CHECKLIST_EVIDENCE = MIN_REASON
+
+/** Test seam. The approval calls it after the pre-check and before the decision transaction. */
+export const filingReleaseSeam: { beforeTransaction?: () => Promise<void> | void } = {}
 
 /**
  * The approval's review checklist as sent (F06): absent is none (null); otherwise an array of at most 50 entries,
@@ -817,7 +826,14 @@ function recordedChecks(stored: DocumentData): TemporalCheck[] {
  * 409 `draft_locked`, a version that is not the current one 409 `draft_changed`, and a version with no stored result
  * (or a summary that is null or for another version) 409 `not_gated`. Then the review checklist (F06,
  * `requireReviewChecklist`): a law-dependent type needs every item of its checklist with evidence (422
- * `review_checklist_incomplete`), whatever the gate says. Then the pleaded-text rule on the temporal checks recorded in
+ * `review_checklist_incomplete`), whatever the gate says. Then the filing checklist (A-6,
+ * `requireFilingChecklistForRelease`): a type with a filing profile whose mandatory items are still open,
+ * and an empty or unknown type, is 422 `filing_checklist_incomplete` (`reason`, `missingMandatory`), with
+ * nothing stored and nothing approved. Absent `filingProduced` is nothing produced, so the checklist fails
+ * closed. A verified type with no filing profile is not a filing of that checklist. The same function runs
+ * again on the draft re-read inside the transaction, before any write, and the pass stores `filingChecklist`
+ * with `ready: true`. Any later export or finalise that requires this approval must call it too. Then the
+ * pleaded-text rule on the temporal checks recorded in
  * the version's result (F06 ruling C, `unpleadedChecks`, as gateDraft applies it): a recorded check whose usedText the
  * version does not plead is 422 `temporal_check_not_in_draft` before any evaluation, with nothing stored, nothing
  * approved and one deny row (a result stored before the ruling can hold one, and a true one would make the re-run OK
@@ -851,11 +867,15 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     const version = parseVersionNumber(data.version)
     const resultId = parseResultId(data.resultId)
     const sentChecklist = parseReviewChecklist(data.reviewChecklist)
+    const filingProduced = parseFilingProduced(data.filingProduced)
     audit.target = `drafts/${draftId}`
     const { ref, draft } = await loadDraftForCaller(caller, draftId, "draft.approve")
     refuseStale(draft, version)
     requireGatedSummary(draft, version)
     const reviewChecklist = requireReviewChecklist(draft.documentTypeId, sentChecklist)
+    // A-6: refuse before the gate re-run, so an open filing item stores nothing. The transaction calls it again.
+    // The client's `by` is not the attribution: the caller and a server timestamp are.
+    attestFilingChecklistForRelease(draft.documentTypeId, filingProduced, caller.uid, new Date().toISOString())
 
     const resultRef = results().doc(versionId(draftId, version))
     const overrideRef = overrides().doc(versionId(draftId, version))
@@ -872,10 +892,19 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     const fresh = normaliseEvaluation(await runGate({ title: text.title, body: text.body, temporalChecks }, activeAuthorityStore()))
     requireStorable(fresh)
 
+    await filingReleaseSeam.beforeTransaction?.()
     const outcome = await inTransaction(async (tx) => {
       const at = Timestamp.now()
       const current = await rereadDraft(tx, ref, caller, "draft.approve", version, text.bodySha256)
       requireGatedSummary(current, version)
+      // A-6: the approving write is unreachable unless this returns. A throw aborts the transaction, so nothing is stored.
+      // Re-read the type. A change after the pre-check is this call's input, not the earlier one.
+      const filingRelease: FilingReleaseRecord = attestFilingChecklistForRelease(
+        current.documentTypeId,
+        filingProduced,
+        caller.uid,
+        at.toDate().toISOString(),
+      )
       // A re-gate (other checks) or another approval's run landed since the result was read: decide again on the new one.
       const now = await tx.get(resultRef)
       if (!now.exists || !now.updateTime || !read.updateTime || !now.updateTime.isEqual(read.updateTime)) throw conflict("draft_changed")
@@ -903,6 +932,8 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
         approvedVersion: version,
         // The partner's review of a law-dependent document (F06), with the evidence for each item of its type's checklist.
         ...(reviewChecklist ? { reviewChecklist } : {}),
+        // A-6: the filing gate that this approval passed. A later export refuses a draft that lacks `ready: true`.
+        filingChecklist: filingRelease,
         gateResult: summary,
         lastGatedVersion: version,
         updatedAt: at,

@@ -514,6 +514,7 @@ export type FilingPackage = {
   draftBodySha256?: string
   /** Judgment ids / citations the caller listed at creation; re-checked at approval (R1 #8). */
   citedRefs?: string[]
+  filingChecklist?: import("@/platform/d4/filingChecklistGate").FilingReleaseRecord
 }
 
 export type FilingPacketArtifactComponent = {

@@ -11,6 +11,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
 import { readFileSync } from "node:fs"
 import { FEATURE_FLAGS, getDocumentTypes } from "@/lib/foundation-data"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 import { resetRefusalAuditDedupeForTests } from "@/platform/flags/routeGate"
 
 const FLAG_ENV = "SIKANDER_FLAG_LEGACY_GOVERNANCE_CHAINS"
@@ -21,7 +22,7 @@ function post(route: typeof opsPost, path: string, body: unknown) {
     new Request(`http://127.0.0.1${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withPetitionChecklist(body)),
     })
   )
 }

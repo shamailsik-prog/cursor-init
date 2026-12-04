@@ -1,13 +1,35 @@
+/** Safe fields a filing-checklist refusal may show the client. No other error carries them. */
+export type FilingChecklistErrorDetails = {
+  reason: string
+  missingMandatory: readonly string[]
+}
+
 /** An error that maps directly onto an HTTP response: `status` + machine-readable `code`. */
 export class HttpError extends Error {
   readonly status: number
   readonly code: string
+  /** Set only for `filing_checklist_incomplete`. The router copies these two fields and nothing else. */
+  readonly details?: FilingChecklistErrorDetails
 
-  constructor(status: number, code: string, message?: string) {
+  constructor(status: number, code: string, message?: string, details?: FilingChecklistErrorDetails) {
     super(message ?? code)
     this.name = "HttpError"
     this.status = status
     this.code = code
+    if (details !== undefined) this.details = details
+  }
+
+  /**
+   * The JSON `error` object. Every code is `{ code }`. A filing-checklist refusal also
+   * carries `reason` and `missingMandatory`, which are the only extra fields a client sees.
+   */
+  toErrorBody(): { code: string; reason?: string; missingMandatory?: string[] } {
+    if (this.code !== "filing_checklist_incomplete" || this.details === undefined) return { code: this.code }
+    return {
+      code: this.code,
+      reason: this.details.reason,
+      missingMandatory: [...this.details.missingMandatory],
+    }
   }
 }
 

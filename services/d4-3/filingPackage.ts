@@ -7,6 +7,14 @@ import {
   type SpineStore,
 } from "@/platform/spine/store"
 import { PublicError } from "@/platform/http/publicError"
+import type { Produced } from "@/platform/d4/checklist"
+import {
+  attestFilingChecklistForRelease,
+  parseFilingProduced,
+  requireFilingChecklistForRelease,
+  stampFilingProduced,
+} from "@/platform/d4/filingChecklistGate"
+import type { FilingDecisionOutcome, FilingRepository } from "@/platform/persistence/spineRepositories"
 import { isClassification, type Classification } from "@/platform/p1/types"
 import { checkPermission } from "@/platform/p5/checkPermission"
 import {
@@ -144,6 +152,12 @@ export type FilingPackageDecisionInput = {
   draftTitle?: string
   /** The approving partner's own override of a non-VERIFIED gate result (resolved from the session). */
   partnerOverride?: PartnerOverride
+  /** What the filing already contains. A client `by` on a tick is ignored; the partner id is used. */
+  filingProduced?: unknown
+  /** Document type of the draft this package files. Empty or unknown fails closed on approval. */
+  documentTypeId?: unknown
+  /** Server timestamp shared by the pre-check and the transaction re-check. */
+  attestedAt?: string
 }
 
 /** A validated decision not yet applied: the decided package (a copy) and its audit rows. */
@@ -151,6 +165,11 @@ export type FilingPackageDecision = {
   decided: FilingPackage
   /** Pushed to the audit log only when the decision is applied (the winner's rows only). */
   auditRows: AuditEntry[]
+  /**
+   * Set only for an approval. The transaction re-checks this produced set against the draft
+   * re-read inside the write, and stores the ticks with `by` and `at`.
+   */
+  release?: { produced: Produced; by: string; at: string }
 }
 
 /**
@@ -174,6 +193,7 @@ export function planFilingPackageDecision(
   if (!permission.allow) throw new PublicError(`permission denied: ${permission.reason}`)
   if (filingPackage.status !== "pending_partner_approval") throw new PackageAlreadyDecidedError()
   const auditRows: AuditEntry[] = []
+  let release: FilingPackageDecision["release"]
   if (input.decision === "approve") {
     // E-22: approval is blocked on any non-VERIFIED result, re-checked now (treatments can
     // change between package creation and approval). Fails closed without the draft text.
@@ -219,6 +239,14 @@ export function planFilingPackageDecision(
           .map((f) => `${f.ref}:${f.status}`),
       })
     }
+    // A-6: the citation gate has passed. An open, empty, or unknown filing checklist refuses
+    // the approval. The client's tick `by` is replaced with the authenticated partner.
+    const produced = parseFilingProduced(input.filingProduced)
+    const by = actor.id
+    const at = input.attestedAt ?? new Date().toISOString()
+    const documentTypeId = input.documentTypeId ?? store.drafts.get(filingPackage.draftId)?.templateId ?? ""
+    requireFilingChecklistForRelease(documentTypeId, stampFilingProduced(produced, by, at))
+    release = { produced, by, at }
   }
   const decided: FilingPackage = {
     ...filingPackage,
@@ -236,7 +264,7 @@ export function planFilingPackageDecision(
     classification: filingPackage.classification,
     reason: input.reason,
   })
-  return { decided, auditRows }
+  return { decided, auditRows, ...(release ? { release } : {}) }
 }
 
 /** The fields a decision writes (the durable conditional update's patch). */
@@ -247,9 +275,43 @@ export function filingPackageDecisionPatch(
 }
 
 /**
- * Applies a decision that won: the package in the spine, the draft lock (following this
- * decision only), and the decision's audit rows.
+ * Writes an approval only after `decideIfPending` re-checks the checklist on the draft read
+ * inside that update. A throw from the re-check writes nothing. A package the repository does
+ * not hold yet is created only after the same check.
  */
+export async function commitFilingPackageDecision(
+  filings: Pick<FilingRepository, "decideIfPending" | "create">,
+  decision: FilingPackageDecision,
+  readDraft: (draftId: string) => Promise<{ templateId?: string } | null | undefined>,
+): Promise<FilingDecisionOutcome> {
+  const release = decision.release
+  const won = await filings.decideIfPending(
+    decision.decided.id,
+    filingPackageDecisionPatch(decision.decided),
+    release
+      ? {
+          beforeWrite: async (ctx) => {
+            // The transaction read wins. A draft that was never durable is the copy the
+            // pre-check loaded; an empty or unknown type still fails closed.
+            const durable = await ctx.getDraft(decision.decided.draftId)
+            const draft = durable ?? (await readDraft(decision.decided.draftId)) ?? null
+            return attestFilingChecklistForRelease(draft?.templateId ?? "", release.produced, release.by, release.at)
+          },
+        }
+      : undefined,
+  )
+  if (won.kind !== "missing") return won
+  if (!release) {
+    await filings.create(decision.decided)
+    return { kind: "decided", row: decision.decided }
+  }
+  const draft = await readDraft(decision.decided.draftId)
+  const filingChecklist = attestFilingChecklistForRelease(draft?.templateId ?? "", release.produced, release.by, release.at)
+  const row: FilingPackage = { ...decision.decided, filingChecklist }
+  await filings.create(row)
+  return { kind: "decided", row }
+}
+
 export function applyFilingPackageDecision(store: SpineStore, decision: FilingPackageDecision): FilingPackage {
   const { decided } = decision
   store.filingPackages.set(decided.id, decided)
@@ -264,7 +326,16 @@ export function applyFilingPackageDecision(store: SpineStore, decision: FilingPa
  * single-threaded spine). Routes that persist use plan + decideIfPending + apply instead.
  */
 export function decideFilingPackage(store: SpineStore, input: FilingPackageDecisionInput): FilingPackage {
-  return applyFilingPackageDecision(store, planFilingPackageDecision(store, input))
+  const decision = planFilingPackageDecision(store, input)
+  if (!decision.release) return applyFilingPackageDecision(store, decision)
+  const draft = store.drafts.get(decision.decided.draftId)
+  const filingChecklist = attestFilingChecklistForRelease(
+    draft?.templateId ?? "",
+    decision.release.produced,
+    decision.release.by,
+    decision.release.at,
+  )
+  return applyFilingPackageDecision(store, { ...decision, decided: { ...decision.decided, filingChecklist } })
 }
 
 export function listFilingPackages(

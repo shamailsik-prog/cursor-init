@@ -7,6 +7,7 @@ import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/run
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 
 afterEach(() => resetRuntimeStoreForTests())
 let n = 0
@@ -16,7 +17,7 @@ const post = (route: typeof DRAFTS, url: string, body: unknown) =>
     new Request(`http://127.0.0.1${url}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": key() },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withPetitionChecklist(body)),
     })
   )
 

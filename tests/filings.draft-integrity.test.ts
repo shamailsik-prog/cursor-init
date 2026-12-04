@@ -8,6 +8,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 
 afterEach(() => resetRuntimeStoreForTests())
 let n = 0
@@ -17,7 +18,7 @@ const post = (body: unknown) =>
     new Request("http://127.0.0.1/api/d4/filings", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": key() },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withPetitionChecklist(body)),
     })
   )
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex")

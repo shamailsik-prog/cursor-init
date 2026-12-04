@@ -16,6 +16,7 @@ import {
   requireSupportedDraftTitle,
 } from "@/services/d4-2/draftCharset"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { withPetitionChecklist } from "./petitionFilingProduced"
 
 let n = 0
 const key = () => `5ec1ca95-0000-4000-8000-${String(++n).padStart(12, "0")}`
@@ -32,7 +33,7 @@ const filing = (body: unknown) =>
     new Request("http://127.0.0.1/api/d4/filings", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": key() },
-      body: JSON.stringify(body),
+      body: JSON.stringify(withPetitionChecklist(body)),
     })
   )
 

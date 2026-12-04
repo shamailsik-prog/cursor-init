@@ -59,6 +59,7 @@ type Authenticated =
   | { kind: "firmless"; who: FirmlessIdentity }
 
 const errorBody = (code: string) => ({ error: { code } })
+const httpErrorBody = (err: HttpError) => ({ error: err.toErrorBody() })
 
 function committedEffectResult(err: CommittedEffectError): HttpResult {
   return {
@@ -179,10 +180,10 @@ async function execute(
     return { status: 200, body: isObject(result) ? result : { result } }
   } catch (err) {
     if (err instanceof RateLimitedError) {
-      return { status: err.status, body: errorBody(err.code), headers: { "Retry-After": String(err.retryAfter) } }
+      return { status: err.status, body: httpErrorBody(err), headers: { "Retry-After": String(err.retryAfter) } }
     }
     if (err instanceof CommittedEffectError) return committedEffectResult(err)
-    return err instanceof HttpError ? { status: err.status, body: errorBody(err.code) } : { status: 500, body: errorBody("internal") }
+    return err instanceof HttpError ? { status: err.status, body: httpErrorBody(err) } : { status: 500, body: errorBody("internal") }
   }
 }
 
@@ -245,10 +246,10 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
       send(res, result)
     } catch (err) {
       if (err instanceof RateLimitedError) {
-        return send(res, { status: 429, body: errorBody(err.code) }, { "Retry-After": String(err.retryAfter) })
+        return send(res, { status: 429, body: httpErrorBody(err) }, { "Retry-After": String(err.retryAfter) })
       }
       if (err instanceof CommittedEffectError) return send(res, committedEffectResult(err))
-      if (err instanceof HttpError) return send(res, { status: err.status, body: errorBody(err.code) })
+      if (err instanceof HttpError) return send(res, { status: err.status, body: httpErrorBody(err) })
       logFailure("api request failed", err)
       send(res, { status: 500, body: errorBody("internal") })
     }
