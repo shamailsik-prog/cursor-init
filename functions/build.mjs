@@ -9,7 +9,10 @@ const repoRoot = path.resolve(here, "..")
 
 // pg's optional native binding (pg-native) is never installed or used: the F05 corpus reader runs on pure-JS pg.
 const EXTERNAL = ["firebase-admin", "firebase-functions", "pg-native"]
-const shared = { bundle: true, platform: "node", target: "node22", format: "cjs", external: EXTERNAL, alias: { "@": repoRoot } }
+// Next's server-only marker throws under Node's default condition. This bundle is a Node server.
+const SERVER_ONLY = path.join(repoRoot, "node_modules/next/dist/compiled/server-only/empty.js")
+const alias = { "@": repoRoot, "server-only": SERVER_ONLY }
+const shared = { bundle: true, platform: "node", target: "node22", format: "cjs", external: EXTERNAL, alias }
 
 // Static route check (L18 §4.1): load the route table and index it, so a
 // duplicate method + path fails `npm run build` before anything is bundled.
@@ -33,7 +36,7 @@ await build({
   format: "cjs",
   sourcemap: true,
   external: EXTERNAL,
-  alias: { "@": repoRoot },
+  alias,
   // Defence in depth: the deployed bundle is production whatever the host's NODE_ENV, so the test seams that
   // check it (p1TestSeam, p1OpsTestSeam; the set*ForTests refusals) stay inert. The route check and the
   // operator CLI are not deployed and keep the runtime value.
@@ -54,7 +57,7 @@ for (const cli of ["jobsBackfill", "committeeEval", "p1Decision", "partnerIndepe
     format: "cjs",
     sourcemap: true,
     external: EXTERNAL,
-    alias: { "@": repoRoot },
+    alias,
     logLevel: "info",
   })
 }

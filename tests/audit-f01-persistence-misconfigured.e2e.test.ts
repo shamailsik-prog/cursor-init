@@ -13,6 +13,7 @@ const saved = {
   creds: env.GOOGLE_APPLICATION_CREDENTIALS,
   project: env.FIREBASE_PROJECT_ID,
   gcloud: env.GOOGLE_CLOUD_PROJECT,
+  serviceAccountJson: env.FIREBASE_SERVICE_ACCOUNT_JSON,
 }
 
 beforeEach(() => {
@@ -23,6 +24,7 @@ beforeEach(() => {
   delete env.GOOGLE_APPLICATION_CREDENTIALS
   delete env.FIREBASE_PROJECT_ID
   delete env.GOOGLE_CLOUD_PROJECT
+  delete env.FIREBASE_SERVICE_ACCOUNT_JSON
   env.SIKANDER_PERSISTENCE_MODE = "firestore"
   env.NODE_ENV = "test"
 })
@@ -34,6 +36,7 @@ afterEach(() => {
   restore("GOOGLE_APPLICATION_CREDENTIALS", saved.creds)
   restore("FIREBASE_PROJECT_ID", saved.project)
   restore("GOOGLE_CLOUD_PROJECT", saved.gcloud)
+  restore("FIREBASE_SERVICE_ACCOUNT_JSON", saved.serviceAccountJson)
   resetProductionFirestoreForTests()
   setFirestorePersistenceForTests(null)
 })

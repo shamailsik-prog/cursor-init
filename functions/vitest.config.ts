@@ -26,5 +26,12 @@ export default defineConfig({
     // Tests never run on GCE: skip the metadata-server probe google-auth does on first Admin call.
     env: { METADATA_SERVER_DETECTION: "none" },
   },
-  resolve: { alias: { "@": path.resolve(__dirname, "..") } },
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, ".."),
+      // Next's server-only marker throws under Node's default condition.
+      // Functions tests load the Next router, which is server code.
+      "server-only": path.resolve(__dirname, "../node_modules/next/dist/compiled/server-only/empty.js"),
+    },
+  },
 })

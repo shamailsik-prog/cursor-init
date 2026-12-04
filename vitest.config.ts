@@ -107,6 +107,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "."),
+      // The credential loader imports `server-only`. Node's default condition
+      // throws; tests are server code, so resolve the empty server build.
+      "server-only": path.resolve(__dirname, "node_modules/next/dist/compiled/server-only/empty.js"),
     },
   },
 })
