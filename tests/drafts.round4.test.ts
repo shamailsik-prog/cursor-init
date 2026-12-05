@@ -9,6 +9,8 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { getDocumentTypes } from "@/lib/foundation-data"
 import { withPetitionChecklist } from "./petitionFilingProduced"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
+import { filingReleaseFor } from "@/platform/d4/canonicalFilingRelease"
 
 afterEach(() => resetRuntimeStoreForTests())
 let n = 0
@@ -38,6 +40,8 @@ async function composed(matterId: string, body = "Relying on the Constitution.",
   return ((await res.json()) as { result: { draft: { id: string } } }).result.draft.id
 }
 async function packaged(matterId: string, draftId: string) {
+  const store = getRuntimeStore()
+  if (!filingReleaseFor(draftId)) markDraftReadyForFiling(store, draftId)
   const res = await createPackage(matterId, draftId)
   expect(res.status).toBe(200)
   return ((await res.json()) as { result: { filingPackage: { id: string; draftBodySha256: string } } }).result.filingPackage
@@ -67,13 +71,16 @@ describe("R4-2: the draft title is charset-checked and gated like the body", () 
     expect(res.status).toBe(200)
     expect(((await res.json()) as { result: { result: { ok: boolean } } }).result.result.ok).toBe(false)
   })
-  it("package creation and approval gate a title changed after compose (client-SDK title edits are allowed on locked drafts)", async () => {
+  it("package creation refuses a title that is not the gated title, and approval still gates a later title edit", async () => {
     const { store, matterId } = setup()
     const draftId = await composed(matterId)
-    const draft = store.drafts.get(draftId)!
-    store.drafts.set(draftId, { ...draft, title: "Relying on 2019 SCMR 1234" })
-    expect((await createPackage(matterId, draftId)).status).toBe(422)
-    store.drafts.set(draftId, draft)
+    markDraftReadyForFiling(store, draftId)
+    const released = store.drafts.get(draftId)!
+    store.drafts.set(draftId, { ...released, title: "Relying on 2019 SCMR 1234" })
+    const blocked = await createPackage(matterId, draftId)
+    expect(blocked.status).toBe(409)
+    expect(((await blocked.json()) as { code: string }).code).toBe("draft_content_changed")
+    store.drafts.set(draftId, released)
     const pkg = await packaged(matterId, draftId)
     store.drafts.set(draftId, { ...store.drafts.get(draftId)!, title: "Relying on 2019 SCMR 1234" })
     expect((await approve(pkg.id)).status).toBe(422)

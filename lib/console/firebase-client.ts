@@ -1,5 +1,5 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app"
-import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth"
+import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut, type Auth } from "firebase/auth"
 import {
   FirebaseWebConfigError,
   resolveFirebaseWebConfig,
@@ -56,6 +56,21 @@ export function firebaseWebAuth(): Auth {
   if (host && !authEmulatorConnected) {
     connectAuthEmulator(auth, `http://${host}`, { disableWarnings: true })
     authEmulatorConnected = true
+  }
+  // Dev/emulator only. The in-flight spec changes the Firebase user while a
+  // step is busy. signIn itself refuses that, so the per-call guard is what
+  // stops the next write. Production builds do not set the emulator host.
+  if (typeof window !== "undefined" && process.env.NODE_ENV !== "production" && host) {
+    const bridge = window as unknown as {
+      __sikanderE2eSession?: {
+        signIn: (email: string, password: string) => Promise<unknown>
+        signOut: () => Promise<void>
+      }
+    }
+    bridge.__sikanderE2eSession = {
+      signIn: (email, password) => signInWithEmailAndPassword(auth, email, password),
+      signOut: () => signOut(auth),
+    }
   }
   return auth
 }

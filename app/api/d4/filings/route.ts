@@ -235,11 +235,14 @@ import { checkPermission } from "@/platform/p5/checkPermission"
 import { FilingChecklistIncompleteError, InvalidFilingProducedError } from "@/platform/d4/filingChecklistGate"
 import {
   applyFilingPackageDecision,
+  canonicalDecisionDraft,
   commitFilingPackageDecision,
-  createFilingPackage,
-  DraftChangedError,
+  createFilingPackage, prepareFilingDraft,
+  DraftChangedError, FilingPrerequisiteError,
   draftShouldBeLocked,
+  lockFilingDraft,
   PackageAlreadyDecidedError,
+  PackageAlreadyOpenError,
   planFilingPackageDecision,
 } from "@/services/d4-3/filingPackage"
 
@@ -7190,8 +7193,8 @@ async function handlePost(request: Request, session: HandlerSession | null) {
         return NextResponse.json({ error: "unknown actor" }, { status: 404 })
       }
       await syncFirmMembers(store, repos, actor.firmId)
-      await syncFirmMatters(store, repos, actor.firmId)
-      const created = createFilingPackage(store, {
+      await syncFirmMatters(store, repos, actor.firmId); await prepareFilingDraft(store, parsed.draftId, actor.firmId)
+      const created = await createFilingPackage(store, {
         actorId: parsed.actorId,
         matterId: parsed.matterId,
         draftId: parsed.draftId,
@@ -7203,10 +7206,8 @@ async function handlePost(request: Request, session: HandlerSession | null) {
           temporalCitations: parsed.temporalCitations ?? [],
           partnerOverride,
         },
-      })
-      await repos.filings.create(created.filingPackage)
-      // Review R1 #5: the draft is locked against body edits while the package is live.
-      await repos.drafts.setLocked(created.filingPackage.draftId, true)
+      }, repos)
+      await lockFilingDraft(repos.drafts.setLocked.bind(repos.drafts), store, created.filingPackage.draftId, true)
       const draft =
         store.drafts.get(created.filingPackage.draftId) ??
         (await repos.drafts.get(created.filingPackage.draftId))
@@ -7249,11 +7250,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
       const durablePackage = await repos.filings.get(parsed.packageId)
       if (durablePackage) store.filingPackages.set(durablePackage.id, durablePackage)
       const pendingPackage = store.filingPackages.get(parsed.packageId)
-      // Review R1 #5: approve against the durable copy of the draft, never a stale in-memory one.
-      const pendingDraft = pendingPackage
-        ? ((await repos.drafts.get(pendingPackage.draftId)) ??
-          store.drafts.get(pendingPackage.draftId))
-        : undefined
+      const pendingDraft = parsed.decision === "approve" ? await canonicalDecisionDraft(store, pendingPackage, actor.firmId) : undefined
       const decision = planFilingPackageDecision(store, {
         actorId: parsed.actorId,
         packageId: parsed.packageId,
@@ -7272,7 +7269,9 @@ async function handlePost(request: Request, session: HandlerSession | null) {
         ...decision,
         decided: won.kind === "decided" ? won.row : decision.decided,
       })
-      await repos.drafts.setLocked(
+      await lockFilingDraft(
+        repos.drafts.setLocked.bind(repos.drafts),
+        store,
         filingPackage.draftId,
         draftShouldBeLocked(store, filingPackage.draftId)
       )
@@ -19071,8 +19070,8 @@ async function handlePost(request: Request, session: HandlerSession | null) {
         { status: 422 }
       )
     }
-    if (err instanceof DraftChangedError || err instanceof PackageAlreadyDecidedError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: 409 })
+    if (err instanceof DraftChangedError || err instanceof PackageAlreadyDecidedError || err instanceof PackageAlreadyOpenError || err instanceof FilingPrerequisiteError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err instanceof FilingPrerequisiteError ? err.httpStatus : 409 })
     }
     if (err instanceof FilingChecklistIncompleteError || err instanceof InvalidFilingProducedError) return NextResponse.json({ error: err.toErrorBody() }, { status: err.status })
     const message = publicErrorMessage(err, "filing package write failed")

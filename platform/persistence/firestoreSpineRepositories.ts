@@ -1,3 +1,4 @@
+import { readFilingDecisionDraft, releaseFilingSlot, reserveFilingPackage } from "@/platform/persistence/filingDraftSlot"
 import {
   DocumentMalformedError,
   canonicalDocumentForCreate,
@@ -662,7 +663,7 @@ export function createFirestoreRepositories(db: Firestore): SpineRepositories {
     },
     filings: {
       async create(row) {
-        await setById(db, "filing_packages", row)
+        await reserveFilingPackage(db, row)
       },
       async get(id, firmId) {
         return getById<FilingPackage>(db, "filing_packages", id, firmId)
@@ -682,15 +683,12 @@ export function createFirestoreRepositories(db: Firestore): SpineRepositories {
           if (current.status !== "pending_partner_approval") return { kind: "already_decided" as const }
           const filingChecklist = options?.beforeWrite
             ? await options.beforeWrite({
-                getDraft: async (draftId) => {
-                  const draftSnap = await tx.get(doc(db, "drafts", draftId))
-                  if (!draftSnap.exists()) return null
-                  return draftSnap.data() as { templateId?: string }
-                },
+                getDraft: (draftId) => readFilingDecisionDraft(tx, db, draftId),
               })
             : undefined
           const written = filingChecklist ? { ...patch, filingChecklist } : patch
           tx.update(ref, written as Record<string, unknown>)
+          releaseFilingSlot(tx, db, patch.status, current)
           return { kind: "decided" as const, row: { ...current, ...written } }
         })
       },

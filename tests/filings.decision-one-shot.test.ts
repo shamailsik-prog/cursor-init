@@ -7,6 +7,7 @@ import { POST as FILINGS } from "@/app/api/d4/filings/route"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 import { getDocumentTypes } from "@/lib/foundation-data"
 import { createMemoryRepositories } from "@/platform/persistence/spineRepositories"
 import { withPetitionChecklist } from "./petitionFilingProduced"
@@ -39,6 +40,7 @@ async function pendingPackage() {
     classification: "internal",
     preflight: { actorId: "associate_a", matterId: m.id, classification: "internal", citedJudgmentIds: [], temporalCitations: [] },
   })
+  markDraftReadyForFiling(store, draft.id)
   const res = await post({ action: "create_package", actorId: "associate_a", matterId: m.id, draftId: draft.id, classification: "internal" })
   expect(res.status).toBe(200)
   const pkg = ((await res.json()) as { result: { filingPackage: { id: string } } }).result.filingPackage

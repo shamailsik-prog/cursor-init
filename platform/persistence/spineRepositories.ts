@@ -1,4 +1,5 @@
 import { markAuditRowPersisted, type AuditDeadLetter } from "@/platform/audit/requestAudit"
+import { assertNoOtherLivePackage } from "@/platform/persistence/filingDraftSlot"
 import {
   canonicalDocumentForCreate,
   DocumentMalformedError,
@@ -2239,9 +2240,7 @@ export function createMemoryRepositories(store: SpineStore): SpineRepositories {
       },
     },
     filings: {
-      async create(row) {
-        store.filingPackages.set(row.id, row)
-      },
+      async create(row) { assertNoOtherLivePackage(store.filingPackages.values(), row); store.filingPackages.set(row.id, row) },
       async get(id, firmId) {
         return firmScoped(store.filingPackages.get(id), firmId)
       },

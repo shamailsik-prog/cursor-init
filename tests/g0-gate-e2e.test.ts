@@ -137,6 +137,7 @@ function buildBaseTree(): string {
     // upload-staging/${firmId}/ key the inventory scanner reads. uploadSessionRecord is the
     // declared TTL writer for that collection (check [20]); the manifest fails if the file is absent.
     "platform/persistence/firestoreSpineRepositories.ts",
+    "platform/persistence/filingDraftSlot.ts",
     "platform/documents/documentObjectStore.ts",
     "platform/documents/uploadStagingStore.ts",
     "platform/documents/uploadSessionRecord.ts",

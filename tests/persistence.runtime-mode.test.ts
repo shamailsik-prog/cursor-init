@@ -24,6 +24,8 @@ import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/run
 import { setFirestorePersistenceForTests } from "@/platform/persistence/runtimeRepositories"
 import { testAdminFirestore } from "@/tests/helpers/admin-firestore"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
+import { writeCanonicalFunctionsDraft } from "./helpers/writeCanonicalFunctionsDraft"
 import { getDocumentTypes } from "@/lib/foundation-data"
 
 const RULES = readFileSync("firestore.rules", "utf8")
@@ -304,6 +306,16 @@ describe("Runtime persistence mode", () => {
           citedJudgmentIds: [],
           temporalCitations: [],
         },
+      })
+      markDraftReadyForFiling(getRuntimeStore(), draft.id)
+      await writeCanonicalFunctionsDraft(testAdminFirestore("sikander-runtime-persistence"), {
+        id: draft.id,
+        firmId: "firmA",
+        matterId,
+        templateId: template.id,
+        title: draft.title,
+        body: draft.body,
+        createdBy: "associate_a",
       })
 
       const createPkg = await filingsPost(
@@ -10467,6 +10479,16 @@ describe("Runtime persistence mode", () => {
       )
       expect(composeRes.status).toBe(200)
       const composeJson = (await composeRes.json()) as { result: { draft: { id: string } } }
+      markDraftReadyForFiling(getRuntimeStore(), composeJson.result.draft.id)
+      await writeCanonicalFunctionsDraft(testAdminFirestore("sikander-runtime-persistence"), {
+        id: composeJson.result.draft.id,
+        firmId: "firmA",
+        matterId,
+        templateId: template.id,
+        title: "Audit parity draft",
+        body: "Body",
+        createdBy: "associate_a",
+      })
 
       const createPkgRes = await filingsPost(
         new Request("http://127.0.0.1/api/d4/filings", {

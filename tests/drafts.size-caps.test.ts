@@ -8,6 +8,7 @@ import { POST as FILINGS } from "@/app/api/d4/filings/route"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 import {
   DraftSizeError,
   MAX_DRAFT_BODY_CHARS,
@@ -115,6 +116,7 @@ describe("SEC-1 draft size caps", () => {
       classification: "internal",
       preflight: { actorId: "associate_a", matterId, classification: "internal", citedJudgmentIds: [], temporalCitations: [] },
     })
+    markDraftReadyForFiling(store, draft.id)
     const created = await filing({ action: "create_package", actorId: "associate_a", matterId, draftId: draft.id, classification: "internal" })
     expect(created.status).toBe(200)
     const pkg = ((await created.json()) as { result: { filingPackage: { id: string } } }).result.filingPackage
@@ -134,6 +136,7 @@ describe("SEC-1 draft size caps", () => {
       classification: "internal",
       preflight: { actorId: "associate_a", matterId, classification: "internal", citedJudgmentIds: [], temporalCitations: [] },
     })
+    markDraftReadyForFiling(store, draft.id)
     const created = await filing({ action: "create_package", actorId: "associate_a", matterId, draftId: draft.id, classification: "internal" })
     expect(created.status).toBe(200)
     const pkg = ((await created.json()) as { result: { filingPackage: { id: string } } }).result.filingPackage

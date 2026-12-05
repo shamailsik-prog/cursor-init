@@ -9,7 +9,8 @@ describe("/ops design review: labels, landmark, readable actions", () => {
   it("every fixture field caption is a <label>, never a bare <p> caption", () => {
     expect(source).not.toContain('<p className="mb-1 text-xs tracking-wide uppercase">')
     const labels = source.match(/<label className="block">/g) ?? []
-    expect(labels.length).toBe(19)
+    // E2E-UI-003 removed the four free-text actor fields and added one client id field.
+    expect(labels.length).toBe(16)
   })
 
   it("id field labels keep their camelCase (no uppercase transform)", () => {
@@ -24,7 +25,7 @@ describe("/ops design review: labels, landmark, readable actions", () => {
   })
 
   it("every audited action button wraps instead of clipping its label", () => {
-    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy\}/g) ?? []
+    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy \|\| !consoleAuth\.sessionConsistent\}/g) ?? []
     expect(actionButtons.length).toBe(39)
     for (const button of actionButtons) {
       expect(button).toContain("whitespace-normal")
@@ -54,11 +55,12 @@ describe("/ops design review: labels, landmark, readable actions", () => {
   })
 
   it("controls are at least 44px tall on small screens and compact from md up", () => {
-    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy\}/g) ?? []
+    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy \|\| !consoleAuth\.sessionConsistent\}/g) ?? []
     expect(actionButtons.length).toBe(39)
     for (const button of actionButtons) expect(button).toContain("min-h-11 w-full md:min-h-9")
     const inputs = source.match(/<Input className="[^"]*"/g) ?? []
-    expect(inputs.length).toBe(17)
+    // E2E-UI-003 removed the four free-text actor fields and added one client id field.
+    expect(inputs.length).toBe(14)
     for (const input of inputs) expect(input).toContain("h-11 rounded-none md:h-8")
     expect(source).toContain("inline-flex h-11 items-center justify-center rounded-none border border-border px-2.5 text-sm md:h-8")
   })
