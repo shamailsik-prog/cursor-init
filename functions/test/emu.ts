@@ -105,7 +105,7 @@ export async function mintMfaIdToken(
 
 /** A minimal express-like response that records what a handler sent (status, headers lower-cased, JSON body). */
 export function mockRes() {
-  const out = { status: 0, headers: {} as Record<string, string>, body: undefined as unknown }
+  const out = { status: 0, headers: {} as Record<string, string>, body: undefined as unknown, ended: false }
   const res = {
     status(n: number) {
       out.status = n
@@ -117,6 +117,10 @@ export function mockRes() {
     },
     json(body: unknown) {
       out.body = body
+      return res
+    },
+    end() {
+      out.ended = true
       return res
     },
   }

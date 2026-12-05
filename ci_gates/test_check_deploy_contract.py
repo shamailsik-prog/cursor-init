@@ -403,6 +403,18 @@ class EnvFileParsing(unittest.TestCase):
         hits = gate.check_env_file(manifest, "staging", text)
         self.assertTrue(any("unknown" in f.message for f in hits))
 
+    def test_check_env_file_allows_exact_console_origins_only(self) -> None:
+        manifest = gate.load_manifest(ROOT)
+        base = "SIKANDER_DEPLOY_PROFILE=staging\nSIKANDER_INGRESS_SETTINGS=ALLOW_INTERNAL_AND_GCLB\nTRUSTED_PROXY_HOPS=1\n"
+        good = base + "SIKANDER_CONSOLE_ALLOWED_ORIGINS=https://legal-os-staging-omega.vercel.app\n"
+        self.assertEqual(gate.check_env_file(manifest, "staging", good), [])
+        wildcard = base + "SIKANDER_CONSOLE_ALLOWED_ORIGINS=*\n"
+        hits = gate.check_env_file(manifest, "staging", wildcard)
+        self.assertTrue(any("exact origins" in f.message for f in hits))
+        path = base + "SIKANDER_CONSOLE_ALLOWED_ORIGINS=https://legal-os-staging-omega.vercel.app/console\n"
+        hits = gate.check_env_file(manifest, "staging", path)
+        self.assertTrue(any("exact origins" in f.message for f in hits))
+
     def test_cli_rejects_print_env_flag_abbreviation(self) -> None:
         with self.assertRaises(SystemExit):
             gate.main(["--print-e"])
