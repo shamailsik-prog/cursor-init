@@ -15,6 +15,7 @@ import {
   stepFailureOutcome,
   type ApiCallResult,
 } from "@/app/ops/api-call-helpers"
+import { committeeBrainConsoleBody } from "@/lib/console/committee-brain-matter"
 import { executeConsoleApiCall } from "@/lib/console/execute-console-api-call"
 import type { IdempotentUserAction } from "@/lib/console/idempotency"
 
@@ -356,18 +357,9 @@ export function OperatorAuditConsole() {
   }
 
   async function postCommitteeBrainOutput() {
-    await runApiCall({
-      step: "Persist committee brain output",
-      method: "POST",
-      path: "/api/p1/committee-brain",
-      body: {
-        actorId: partnerId,
-        body: committeeBody,
-        classification: "internal",
-        purpose: committeePurpose,
-        partyNames: ["Client A"],
-      },
-    })
+    const prepared = committeeBrainConsoleBody({ matterId, actorId: partnerId, body: committeeBody, classification: "internal", purpose: committeePurpose, partyNames: ["Client A"] })
+    if (!prepared.ok) throw new Error(prepared.message)
+    await runApiCall({ step: "Persist committee brain output", method: "POST", path: "/api/p1/committee-brain", body: prepared.body })
   }
 
   async function readCommitteeBrainOutputs() {
@@ -3241,19 +3233,10 @@ export function OperatorAuditConsole() {
       [403, 409]
     )
 
+    const committeeProbe = committeeBrainConsoleBody({ matterId, actorId: partnerId, body: "Batch D frontend coverage probe", classification: "internal", purpose: "summarise", partyNames: ["Coverage Probe"] })
+    if (!committeeProbe.ok) throw new Error(committeeProbe.message)
     await runApiCallAllowingStatuses(
-      {
-        step: "Batch D: committee-brain write for list hydration",
-        method: "POST",
-        path: "/api/p1/committee-brain",
-        body: {
-          actorId: partnerId,
-          body: "Batch D frontend coverage probe",
-          classification: "internal",
-          purpose: "summarise",
-          partyNames: ["Coverage Probe"],
-        },
-      },
+      { step: "Batch D: committee-brain write for list hydration", method: "POST", path: "/api/p1/committee-brain", body: committeeProbe.body },
       [200, 400, 403, 404]
     )
   }

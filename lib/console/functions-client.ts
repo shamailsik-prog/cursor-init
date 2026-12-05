@@ -1,4 +1,5 @@
 import { consoleAuthHeaders, type ConsoleAuthContext } from "@/lib/console/auth-headers"
+import { committeeBrainMatterGate } from "@/lib/console/committee-brain-matter"
 import { functionsApiBaseUrl } from "@/lib/console/functions-emulator-url"
 import {
   idempotencyKeyForUserAction,
@@ -87,6 +88,7 @@ export async function listMattersViaFunctions(
 export async function committeeBrainViaFunctions(
   auth: ConsoleAuthContext,
   body: {
+    matterId: string
     body: string
     classification: string
     purpose: string
@@ -95,12 +97,24 @@ export async function committeeBrainViaFunctions(
   fetchImpl?: FunctionsFetch,
   idempotency?: { idempotencyKey?: string; idempotentAction?: IdempotentUserAction }
 ) {
+  const gate = committeeBrainMatterGate(body.matterId)
+  if (!gate.ok) {
+    return {
+      ok: false,
+      status: 400,
+      body: { error: { code: "matter_required", message: gate.message } },
+    }
+  }
   return callFunctionsApi(auth, {
     method: "POST",
     path: "/api/platform/brain/committeeBrain",
     body: {
       firmId: auth.firmId,
-      ...body,
+      body: body.body,
+      classification: body.classification,
+      purpose: body.purpose,
+      partyNames: body.partyNames,
+      matterId: gate.matterId,
     },
     fetchImpl,
     idempotencyKey: idempotency?.idempotencyKey,
