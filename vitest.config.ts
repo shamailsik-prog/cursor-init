@@ -106,6 +106,8 @@ export default defineConfig({
             "tests/pr310-l008-missing-document.rules.test.ts",
             "tests/firestore.rules.pr310-loose-after-convert.test.ts",
             "tests/pr310-convert-rescope.firestore.test.ts",
+            "tests/pr310-l017-activity-firm.rules.test.ts",
+            "tests/pr310-e003-resolve-workflow.two-next.test.ts",
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",
             "tests/e2e-api-001-filing-gate.e2e.firestore.test.ts",
           ]),

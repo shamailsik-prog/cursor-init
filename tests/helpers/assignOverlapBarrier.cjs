@@ -15,18 +15,25 @@ function emulatorAllowed() {
 
 async function waitForTrackedAssign(documentId) {
   if (!emulatorAllowed()) throw refused()
+  const raceOnly =
+    process.env.SIKANDER_WORKFLOW_RACE_BARRIER === "1" && process.env.SIKANDER_WORKFLOW_ASSIGN_BARRIER !== "1"
   const { getApps } = require("firebase-admin/app")
   const { getFirestore } = require("firebase-admin/firestore")
   const app = getApps()[0]
   if (!app) throw refused()
   const db = getFirestore(app)
   const ref = db.collection("_e2e_assign_barrier").doc(documentId)
-  await db.runTransaction(async (tx) => {
+  // The armed check sits inside the transaction. A read outside it can see the
+  // flag, then lose it when the peer's write replaces the document with { n }.
+  const joined = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref)
+    if (raceOnly && snap.get("armed") !== true) return false
     const current = snap.get("n")
     const n = typeof current === "number" ? current + 1 : 1
-    tx.set(ref, { n })
+    tx.set(ref, raceOnly ? { armed: true, n } : { n })
+    return true
   })
+  if (!joined) return
   const deadline = Date.now() + 15_000
   while (Date.now() < deadline) {
     const snap = await ref.get()
@@ -37,7 +44,7 @@ async function waitForTrackedAssign(documentId) {
   throw new Error("assign overlap barrier timed out")
 }
 
-if (process.env.SIKANDER_WORKFLOW_ASSIGN_BARRIER === "1") {
+if (process.env.SIKANDER_WORKFLOW_ASSIGN_BARRIER === "1" || process.env.SIKANDER_WORKFLOW_RACE_BARRIER === "1") {
   if (!emulatorAllowed()) throw refused()
   globalThis[HOOK] = waitForTrackedAssign
 }

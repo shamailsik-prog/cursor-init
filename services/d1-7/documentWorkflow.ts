@@ -247,13 +247,17 @@ type WorkflowRepos = Pick<SpineRepositories, "documents" | "workflow">
 const ASSIGN_BARRIER_HOOK = Symbol.for("sikander.workflowAssignBarrier")
 
 /**
- * The two-server harness sets SIKANDER_WORKFLOW_ASSIGN_BARRIER and registers
- * the overlap hook on the process before the server accepts traffic. This
- * module does not load that hook. A hosted process, or one without the
- * emulator, throws and does not call a hook even if one is present.
+ * The two-server harness sets a barrier flag and registers the overlap hook
+ * before the server accepts traffic. This module does not load that hook.
+ * A hosted process, or one without the emulator, throws and does not call a
+ * hook even if one is present. Assign overlaps when either flag is set.
+ * Status and review overlap only for the race flag, so a single transition
+ * in the assign suite does not wait.
  */
-async function waitForAssignPeer(documentId: string): Promise<void> {
-  if (process.env.SIKANDER_WORKFLOW_ASSIGN_BARRIER !== "1") return
+async function waitForWorkflowPeer(documentId: string, kind: "assign" | "race"): Promise<void> {
+  const assignArmed = process.env.SIKANDER_WORKFLOW_ASSIGN_BARRIER === "1"
+  const raceArmed = process.env.SIKANDER_WORKFLOW_RACE_BARRIER === "1"
+  if (kind === "race" ? !raceArmed : !assignArmed && !raceArmed) return
   if (process.env.NODE_ENV === "production" || !process.env.FIRESTORE_EMULATOR_HOST?.trim()) {
     throw new PublicError("assign overlap barrier refused")
   }
@@ -354,6 +358,7 @@ export async function transitionDocumentWorkflow(
     throw new PublicError("actor not permitted for this document")
   }
   const current = store.documentWorkflow.get(doc.id)
+  await waitForWorkflowPeer(doc.id, "race")
   const result = await repos.workflow.transitionIfCurrent({
     firmId: actor.firmId,
     actorId: actor.id,
@@ -405,7 +410,7 @@ export async function assignDocumentWorkflow(
   if (!canReadDocument(store, actor, doc)) throw new PublicError("actor not permitted for this document")
   const reviewer = assertAssignableReviewer(store, doc, input.reviewerId)
   const current = store.documentWorkflow.get(doc.id)
-  await waitForAssignPeer(doc.id)
+  await waitForWorkflowPeer(doc.id, "assign")
   const result = await repos.workflow.assignIfCurrent({
     firmId: actor.firmId,
     actorId: actor.id,
@@ -442,6 +447,7 @@ export async function reviewDocumentWorkflow(
   const doc = await loadDurableWorkflowDocument(store, repos, actor, input.documentId)
   if (!canReadDocument(store, actor, doc)) throw new PublicError("actor not permitted for this document")
   const current = store.documentWorkflow.get(doc.id)
+  await waitForWorkflowPeer(doc.id, "race")
   if (current?.reviewerId && current.reviewerId !== actor.id && actor.role !== "partner") {
     throw new PublicError("only assigned reviewer or partner may submit review decision")
   }

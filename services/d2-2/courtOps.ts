@@ -1,8 +1,7 @@
 import { checkPermission } from "@/platform/p5/checkPermission"
 import { canReadDocument } from "@/platform/p5/documentAccess"
 import { PublicError } from "@/platform/http/publicError"
-import type { FollowUp, SpineStore, WorkflowStatus } from "@/platform/spine/store"
-import { transitionWorkflowStatus } from "@/services/d1-7/documentWorkflow"
+import type { FollowUp, SpineStore } from "@/platform/spine/store"
 
 type OpsActor = {
   id: string
@@ -194,23 +193,5 @@ export function recordResolvedFollowUp(
     target: input.followUp.id,
     classification: "internal",
     reason: input.reason,
-  })
-}
-
-export function resolveWorkflowBlocker(
-  store: SpineStore,
-  input: {
-    actorId: string
-    documentId: string
-    nextStatus: WorkflowStatus
-    reason?: string
-  }
-) {
-  requireOpsActor(store, input.actorId)
-  return transitionWorkflowStatus(store, {
-    actorId: input.actorId,
-    documentId: input.documentId,
-    nextStatus: input.nextStatus,
-    reason: input.reason ?? "court-ops-resolve",
   })
 }
