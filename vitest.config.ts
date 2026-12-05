@@ -102,6 +102,11 @@ export default defineConfig({
             "tests/firestore.rules.f42-tombstone.test.ts",
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",
           ]),
+      // E2E-UI-001 builds a production client bundle (`next build`) and drives
+      // a browser against `next start`. It is not part of `npm run test:unit`.
+      ...(process.env.E2E_UI_001_BUNDLE === "1"
+        ? []
+        : ["tests/e2e-ui-001.functions-base-url.bundle.test.ts"]),
     ],
   },
   resolve: {
