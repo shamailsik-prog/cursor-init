@@ -6,7 +6,7 @@
 //   "npx vitest run --no-file-parallelism tests/e2e-api-002-document-workflow.two-next.test.ts"
 import { randomBytes, randomUUID } from "node:crypto"
 import { execFileSync, spawn, type ChildProcess } from "node:child_process"
-import { openSync } from "node:fs"
+import { mkdtempSync, openSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { FieldValue } from "firebase-admin/firestore"
@@ -64,7 +64,7 @@ function childEnv(port: number, distDir: string): NodeJS.ProcessEnv {
 }
 
 function spawnNext(port: number, distDir: string, logPath: string): ChildProcess {
-  const fd = openSync(logPath, "a")
+  const fd = openSync(logPath, "a", 0o600)
   return spawn(process.execPath, [NEXT_BIN, "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: ROOT,
     env: childEnv(port, distDir),
@@ -75,8 +75,9 @@ function spawnNext(port: number, distDir: string, logPath: string): ChildProcess
 
 function startNext(port: number): Started {
   const distDir = path.join(".next-e2e-api-002", String(port))
-  const logPath = path.join(tmpdir(), `e2e-api-002-${port}.log`)
-  openSync(logPath, "w")
+  const logDir = mkdtempSync(path.join(tmpdir(), "e2e-api-002-"))
+  const logPath = path.join(logDir, "next.log")
+  openSync(logPath, "w", 0o600)
   const started = { port, child: spawnNext(port, distDir, logPath), logPath }
   servers.push(started)
   return started

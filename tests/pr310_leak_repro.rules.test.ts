@@ -18,7 +18,7 @@ import { planWorkflowTransition, viewStoredDocument } from "@/platform/persisten
 import { readDocumentRecord } from "@/platform/d1/documentRecord"
 
 const PROJECT = process.env.GCLOUD_PROJECT ?? "demo-pr310-leak"
-const OUT = process.env.LEAK_OUT ?? "/tmp/pr310_leak_observations.json"
+const OUT = process.env.LEAK_OUT
 const F = "firmLeak"
 const SENTINEL = "SENSITIVE-REASON-SENTINEL-privileged-strategy"
 let testEnv: RulesTestEnvironment
@@ -101,7 +101,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  writeFileSync(OUT, JSON.stringify(obs, null, 2))
+  if (OUT) writeFileSync(OUT, JSON.stringify(obs, null, 2), { mode: 0o600 })
   await testEnv?.cleanup()
 })
 

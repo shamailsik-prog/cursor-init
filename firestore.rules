@@ -283,13 +283,14 @@ service cloud.firestore {
     }
     match /document_workflow/{documentId} {
       // memberReader is repeated on the document's current matter so a stale null on the
-      // row cannot match a read that does not name membership.
-      allow get: if workflowRowReadable()
+      // row cannot match a read that does not name membership. sameFirm() is on this match
+      // as well as inside workflowRowReadable(), so the firm boundary is visible here.
+      allow get: if sameFirm() && workflowRowReadable()
         && (copiedDocumentMatterId() == null || memberReader(copiedDocumentMatterId()));
       allow list, create, update, delete: if false;
     }
     match /workflow_events/{eventId} {
-      allow get: if workflowRowReadable()
+      allow get: if sameFirm() && workflowRowReadable()
         && cleared(resource.data.classification)
         && (copiedDocumentMatterId() == null || memberReader(copiedDocumentMatterId()));
       allow list, create, update, delete: if false;
