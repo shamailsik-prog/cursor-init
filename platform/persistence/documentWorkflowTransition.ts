@@ -307,6 +307,7 @@ export function planAssignReviewer(
 ): DocumentWorkflowTransitionResult {
   const current = currentWorkflow(document, workflow, input)
   if (isFailure(current)) return current
+  if (current.status === "complete") return fail(409, WORKFLOW_CONFLICT_CODE, "workflow conflict")
   const status: WorkflowStatus = current.status === "queued" ? "review_required" : current.status
   const row = committedRow(current, input, status, input.reviewerId)
   const event: WorkflowEvent = {

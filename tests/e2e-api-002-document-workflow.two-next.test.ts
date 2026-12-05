@@ -52,6 +52,8 @@ function childEnv(port: number, distDir: string): NodeJS.ProcessEnv {
     throw new Error("Next process auth mode was not firebase")
   }
   env.SIKANDER_PERSISTENCE_MODE = "firestore"
+  // Both assign requests read the generation, then wait for each other, before the write.
+  env.SIKANDER_WORKFLOW_ASSIGN_BARRIER = "1"
   env.SIKANDER_DOCUMENT_OBJECT_BACKEND = "memory"
   env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY = ENCRYPTION_KEY
   env.SIKANDER_NEXT_DIST_DIR = distDir
@@ -268,6 +270,7 @@ function transition(port: number, actor: Actor, documentId: string, reason: stri
   })
 }
 
+/** Five tests: same instance, cross instance, concurrent transition, concurrent assign, unknown document. */
 describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("E2E-API-002: document workflow survives a second Next process", () => {
   let actor: Actor
 

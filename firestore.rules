@@ -148,17 +148,17 @@ service cloud.firestore {
       let doc = get(/databases/$(database)/documents/documents/$(documentId)).data;
       return doc.firmId == firmId && cleared(doc.classification);
     }
-    // E2E-API-002 / PR310-L-001: a copied matterId can stay null after convertToMatter.
+    // E2E-API-002 / PR310-L-001 / L-008: a copied matterId can stay null after convertToMatter.
     // When the row names a document and its own matterId is null, scope is the document's
-    // CURRENT matterId. A missing document denies. A set matterId on the row is unchanged,
-    // so a bound row does not depend on the document still existing. List stays denied.
+    // CURRENT matterId. get() of a missing document fails the rule, so a null copy does not
+    // fall through to the loose-vault branch. A set matterId on the row is unchanged, so a
+    // bound row does not depend on the document still existing. List stays denied.
     function copiedDocumentMatterId() {
       let documentId = resource.data.get('documentId', '');
-      let follow = resource.data.matterId == null
+      let named = resource.data.matterId == null
         && documentId is string
-        && documentId.size() > 0
-        && exists(/databases/$(database)/documents/documents/$(documentId));
-      return follow
+        && documentId.size() > 0;
+      return named
         ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
         : resource.data.matterId;
     }

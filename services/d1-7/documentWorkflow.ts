@@ -24,6 +24,12 @@ const TRANSITIONS: Record<WorkflowStatus, WorkflowStatus[]> = {
   complete: ["complete"],
 }
 
+function assertWorkflowActorRole(role: string): void {
+  if (role === "client" || role === "intern" || role === "accounts") {
+    throw new PublicError("actor role not allowed for workflow actions")
+  }
+}
+
 function isUserVisibleForDocument(
   store: SpineStore,
   user: User,
@@ -57,9 +63,7 @@ function requireActorAndDocument(
 ): { actor: User; doc: DocumentRecord; row: DocumentWorkflow } {
   const actor = store.users.get(actorId)
   if (!actor) throw new PublicError("unknown actor")
-  if (actor.role === "client" || actor.role === "intern" || actor.role === "accounts") {
-    throw new PublicError("actor role not allowed for workflow actions")
-  }
+  assertWorkflowActorRole(actor.role)
   // FA-F13-039: in-process reads here follow member/matter sync on the route; Firestore-mode POST
   // paths re-validate with repos.documents.get (FA-F13-026/037). No cache-before-Firestore merge.
   const doc = store.documents.get(documentId)
@@ -238,6 +242,35 @@ export function applyReviewDecision(
 type WorkflowRepos = Pick<SpineRepositories, "documents" | "workflow">
 
 /**
+ * Test-only overlap for the two-server assign race. Both processes record that
+ * they have already read the generation, then wait until the other has too,
+ * and only then enter the compare-and-swap. Off unless the emulator and the
+ * barrier flag are both set, so a hosted process never waits.
+ */
+async function waitForAssignPeer(documentId: string): Promise<void> {
+  if (process.env.SIKANDER_WORKFLOW_ASSIGN_BARRIER !== "1") return
+  if (!process.env.FIRESTORE_EMULATOR_HOST?.trim()) return
+  if (process.env.NODE_ENV === "production") return
+  const { getProductionFirestore } = await import("@/platform/persistence/adminFirestore")
+  const db = await getProductionFirestore()
+  const ref = db.collection("_e2e_assign_barrier").doc(documentId)
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const current = snap.get("n")
+    const n = typeof current === "number" ? current + 1 : 1
+    tx.set(ref, { n })
+  })
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const snap = await ref.get()
+    const n = snap.get("n")
+    if (typeof n === "number" && n >= 2) return
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  }
+  throw new PublicError("assign overlap barrier timed out")
+}
+
+/**
  * E2E-API-002: the document and its workflow row come from the durable
  * repository, then replace the process cache. A malformed stored document is
  * not treated as a cache hit.
@@ -323,9 +356,7 @@ export async function transitionDocumentWorkflow(
 ): Promise<DocumentWorkflow> {
   const actor = store.users.get(input.actorId)
   if (!actor) throw new PublicError("unknown actor")
-  if (actor.role === "client" || actor.role === "intern" || actor.role === "accounts") {
-    throw new PublicError("actor role not allowed for workflow actions")
-  }
+  assertWorkflowActorRole(actor.role)
   const doc = await loadDurableWorkflowDocument(store, repos, actor, input.documentId)
   if (!canReadDocument(store, actor, doc)) {
     throw new PublicError("actor not permitted for this document")
@@ -377,10 +408,12 @@ export async function assignDocumentWorkflow(
 ): Promise<DocumentWorkflow> {
   const actor = store.users.get(input.actorId)
   if (!actor) throw new PublicError("unknown actor")
+  assertWorkflowActorRole(actor.role)
   const doc = await loadDurableWorkflowDocument(store, repos, actor, input.documentId)
   if (!canReadDocument(store, actor, doc)) throw new PublicError("actor not permitted for this document")
   const reviewer = assertAssignableReviewer(store, doc, input.reviewerId)
   const current = store.documentWorkflow.get(doc.id)
+  await waitForAssignPeer(doc.id)
   const result = await repos.workflow.assignIfCurrent({
     firmId: actor.firmId,
     actorId: actor.id,
@@ -413,6 +446,7 @@ export async function reviewDocumentWorkflow(
 ): Promise<DocumentWorkflow> {
   const actor = store.users.get(input.actorId)
   if (!actor) throw new PublicError("unknown actor")
+  assertWorkflowActorRole(actor.role)
   const doc = await loadDurableWorkflowDocument(store, repos, actor, input.documentId)
   if (!canReadDocument(store, actor, doc)) throw new PublicError("actor not permitted for this document")
   const current = store.documentWorkflow.get(doc.id)

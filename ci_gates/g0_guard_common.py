@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import warnings
 from dataclasses import dataclass
 
@@ -96,23 +97,26 @@ def is_skipped_path(p: pathlib.Path) -> bool:
 
 
 def iter_scan_files(root: pathlib.Path = pathlib.Path(".")):
-    """Yield every regular file under root as a root-relative path, pruning skipped trees.
+    """Yield git-tracked files under root, still dropping the guard skip set.
 
-    Symlinked directories are not descended into (as with Path.rglob before 3.13).
+    The list comes from `git ls-files`, not a filesystem walk, so generated
+    trees that are not tracked (including `.next-e2e-*`) are not scanned.
     """
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = pathlib.Path(dirpath).relative_to(root)
-        at_root = not rel_dir.parts
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if not is_generated_tree(d) and not (at_root and d in ROOT_ONLY_SKIP_DIRS)
+    try:
+        proc = subprocess.run(
+            ["git", "-C", os.fspath(root), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
         )
-        for name in sorted(filenames):
-            rel = rel_dir / name
-            if is_skipped_path(rel) or not (root / rel).is_file():
-                continue
-            yield rel
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise RuntimeError(f"G-0 walker requires git ls-files in {root}") from err
+    for raw in proc.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = pathlib.Path(os.fsdecode(raw))
+        if is_skipped_path(rel) or not (root / rel).is_file():
+            continue
+        yield rel
 
 
 def read_text(p: pathlib.Path) -> str | None:
