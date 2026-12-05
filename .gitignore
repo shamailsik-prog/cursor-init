@@ -61,6 +61,7 @@ corpus_service/blackletter_state/
 corpus_service/.env
 
 # firebase emulator
+.e2e-pr306-firebase.json
 firebase-debug.log
 firestore-debug.log
 ui-debug.log

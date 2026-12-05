@@ -2,6 +2,7 @@ import type { Request } from "firebase-functions/v2/https"
 import type { Response } from "express"
 import { TokenRejectedError, bindHttpSession, firmlessFromToken, verifyBearer } from "../p5/auth"
 import { CallAudit, runAudited, type Data, type FirmlessIdentity, type Operation, type Session } from "../p5/common"
+import { handleConsoleCors } from "./cors"
 import { header, type Headers } from "./headers"
 import { CommittedEffectError, EFFECT_COMMITTED_HEADER, HttpError } from "./errors"
 import { withIdempotency, type HttpResult, type IdempotencyMode, type IdempotentOperation } from "./idempotency"
@@ -197,6 +198,9 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
   const clock = opts.now ?? Date.now
 
   return async function router(req: ApiRequest, res: Response): Promise<void> {
+    // Browser preflight, before routing and auth. A disallowed origin gets no
+    // allow-origin header; the request itself is still authenticated below.
+    if (handleConsoleCors(req, res)) return
     // The real clock, never the injectable one: an operation bounds its pre-work against it (re-audit R3-D2).
     const startedAtMs = Date.now()
     try {
