@@ -101,6 +101,22 @@ describe("second actor approval", () => {
     if (!result.ok) expect(result.code).toBe("same_actor")
   })
 
+  it("rejects a claim clearance above a record that is below the minimum", async () => {
+    const elevated = await mintSecondActorApproval({
+      firstUid: "uid-a",
+      firstFirmId: "firm-1",
+      idToken: "high-claim",
+      opId: "op-clearance",
+      step: "set_backup_owner",
+      body: bodyFor("set_backup_owner"),
+      now: 1_000,
+      verify: async () => ({ uid: "uid-c", role: "partner", clearanceLevel: "privileged", firmId: "firm-1" }),
+      loadUser: async () => ({ id: "uid-c", firmId: "firm-1", role: "partner", clearanceLevel: "public", active: true }),
+    })
+    expect(elevated.ok).toBe(false)
+    if (!elevated.ok) expect(elevated.code).toBe("second_actor_clearance")
+  })
+
   it("rejects a role or clearance that cannot approve the step", async () => {
     const clerk = await mint("extend_breach_waiver", "uid-clerk")
     const low = await mint("record_variance_remediation", "uid-low")
@@ -166,6 +182,40 @@ describe("second actor approval", () => {
       expect(refused.ok).toBe(false)
       if (!refused.ok) expect(refused.code).toBe("second_actor_mismatch")
     }
+    const kept = await consumeSecondActorApproval(redeem(minted.approval, "set_backup_owner", 1_000))
+    expect(kept.ok).toBe(true)
+  })
+
+  it("refuses an empty or missing nonce and leaves the memory ticket unused", async () => {
+    const minted = await mint("set_backup_owner", "uid-c", "op-empty-nonce", 1_000)
+    expect(minted.ok).toBe(true)
+    if (!minted.ok) return
+    const body = { ...bodyFor("set_backup_owner"), backupOwnerId: "uid-c" }
+    const session = { mode: "firebase", userId: "uid-a", firmId: "firm-1" }
+    const missing = await refuseDualControl(session, { ...body, secondActorApproval: { ...minted.approval, nonce: undefined } })
+    expect(missing?.code).toBe("second_actor_mismatch")
+    const blank = await refuseDualControl(session, { ...body, secondActorApproval: { ...minted.approval, nonce: "" } })
+    expect(blank?.code).toBe("second_actor_mismatch")
+    const store = createMemoryTicketStore()
+    const ticket = {
+      approvalId: "mem-empty",
+      nonce: "nonce-real",
+      opId: "op-mem",
+      step: "set_backup_owner" as const,
+      firstUid: "uid-a",
+      secondUid: "uid-c",
+      firmId: "firm-1",
+      targetId: "pkg-1",
+      bodyHash: "hash-1",
+      expiresAt: 1_000 + 120_000,
+      used: false,
+    }
+    expect((await store.issue(ticket, 1_000)).ok).toBe(true)
+    const direct = await store.consume({ ...ticket, nonce: "", now: 1_000 })
+    expect(direct.ok).toBe(false)
+    if (!direct.ok) expect(direct.code).toBe("second_actor_mismatch")
+    const after = await store.consume({ ...ticket, now: 1_000 })
+    expect(after.ok).toBe(true)
     const kept = await consumeSecondActorApproval(redeem(minted.approval, "set_backup_owner", 1_000))
     expect(kept.ok).toBe(true)
   })

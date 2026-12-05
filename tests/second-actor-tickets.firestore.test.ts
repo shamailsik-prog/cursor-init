@@ -55,6 +55,22 @@ describe("firestore second-actor tickets", () => {
     expect(raced.filter((result) => result.ok)).toHaveLength(1)
   })
 
+  it("refuses an empty or missing nonce and leaves the ticket unused", async () => {
+    const db = await getProductionFirestore()
+    const store = createFirestoreTicketStore(db)
+    const hash = await hashDualControlBody(body)
+    const ticket = issued("nonce-empty", hash, "uid-empty", 6_000 + 120_000)
+    expect((await store.issue(ticket, 6_000)).ok).toBe(true)
+    const blank = await store.consume({ ...ticket, nonce: "", now: 6_000 })
+    expect(blank.ok).toBe(false)
+    if (!blank.ok) expect(blank.code).toBe("second_actor_mismatch")
+    const missing = await store.consume({ ...ticket, nonce: undefined as unknown as string, now: 6_000 })
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.code).toBe("second_actor_mismatch")
+    const used = await store.consume({ ...ticket, now: 6_000 })
+    expect(used.ok).toBe(true)
+  })
+
   it("stores a hash of the nonce and refuses a different nonce", async () => {
     const db = await getProductionFirestore()
     const store = createFirestoreTicketStore(db)

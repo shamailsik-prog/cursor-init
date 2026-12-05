@@ -52,9 +52,13 @@ export interface SecondActorTicketStore {
   consume(input: TicketConsumeInput): Promise<TicketConsumeResult>
 }
 
-function bindingMatches(ticket: IssuedTicket, input: TicketConsumeInput): boolean {
+function emptyNonce(nonce: unknown): boolean {
+  return typeof nonce !== "string" || nonce === ""
+}
+
+function bindingMatches(ticket: IssuedTicket, input: TicketConsumeInput, nonceOk: boolean): boolean {
   return (
-    ticket.nonce === input.nonce &&
+    nonceOk &&
     ticket.opId === input.opId &&
     ticket.step === input.step &&
     ticket.firstUid === input.firstUid &&
@@ -65,11 +69,12 @@ function bindingMatches(ticket: IssuedTicket, input: TicketConsumeInput): boolea
   )
 }
 
-function decide(ticket: IssuedTicket | undefined, input: TicketConsumeInput): TicketConsumeResult {
+function decide(ticket: IssuedTicket | undefined, input: TicketConsumeInput, nonceOk: boolean): TicketConsumeResult {
+  if (emptyNonce(input.nonce)) return { ok: false, code: "second_actor_mismatch" }
   if (!ticket) return { ok: false, code: "second_actor_unbound" }
   if (ticket.used) return { ok: false, code: "second_actor_replayed" }
   if (ticket.expiresAt <= input.now) return { ok: false, code: "second_actor_expired" }
-  if (!bindingMatches(ticket, input)) return { ok: false, code: "second_actor_mismatch" }
+  if (!bindingMatches(ticket, input, nonceOk)) return { ok: false, code: "second_actor_mismatch" }
   return { ok: true }
 }
 
@@ -97,8 +102,10 @@ export function createMemoryTicketStore(): SecondActorTicketStore {
     },
     consume(input) {
       return exclusive(() => {
+        if (emptyNonce(input.nonce)) return { ok: false as const, code: "second_actor_mismatch" as const }
         const ticket = tickets.get(input.approvalId)
-        const result = decide(ticket, input)
+        const nonceOk = ticket !== undefined && ticket.nonce !== "" && ticket.nonce === input.nonce
+        const result = decide(ticket, input, nonceOk)
         if (result.ok && ticket) tickets.set(input.approvalId, { ...ticket, used: true })
         return result
       })
@@ -148,6 +155,7 @@ export function createFirestoreTicketStore(db: Parameters<typeof runTransaction>
       })
     },
     async consume(input) {
+      if (emptyNonce(input.nonce)) return { ok: false, code: "second_actor_mismatch" }
       const ticketRef = doc(db, SECOND_ACTOR_TICKET_COLLECTION, input.approvalId)
       return runTransaction(db, async (tx) => {
         const snap = await tx.get(ticketRef)
@@ -156,12 +164,12 @@ export function createFirestoreTicketStore(db: Parameters<typeof runTransaction>
           : undefined
         const expiresAt = timestampToMillis(raw?.expiresAt)
         const storedHash = typeof raw?.nonceHash === "string" ? raw.nonceHash : ""
-        const nonceMatches = storedHash !== "" && storedHash === secondActorNonceHash(input.nonce)
+        const nonceOk = storedHash !== "" && storedHash === secondActorNonceHash(input.nonce)
         const ticket =
           raw && expiresAt !== null
-            ? ({ ...raw, nonce: nonceMatches ? input.nonce : "", expiresAt, used: raw.used === true } as IssuedTicket)
+            ? ({ ...raw, nonce: nonceOk ? input.nonce : storedHash, expiresAt, used: raw.used === true } as IssuedTicket)
             : undefined
-        const result = decide(ticket, input)
+        const result = decide(ticket, input, nonceOk)
         if (result.ok && raw) tx.set(ticketRef, { ...raw, used: true })
         return result
       })

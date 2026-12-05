@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { mintSecondActorApproval } from "@/platform/auth/secondActorApproval"
+import { isMintedDualControlStep, namedSecondUid } from "@/platform/auth/secondActorBinding"
 import { enterSecondActorAudit } from "@/platform/audit/requestAudit"
 import { IdempotencyError, requireIdempotencyKey } from "@/platform/http/idempotency"
 import { withSession, type HandlerSession } from "@/platform/http/withSession"
@@ -12,8 +13,11 @@ function recordTicketAudit(
   opId: string,
   outcome: "granted" | "denied",
   code: string,
-  secondUid: string
+  secondUid: string,
+  claimedSecondActorUid = ""
 ) {
+  const verified = secondUid
+  const claimed = verified ? "" : claimedSecondActorUid
   const row = {
     action: "second_actor_ticket",
     actorId: session.userId,
@@ -21,9 +25,10 @@ function recordTicketAudit(
     classification: "internal" as const,
     firmId: session.firmId,
     reason: `${outcome}:${step}:${code}`,
-    ...(secondUid ? { secondActorId: secondUid } : {}),
+    ...(verified ? { secondActorId: verified } : {}),
+    ...(claimed ? { claimedSecondActorUid: claimed } : {}),
   }
-  if (secondUid) enterSecondActorAudit(secondUid)
+  if (verified) enterSecondActorAudit(verified)
   getRuntimeStore().audit.push(row)
 }
 
@@ -50,6 +55,11 @@ async function handlePost(request: Request, session: HandlerSession | null) {
   const step = typeof record.step === "string" ? record.step : ""
   const opId = typeof record.opId === "string" ? record.opId : ""
   const filings = record.body && typeof record.body === "object" ? (record.body as Record<string, unknown>) : {}
+  const headerFirm = request.headers.get("X-Firm-Id")?.trim() ?? ""
+  if (headerFirm !== session.firmId) {
+    return NextResponse.json({ error: "firm scope mismatch", code: "FIRM_MISMATCH" }, { status: 403 })
+  }
+  const claimed = isMintedDualControlStep(step) ? namedSecondUid(step, filings, session.userId) ?? "" : ""
   const result = await mintSecondActorApproval({
     firstUid: session.userId,
     firstFirmId: session.firmId,
@@ -70,7 +80,8 @@ async function handlePost(request: Request, session: HandlerSession | null) {
     opId,
     result.ok ? "granted" : "denied",
     result.ok ? "ok" : result.code,
-    result.ok ? result.approval.secondUid : result.secondUid ?? ""
+    result.ok ? result.approval.secondUid : result.secondUid ?? "",
+    claimed
   )
   if (!result.ok) return NextResponse.json({ error: result.error, code: result.code }, { status: result.status })
   return NextResponse.json(result.approval)

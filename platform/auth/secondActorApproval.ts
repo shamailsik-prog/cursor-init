@@ -20,7 +20,6 @@ import {
   namedSecondUid,
   type DualControlStep,
 } from "@/platform/auth/secondActorBinding"
-import { enterSecondActorAudit } from "@/platform/audit/requestAudit"
 import { primeFirmUsers } from "@/platform/d1/primeFirmUsers"
 import { CLASSIFICATION_RANKS } from "@/platform/p1/types"
 import type { SecondActorTicketStore } from "@/platform/auth/secondActorTickets"
@@ -202,6 +201,9 @@ export async function consumeSecondActorApproval(input: {
   now?: number
   store?: SecondActorTicketStore
 }): Promise<ConsumeResult> {
+  if (typeof input.nonce !== "string" || input.nonce === "") {
+    return { ok: false, code: "second_actor_mismatch", error: CONSUME_ERROR.second_actor_mismatch }
+  }
   if (!isMintedDualControlStep(input.step)) {
     return { ok: false, code: "second_actor_mismatch", error: CONSUME_ERROR.second_actor_mismatch }
   }
@@ -258,9 +260,13 @@ export async function refuseDualControl(
     return { status: 403, code: "second_actor_unbound", error: "second actor approval is required" }
   }
   const ticket = approval as Record<string, unknown>
+  const nonce = typeof ticket.nonce === "string" ? ticket.nonce : ""
+  if (nonce === "") {
+    return { status: 403, code: "second_actor_mismatch", error: CONSUME_ERROR.second_actor_mismatch }
+  }
   const result = await consumeSecondActorApproval({
     approvalId: typeof ticket.approvalId === "string" ? ticket.approvalId : "",
-    nonce: typeof ticket.nonce === "string" ? ticket.nonce : "",
+    nonce,
     opId: typeof ticket.opId === "string" ? ticket.opId : "",
     step: action,
     firstUid: session.userId,
@@ -288,9 +294,8 @@ function idList(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string" && item !== "")
 }
 
-function noteDenial(session: DualControlSession, step: string, code: string, secondUid: string): void {
-  if (!secondUid) return
-  enterSecondActorAudit(secondUid)
+function noteDenial(session: DualControlSession, step: string, code: string, claimedUid: string): void {
+  if (!claimedUid) return
   getRuntimeStore().audit.push({
     action: "second_actor_ticket",
     actorId: session.userId,
@@ -298,7 +303,7 @@ function noteDenial(session: DualControlSession, step: string, code: string, sec
     classification: "internal",
     firmId: session.firmId,
     reason: `denied:${step}:${code}`,
-    secondActorId: secondUid,
+    claimedSecondActorUid: claimedUid,
   })
 }
 

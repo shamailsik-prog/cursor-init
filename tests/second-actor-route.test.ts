@@ -22,13 +22,19 @@ const TOKENS: Record<string, Record<string, unknown>> = {
   "token-partner-c": { uid: "partner_c", firmId: "firmA", role: "partner", clearanceLevel: "privileged" },
 }
 
-function post(handler: (request: Request) => Promise<Response>, url: string, body: unknown, token = "token-partner-a") {
+function post(
+  handler: (request: Request) => Promise<Response>,
+  url: string,
+  body: unknown,
+  token = "token-partner-a",
+  firmId = "firmA"
+) {
   return handler(
     new Request(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
-        "X-Firm-Id": "firmA",
+        "X-Firm-Id": firmId,
         "Content-Type": "application/json",
         "Idempotency-Key": crypto.randomUUID(),
       },
@@ -112,7 +118,28 @@ describe("second actor ticket route", () => {
     expect(verifyIdToken).toHaveBeenCalledWith("second-token", true)
     const row = getRuntimeStore().audit.find((entry) => entry.action === "second_actor_ticket")
     expect(row?.reason).toContain("denied")
+    expect(row?.secondActorId).toBeUndefined()
+    expect(row?.claimedSecondActorUid).toBe("partner_c")
     expect(JSON.stringify(row)).not.toContain("second-token")
+  })
+
+  it("refuses an X-Firm-Id that is not the verified firm", async () => {
+    const response = await post(
+      dualControlPost,
+      "http://127.0.0.1/api/p5/dual-control",
+      {
+        idToken: "token-partner-c",
+        opId: "op-header",
+        step: "set_backup_owner",
+        body: { action: "set_backup_owner", packageId: "pkg-1", backupOwnerId: "partner_c", firmId: "firmB" },
+      },
+      "token-partner-a",
+      "firmB"
+    )
+    expect(response.status).toBe(403)
+    const body = (await response.json()) as { code?: string }
+    expect(body.code).toBe("FIRM_MISMATCH")
+    expect(getRuntimeStore().audit.some((entry) => entry.action === "second_actor_ticket")).toBe(false)
   })
 
   it("the filings route refuses a different uid that has no ticket", async () => {
@@ -156,7 +183,8 @@ describe("second actor ticket route", () => {
     })
     expect(response.status).toBe(404)
     const denied = getRuntimeStore().audit.find((entry) => entry.action === "second_actor_ticket" && entry.reason?.includes("denied"))
-    expect(denied?.secondActorId).toBe("partner_c")
+    expect(denied?.secondActorId).toBeUndefined()
+    expect(denied?.claimedSecondActorUid).toBe("partner_c")
     const retry = await consumeSecondActorApproval({
       approvalId: approval.approvalId,
       nonce: approval.nonce,

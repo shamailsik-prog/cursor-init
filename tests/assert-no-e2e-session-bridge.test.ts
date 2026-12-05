@@ -71,6 +71,25 @@ describe("production bundle bridge scan", () => {
     }
   })
 
+  it("exits 1 when the needle is only in a nested server bundle", () => {
+    const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
+    const nested = path.join(dir, ".next/server/chunks/app.js")
+    mkdirSync(path.dirname(nested), { recursive: true })
+    writeFileSync(nested, "window.__sikanderE2eSession = {}")
+    const result = run(dir)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("server/chunks/app.js")
+  })
+
+  it("exits 1 when the needle is only in a server source map", () => {
+    const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
+    writeFileSync(path.join(dir, ".next/server/app.js"), "console.log('ok')")
+    writeFileSync(path.join(dir, ".next/server/app.js.map"), "window.__sikanderE2eSession = {}")
+    const result = run(dir)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("server/app.js.map")
+  })
+
   it("exits 1 when the needle is only under the server output", () => {
     const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
     writeFileSync(path.join(dir, ".next/server/app.js"), "window.__sikanderE2eSession = {}")

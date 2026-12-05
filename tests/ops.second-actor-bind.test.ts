@@ -36,10 +36,40 @@ describe("ops second-actor bind", () => {
     const init = fetchImpl.mock.calls[0]?.[1] as RequestInit
     const sent = JSON.parse(String(init.body)) as { idToken: string; step: string; opId: string }
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer session-token")
+    expect(new Headers(init.headers).get("x-firm-id")).toBe("firm-1")
     expect(new Headers(init.headers).get("idempotency-key")).toBe(sent.opId)
     expect(sent.idToken).toBe("second-token")
     expect(sent.step).toBe("record_closure_attestation")
     expect((body as { secondActorApproval: { opId: string } }).secondActorApproval.opId).toBe(sent.opId)
+  })
+
+  it("sends the session firm in X-Firm-Id when the body names another firm", async () => {
+    publishLiveSession({
+      generation: 1,
+      uid: "uid-a",
+      idToken: "session-token",
+      firmId: "firm-1",
+      consistent: true,
+    })
+    registerSecondActorPrompt(async () => ({ idToken: "second-token", uid: "uid-c" }))
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => {
+      return new Response(JSON.stringify({ approvalId: "ap-1", nonce: "n-1", opId: "op-1", secondUid: "uid-c" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    })
+    await bindSecondActorApproval(
+      {
+        action: "set_backup_owner",
+        actorId: "uid-a",
+        packageId: "pkg-1",
+        backupOwnerId: "uid-a",
+        firmId: "firm-other",
+      },
+      fetchImpl
+    )
+    const init = fetchImpl.mock.calls[0]?.[1] as RequestInit
+    expect(new Headers(init.headers).get("x-firm-id")).toBe("firm-1")
   })
 
   it("leaves an ordinary step on the session alone", async () => {

@@ -137,7 +137,6 @@ export type Intimation = {
   notifiedAt: number
   confirmedAt: number | null
 }
-
 export type AuditEntry = {
   id?: string
   firmId?: string
@@ -147,6 +146,7 @@ export type AuditEntry = {
   classification: Classification
   reason?: string
   secondActorId?: string
+  claimedSecondActorUid?: string
   overriddenAuthorities?: string[]
   authBoundary?: TenancyAuthBoundary
   sessionReferenceId?: string | null
