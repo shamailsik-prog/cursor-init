@@ -20,7 +20,7 @@ import { firebaseWebAuth } from "@/lib/console/firebase-client"
 import type { ConsoleAuthContext } from "@/lib/console/auth-headers"
 import { resolveActingFirm, type ActingFirmSource } from "@/lib/console/acting-identity"
 import { createFlowHolds } from "@/lib/console/flow-holds"
-import { publishLiveSession, type LiveSessionSnapshot } from "@/lib/console/live-session"
+import { publishLiveSession, readLiveSession, registerLiveBearerRefresher, type LiveSessionSnapshot } from "@/lib/console/live-session"
 import { sessionIsConsistent, shouldCommitSession } from "@/lib/console/session-consistency"
 import { signInBlocksInitialLoad, signInNeedsLocalApply } from "@/lib/console/sign-in-transition"
 
@@ -150,6 +150,24 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
     } finally {
       if (gen === generation.current) setLoading(false)
     }
+  }, [])
+
+  useEffect(() => {
+    registerLiveBearerRefresher(async () => {
+      const auth = firebaseWebAuth()
+      const user = auth.currentUser
+      const before = readLiveSession()
+      if (!user || !before.uid || user.uid !== before.uid) return null
+      const token = await user.getIdToken(true)
+      const after = readLiveSession()
+      if (after.generation !== before.generation || after.uid !== user.uid || auth.currentUser?.uid !== user.uid) {
+        return null
+      }
+      publishLiveSession({ ...after, idToken: token })
+      setSession((current) => (current.user?.uid === user.uid ? { ...current, idToken: token } : current))
+      return token
+    })
+    return () => registerLiveBearerRefresher(null)
   }, [])
 
   useEffect(() => {

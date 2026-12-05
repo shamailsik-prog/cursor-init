@@ -218,6 +218,16 @@ describe("live session ownership", () => {
     expect(notice).toContain("at least")
   })
 
+  it("C3 a shared run id does not attach the other user's op", () => {
+    noteDispatchedCall({ uid: "uid-a", generation: 1, runId: 4 }, "record_case_number")
+    noteDispatchedCall({ uid: "uid-b", generation: 1, runId: 4 }, "B_PRIVATE_ACTION")
+    noteCancelledStep("uid-a", 1, 4, [])
+    const notice = cancellationNoticeFor("uid-a") ?? ""
+    expect(notice).toContain("record_case_number")
+    expect(notice).not.toContain("B_PRIVATE_ACTION")
+    expect(cancellationNoticeFor("uid-b")).toBeNull()
+  })
+
   it("logs an unknown outcome when a call times out and the session is unchanged", async () => {
     live("uid-a", 6)
     const slot = { current: { generation: 0, uid: "", runId: 0 } }

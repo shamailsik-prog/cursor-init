@@ -3,6 +3,7 @@
  * call. A switch or sign-out publishes a new generation before the next call.
  */
 
+import { bearerNeedsRefresh } from "@/lib/console/bearer-freshness"
 import {
   executeConsoleApiCall,
   isConsoleCallTimeout,
@@ -52,6 +53,29 @@ export function publishLiveSession(next: LiveSessionSnapshot) {
 
 export function readLiveSession(): LiveSessionSnapshot {
   return live
+}
+
+type BearerRefresher = () => Promise<string | null>
+let bearerRefresher: BearerRefresher | null = null
+
+/** The signed-in Firebase user refreshes its own token. Tests register a fake. */
+export function registerLiveBearerRefresher(next: BearerRefresher | null): void {
+  bearerRefresher = next
+}
+
+export async function refreshLiveBearer(): Promise<string | null> {
+  if (!bearerRefresher) return null
+  return bearerRefresher()
+}
+
+/** Replace a near-expiry bearer without changing the session generation. */
+export async function refreshLiveBearerIfStale(): Promise<void> {
+  const current = readLiveSession()
+  if (!current.idToken || !bearerNeedsRefresh(current.idToken)) return
+  const next = await refreshLiveBearer()
+  const after = readLiveSession()
+  if (!next || after.generation !== current.generation || after.uid !== current.uid) return
+  if (after.idToken !== next) publishLiveSession({ ...after, idToken: next })
 }
 
 /** The step started under a session that is no longer the one on screen. */
@@ -185,7 +209,18 @@ export async function guardedConsoleCall(
   onLog: (log: GuardedCallLog) => void
 ): Promise<Pick<ConsoleApiCallResult, "ok" | "status" | "body">> {
   assertStepStillOwnsSession(owner)
-  const current = readLiveSession()
+  let current = readLiveSession()
+  if (current.idToken && bearerNeedsRefresh(current.idToken)) {
+    const refreshed = await refreshLiveBearer()
+    assertStepStillOwnsSession(owner)
+    if (refreshed) {
+      const after = readLiveSession()
+      if (after.generation === owner.generation && after.uid === owner.uid && after.idToken !== refreshed) {
+        publishLiveSession({ ...after, idToken: refreshed })
+      }
+      current = { ...readLiveSession(), idToken: refreshed }
+    }
+  }
   const op = callOpName(options.step, options.body)
   noteDispatchedCall(owner, op)
   const { step: _step, timeoutMs, ...request } = options

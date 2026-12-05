@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
@@ -37,5 +37,18 @@ describe("production bundle bridge scan", () => {
     const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
     const result = run(dir)
     expect(result.status).toBe(0)
+  })
+
+  it("exits 1 when a bundle file cannot be read", () => {
+    const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
+    const file = path.join(dir, ".next/static/chunks/app.js")
+    chmodSync(file, 0)
+    try {
+      const result = run(dir)
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("EACCES")
+    } finally {
+      chmodSync(file, 0o644)
+    }
   })
 })

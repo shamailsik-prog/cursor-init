@@ -48,7 +48,7 @@ export NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL="http://${FUNC_HOST}/${PROJEC
 
 eval "$(node scripts/seed-e2e-ops-matter.mjs)"
 
-if [[ -z "${E2E_CONSOLE_EMAIL:-}" || -z "${E2E_CONSOLE_PASSWORD:-}" || -z "${E2E_OPS_MATTER_ID:-}" || -z "${E2E_OPS_UID:-}" || -z "${E2E_OPS_FIRM_ID:-}" ]]; then
+if [[ -z "${E2E_CONSOLE_EMAIL:-}" || -z "${E2E_CONSOLE_PASSWORD:-}" || -z "${E2E_OPS_MATTER_ID:-}" || -z "${E2E_OPS_UID:-}" || -z "${E2E_OPS_FIRM_ID:-}" || -z "${E2E_OPS_EMAIL_C:-}" || -z "${E2E_OPS_PASSWORD_C:-}" || -z "${E2E_OPS_UID_C:-}" ]]; then
   echo "FAIL: ops seed did not export the session" >&2
   exit 1
 fi
@@ -76,19 +76,25 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Next 16 answers the first request, then exits to print a security notice.
+# wait_ready can succeed on that request. A process that is gone two seconds
+# later is that stop. Retry the same command. Do not upgrade Next.
+next_stayed_up() {
+  sleep 2
+  kill -0 "$E2E_NEXT_PID" 2>/dev/null
+}
+
 e2e_start_next "$PORT"
-if ! wait_ready; then
-  # A fresh Next 16 install stops the first `next dev` to print a security
-  # notice and asks for a retry. Retry the same command. Do not upgrade Next.
+if ! wait_ready || ! next_stayed_up; then
   e2e_stop_next "$PORT" || true
   sleep 1
   e2e_start_next "$PORT"
 fi
-if ! wait_ready; then
+if ! wait_ready || ! next_stayed_up; then
   echo "FAIL: Next dev did not become ready on ${PLAYWRIGHT_BASE_URL}" >&2
   tail -40 "$E2E_NEXT_LOG" >&2 || true
   exit 1
 fi
 
 # shellcheck disable=SC2086
-npx playwright test ${E2E_OPS_SPECS:-tests/e2e/ops-session-identity.spec.ts tests/e2e/ops-session-switch.spec.ts tests/e2e/ops-session-inflight.spec.ts}
+npx playwright test ${E2E_OPS_SPECS:-tests/e2e/ops-session-identity.spec.ts tests/e2e/ops-session-switch.spec.ts tests/e2e/ops-session-inflight.spec.ts tests/e2e/ops-call-hang.spec.ts tests/e2e/ops-session-cross-user.spec.ts}

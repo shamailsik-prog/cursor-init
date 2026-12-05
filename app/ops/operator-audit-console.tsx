@@ -27,6 +27,7 @@ import {
   type StepOwner,
 } from "@/lib/console/live-session"
 import { committeeBrainConsoleBody } from "@/lib/console/committee-brain-matter"
+import { bindSecondActorApproval } from "@/lib/console/second-actor-client"
 import type { IdempotentUserAction } from "@/lib/console/idempotency"
 
 type ApiLog = {
@@ -89,7 +90,8 @@ export function OperatorAuditConsole() {
 
   async function runApiCallWithStatus(options: ApiCallOptions): Promise<ApiCallResult> {
     const runId = stepOwner.current.runId
-    return guardedConsoleCall(stepOwner.current, options, (log) => appendLog({ ...log, runId }))
+    const body = await bindSecondActorApproval(options.body)
+    return guardedConsoleCall(stepOwner.current, { ...options, body }, (log) => appendLog({ ...log, runId }))
   }
 
   async function runApiCall(options: ApiCallOptions): Promise<unknown> {

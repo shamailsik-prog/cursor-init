@@ -4,6 +4,7 @@ import { parseLimit, parseCursor } from "@/platform/http/pagination"
 import { fingerprintOf } from "@/platform/http/validation"
 import { PublicError } from "@/platform/http/publicError"
 import { withSession, type HandlerSession } from "@/platform/http/withSession"
+import { dualControlSecondUid, refuseDualControl } from "@/platform/auth/secondActorApproval"
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_FILINGS } from "@/platform/authority/f02Routes"
 import { gateByFlag } from "@/platform/flags/routeGate"
@@ -7166,6 +7167,13 @@ async function handlePost(request: Request, session: HandlerSession | null) {
   const repos: FirmBoundSpineRepositories = bindRouteRepos(spineRepos, firmScope)
 
   try {
+    const dualControlRefusal = refuseDualControl(session, parsed)
+    if (dualControlRefusal) {
+      return NextResponse.json(
+        { error: dualControlRefusal.error, code: dualControlRefusal.code },
+        { status: dualControlRefusal.status }
+      )
+    }
     if (parsed.action === "create_package") {
       if (
         !parsed.actorId ||
@@ -9790,10 +9798,6 @@ async function handlePost(request: Request, session: HandlerSession | null) {
           { status: 403 }
         )
       }
-      // Four-eyes: the second approver may not be the actor. TODO(E-24 chain
-      // freeze): the second approval is still asserted by id in this request
-      // rather than confirmed by the approver's own authenticated session; that
-      // flow is out of scope while this chain is slated for freeze.
       if (parsed.secondApproverId && parsed.secondApproverId === actor.id) {
         return NextResponse.json(
           { error: "second approver must be a different partner", code: "self_approval_forbidden" },
@@ -11037,7 +11041,8 @@ async function handlePost(request: Request, session: HandlerSession | null) {
           { status: 422 }
         )
       }
-      if (attestation.secondReviewerId && attestation.secondReviewerId !== actor.id) {
+      const reviewerId = dualControlSecondUid(parsed) ?? actor.id
+      if (attestation.secondReviewerId && attestation.secondReviewerId !== reviewerId) {
         return NextResponse.json(
           { error: "only the designated second reviewer may review this attestation" },
           { status: 403 }
@@ -11052,9 +11057,9 @@ async function handlePost(request: Request, session: HandlerSession | null) {
       const updated = {
         ...attestation,
         status: parsed.decision === "approve" ? ("attested" as const) : ("rejected" as const),
-        secondReviewedBy: actor.id,
+        secondReviewedBy: reviewerId,
         secondReviewedAt: now,
-        notes: [...attestation.notes, `${new Date(now).toISOString()} ${actor.id}: ${note}`],
+        notes: [...attestation.notes, `${new Date(now).toISOString()} ${reviewerId}: ${note}`],
         updatedAt: now,
       }
       await repos.filingEscalationClosureAttestations.upsert(updated)
@@ -18828,10 +18833,6 @@ async function handlePost(request: Request, session: HandlerSession | null) {
       if (actor.role !== "partner") {
         return NextResponse.json({ error: "extend_breach_waiver requires partner role" }, { status: 403 })
       }
-      // Four-eyes: the second approver may not be the actor. TODO(E-24 chain
-      // freeze): the second approval is still asserted by id in this request
-      // rather than confirmed by the approver's own authenticated session; that
-      // flow is out of scope while this chain is slated for freeze.
       if (parsed.secondApproverId && parsed.secondApproverId === actor.id) {
         return NextResponse.json(
           { error: "second approver must be a different partner", code: "self_approval_forbidden" },

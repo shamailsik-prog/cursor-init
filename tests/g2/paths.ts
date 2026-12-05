@@ -421,6 +421,8 @@ export const OUT_OF_SCOPE_MODULES: Record<string, string> = {
   "/api/g0/normalise": "G-0 case-number normaliser (no tenant data)",
   "/api/d2/whatsapp":
     "D2-1 §8 webhook, flag D2_WHATSAPP_GRAMMAR default off; refuses before any tenant read and has no phone-to-user binding. Re-run G-2 when the flag is on and binding exists.",
+  "/api/p5/dual-control":
+    "P5 second-actor approval mint. The ticket is checked on the filing write. This route returns no tenant read.",
 }
 
 /**

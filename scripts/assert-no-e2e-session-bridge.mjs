@@ -9,12 +9,19 @@ const needle = "__sikanderE2eSession"
 const root = path.resolve(".next")
 const hits = []
 
+function failScan(err, full) {
+  const code = err && err.code ? err.code : "UNKNOWN"
+  console.error(`bridge scan failed (${code}) at ${full}`)
+  process.exit(1)
+}
+
 function walk(dir) {
   let entries
   try {
     entries = readdirSync(dir)
-  } catch {
-    return false
+  } catch (err) {
+    if (err && err.code === "ENOENT") return false
+    failScan(err, dir)
   }
   for (const name of entries) {
     const full = path.join(dir, name)
@@ -22,8 +29,12 @@ function walk(dir) {
     try {
       text = readFileSync(full)
     } catch (err) {
-      if (err && err.code === "EISDIR") walk(full)
-      continue
+      if (err && err.code === "ENOENT") continue
+      if (err && err.code === "EISDIR") {
+        walk(full)
+        continue
+      }
+      failScan(err, full)
     }
     if (name.endsWith(".js") && text.includes(needle)) {
       hits.push(path.relative(root, full))
