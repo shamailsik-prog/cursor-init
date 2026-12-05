@@ -15,7 +15,6 @@ export function SessionActorPanel() {
   const auth = useConsoleAuth()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
-  const [switchError, setSwitchError] = useState<string | null>(null)
 
   return (
     <div className="space-y-4">
@@ -43,12 +42,11 @@ export function SessionActorPanel() {
         className="flex flex-wrap items-end gap-2"
         onSubmit={async (event) => {
           event.preventDefault()
-          setSwitchError(null)
           try {
             await auth.signIn(email, password)
             setPassword("")
-          } catch (err) {
-            setSwitchError(err instanceof Error ? err.message : "Session switch failed")
+          } catch {
+            // auth.error stays on the provider, so the message survives the submit.
           }
         }}
       >
@@ -77,7 +75,7 @@ export function SessionActorPanel() {
         <Button type="submit" variant="secondary" className="h-11 rounded-none md:h-8">
           Switch session
         </Button>
-        {switchError ? <p className="text-destructive text-sm">{switchError}</p> : null}
+        {auth.error ? <p className="text-destructive text-sm">{auth.error}</p> : null}
       </form>
     </div>
   )

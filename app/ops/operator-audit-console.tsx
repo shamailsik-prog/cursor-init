@@ -6993,7 +6993,7 @@ export function OperatorAuditConsole() {
 
   }
 
-  const sessionReady = !consoleAuth.loading && Boolean(consoleAuth.idToken && sessionUserId && sessionFirmId)
+  const sessionReady = Boolean(consoleAuth.idToken && sessionUserId && sessionFirmId)
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">

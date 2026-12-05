@@ -10,7 +10,7 @@ export function ConsoleAuthBanner() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
 
-  if (auth.loading) {
+  if (auth.loading && !auth.idToken) {
     return (
       <p className="text-xs text-muted-foreground px-4 py-2 border-b">
         Checking Firebase session…
@@ -30,6 +30,7 @@ export function ConsoleAuthBanner() {
         <Button type="button" size="sm" variant="outline" onClick={() => auth.signOutUser()}>
           Sign out
         </Button>
+        {auth.error ? <span className="text-destructive">{auth.error}</span> : null}
       </div>
     )
   }
