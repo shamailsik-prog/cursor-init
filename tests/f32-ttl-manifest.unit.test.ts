@@ -14,6 +14,8 @@ describe("F32 TTL manifest (R4-002)", () => {
         "idempotency_effects",
         "idempotency_keys",
         "rate_limits",
+        "second_actor_approval_rates",
+        "second_actor_approvals",
         "upload_sessions",
         "whatsapp_outbound_keys",
       ].sort(),
