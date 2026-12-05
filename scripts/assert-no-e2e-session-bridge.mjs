@@ -9,12 +9,19 @@ const needle = "__sikanderE2eSession"
 const root = path.resolve(".next")
 const hits = []
 
+function failScan(err, full) {
+  const code = err && err.code ? err.code : "UNKNOWN"
+  console.error(`bridge scan failed (${code}) at ${full}`)
+  process.exit(1)
+}
+
 function walk(dir) {
   let entries
   try {
     entries = readdirSync(dir)
-  } catch {
-    return false
+  } catch (err) {
+    if (err && err.code === "ENOENT") return false
+    failScan(err, dir)
   }
   for (const name of entries) {
     const full = path.join(dir, name)
@@ -22,10 +29,14 @@ function walk(dir) {
     try {
       text = readFileSync(full)
     } catch (err) {
-      if (err && err.code === "EISDIR") walk(full)
-      continue
+      if (err && err.code === "ENOENT") continue
+      if (err && err.code === "EISDIR") {
+        walk(full)
+        continue
+      }
+      failScan(err, full)
     }
-    if (name.endsWith(".js") && text.includes(needle)) {
+    if ((name.endsWith(".js") || name.endsWith(".js.map")) && text.includes(needle)) {
       hits.push(path.relative(root, full))
     }
   }
@@ -37,6 +48,10 @@ const serverOk = walk(path.join(root, "server"))
 if (!staticOk && !serverOk) {
   console.error(`missing production build output at ${root}`)
   process.exit(2)
+}
+if (!staticOk) {
+  console.error(`missing production build output at ${root}/static`)
+  process.exit(1)
 }
 if (hits.length > 0) {
   console.error(`production bundle contains the e2e session bridge:\n${hits.join("\n")}`)

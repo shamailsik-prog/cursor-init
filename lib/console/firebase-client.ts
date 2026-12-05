@@ -1,5 +1,5 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app"
-import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut, type Auth } from "firebase/auth"
+import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth"
 import {
   FirebaseWebConfigError,
   resolveFirebaseWebConfig,
@@ -32,7 +32,7 @@ function firebaseWebEnv(): NodeJS.ProcessEnv {
 
 export function firebaseWebApp(): FirebaseApp {
   const config = resolveFirebaseWebConfig(firebaseWebEnv())
-  const existing = getApps()[0]
+  const existing = getApps().find((app) => app.name === "[DEFAULT]")
   if (existing) {
     if (existing.options.projectId !== config.projectId) throw new FirebaseWebConfigError("mismatch")
     return existing
@@ -45,32 +45,39 @@ export function firebaseWebApp(): FirebaseApp {
 
 let authEmulatorConnected = false
 
-export function firebaseWebAuth(): Auth {
-  const auth = getAuth(firebaseWebApp())
-  const host =
+export function firebaseAuthEmulatorHost(): string {
+  return (
     process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST?.trim() ||
     (typeof window !== "undefined"
-      ? (window as unknown as { __FIREBASE_AUTH_EMULATOR_HOST__?: string })
-          .__FIREBASE_AUTH_EMULATOR_HOST__
-      : undefined)
+      ? (window as unknown as { __FIREBASE_AUTH_EMULATOR_HOST__?: string }).__FIREBASE_AUTH_EMULATOR_HOST__
+      : "") ||
+    ""
+  )
+}
+
+export function namedFirebaseApp(name: string): FirebaseApp {
+  const config = resolveFirebaseWebConfig(firebaseWebEnv())
+  const existing = getApps().find((app) => app.name === name)
+  if (existing) {
+    if (existing.options.projectId !== config.projectId) throw new FirebaseWebConfigError("mismatch")
+    return existing
+  }
+  return initializeApp({ projectId: config.projectId, apiKey: config.apiKey }, name)
+}
+
+export function firebaseWebAuth(): Auth {
+  const auth = getAuth(firebaseWebApp())
+  const host = firebaseAuthEmulatorHost()
   if (host && !authEmulatorConnected) {
     connectAuthEmulator(auth, `http://${host}`, { disableWarnings: true })
     authEmulatorConnected = true
   }
   // Dev/emulator only. The in-flight spec changes the Firebase user while a
   // step is busy. signIn itself refuses that, so the per-call guard is what
-  // stops the next write. Production builds do not set the emulator host.
+  // stops the next write. The import sits in a branch the production compiler
+  // drops, so the bridge module is absent from the production graph and its maps.
   if (typeof window !== "undefined" && process.env.NODE_ENV !== "production" && host) {
-    const bridge = window as unknown as {
-      __sikanderE2eSession?: {
-        signIn: (email: string, password: string) => Promise<unknown>
-        signOut: () => Promise<void>
-      }
-    }
-    bridge.__sikanderE2eSession = {
-      signIn: (email, password) => signInWithEmailAndPassword(auth, email, password),
-      signOut: () => signOut(auth),
-    }
+    void import("@/lib/console/e2e-session-bridge").then((mod) => mod.installE2eSessionBridge(auth))
   }
   return auth
 }

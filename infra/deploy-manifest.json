@@ -375,6 +375,8 @@
       { "collectionGroup": "idempotency_keys", "fieldPath": "expiresAt", "writers": ["functions/src/http/idempotency.ts"] },
       { "collectionGroup": "idempotency_effects", "fieldPath": "expiresAt", "writers": ["functions/src/http/idempotency.ts"] },
       { "collectionGroup": "rate_limits", "fieldPath": "expiresAt", "writers": ["functions/src/http/rateLimit.ts"] },
+      { "collectionGroup": "second_actor_approval_rates", "fieldPath": "expiresAt", "writers": ["platform/auth/secondActorTickets.ts"] },
+      { "collectionGroup": "second_actor_approvals", "fieldPath": "expiresAt", "writers": ["platform/auth/secondActorTickets.ts"] },
       { "collectionGroup": "conflict_index_breaks", "fieldPath": "expiresAt", "writers": ["functions/src/d1/conflict/registryTriggers.ts"] },
       { "collectionGroup": "counters", "fieldPath": "expiresAt", "writers": ["functions/src/d1/dailyLimit.ts"] },
       { "collectionGroup": "whatsapp_outbound_keys", "fieldPath": "expiresAt", "writers": ["services/d2-1/outboundKeys.ts"] },

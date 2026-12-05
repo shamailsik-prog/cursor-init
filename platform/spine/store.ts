@@ -137,7 +137,6 @@ export type Intimation = {
   notifiedAt: number
   confirmedAt: number | null
 }
-
 export type AuditEntry = {
   id?: string
   firmId?: string
@@ -146,7 +145,8 @@ export type AuditEntry = {
   target: string
   classification: Classification
   reason?: string
-  /** citation_gate_override rows: the authorities cleared, as "<ref>:<VERIFIED|UNVERIFIED|OVERRULED>". */
+  secondActorId?: string
+  claimedSecondActorUid?: string
   overriddenAuthorities?: string[]
   authBoundary?: TenancyAuthBoundary
   sessionReferenceId?: string | null

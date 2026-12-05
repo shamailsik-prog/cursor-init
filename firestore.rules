@@ -518,6 +518,8 @@ service cloud.firestore {
     match /audit_log/{id}      { allow read: if sameFirm() && isPartner(); allow write: if false; }
     // R3 N13: full rows that could not be persisted; written by the server (Admin SDK) only.
     match /audit_dead_letter/{id} { allow read, write: if false; }
+    match /second_actor_approvals/{id} { allow read, write: if false; }
+    match /second_actor_approval_rates/{id} { allow read, write: if false; }
     // Audit F11: a request's audit rows staged in each effect write's own commit, drained by the reconciler; server only.
     match /audit_outbox/{id} { allow read, write: if false; }
     // Audit F42: the deletion protocol (matter tombstones, deletion requests and their per-store acknowledgements, legal

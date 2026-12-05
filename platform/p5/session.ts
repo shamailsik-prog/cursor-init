@@ -220,6 +220,23 @@ async function getVerifier(): Promise<IdTokenVerifier> {
   return verifierPromise
 }
 
+/** Verify a second actor's ID token on its own. Does not use the session bearer. */
+export async function verifyBearerIdToken(token: string): Promise<{
+  uid: string
+  role?: string
+  clearanceLevel?: string
+  firmId?: string
+}> {
+  const verify = await getVerifier()
+  const decoded = await verify(token)
+  return {
+    uid: decoded.uid,
+    role: typeof decoded.role === "string" ? decoded.role : undefined,
+    clearanceLevel: typeof decoded.clearanceLevel === "string" ? decoded.clearanceLevel : undefined,
+    firmId: typeof decoded.firmId === "string" ? decoded.firmId : undefined,
+  }
+}
+
 /** Test hook: forget the cached firebase-admin verifier (so env/mocks can change). */
 export function resetSessionStateForTests(): void {
   verifierPromise = null

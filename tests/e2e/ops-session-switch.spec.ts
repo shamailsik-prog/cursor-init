@@ -84,21 +84,42 @@ test("actor fields follow the signed-in uid across two sessions", async ({ page 
     await page.getByRole("button", { name: /Read filings dispatch view/ }).click()
     const operatorRequest = await dispatchRead
     expect(operatorRequest.url()).toContain(`userId=${encodeURIComponent(uid)}`)
-
-    const reviewer = page.waitForRequest(
-      (request) => (request.postData() ?? "").includes('"secondReviewerId"'),
-      { timeout: 120_000 }
-    )
-    await page.getByRole("button", { name: /Batch F actions/ }).click()
-    const reviewerRequest = await reviewer
-    expect(reviewerRequest.postData() ?? "").toContain(`"secondReviewerId":"${uid}"`)
-    await expect(page.getByRole("button", { name: /Dispatch update/ })).toBeEnabled({ timeout: 120_000 })
     return uid
+  }
+
+  async function approveUntilDispatch() {
+    const dialog = page.getByTestId("second-actor-dialog")
+    const dispatch = page.getByRole("button", { name: /Dispatch update/ })
+    const deadline = Date.now() + 120_000
+    while (Date.now() < deadline) {
+      if (await dispatch.isEnabled().catch(() => false)) return
+      if (await dialog.isVisible().catch(() => false)) {
+        await page.getByTestId("second-actor-email").fill(requiredEnv("E2E_OPS_EMAIL_C"))
+        await page.getByTestId("second-actor-password").fill(requiredEnv("E2E_OPS_PASSWORD_C"))
+        await page.getByTestId("second-actor-submit").click()
+        await expect(dialog).toBeHidden({ timeout: 20_000 })
+      } else {
+        await page.waitForTimeout(250)
+      }
+    }
+    throw new Error("dual-control prompts did not finish")
   }
 
   await page.goto("/ops")
   await signIn(page, emailA, passwordA)
   const first = await actorFieldsFor(uidA, firmA)
+  const reviewer = page.waitForRequest(
+    (request) => (request.postData() ?? "").includes('"secondReviewerId"'),
+    { timeout: 120_000 }
+  )
+  await page.getByRole("button", { name: /Batch F actions/ }).click()
+  const approving = approveUntilDispatch()
+  const reviewerRequest = await reviewer
+  const reviewerBody = reviewerRequest.postData() ?? ""
+  expect(reviewerBody).toContain(`"actorId":"${uidA}"`)
+  expect(reviewerBody).toContain(`"secondReviewerId":"${requiredEnv("E2E_OPS_UID_C")}"`)
+  expect(tokenUid(reviewerRequest.headers().authorization)).toBe(uidA)
+  await approving
   await switchSession(page, emailB, passwordB)
   const second = await actorFieldsFor(uidB, firmB)
   expect(first).not.toBe(second)

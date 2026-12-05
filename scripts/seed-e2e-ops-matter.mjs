@@ -147,6 +147,19 @@ await db.collection("firms").doc(firmIdB).set({
   mfaEnforcedRoles: [],
 })
 
+const emailC = `e2e-ops-c-${randomUUID().slice(0, 8)}@example.test`
+const passwordC = `emu-${randomUUID().slice(0, 12)}`
+const userC = await auth.createUser({ email: emailC, password: passwordC })
+await auth.setCustomUserClaims(userC.uid, { firmId, role, clearanceLevel })
+await db.collection("users").doc(userC.uid).set({
+  firmId,
+  role,
+  clearanceLevel,
+  mfaEnabled: false,
+  active: true,
+  createdAt: FieldValue.serverTimestamp(),
+})
+
 process.stderr.write(`seeded ops matter ${opened.matterId} for firm ${firmId}\n`)
 process.stdout.write(`export E2E_CONSOLE_EMAIL='${email}'\n`)
 process.stdout.write(`export E2E_CONSOLE_PASSWORD='${password}'\n`)
@@ -157,3 +170,6 @@ process.stdout.write(`export E2E_OPS_EMAIL_B='${emailB}'\n`)
 process.stdout.write(`export E2E_OPS_PASSWORD_B='${passwordB}'\n`)
 process.stdout.write(`export E2E_OPS_UID_B='${userB.uid}'\n`)
 process.stdout.write(`export E2E_OPS_FIRM_ID_B='${firmIdB}'\n`)
+process.stdout.write(`export E2E_OPS_EMAIL_C='${emailC}'\n`)
+process.stdout.write(`export E2E_OPS_PASSWORD_C='${passwordC}'\n`)
+process.stdout.write(`export E2E_OPS_UID_C='${userC.uid}'\n`)

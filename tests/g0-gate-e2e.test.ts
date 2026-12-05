@@ -142,10 +142,12 @@ function buildBaseTree(): string {
     "platform/documents/uploadStagingStore.ts",
     "platform/documents/uploadSessionRecord.ts",
     "corpus_service/scraper/models.py",
-    // FA-F42-R1-008 (spec R28): a server-only collection must be named in code, not only in firestore.rules; these two
-    // files hold the constants (AUDIT_OUTBOX_COLLECTION, MATTER_TOMBSTONES) the copied Functions sources name them by.
+    // FA-F42-R1-008 (spec R28): a server-only collection must be named in code, not only in firestore.rules; these
+    // files hold the constants (AUDIT_OUTBOX_COLLECTION, MATTER_TOMBSTONES, SECOND_ACTOR_TICKET_COLLECTION,
+    // SECOND_ACTOR_RATE_COLLECTION) the copied tree names them by.
     "platform/persistence/auditOutboxContract.ts",
     "platform/retention/tombstone.ts",
+    "platform/auth/secondActorTickets.ts",
     // W1-Q14R3: whatsapp_outbound_keys is a manifest TTL writer and is named only by
     // WHATSAPP_OUTBOUND_KEYS_COLLECTION. The stripped tree has to contain that file, the same
     // way the two files above name server-only collections, or checks [20] and [22] fail.

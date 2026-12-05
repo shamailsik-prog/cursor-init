@@ -3,6 +3,7 @@
  * call. A switch or sign-out publishes a new generation before the next call.
  */
 
+import { bearerNeedsRefresh } from "@/lib/console/bearer-freshness"
 import {
   executeConsoleApiCall,
   isConsoleCallTimeout,
@@ -52,6 +53,29 @@ export function publishLiveSession(next: LiveSessionSnapshot) {
 
 export function readLiveSession(): LiveSessionSnapshot {
   return live
+}
+
+type BearerRefresher = () => Promise<string | null>
+let bearerRefresher: BearerRefresher | null = null
+
+/** The signed-in Firebase user refreshes its own token. Tests register a fake. */
+export function registerLiveBearerRefresher(next: BearerRefresher | null): void {
+  bearerRefresher = next
+}
+
+export async function refreshLiveBearer(): Promise<string | null> {
+  if (!bearerRefresher) return null
+  return bearerRefresher()
+}
+
+/** Replace a near-expiry bearer without changing the session generation. */
+export async function refreshLiveBearerIfStale(): Promise<void> {
+  const current = readLiveSession()
+  if (!current.idToken || !bearerNeedsRefresh(current.idToken)) return
+  const next = await refreshLiveBearer()
+  const after = readLiveSession()
+  if (!next || after.generation !== current.generation || after.uid !== current.uid) return
+  if (after.idToken !== next) publishLiveSession({ ...after, idToken: next })
 }
 
 /** The step started under a session that is no longer the one on screen. */
@@ -137,7 +161,17 @@ function describeCall(call: TrackedCall): string {
  * uid, generation, and run, including one whose response never came back.
  * Drop those logs from the list the next session renders.
  */
-export function noteCancelledStep<T extends { runId: number }>(
+export function logsAfterCancel<T extends { runId: number; uid?: string; generation?: number }>(
+  logs: readonly T[],
+  owner: { uid: string; generation: number; runId: number }
+): T[] {
+  return logs.filter((log) => {
+    if (log.uid) return !(log.uid === owner.uid && log.generation === owner.generation && log.runId === owner.runId)
+    return log.runId !== owner.runId
+  })
+}
+
+export function noteCancelledStep<T extends { runId: number; uid?: string; generation?: number }>(
   uid: string,
   generation: number,
   runId: number,
@@ -151,7 +185,19 @@ export function noteCancelledStep<T extends { runId: number }>(
     const call = tracked[i]
     if (call && call.uid === uid && call.generation === generation && call.runId === runId) tracked.splice(i, 1)
   }
-  return logs.filter((log) => log.runId !== runId)
+  return logsAfterCancel(logs, { uid, generation, runId })
+}
+
+/** The latest tracked call, for the dev session bridge. */
+export function lastTrackedCall(): { uid: string; generation: number; runId: number } | null {
+  const last = tracked[tracked.length - 1]
+  if (!last) return null
+  return { uid: last.uid, generation: last.generation, runId: last.runId }
+}
+
+/** Record one tracked call, for the dev session bridge. */
+export function recordTrackedCall(call: { uid: string; generation: number; runId: number; op: string }): void {
+  tracked.push({ ...call, status: null })
 }
 
 /** Drop this step's calls after it finishes, so they cannot attach to a later notice. */
@@ -185,7 +231,18 @@ export async function guardedConsoleCall(
   onLog: (log: GuardedCallLog) => void
 ): Promise<Pick<ConsoleApiCallResult, "ok" | "status" | "body">> {
   assertStepStillOwnsSession(owner)
-  const current = readLiveSession()
+  let current = readLiveSession()
+  if (current.idToken && bearerNeedsRefresh(current.idToken)) {
+    const refreshed = await refreshLiveBearer()
+    assertStepStillOwnsSession(owner)
+    if (refreshed) {
+      const after = readLiveSession()
+      if (after.generation === owner.generation && after.uid === owner.uid && after.idToken !== refreshed) {
+        publishLiveSession({ ...after, idToken: refreshed })
+      }
+      current = { ...readLiveSession(), idToken: refreshed }
+    }
+  }
   const op = callOpName(options.step, options.body)
   noteDispatchedCall(owner, op)
   const { step: _step, timeoutMs, ...request } = options

@@ -304,6 +304,13 @@ const CORE_CALLS: CoreCall[] = [
     expect: 200,
   },
   {
+    route: "p5/dual-control",
+    method: "POST",
+    init: () => ({
+      body: { idToken: "second-token", opId: "op-boot", step: "record_closure_attestation" },
+    }),
+  },
+  {
     route: "p5/tenancy",
     method: "POST",
     init: () => ({
