@@ -212,6 +212,9 @@ describe("PR309-E-001 home Committee Brain renders a Functions 200", () => {
       const html = renderToStaticMarkup(createElement(CommitteeBrainResultPanel, { value: shape }))
       expect(html).toContain("agent")
     }
+    const empty = renderToStaticMarkup(createElement(CommitteeBrainResultPanel, { value: null }))
+    expect(empty).toContain("Response")
+    expect(empty).not.toContain("Outbound body")
     const masked = renderToStaticMarkup(
       createElement(CommitteeBrainResultPanel, {
         value: { outbound: { body: "masked text", metadata: { purpose: "summarise" } } },

@@ -181,7 +181,9 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
         json && typeof json === "object" && "result" in json && json.result !== undefined
           ? json.result
           : json
-      setP1Result(payload)
+      // A 200 with no body is still a result. null must not fall through to the
+      // pre-call placeholder.
+      setP1Result(payload ?? {})
     } catch (err) {
       setP1Result(null)
       setP1Error(
@@ -392,8 +394,9 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
                     <CommitteeBrainResultPanel value={p1Result} />
                   ) : (
                     <p className="text-muted-foreground text-sm">
-                      Submit public text to see the mask. Privileged/internal
-                      stays blocked (TODO(firm) DPA).
+                      Call Committee Brain to see whether Functions blocked it,
+                      with the classification and usage it returns. An outbound
+                      body is shown only when the response includes one.
                     </p>
                   )}
                 </div>

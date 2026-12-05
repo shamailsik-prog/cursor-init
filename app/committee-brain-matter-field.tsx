@@ -64,7 +64,7 @@ export function CommitteeBrainResultPanel({ value }: { value: unknown }) {
       ) : null}
       {view.outboundBody !== null ? (
         <>
-          <label className="text-xs tracking-wide uppercase">Outbound body (masked)</label>
+          <label className="text-xs tracking-wide uppercase">Outbound body</label>
           <pre className="bg-muted overflow-auto p-3 text-xs whitespace-pre-wrap">{view.outboundBody}</pre>
         </>
       ) : null}
