@@ -34,6 +34,11 @@ import type { CourtRecord, NormaliseResult } from "@/core/case-number-normaliser
 import type { DocumentType } from "@/lib/foundation-data"
 import { useConsoleAuth } from "@/app/console-auth-provider"
 import { SystemMonitor } from "@/app/system-monitor"
+import { CommitteeBrainMatterField } from "@/app/committee-brain-matter-field"
+import {
+  COMMITTEE_BRAIN_MATTER_MESSAGE,
+  committeeBrainMatterGate,
+} from "@/lib/console/committee-brain-matter"
 import { FunctionsApiBaseUrlError } from "@/lib/console/functions-emulator-url"
 import { committeeBrainViaFunctions } from "@/lib/console/functions-client"
 import { consoleHttpRequest } from "@/lib/console/http"
@@ -93,6 +98,7 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
   const [p1Classification, setP1Classification] = useState("public")
   const [p1Purpose, setP1Purpose] = useState("summarise")
   const [p1Parties, setP1Parties] = useState("Muhammad Ali Khan")
+  const [p1MatterId, setP1MatterId] = useState("")
   const [p1Result, setP1Result] = useState<CommitteeBrainResult | null>(null)
   const [p1Busy, setP1Busy] = useState(false)
   const [p1Error, setP1Error] = useState<string | null>(null)
@@ -148,6 +154,12 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
     setP1Busy(true)
     setP1Error(null)
     try {
+      const gate = committeeBrainMatterGate(p1MatterId)
+      if (!gate.ok) {
+        setP1Result(null)
+        setP1Error(gate.message)
+        return
+      }
       if (!consoleAuth.idToken) {
         setP1Result(null)
         setP1Error("Sign in to call the Functions Committee Brain API.")
@@ -158,6 +170,7 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
         .map((n) => n.trim())
         .filter(Boolean)
       const res = await committeeBrainViaFunctions(consoleAuth, {
+        matterId: gate.matterId,
         body: p1Body,
         classification: p1Classification,
         purpose: p1Purpose,
@@ -165,14 +178,14 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
       })
       const json = res.body as {
         result?: CommitteeBrainResult
-        error?: { code?: string } | string
+        error?: { code?: string; message?: string } | string
       }
       if (!res.ok) {
         setP1Result(null)
         const err =
           typeof json.error === "string"
             ? json.error
-            : json.error?.code ?? "Committee Brain request failed."
+            : json.error?.message ?? json.error?.code ?? "Committee Brain request failed."
         setP1Error(err)
         return
       }
@@ -322,6 +335,11 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
               </CardHeader>
               <CardContent className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-3">
+                  <CommitteeBrainMatterField
+                    matterId={p1MatterId}
+                    onMatterIdChange={setP1MatterId}
+                    message={p1Error === COMMITTEE_BRAIN_MATTER_MESSAGE ? p1Error : null}
+                  />
                   <label className="text-xs tracking-wide uppercase">
                     Classification
                   </label>
@@ -373,7 +391,7 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
                   >
                     {p1Busy ? "Calling P1…" : "Call Committee Brain"}
                   </Button>
-                  {p1Error ? (
+                  {p1Error && p1Error !== COMMITTEE_BRAIN_MATTER_MESSAGE ? (
                     <p className="text-destructive text-sm">{p1Error}</p>
                   ) : null}
                 </div>

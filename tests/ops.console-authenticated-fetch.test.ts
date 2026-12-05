@@ -53,6 +53,7 @@ describe("operator console authenticated fetch", () => {
         path: "/api/p1/committee-brain",
         body: {
           actorId: "partner_a",
+          matterId: "matter-chosen",
           body: "test",
           classification: "internal",
           purpose: "ops-audit",
@@ -62,6 +63,7 @@ describe("operator console authenticated fetch", () => {
       { functionsFetchImpl: functionsFetch }
     )
     expect(result.transport).toBe("functions")
+    expect(JSON.parse(String(capturedInit?.body))).toMatchObject({ matterId: "matter-chosen" })
     expect(capturedUrl).toBe(
       "http://127.0.0.1:59991/e2e-ui-001/api/platform/brain/committeeBrain"
     )
