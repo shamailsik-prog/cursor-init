@@ -20,11 +20,13 @@ import { checkPermission } from "@/platform/p5/checkPermission"
 import {
   gatedDraftText,
   ownCaseReferenceMatcher,
-  runDraftPreflight,
   type DraftPreflightInput,
 } from "@/services/d4-1/drafts"
 import { extractCitations } from "@/services/d4-2/citations"
 import { requireSupportedDraftBody, requireSupportedDraftTitle } from "@/services/d4-2/draftCharset"
+import { assessCanonicalFilingRelease, canonicalFilingRefusal, filingReleaseFor } from "@/services/d4-3/canonicalFilingDraft"
+
+export { FilingPrerequisiteError, prepareFilingDraft } from "@/services/d4-3/canonicalFilingDraft"
 import { verifyCitations } from "@/services/d4-2/draftingIntelligence"
 import type { PartnerOverride } from "@/services/d4-2/partnerOverride"
 
@@ -80,7 +82,7 @@ export function createFilingPackage(
   }
 ): {
   filingPackage: FilingPackage
-  preflight: ReturnType<typeof runDraftPreflight>
+  preflight: { ok: true; citationStatus: FilingPackage["citationStatus"]; citations: []; temporal: [] }
 } {
   const actor = store.users.get(input.actorId)
   if (!actor) throw new PublicError("unknown actor")
@@ -98,21 +100,20 @@ export function createFilingPackage(
   // read time — refused (422 unsupported_characters) if it fails the charset check — and pin and
   // analyse the normalised form.
   const body = requireSupportedDraftBody(draft.body)
-  // Module 33: the gate reads the draft being filed, not only the ids the caller lists.
-  const gate = runDraftPreflight(
-    store,
-    { ...input.preflight, draftBody: body, draftTitle: draft.title },
-    { recordOverride: true }
-  )
-  if (!gate.ok) throw new PublicError("preflight blocked filing package")
+  const title = requireSupportedDraftTitle(draft.title)
+  // The Next preflight is not a citation gate. A package exists only after gateDraft and
+  // approveDraft, recorded on the draft as filingRelease.
+  const missing = canonicalFilingRefusal(draft.id)
+  if (missing) throw missing
+  const assessed = assessCanonicalFilingRelease(filingReleaseFor(draft.id)!, body, title)
   const filingPackage: FilingPackage = {
     id: store.id("pkg"),
     firmId: matter.firmId,
     matterId: matter.id,
     draftId: draft.id,
     classification: draft.classification,
-    citationStatus: gate.citationStatus,
-    temporalAllOk: gate.temporal.every((row) => row.status === "OK"),
+    citationStatus: assessed.citationStatus,
+    temporalAllOk: assessed.temporalAllOk,
     status: "pending_partner_approval",
     createdBy: actor.id,
     createdAt: Date.now(),
@@ -135,7 +136,10 @@ export function createFilingPackage(
     target: filingPackage.id,
     classification: filingPackage.classification,
   })
-  return { filingPackage, preflight: gate }
+  return {
+    filingPackage,
+    preflight: { ok: true, citationStatus: assessed.citationStatus, citations: [], temporal: [] },
+  }
 }
 
 export type FilingPackageDecisionInput = {

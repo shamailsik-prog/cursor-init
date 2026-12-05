@@ -236,8 +236,8 @@ import { FilingChecklistIncompleteError, InvalidFilingProducedError } from "@/pl
 import {
   applyFilingPackageDecision,
   commitFilingPackageDecision,
-  createFilingPackage,
-  DraftChangedError,
+  createFilingPackage, prepareFilingDraft,
+  DraftChangedError, FilingPrerequisiteError,
   draftShouldBeLocked,
   PackageAlreadyDecidedError,
   planFilingPackageDecision,
@@ -7190,7 +7190,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
         return NextResponse.json({ error: "unknown actor" }, { status: 404 })
       }
       await syncFirmMembers(store, repos, actor.firmId)
-      await syncFirmMatters(store, repos, actor.firmId)
+      await syncFirmMatters(store, repos, actor.firmId); await prepareFilingDraft(store, parsed.draftId, actor.firmId)
       const created = createFilingPackage(store, {
         actorId: parsed.actorId,
         matterId: parsed.matterId,
@@ -19071,8 +19071,8 @@ async function handlePost(request: Request, session: HandlerSession | null) {
         { status: 422 }
       )
     }
-    if (err instanceof DraftChangedError || err instanceof PackageAlreadyDecidedError) {
-      return NextResponse.json({ error: err.message, code: err.code }, { status: 409 })
+    if (err instanceof DraftChangedError || err instanceof PackageAlreadyDecidedError || err instanceof FilingPrerequisiteError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err instanceof FilingPrerequisiteError ? err.httpStatus : 409 })
     }
     if (err instanceof FilingChecklistIncompleteError || err instanceof InvalidFilingProducedError) return NextResponse.json({ error: err.toErrorBody() }, { status: err.status })
     const message = publicErrorMessage(err, "filing package write failed")

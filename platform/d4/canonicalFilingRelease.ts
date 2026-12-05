@@ -1,0 +1,51 @@
+/**
+ * The proof a filing package requires, kept off `platform/spine/store.ts` (F41 spine budget).
+ * The filing loader and the test fixture are the only writers. A request body is not one.
+ */
+import type { FilingReleaseRecord } from "@/platform/d4/filingChecklistGate"
+
+export type CanonicalFilingGate = {
+  version: number
+  bodySha256: string
+  status: string
+  resultId: string
+  /** The draft summary says this run's override cleared the non-OK findings. */
+  overridden: boolean
+  temporalAllOk: boolean
+}
+
+export type CanonicalFilingOverride = {
+  version: number
+  bodySha256: string
+  resultId: string
+}
+
+export type CanonicalFilingRelease = {
+  status: "approved" | "draft"
+  locked: boolean
+  currentVersion: number
+  approvedVersion: number | null
+  approvedBy: string
+  currentBodySha256: string
+  /** Title the gate read, before the filing route normalises it. */
+  title: string
+  documentTypeId: string
+  gate: CanonicalFilingGate | null
+  override: CanonicalFilingOverride | null
+  filingChecklist: FilingReleaseRecord | null
+}
+
+const releases = new Map<string, CanonicalFilingRelease>()
+
+export function rememberFilingRelease(draftId: string, release: CanonicalFilingRelease): void {
+  releases.set(draftId, release)
+}
+
+export function filingReleaseFor(draftId: string): CanonicalFilingRelease | undefined {
+  return releases.get(draftId)
+}
+
+/** Test isolation. `resetRuntimeStoreForTests` calls this so a release cannot outlive its draft. */
+export function clearFilingReleasesForTests(): void {
+  releases.clear()
+}

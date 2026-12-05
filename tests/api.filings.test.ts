@@ -6,6 +6,7 @@ import { composeDraft } from "@/services/d4-1/drafts"
 import { getDocumentTypes } from "@/lib/foundation-data"
 import { withPetitionChecklist } from "./petitionFilingProduced"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 
 afterEach(() => {
   resetRuntimeStoreForTests()
@@ -28,7 +29,7 @@ function get(params: URLSearchParams) {
   return GET(new Request(`http://127.0.0.1/api/d4/filings?${params.toString()}`))
 }
 
-function seedMatterAndDraft() {
+function seedMatterAndDraft(ready = true) {
   const store = getRuntimeStore()
   const matter = createMatter(store, {
     firmId: "firmA",
@@ -57,16 +58,14 @@ function seedMatterAndDraft() {
       temporalCitations: [],
     },
   })
+  if (ready) markDraftReadyForFiling(store, draft.id)
   return { matterId: matter.id, draftId: draft.id }
 }
 
 describe("GET/POST /api/d4/filings", () => {
-  it("blocks filing package creation when preflight overruled gate fails", async () => {
-    const { matterId, draftId } = seedMatterAndDraft()
+  it("refuses a filing package for a draft that never passed the citation gate and approval", async () => {
+    const { matterId, draftId } = seedMatterAndDraft(false)
     const store = getRuntimeStore()
-    seedJudgment(store, "j-old", "Old authority", "single")
-    seedJudgment(store, "j-new", "Larger bench", "larger")
-    seedTreatment(store, "j-new", "j-old", "overruled", "larger")
 
     const blocked = await post(
       {
@@ -81,6 +80,7 @@ describe("GET/POST /api/d4/filings", () => {
       "58de6792-a8d0-4964-8440-9e8d48cecbab"
     )
     expect(blocked.status).toBe(422)
+    expect(((await blocked.json()) as { code: string }).code).toBe("draft_not_canonical")
 
     const spoofed = await post(
       {
@@ -111,14 +111,10 @@ describe("GET/POST /api/d4/filings", () => {
       },
       "8d2f3e4a-5b6c-4d7e-9f8a-0b1c2d3e4f05"
     )
-    expect(partnerSelf.status).toBe(200)
-    const overrides = store.audit.filter((row) => row.action === "citation_gate_override")
-    expect(overrides).toHaveLength(1)
-    expect(overrides[0]).toMatchObject({
-      actorId: "partner_a",
-      target: matterId,
-      reason: "Distinguished; later bench on different statute",
-    })
+    expect(partnerSelf.status).toBe(422)
+    expect(((await partnerSelf.json()) as { code: string }).code).toBe("draft_not_canonical")
+    expect([...store.filingPackages.values()]).toHaveLength(0)
+    expect(store.audit.filter((row) => row.action === "citation_gate_override")).toHaveLength(0)
   })
 
   it("re-runs the citation gate at approval: a newly overruled authority blocks approval unless the approving partner overrides with a reason (E-22)", async () => {
@@ -151,6 +147,7 @@ describe("GET/POST /api/d4/filings", () => {
         draftBody: "Relies on 2019 SCMR 1234.",
       },
     })
+    markDraftReadyForFiling(store, draft.id)
     const created = await post(
       {
         action: "create_package",
@@ -212,6 +209,7 @@ describe("GET/POST /api/d4/filings", () => {
         draftBody: "Relies on 2019 SCMR 1234.",
       },
     })
+    markDraftReadyForFiling(store, draft.id)
     const created = await post(
       { action: "create_package", actorId: "associate_a", matterId: matter.id, draftId: draft.id, classification: "internal" },
       "c16f8d4e-9c1a-4f3b-8d5e-8a7b9c0d1e13"

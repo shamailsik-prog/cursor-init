@@ -24,6 +24,7 @@ import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/run
 import { setFirestorePersistenceForTests } from "@/platform/persistence/runtimeRepositories"
 import { testAdminFirestore } from "@/tests/helpers/admin-firestore"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 import { getDocumentTypes } from "@/lib/foundation-data"
 
 const RULES = readFileSync("firestore.rules", "utf8")
@@ -305,6 +306,7 @@ describe("Runtime persistence mode", () => {
           temporalCitations: [],
         },
       })
+      markDraftReadyForFiling(getRuntimeStore(), draft.id)
 
       const createPkg = await filingsPost(
         new Request("http://127.0.0.1/api/d4/filings", {
@@ -10467,6 +10469,7 @@ describe("Runtime persistence mode", () => {
       )
       expect(composeRes.status).toBe(200)
       const composeJson = (await composeRes.json()) as { result: { draft: { id: string } } }
+      markDraftReadyForFiling(getRuntimeStore(), composeJson.result.draft.id)
 
       const createPkgRes = await filingsPost(
         new Request("http://127.0.0.1/api/d4/filings", {

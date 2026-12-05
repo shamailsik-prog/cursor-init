@@ -5,6 +5,7 @@ import { POST as FILINGS } from "@/app/api/d4/filings/route"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { recordCaseNumber } from "@/services/d6-1/caseNumber"
 import { getDocumentTypes } from "@/lib/foundation-data"
@@ -28,6 +29,7 @@ describe("listed judgment ids are pinned on the package and re-checked at approv
       classification: "internal",
       preflight: { actorId: "associate_a", matterId: m.id, classification: "internal", citedJudgmentIds: [], temporalCitations: [] },
     })
+    markDraftReadyForFiling(store, draft.id)
     const created = await post({ action: "create_package", actorId: "associate_a", matterId: m.id, draftId: draft.id, classification: "internal", citedJudgmentIds: ["j-listed", " j-listed "] })
     expect(created.status).toBe(200)
     const pkg = ((await created.json()) as { result: { filingPackage: { id: string; citedRefs: string[] } } }).result.filingPackage
@@ -55,6 +57,7 @@ describe("listed judgment ids are pinned on the package and re-checked at approv
       classification: "internal",
       preflight: { actorId: "associate_a", matterId: m.id, classification: "internal", citedJudgmentIds: [], temporalCitations: [] },
     })
+    markDraftReadyForFiling(store, draft.id)
     const created = await post({ action: "create_package", actorId: "associate_a", matterId: m.id, draftId: draft.id, classification: "internal" })
     expect(created.status).toBe(200)
     const pkg = ((await created.json()) as { result: { filingPackage: { id: string } } }).result.filingPackage

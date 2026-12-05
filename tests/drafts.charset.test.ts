@@ -9,6 +9,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import { checkDraftCharset, normaliseDraftBody } from "@/services/d4-2/draftCharset"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { getDocumentTypes } from "@/lib/foundation-data"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 
 const refused = (body: string) => {
   const r = checkDraftCharset(body)
@@ -123,6 +124,7 @@ describe("the refusal is enforced before compose, preflight, package creation an
     expect(res.status).toBe(200)
     const draftId = ((await res.json()) as { result: { draft: { id: string; body: string } } }).result.draft.id
     expect(store.drafts.get(draftId)?.body).toBe("Clean 12 pleading-text.")
+    markDraftReadyForFiling(store, draftId)
     const pkg = await post(FILINGS, "/api/d4/filings", { action: "create_package", actorId: "associate_a", matterId, draftId, classification: "internal" })
     expect(pkg.status).toBe(200)
     const sha = ((await pkg.json()) as { result: { filingPackage: { draftBodySha256: string } } }).result.filingPackage.draftBodySha256
@@ -139,6 +141,7 @@ describe("the refusal is enforced before compose, preflight, package creation an
     expect(pkg.status).toBe(422)
     expect(((await pkg.json()) as { code: string }).code).toBe("unsupported_characters")
     store.drafts.set(draftId, draft)
+    markDraftReadyForFiling(store, draftId)
     const ok = await post(FILINGS, "/api/d4/filings", { action: "create_package", actorId: "associate_a", matterId, draftId, classification: "internal" })
     const packageId = ((await ok.json()) as { result: { filingPackage: { id: string } } }).result.filingPackage.id
     store.drafts.set(draftId, { ...draft, body: "Clean ‮pleading." })

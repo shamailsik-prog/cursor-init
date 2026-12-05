@@ -9,6 +9,7 @@ import {
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 import { readFileSync } from "node:fs"
 import { FEATURE_FLAGS, getDocumentTypes } from "@/lib/foundation-data"
 import { withPetitionChecklist } from "./petitionFilingProduced"
@@ -59,6 +60,7 @@ function seedDraft() {
       temporalCitations: [],
     },
   })
+  markDraftReadyForFiling(store, draft.id)
   return { matterId: matter.id, draftId: draft.id }
 }
 

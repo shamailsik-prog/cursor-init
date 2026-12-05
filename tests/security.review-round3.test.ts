@@ -9,6 +9,7 @@ import { setTransportForTests } from "@/platform/p1/internalAICaller"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 import { getDocumentTypes } from "@/lib/foundation-data"
 
 let k = 0
@@ -140,6 +141,7 @@ describe("R3 a legacy 'bogus' stored label never breaks a listing", () => {
         temporalCitations: [],
       },
     })
+    markDraftReadyForFiling(store, draft.id)
     const created = await post(filingsPost, "http://127.0.0.1/api/d4/filings", {
       action: "create_package",
       actorId: "associate_a",
