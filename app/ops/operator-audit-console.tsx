@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { useConsoleAuth } from "@/app/console-auth-provider"
+import { SessionActorPanel } from "@/app/session-actor-panel"
 import {
   apiCallError,
   runApiCallAllowingStatuses as runApiCallAllowingStatusesImpl,
@@ -44,10 +45,10 @@ const DEFAULT_FILE_TEXT =
 
 export function OperatorAuditConsole() {
   const consoleAuth = useConsoleAuth()
-  const [partnerId, setPartnerId] = useState("partner_a")
-  const [secondReviewerId, setSecondReviewerId] = useState("partner_b")
-  const [operatorId, setOperatorId] = useState("associate_a")
-  const [clerkId, setClerkId] = useState("clerk_a")
+  const sessionUserId = consoleAuth.user?.uid ?? ""
+  const sessionFirmId = consoleAuth.firmId.trim()
+  const partnerId = sessionUserId, secondReviewerId = sessionUserId, operatorId = sessionUserId, clerkId = sessionUserId
+  const [clientId, setClientId] = useState("")
   const [caseNumberRaw, setCaseNumberRaw] = useState("CP 1234")
   const [committeeBody, setCommitteeBody] = useState(
     "Summarise operator-risk posture for this matter."
@@ -75,6 +76,9 @@ export function OperatorAuditConsole() {
   }
 
   async function runApiCallWithStatus(options: ApiCallOptions): Promise<ApiCallResult> {
+    if (!consoleAuth.idToken || !sessionUserId || !sessionFirmId) {
+      throw new Error("Sign in required. The operator console does not call the API without a Firebase session.")
+    }
     const result = await executeConsoleApiCall(consoleAuth, {
       method: options.method,
       path: options.path,
@@ -186,6 +190,8 @@ export function OperatorAuditConsole() {
   }
 
   async function seedMatter() {
+    const trimmedClientId = clientId.trim()
+    if (!trimmedClientId) throw new Error("Enter the client id for this firm. The console does not assume a seeded client.")
     const payload = await runApiCall({
       step: "Create matter fixture",
       method: "POST",
@@ -193,12 +199,11 @@ export function OperatorAuditConsole() {
       body: {
         action: "create",
         actorId: partnerId,
-        firmId: "firmA",
-        clientId: "client_a",
+        firmId: sessionFirmId,
+        clientId: trimmedClientId,
         title: `Ops audit matter ${new Date().toISOString()}`,
         courtId: "SHC",
         classification: "internal",
-        memberUserIds: [operatorId, clerkId],
       },
     })
     const createdId =
@@ -228,7 +233,7 @@ export function OperatorAuditConsole() {
       body: {
         action: "ingest",
         actorId: partnerId,
-        firmId: "firmA",
+        firmId: sessionFirmId,
         matterId,
         contentBase64: btoa(uniquePayload),
         sourceChannel: "web",
@@ -291,7 +296,7 @@ export function OperatorAuditConsole() {
       query: {
         view: "memberships",
         actorId: partnerId,
-        firmId: "firmA",
+        firmId: sessionFirmId,
         matterId,
         limit: 10,
         cursor: 0,
@@ -307,7 +312,7 @@ export function OperatorAuditConsole() {
       query: {
         view: "audit",
         actorId: partnerId,
-        firmId: "firmA",
+        firmId: sessionFirmId,
         limit: 10,
         cursor: 0,
       },
@@ -3163,7 +3168,7 @@ export function OperatorAuditConsole() {
         body: {
           action: "create",
           actorId: partnerId,
-          firmId: "firmA",
+          firmId: sessionFirmId,
           canonicalName: `Ops Client ${cnicSuffix}`,
           cnic: `4220112${cnicSuffix}`,
           phone: `+9230011${cnicSuffix}`,
@@ -3213,7 +3218,7 @@ export function OperatorAuditConsole() {
           body: {
             action: "conflict_check",
             actorId: partnerId,
-            firmId: "firmA",
+            firmId: sessionFirmId,
             entityId: resolvedEntityId,
           },
         },
@@ -3231,7 +3236,7 @@ export function OperatorAuditConsole() {
         body: {
           action: "update_role",
           actorId: partnerId,
-          firmId: "firmA",
+          firmId: sessionFirmId,
           targetUserId: clerkId,
           nextRole: "clerk",
           nextClearance: "internal",
@@ -3264,13 +3269,13 @@ export function OperatorAuditConsole() {
       step: "Batch D view: tenancy session",
       method: "GET",
       path: "/api/p5/tenancy",
-      query: { view: "session", userId: operatorId, firmId: "firmA" },
+      query: { view: "session", userId: operatorId, firmId: sessionFirmId },
     })
     await runApiCall({
       step: "Batch D view: tenancy users",
       method: "GET",
       path: "/api/p5/tenancy",
-      query: { view: "users", actorId: partnerId, firmId: "firmA", limit: 10, cursor: 0 },
+      query: { view: "users", actorId: partnerId, firmId: sessionFirmId, limit: 10, cursor: 0 },
     })
     await runApiCall({
       step: "Batch D view: tenancy memberships",
@@ -3279,7 +3284,7 @@ export function OperatorAuditConsole() {
       query: {
         view: "memberships",
         actorId: partnerId,
-        firmId: "firmA",
+        firmId: sessionFirmId,
         matterId,
         limit: 10,
         cursor: 0,
@@ -3289,7 +3294,7 @@ export function OperatorAuditConsole() {
       step: "Batch D view: tenancy audit",
       method: "GET",
       path: "/api/p5/tenancy",
-      query: { view: "audit", actorId: partnerId, firmId: "firmA", limit: 10, cursor: 0 },
+      query: { view: "audit", actorId: partnerId, firmId: sessionFirmId, limit: 10, cursor: 0 },
     })
     await runApiCall({
       step: "Batch D view: clients list",
@@ -6988,6 +6993,8 @@ export function OperatorAuditConsole() {
 
   }
 
+  const sessionReady = !consoleAuth.loading && Boolean(consoleAuth.idToken && sessionUserId && sessionFirmId)
+
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 md:px-8">
       <header className="space-y-3">
@@ -7013,32 +7020,19 @@ export function OperatorAuditConsole() {
         </Link>
       </header>
 
+      {!sessionReady ? (
+        <p data-testid="ops-sign-in-required" role="status" className="text-sm">{consoleAuth.loading ? "Checking Firebase session…" : "Sign in required. The operator console does not call the API until a Firebase session is present."}{consoleAuth.user && !consoleAuth.loading ? " This session has no firm on its verified claims or tenancy memberships." : ""}</p>
+      ) : (
+      <>
       <Card className="rounded-none">
         <CardHeader>
-          <CardTitle>Actor + fixture inputs</CardTitle>
+          <CardTitle>Session + fixture inputs</CardTitle>
           <CardDescription>
-            Defaults match runtime seeded users. Use the buttons below to run a deterministic walkthrough.
+            The acting uid and firm come from the signed-in session. Use the buttons below to run a walkthrough as that person.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid gap-3 md:grid-cols-4">
-            <label className="block">
-              <span className="mb-1 block text-xs tracking-wide uppercase">Partner actor</span>
-              <Input className="h-11 rounded-none md:h-8" value={partnerId} onChange={(e) => setPartnerId(e.target.value)} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs tracking-wide uppercase">Second reviewer actor</span>
-              <Input className="h-11 rounded-none md:h-8" value={secondReviewerId} onChange={(e) => setSecondReviewerId(e.target.value)} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs tracking-wide uppercase">Operator actor</span>
-              <Input className="h-11 rounded-none md:h-8" value={operatorId} onChange={(e) => setOperatorId(e.target.value)} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs tracking-wide uppercase">Clerk actor</span>
-              <Input className="h-11 rounded-none md:h-8" value={clerkId} onChange={(e) => setClerkId(e.target.value)} />
-            </label>
-          </div>
+          <SessionActorPanel />
           <label className="block">
             <span className="mb-1 block text-xs tracking-wide uppercase">Document text payload</span>
             <textarea
@@ -7047,7 +7041,11 @@ export function OperatorAuditConsole() {
               onChange={(e) => setFileText(e.target.value)}
             />
           </label>
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="block">
+              <span className="mb-1 block text-xs tracking-wide uppercase">Client id</span>
+              <Input className="h-11 rounded-none md:h-8 font-mono text-xs" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+            </label>
             <label className="block">
               <span className="mb-1 block text-xs tracking-wide uppercase">Case number raw input</span>
               <Input className="h-11 rounded-none md:h-8" value={caseNumberRaw} onChange={(e) => setCaseNumberRaw(e.target.value)} />
@@ -7333,6 +7331,7 @@ export function OperatorAuditConsole() {
           </CardContent>
         </Card>
       </div>
+      </>)}
     </main>
   )
 }

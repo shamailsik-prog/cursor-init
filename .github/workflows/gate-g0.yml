@@ -199,6 +199,8 @@ jobs:
         run: npx playwright install chromium --with-deps
       - name: F02 browser console auth (Playwright)
         run: npm run test:e2e:console-auth
+      - name: E2E-UI-003 ops session identity (Playwright)
+        run: npm run test:e2e:ops-session
 
   functions:
     name: Cloud Functions

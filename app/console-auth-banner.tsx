@@ -23,14 +23,10 @@ export function ConsoleAuthBanner() {
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
         <span className="text-muted-foreground">Signed in</span>
         <span className="font-mono">{auth.user?.email ?? auth.user?.uid}</span>
-        <label className="flex items-center gap-1">
-          <span className="text-muted-foreground">Firm</span>
-          <Input
-            className="h-7 w-28 font-mono text-xs"
-            value={auth.firmId}
-            onChange={(e) => auth.setFirmId(e.target.value)}
-          />
-        </label>
+        <span className="text-muted-foreground">Firm</span>
+        <span className="font-mono" data-testid="console-firm">
+          {auth.firmId || "no firm on this session"}
+        </span>
         <Button type="button" size="sm" variant="outline" onClick={() => auth.signOutUser()}>
           Sign out
         </Button>
