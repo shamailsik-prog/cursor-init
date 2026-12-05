@@ -64,6 +64,8 @@ function restoreEnv(): void {
   }
 }
 
+const installedDomKeys: string[] = []
+
 function installDom(): JSDOM {
   const dom = new JSDOM("<!DOCTYPE html><html><body><div id='root'></div></body></html>", {
     url: "http://127.0.0.1/",
@@ -88,6 +90,7 @@ function installDom(): JSDOM {
   }
   for (const [key, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+    installedDomKeys.push(key)
   }
   if (!window.matchMedia) {
     window.matchMedia = (query: string) =>
@@ -119,11 +122,14 @@ describe("PR309-E-001 home Committee Brain renders a Functions 200", () => {
     vi.stubEnv("NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL", "")
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
     restoreEnv()
-    document.body.innerHTML = ""
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    for (const key of installedDomKeys.splice(0)) {
+      Reflect.deleteProperty(globalThis, key)
+    }
   })
 
   it("keeps '/' mounted and shows the Functions body after a successful call", async () => {
