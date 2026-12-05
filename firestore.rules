@@ -579,14 +579,23 @@ service cloud.firestore {
       function unresolvedNullMatter() {
         return resource.data.get('matterId', null) == null && !activityDocumentExists();
       }
+      // L-017: follow a null-matter row's document only when that document is this firm's
+      // (the same firm check as clearedForDocumentNow). Another firm's loose document
+      // must not make the row read as loose-vault.
       function activityMatterId() {
         let documentId = activityDocumentId();
         return resource.data.get('matterId', null) == null && activityDocumentExists()
+          && get(/databases/$(database)/documents/documents/$(resource.data.documentId)).data.firmId == resource.data.firmId
           ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
           : resource.data.get('matterId', null);
       }
-      allow get: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId) && courtOpsAckIdOk();
-      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId);
+      function activityOwnFirmDocument() {
+        return resource.data.get('matterId', null) != null
+          || !activityDocumentExists()
+          || get(/databases/$(database)/documents/documents/$(resource.data.documentId)).data.firmId == resource.data.firmId;
+      }
+      allow get: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && activityOwnFirmDocument() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId) && courtOpsAckIdOk();
+      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && activityOwnFirmDocument() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId);
       allow write: if false;
     }
     match /workflow_ops_alert_digests/{id} { allow read: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(resource.data.matterId); allow write: if false; }
