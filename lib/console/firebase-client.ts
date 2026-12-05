@@ -1,6 +1,5 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app"
-import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut, type Auth } from "firebase/auth"
-import { collideTrackedRun } from "@/lib/console/live-session"
+import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth"
 import {
   FirebaseWebConfigError,
   resolveFirebaseWebConfig,
@@ -75,20 +74,10 @@ export function firebaseWebAuth(): Auth {
   }
   // Dev/emulator only. The in-flight spec changes the Firebase user while a
   // step is busy. signIn itself refuses that, so the per-call guard is what
-  // stops the next write. Production builds do not set the emulator host.
+  // stops the next write. The import sits in a branch the production compiler
+  // drops, so the bridge module is absent from the production graph and its maps.
   if (typeof window !== "undefined" && process.env.NODE_ENV !== "production" && host) {
-    const bridge = window as unknown as {
-      __sikanderE2eSession?: {
-        signIn: (email: string, password: string) => Promise<unknown>
-        signOut: () => Promise<void>
-        collideRun: (uid: string) => boolean
-      }
-    }
-    bridge.__sikanderE2eSession = {
-      signIn: (email, password) => signInWithEmailAndPassword(auth, email, password),
-      signOut: () => signOut(auth),
-      collideRun: (uid) => collideTrackedRun(uid),
-    }
+    void import("@/lib/console/e2e-session-bridge").then((mod) => mod.installE2eSessionBridge(auth))
   }
   return auth
 }
