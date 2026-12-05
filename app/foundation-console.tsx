@@ -34,6 +34,7 @@ import type { CourtRecord, NormaliseResult } from "@/core/case-number-normaliser
 import type { DocumentType } from "@/lib/foundation-data"
 import { useConsoleAuth } from "@/app/console-auth-provider"
 import { SystemMonitor } from "@/app/system-monitor"
+import { FunctionsApiBaseUrlError } from "@/lib/console/functions-emulator-url"
 import { committeeBrainViaFunctions } from "@/lib/console/functions-client"
 import { consoleHttpRequest } from "@/lib/console/http"
 import {
@@ -176,9 +177,13 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
         return
       }
       setP1Result((json as { result?: CommitteeBrainResult }).result ?? (json as CommitteeBrainResult))
-    } catch {
+    } catch (err) {
       setP1Result(null)
-      setP1Error("Could not reach P1 Committee Brain.")
+      setP1Error(
+        err instanceof FunctionsApiBaseUrlError
+          ? err.message
+          : "Could not reach P1 Committee Brain."
+      )
     } finally {
       setP1Busy(false)
     }

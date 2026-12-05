@@ -103,6 +103,16 @@ export default defineConfig({
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",
             "tests/e2e-api-001-filing-gate.e2e.firestore.test.ts",
           ]),
+      // E2E-UI-001 builds a production client bundle (`next build`) and drives
+      // a browser against `next start`. It is not part of `npm run test:unit`.
+      ...(process.env.E2E_UI_001_BUNDLE === "1"
+        ? []
+        : ["tests/e2e-ui-001.functions-base-url.bundle.test.ts"]),
+      // PR306-CI-001: a production Next server and the real Functions emulator
+      // on two origins, driven by Playwright. Not part of `npm test`.
+      ...(process.env.PR306_CI_001_CORS === "1"
+        ? []
+        : ["tests/pr306-ci-001.functions-cors.e2e.test.ts"]),
     ],
   },
   resolve: {

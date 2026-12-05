@@ -34,6 +34,13 @@
       "concurrency": 1,
       "serviceAccount": "sikander-functions@",
       "ingress": "env:SIKANDER_INGRESS_SETTINGS",
+      "cors": {
+        "allowedOriginsEnv": "SIKANDER_CONSOLE_ALLOWED_ORIGINS",
+        "credentials": false,
+        "methods": ["GET", "POST", "PUT"],
+        "allowHeaders": ["Authorization", "Content-Type", "X-Firm-Id", "Idempotency-Key"],
+        "why": "The browser console calls this function cross-origin with a bearer token. Origins are exact strings. A deployed runtime with the variable unset allows no cross-origin browser. The emulator and local dev, when it is unset, allow loopback origins only. No wildcard and no cookies."
+      },
       "why": { "maxInstances": "Cost ceiling for tenant HTTP; per-user rate limit is 60/min", "ingress": "GCLB-only in staging/production profiles" }
     },
     {
@@ -439,6 +446,11 @@
       { "file": "app/api/p1/committee-brain/route.ts", "maxDuration": 130 },
       { "file": "app/api/d1/documents/route.ts", "maxDuration": 60 }
     ],
+    "functionsApi": {
+      "serverBaseUrl": "SIKANDER_FUNCTIONS_API_BASE_URL",
+      "browserBaseUrl": "NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL",
+      "why": "The browser reads the public variable, which Next inlines at build time. The server variable is the Next process forwarder. Both are the load balancer HTTPS URL, never a run.app or cloudfunctions.net URL once ingress is restricted."
+    },
     "corpusResearch": {
       "source": "postgres",
       "selectorEnv": "SIKANDER_RESEARCH_CORPUS",
@@ -465,10 +477,11 @@
     "orderedSteps": [
       "terraform apply stage 1",
       "write functions/.env.<projectId> ingress and proxy settings",
+      "set SIKANDER_CONSOLE_ALLOWED_ORIGINS on the Functions deploy env",
       "bash scripts/deploy-preflight.sh --profile",
       "firebase deploy",
       "terraform apply stage 2",
-      "set SIKANDER_FUNCTIONS_API_BASE_URL on Vercel",
+      "set SIKANDER_FUNCTIONS_API_BASE_URL and NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL on Vercel",
       "set the research corpus reader secrets on Vercel"
     ]
   },

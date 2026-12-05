@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { executeConsoleApiCall } from "@/lib/console/execute-console-api-call"
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 describe("operator console authenticated fetch", () => {
   it("sends Authorization Bearer and X-Firm-Id on Next API calls", async () => {
@@ -28,8 +32,14 @@ describe("operator console authenticated fetch", () => {
   })
 
   it("routes committee brain POST to Functions with the same auth headers", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL", "http://127.0.0.1:59991/e2e-ui-001")
+    vi.stubEnv("SIKANDER_FUNCTIONS_API_BASE_URL", "")
+    vi.stubEnv("FIREBASE_FUNCTIONS_EMULATOR_HOST", "")
+    vi.stubEnv("FUNCTIONS_EMULATOR_HOST", "")
+    let capturedUrl = ""
     let capturedInit: RequestInit | undefined
-    const functionsFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const functionsFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      capturedUrl = String(input)
       capturedInit = init
       return new Response(JSON.stringify({ result: { blocked: false } }), {
         status: 200,
@@ -52,6 +62,9 @@ describe("operator console authenticated fetch", () => {
       { functionsFetchImpl: functionsFetch }
     )
     expect(result.transport).toBe("functions")
+    expect(capturedUrl).toBe(
+      "http://127.0.0.1:59991/e2e-ui-001/api/platform/brain/committeeBrain"
+    )
     expect(functionsFetch).toHaveBeenCalledTimes(1)
     const headers = new Headers(capturedInit?.headers)
     expect(headers.get("Authorization")).toBe("Bearer brain-token")
