@@ -97,4 +97,4 @@ if ! wait_ready || ! next_stayed_up; then
 fi
 
 # shellcheck disable=SC2086
-npx playwright test ${E2E_OPS_SPECS:-tests/e2e/ops-session-identity.spec.ts tests/e2e/ops-session-switch.spec.ts tests/e2e/ops-session-inflight.spec.ts tests/e2e/ops-call-hang.spec.ts tests/e2e/ops-session-cross-user.spec.ts}
+npx playwright test ${E2E_OPS_SPECS:-tests/e2e/ops-session-identity.spec.ts tests/e2e/ops-session-switch.spec.ts tests/e2e/ops-session-inflight.spec.ts tests/e2e/ops-call-hang.spec.ts tests/e2e/ops-session-cross-user.spec.ts tests/e2e/ops-second-actor-reprompt.spec.ts}

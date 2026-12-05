@@ -5,9 +5,13 @@ import {
   cancellationNoticeFor,
   guardedConsoleCall,
   isSessionSuperseded,
+  logsAfterCancel,
   noteCancelledStep,
   noteDispatchedCall,
   publishLiveSession,
+  readLiveSession,
+  refreshLiveBearerIfStale,
+  registerLiveBearerRefresher,
   rememberLandedCall,
   type StepOwner,
 } from "@/lib/console/live-session"
@@ -264,5 +268,30 @@ describe("live session ownership", () => {
       },
     ])
     vi.unstubAllGlobals()
+  })
+
+  it("drops only the cancelled uid when two logs share a run id", () => {
+    const kept = logsAfterCancel(
+      [
+        { runId: 4, uid: "uid-a", generation: 1, step: "A" },
+        { runId: 4, uid: "uid-b", generation: 1, step: "B" },
+      ],
+      { uid: "uid-a", generation: 1, runId: 4 }
+    )
+    expect(kept.map((log) => log.uid)).toEqual(["uid-b"])
+  })
+
+  it("does not publish a refreshed bearer when the generation changed during refresh", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 60
+    const stale = `h.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.s`
+    publishLiveSession({ generation: 1, uid: "uid-a", idToken: stale, firmId: "firm-a", consistent: true })
+    registerLiveBearerRefresher(async () => {
+      publishLiveSession({ generation: 2, uid: "uid-a", idToken: stale, firmId: "firm-a", consistent: true })
+      return "refreshed-token"
+    })
+    await refreshLiveBearerIfStale()
+    expect(readLiveSession().generation).toBe(2)
+    expect(readLiveSession().idToken).toBe(stale)
+    registerLiveBearerRefresher(null)
   })
 })

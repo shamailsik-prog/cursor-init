@@ -23,6 +23,7 @@ import {
   forgetStepCalls,
   guardedConsoleCall,
   isSessionSuperseded,
+  logsAfterCancel,
   noteCancelledStep,
   type StepOwner,
 } from "@/lib/console/live-session"
@@ -41,6 +42,8 @@ type ApiLog = {
   responseBody: unknown
   atIso: string
   runId: number
+  uid: string
+  generation: number
 }
 
 type ApiCallOptions = {
@@ -89,9 +92,9 @@ export function OperatorAuditConsole() {
   }
 
   async function runApiCallWithStatus(options: ApiCallOptions): Promise<ApiCallResult> {
-    const runId = stepOwner.current.runId
-    const body = await bindSecondActorApproval(options.body)
-    return guardedConsoleCall(stepOwner.current, { ...options, body }, (log) => appendLog({ ...log, runId }))
+    const body = await bindSecondActorApproval(options.body, undefined, options.step)
+    const owner = stepOwner.current
+    return guardedConsoleCall(owner, { ...options, body }, (log) => appendLog({ ...log, runId: owner.runId, uid: owner.uid, generation: owner.generation }))
   }
 
   async function runApiCall(options: ApiCallOptions): Promise<unknown> {
@@ -175,7 +178,7 @@ export function OperatorAuditConsole() {
     } catch (err) {
       if (isSessionSuperseded(err)) {
         noteCancelledStep(stepOwner.current.uid, stepOwner.current.generation, runId, [])
-        setLogs((prev) => prev.filter((log) => log.runId !== runId))
+        setLogs((prev) => logsAfterCancel(prev, { uid: stepOwner.current.uid, generation: stepOwner.current.generation, runId }))
         return
       }
       // A frozen layer (Erratum E-24) is a disabled state, not a failure.

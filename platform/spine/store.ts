@@ -146,7 +146,7 @@ export type AuditEntry = {
   target: string
   classification: Classification
   reason?: string
-  /** citation_gate_override rows: the authorities cleared, as "<ref>:<VERIFIED|UNVERIFIED|OVERRULED>". */
+  secondActorId?: string
   overriddenAuthorities?: string[]
   authBoundary?: TenancyAuthBoundary
   sessionReferenceId?: string | null

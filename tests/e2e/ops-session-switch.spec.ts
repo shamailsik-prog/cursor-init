@@ -87,13 +87,22 @@ test("actor fields follow the signed-in uid across two sessions", async ({ page 
     return uid
   }
 
-  async function approveSecondActor() {
+  async function approveUntilDispatch() {
     const dialog = page.getByTestId("second-actor-dialog")
-    await expect(dialog).toBeVisible({ timeout: 90_000 })
-    await page.getByTestId("second-actor-email").fill(requiredEnv("E2E_OPS_EMAIL_C"))
-    await page.getByTestId("second-actor-password").fill(requiredEnv("E2E_OPS_PASSWORD_C"))
-    await page.getByTestId("second-actor-submit").click()
-    await expect(dialog).toBeHidden({ timeout: 20_000 })
+    const dispatch = page.getByRole("button", { name: /Dispatch update/ })
+    const deadline = Date.now() + 120_000
+    while (Date.now() < deadline) {
+      if (await dispatch.isEnabled().catch(() => false)) return
+      if (await dialog.isVisible().catch(() => false)) {
+        await page.getByTestId("second-actor-email").fill(requiredEnv("E2E_OPS_EMAIL_C"))
+        await page.getByTestId("second-actor-password").fill(requiredEnv("E2E_OPS_PASSWORD_C"))
+        await page.getByTestId("second-actor-submit").click()
+        await expect(dialog).toBeHidden({ timeout: 20_000 })
+      } else {
+        await page.waitForTimeout(250)
+      }
+    }
+    throw new Error("dual-control prompts did not finish")
   }
 
   await page.goto("/ops")
@@ -104,13 +113,13 @@ test("actor fields follow the signed-in uid across two sessions", async ({ page 
     { timeout: 120_000 }
   )
   await page.getByRole("button", { name: /Batch F actions/ }).click()
-  await approveSecondActor()
+  const approving = approveUntilDispatch()
   const reviewerRequest = await reviewer
   const reviewerBody = reviewerRequest.postData() ?? ""
   expect(reviewerBody).toContain(`"actorId":"${uidA}"`)
   expect(reviewerBody).toContain(`"secondReviewerId":"${requiredEnv("E2E_OPS_UID_C")}"`)
   expect(tokenUid(reviewerRequest.headers().authorization)).toBe(uidA)
-  await expect(page.getByRole("button", { name: /Dispatch update/ })).toBeEnabled({ timeout: 120_000 })
+  await approving
   await switchSession(page, emailB, passwordB)
   const second = await actorFieldsFor(uidB, firmB)
   expect(first).not.toBe(second)

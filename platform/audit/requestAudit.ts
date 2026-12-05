@@ -15,7 +15,7 @@ import type { AuditEntry } from "@/platform/spine/store"
 
 export const AUDIT_LOG_CAPACITY = 10_000
 
-type RequestAuditContext = { rows: AuditEntry[] }
+type RequestAuditContext = { rows: AuditEntry[]; secondActorId?: string }
 
 const storage = new AsyncLocalStorage<RequestAuditContext>()
 const persisted = new WeakSet<object>()
@@ -44,6 +44,16 @@ export async function runWithRequestAudit<T>(
 /** Rows collected so far by the current request (empty outside a request). */
 export function currentRequestAuditRows(): readonly AuditEntry[] {
   return storage.getStore()?.rows ?? []
+}
+
+/**
+ * Remember the second actor for audit rows pushed later in this request.
+ * The id sits on the request context from `runWithRequestAudit`, so two
+ * concurrent filings cannot stamp each other. A process-wide variable would.
+ */
+export function enterSecondActorAudit(secondActorId: string): void {
+  const ctx = storage.getStore()
+  if (ctx && secondActorId) ctx.secondActorId = secondActorId
 }
 
 /** Rows owed to the repository are retried at most this many times, then dead-lettered. */
@@ -124,6 +134,12 @@ export class AuditLog extends Array<AuditEntry> {
   }
 
   override push(...rows: AuditEntry[]): number {
+    const secondActorId = storage.getStore()?.secondActorId
+    if (secondActorId) {
+      for (const row of rows) {
+        if (!row.secondActorId) row.secondActorId = secondActorId
+      }
+    }
     super.push(...rows)
     const ctx = storage.getStore()
     if (ctx) ctx.rows.push(...rows)

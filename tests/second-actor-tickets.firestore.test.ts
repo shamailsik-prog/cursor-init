@@ -1,0 +1,70 @@
+import { afterAll, describe, expect, it } from "vitest"
+import { createFirestoreTicketStore, type IssuedTicket } from "@/platform/auth/secondActorTickets"
+import { hashDualControlBody } from "@/platform/auth/secondActorBinding"
+import { getProductionFirestore } from "@/platform/persistence/adminFirestore"
+
+const body = { action: "set_backup_owner", packageId: "pkg-firestore", backupOwnerId: "uid-c" }
+
+function issued(id: string, hash: string, firstUid: string, expiresAt: number): IssuedTicket {
+  return {
+    approvalId: id,
+    nonce: `nonce-${id}`,
+    opId: `op-${id}`,
+    step: "set_backup_owner",
+    firstUid,
+    secondUid: "uid-c",
+    firmId: "firm-1",
+    targetId: "pkg-firestore",
+    bodyHash: hash,
+    expiresAt,
+    used: false,
+  }
+}
+
+describe("firestore second-actor tickets", () => {
+  afterAll(async () => {
+    const db = await getProductionFirestore()
+    for (const name of ["second_actor_approvals", "second_actor_approval_rates"]) {
+      const snap = await db.collection(name).get()
+      await Promise.all(snap.docs.map((row) => row.ref.delete()))
+    }
+  })
+
+  it("lets a second store instance consume a ticket the first instance minted", async () => {
+    const db = await getProductionFirestore()
+    const left = createFirestoreTicketStore(db)
+    const right = createFirestoreTicketStore(db)
+    const hash = await hashDualControlBody(body)
+    const ticket = issued("cross-1", hash, "uid-cross", 1_000 + 120_000)
+    expect((await left.issue(ticket, 1_000)).ok).toBe(true)
+    const used = await right.consume({ ...ticket, now: 1_000 })
+    expect(used.ok).toBe(true)
+    const again = await left.consume({ ...ticket, now: 1_000 })
+    expect(again.ok).toBe(false)
+    if (!again.ok) expect(again.code).toBe("second_actor_replayed")
+  })
+
+  it("lets exactly one of a parallel consume race win", async () => {
+    const db = await getProductionFirestore()
+    const store = createFirestoreTicketStore(db)
+    const hash = await hashDualControlBody(body)
+    const ticket = issued("race-1", hash, "uid-race", 2_000 + 120_000)
+    expect((await store.issue(ticket, 2_000)).ok).toBe(true)
+    const raced = await Promise.all(Array.from({ length: 20 }, () => store.consume({ ...ticket, now: 2_000 })))
+    expect(raced.filter((result) => result.ok)).toHaveLength(1)
+  })
+
+  it("denies an expired ticket without marking it used", async () => {
+    const db = await getProductionFirestore()
+    const store = createFirestoreTicketStore(db)
+    const hash = await hashDualControlBody(body)
+    const ticket = issued("expired-1", hash, "uid-expired", 3_000)
+    expect((await store.issue(ticket, 1_000)).ok).toBe(true)
+    const first = await store.consume({ ...ticket, now: 3_000 })
+    const second = await store.consume({ ...ticket, now: 3_001 })
+    expect(first.ok).toBe(false)
+    expect(second.ok).toBe(false)
+    if (!first.ok) expect(first.code).toBe("second_actor_expired")
+    if (!second.ok) expect(second.code).toBe("second_actor_expired")
+  })
+})

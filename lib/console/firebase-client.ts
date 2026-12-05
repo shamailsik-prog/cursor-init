@@ -1,5 +1,6 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app"
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword, signOut, type Auth } from "firebase/auth"
+import { collideTrackedRun } from "@/lib/console/live-session"
 import {
   FirebaseWebConfigError,
   resolveFirebaseWebConfig,
@@ -80,11 +81,13 @@ export function firebaseWebAuth(): Auth {
       __sikanderE2eSession?: {
         signIn: (email: string, password: string) => Promise<unknown>
         signOut: () => Promise<void>
+        collideRun: (uid: string) => boolean
       }
     }
     bridge.__sikanderE2eSession = {
       signIn: (email, password) => signInWithEmailAndPassword(auth, email, password),
       signOut: () => signOut(auth),
+      collideRun: (uid) => collideTrackedRun(uid),
     }
   }
   return auth

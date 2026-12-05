@@ -1,16 +1,16 @@
 "use client"
 
 import { useEffect, useState, type FormEvent } from "react"
-import { signInWithEmailAndPassword, signOut } from "firebase/auth"
+import { signInWithEmailAndPassword } from "firebase/auth"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { useConsoleAuth } from "@/app/console-auth-provider"
-import { secondActorAuth } from "@/lib/console/second-actor-auth"
+import { discardSecondActorAuth, secondActorAuth } from "@/lib/console/second-actor-auth"
 import { registerSecondActorPrompt, type SecondActorCredential } from "@/lib/console/second-actor-prompt"
 
 export function SecondActorDialog() {
-  const uid = useConsoleAuth().user?.uid ?? ""
   const [open, setOpen] = useState(false)
+  const [step, setStep] = useState("")
+  const [target, setTarget] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -20,22 +20,13 @@ export function SecondActorDialog() {
   } | null>(null)
 
   useEffect(() => {
-    const auth = secondActorAuth()
-    if (auth.currentUser) void signOut(auth).catch(() => undefined)
-  }, [uid])
-
-  useEffect(() => {
-    registerSecondActorPrompt(async () => {
-      const auth = secondActorAuth()
-      const existing = auth.currentUser
-      if (existing) {
-        const idToken = await existing.getIdToken(true)
-        return { idToken, uid: existing.uid }
-      }
+    registerSecondActorPrompt((request) => {
+      setStep(request.step)
+      setTarget(request.target)
+      setError(null)
+      setPassword("")
+      setOpen(true)
       return new Promise<SecondActorCredential>((resolve, reject) => {
-        setError(null)
-        setPassword("")
-        setOpen(true)
         setPending({ resolve, reject })
       })
     })
@@ -53,6 +44,7 @@ export function SecondActorDialog() {
       setPassword("")
       setOpen(false)
     } catch (err) {
+      await discardSecondActorAuth()
       setError(err instanceof Error ? err.message : "Second-actor sign-in failed")
     }
   }
@@ -61,6 +53,7 @@ export function SecondActorDialog() {
     pending?.reject(new Error("Second-actor approval was cancelled"))
     setPending(null)
     setOpen(false)
+    void discardSecondActorAuth()
   }
 
   if (!open) return null
@@ -80,7 +73,13 @@ export function SecondActorDialog() {
           Second actor approval
         </h2>
         <p className="text-muted-foreground mt-1 text-sm">
-          This step needs a different partner. Sign in to approve it. The current session stays signed in.
+          Sign in as a different partner to approve this step. The current session stays signed in.
+        </p>
+        <p className="mt-2 text-sm" data-testid="second-actor-step">
+          Step: {step}
+        </p>
+        <p className="text-sm" data-testid="second-actor-target">
+          Target: {target}
         </p>
         <label className="mt-3 block text-sm">
           Email

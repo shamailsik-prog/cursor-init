@@ -161,7 +161,17 @@ function describeCall(call: TrackedCall): string {
  * uid, generation, and run, including one whose response never came back.
  * Drop those logs from the list the next session renders.
  */
-export function noteCancelledStep<T extends { runId: number }>(
+export function logsAfterCancel<T extends { runId: number; uid?: string; generation?: number }>(
+  logs: readonly T[],
+  owner: { uid: string; generation: number; runId: number }
+): T[] {
+  return logs.filter((log) => {
+    if (log.uid) return !(log.uid === owner.uid && log.generation === owner.generation && log.runId === owner.runId)
+    return log.runId !== owner.runId
+  })
+}
+
+export function noteCancelledStep<T extends { runId: number; uid?: string; generation?: number }>(
   uid: string,
   generation: number,
   runId: number,
@@ -175,7 +185,15 @@ export function noteCancelledStep<T extends { runId: number }>(
     const call = tracked[i]
     if (call && call.uid === uid && call.generation === generation && call.runId === runId) tracked.splice(i, 1)
   }
-  return logs.filter((log) => log.runId !== runId)
+  return logsAfterCancel(logs, { uid, generation, runId })
+}
+
+/** Test and emulator bridge: copy the latest call's run onto another uid. */
+export function collideTrackedRun(foreignUid: string): boolean {
+  const last = tracked[tracked.length - 1]
+  if (!last || !foreignUid || foreignUid === last.uid) return false
+  tracked.push({ uid: foreignUid, generation: last.generation, runId: last.runId, op: "foreign-colliding-op", status: null })
+  return true
 }
 
 /** Drop this step's calls after it finishes, so they cannot attach to a later notice. */

@@ -8,6 +8,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import {
   AuditLog,
   currentRequestAuditRows,
+  enterSecondActorAudit,
   isAuditRowPersisted,
   markAuditRowPersisted,
   runWithRequestAudit,
@@ -125,6 +126,18 @@ describe("request audit rows are persisted before the response (GET and POST)", 
     expect(a.rows.map((r) => r.actorId)).toEqual(["a1", "a2"])
     expect(b.rows.map((r) => r.actorId)).toEqual(["b1"])
     expect(log).toHaveLength(3)
+  })
+
+  it("stamps the second actor onto audit rows pushed later in the same request", async () => {
+    const log = new AuditLog()
+    const outcome = await runWithRequestAudit(() => {
+      enterSecondActorAudit("uid-c")
+      log.push({ action: "filing_escalation_waiver_extend", actorId: "uid-a", target: "waiver-1", classification: "internal", reason: "8" })
+      log.push({ action: "filing_escalation_rota_set_backup", actorId: "uid-a", target: "pkg-1", classification: "internal", reason: "uid-c" })
+      return currentRequestAuditRows()
+    })
+    expect(outcome.rows.map((row) => row.secondActorId)).toEqual(["uid-c", "uid-c"])
+    expect(outcome.rows[0]?.actorId).toBe("uid-a")
   })
 
   it("a failed audit write answers 503 AUDIT_UNAVAILABLE for GET and POST", async () => {

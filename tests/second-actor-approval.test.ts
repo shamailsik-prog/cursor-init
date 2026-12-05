@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import {
   consumeSecondActorApproval,
   dualControlSecondUid,
@@ -7,6 +7,8 @@ import {
   resetSecondActorApprovalsForTests,
   type SecondActorUser,
 } from "@/platform/auth/secondActorApproval"
+import { createMemoryTicketStore } from "@/platform/auth/secondActorTickets"
+import { bodyNeedsSecondActor, type DualControlStep } from "@/platform/auth/secondActorBinding"
 
 const partner = (id: string, firmId = "firm-1", clearanceLevel = "internal"): SecondActorUser => ({
   id,
@@ -25,15 +27,26 @@ const users = new Map<string, SecondActorUser>([
   ["uid-other", partner("uid-other", "firm-2")],
 ])
 
+const bodyFor = (step: string) => ({
+  action: step,
+  queueId: "queue-1",
+  packageId: "pkg-1",
+  ownerId: "owner-1",
+  attestationId: "att-1",
+  disputeId: "disp-1",
+  waiverId: "waiver-1",
+  rebalanceId: "reb-1",
+  secondReviewerId: "uid-a",
+  secondApproverId: "uid-a",
+  backupOwnerId: "uid-a",
+  recommendedOwnerId: "uid-a",
+  panelMemberIds: ["uid-a"],
+})
+
 function verify(token: string) {
   const row = users.get(token)
   if (!row) return Promise.reject(new Error("rejected"))
-  return Promise.resolve({
-    uid: row.id,
-    role: row.role,
-    clearanceLevel: row.clearanceLevel,
-    firmId: row.firmId,
-  })
+  return Promise.resolve({ uid: row.id, role: row.role, clearanceLevel: row.clearanceLevel, firmId: row.firmId })
 }
 
 function loadUser(uid: string) {
@@ -47,15 +60,39 @@ async function mint(step: string, token: string, opId = "op-1", now = 1_000) {
     idToken: token,
     opId,
     step,
+    body: bodyFor(step),
     now,
     verify,
     loadUser,
   })
 }
 
+type Issued = {
+  approvalId: string
+  nonce: string
+  opId: string
+  targetId: string
+  bodyHash: string
+}
+
+function redeem(approval: Issued, step: DualControlStep, now: number, extra: Partial<Issued & { secondUid: string; firmId: string }> = {}) {
+  return {
+    approvalId: approval.approvalId,
+    nonce: approval.nonce,
+    opId: extra.opId ?? approval.opId,
+    step,
+    firstUid: "uid-a",
+    secondUid: extra.secondUid ?? "uid-c",
+    firmId: extra.firmId ?? "firm-1",
+    now,
+    targetId: extra.targetId ?? approval.targetId,
+    bodyHash: extra.bodyHash ?? approval.bodyHash,
+  }
+}
+
 describe("second actor approval", () => {
-  afterEach(() => {
-    resetSecondActorApprovalsForTests()
+  beforeEach(async () => {
+    await resetSecondActorApprovalsForTests()
   })
 
   it("rejects the signed-in uid as the second actor", async () => {
@@ -73,116 +110,144 @@ describe("second actor approval", () => {
     if (!low.ok) expect(low.code).toBe("second_actor_clearance")
   })
 
+  it("rejects another firm, an inactive user, and a partner claim over a clerk record", async () => {
+    const other = await mint("set_backup_owner", "uid-other")
+    const inactive = await mint("set_backup_owner", "uid-off")
+    expect(other.ok).toBe(false)
+    expect(inactive.ok).toBe(false)
+    if (!other.ok) expect(other.code).toBe("second_actor_firm")
+    if (!inactive.ok) expect(inactive.code).toBe("second_actor_inactive")
+    const claims = await mintSecondActorApproval({
+      firstUid: "uid-a",
+      firstFirmId: "firm-1",
+      idToken: "claim-token",
+      opId: "op-claims",
+      step: "set_backup_owner",
+      body: bodyFor("set_backup_owner"),
+      now: 1_000,
+      verify: async () => ({ uid: "uid-clerk", role: "partner", clearanceLevel: "privileged", firmId: "firm-1" }),
+      loadUser: async () => ({ id: "uid-clerk", firmId: "firm-1", role: "clerk", clearanceLevel: "public", active: true }),
+    })
+    expect(claims.ok).toBe(false)
+    if (!claims.ok) expect(claims.code).toBe("second_actor_claims")
+  })
+
   it("binds a ticket to one op and nonce and refuses a replay on another op", async () => {
     const first = await mint("record_closure_attestation", "uid-c", "op-1")
     const second = await mint("record_closure_attestation", "uid-c", "op-2")
     expect(first.ok).toBe(true)
     expect(second.ok).toBe(true)
     if (!first.ok || !second.ok) return
-    const replay = consumeSecondActorApproval({
-      approvalId: first.approval.approvalId,
-      nonce: first.approval.nonce,
-      opId: "op-2",
-      step: "record_closure_attestation",
-      firstUid: "uid-a",
-      secondUid: "uid-c",
-      firmId: "firm-1",
-      now: 1_000,
-    })
+    const replay = await consumeSecondActorApproval(redeem(first.approval, "record_closure_attestation", 1_000, { opId: "op-2" }))
     expect(replay.ok).toBe(false)
     if (!replay.ok) expect(replay.code).toBe("second_actor_mismatch")
-    const used = consumeSecondActorApproval({
-      approvalId: first.approval.approvalId,
-      nonce: first.approval.nonce,
-      opId: "op-1",
-      step: "record_closure_attestation",
-      firstUid: "uid-a",
-      secondUid: "uid-c",
-      firmId: "firm-1",
-      now: 1_000,
-    })
+    const used = await consumeSecondActorApproval(redeem(first.approval, "record_closure_attestation", 1_000))
     expect(used.ok).toBe(true)
-    const again = consumeSecondActorApproval({
-      approvalId: first.approval.approvalId,
-      nonce: first.approval.nonce,
-      opId: "op-1",
-      step: "record_closure_attestation",
-      firstUid: "uid-a",
-      secondUid: "uid-c",
-      firmId: "firm-1",
-      now: 1_000,
-    })
+    const again = await consumeSecondActorApproval(redeem(first.approval, "record_closure_attestation", 1_000))
     expect(again.ok).toBe(false)
     if (!again.ok) expect(again.code).toBe("second_actor_replayed")
-    const other = consumeSecondActorApproval({
-      approvalId: second.approval.approvalId,
-      nonce: second.approval.nonce,
-      opId: "op-2",
-      step: "record_closure_attestation",
-      firstUid: "uid-a",
-      secondUid: "uid-c",
-      firmId: "firm-1",
-      now: 1_000,
-    })
+    const other = await consumeSecondActorApproval(redeem(second.approval, "record_closure_attestation", 1_000))
     expect(other.ok).toBe(true)
+  })
+
+  it("refuses redemption when the body, the target, the step, or the firm differs", async () => {
+    const minted = await mint("set_backup_owner", "uid-c", "op-hash", 1_000)
+    expect(minted.ok).toBe(true)
+    if (!minted.ok) return
+    const moved = await consumeSecondActorApproval(
+      redeem(minted.approval, "set_backup_owner", 1_000, { targetId: "pkg-other", bodyHash: "not-the-issued-hash" })
+    )
+    expect(moved.ok).toBe(false)
+    if (!moved.ok) expect(moved.code).toBe("second_actor_mismatch")
+    const stepped = await consumeSecondActorApproval(redeem(minted.approval, "extend_breach_waiver", 1_000))
+    expect(stepped.ok).toBe(false)
+    if (!stepped.ok) expect(stepped.code).toBe("second_actor_mismatch")
+    const firm = await consumeSecondActorApproval(redeem(minted.approval, "set_backup_owner", 1_000, { firmId: "firm-2" }))
+    expect(firm.ok).toBe(false)
+    if (!firm.ok) expect(firm.code).toBe("second_actor_mismatch")
+    const kept = await consumeSecondActorApproval(redeem(minted.approval, "set_backup_owner", 1_000))
+    expect(kept.ok).toBe(true)
   })
 
   it("refuses an expired ticket", async () => {
     const minted = await mint("set_backup_owner", "uid-c", "op-expire", 5_000)
     expect(minted.ok).toBe(true)
     if (!minted.ok) return
-    const expired = consumeSecondActorApproval({
-      approvalId: minted.approval.approvalId,
-      nonce: minted.approval.nonce,
-      opId: "op-expire",
-      step: "set_backup_owner",
-      firstUid: "uid-a",
-      secondUid: "uid-c",
-      firmId: "firm-1",
-      now: 5_000 + 120_000 + 1,
-    })
+    const expired = await consumeSecondActorApproval(redeem(minted.approval, "set_backup_owner", 5_000 + 120_000 + 1))
     expect(expired.ok).toBe(false)
     if (!expired.ok) expect(expired.code).toBe("second_actor_expired")
   })
 
+  it("does not share a ticket between two memory stores, and one of a race wins", async () => {
+    const left = createMemoryTicketStore()
+    const right = createMemoryTicketStore()
+    const minted = await mintSecondActorApproval({
+      firstUid: "uid-a",
+      firstFirmId: "firm-1",
+      idToken: "uid-c",
+      opId: "op-cross",
+      step: "set_backup_owner",
+      body: bodyFor("set_backup_owner"),
+      now: 1_000,
+      store: left,
+      verify,
+      loadUser,
+    })
+    expect(minted.ok).toBe(true)
+    if (!minted.ok) return
+    const missed = await right.consume({ ...redeem(minted.approval, "set_backup_owner", 1_000) })
+    expect(missed.ok).toBe(false)
+    if (!missed.ok) expect(missed.code).toBe("second_actor_unbound")
+    const raced = await Promise.all(
+      Array.from({ length: 20 }, () => left.consume({ ...redeem(minted.approval, "set_backup_owner", 1_000) }))
+    )
+    expect(raced.filter((result) => result.ok)).toHaveLength(1)
+  })
+
+  it("rate limits a first actor to ten tickets a minute", async () => {
+    const results = []
+    for (let i = 0; i < 11; i += 1) results.push(await mint("set_backup_owner", "uid-c", `op-rate-${i}`, 2_000))
+    expect(results.slice(0, 10).every((result) => result.ok)).toBe(true)
+    expect(results[10]?.ok).toBe(false)
+    if (results[10] && !results[10].ok) expect(results[10].code).toBe("second_actor_rate_limited")
+  })
+
   it("refuses a firebase dual-control body that names another uid without a ticket", async () => {
-    const body = { action: "record_variance_remediation", secondApproverId: "uid-c" }
-    const refusal = refuseDualControl({ mode: "firebase", userId: "uid-a", firmId: "firm-1" }, body)
+    const body = { action: "record_variance_remediation", secondApproverId: "uid-c", packageId: "pkg-1" }
+    const refusal = await refuseDualControl({ mode: "firebase", userId: "uid-a", firmId: "firm-1" }, body)
     expect(refusal?.code).toBe("second_actor_unbound")
     expect(dualControlSecondUid(body)).toBeNull()
   })
 
-  it("keeps the existing same-actor check for a firebase body that names the session uid", () => {
-    const refusal = refuseDualControl(
+  it("keeps the existing same-actor check for a firebase body that names the session uid", async () => {
+    const waiver = await refuseDualControl(
       { mode: "firebase", userId: "uid-a", firmId: "firm-1" },
-      { action: "extend_breach_waiver", secondApproverId: "uid-a" }
+      { action: "extend_breach_waiver", secondApproverId: "uid-a", packageId: "pkg-1" }
     )
-    expect(refusal).toBeNull()
+    expect(waiver).toBeNull()
+    const backup = await refuseDualControl(
+      { mode: "firebase", userId: "uid-a", firmId: "firm-1" },
+      { action: "set_backup_owner", backupOwnerId: "uid-a", packageId: "pkg-1" }
+    )
+    expect(backup?.code).toBe("same_actor")
   })
 
-  it("does not require a ticket in insecure-dev", () => {
-    const refusal = refuseDualControl(
+  it("does not require a ticket in insecure-dev", async () => {
+    const refusal = await refuseDualControl(
       { mode: "insecure-dev", userId: "uid-a", firmId: "firm-1" },
       { action: "record_closure_attestation", secondReviewerId: "uid-c" }
     )
     expect(refusal).toBeNull()
   })
 
-  it("records the approved second uid for a review after the ticket is consumed", async () => {
-    const minted = await mint("review_closure_attestation", "uid-c", "op-review", Date.now())
-    expect(minted.ok).toBe(true)
-    if (!minted.ok) return
-    const body = {
-      action: "review_closure_attestation",
-      secondReviewerId: "uid-c",
-      secondActorApproval: {
-        approvalId: minted.approval.approvalId,
-        nonce: minted.approval.nonce,
-        opId: "op-review",
-      },
-    }
-    const refusal = refuseDualControl({ mode: "firebase", userId: "uid-a", firmId: "firm-1" }, body)
+  it("lets the designated reviewer act in their own session without a ticket", async () => {
+    const body = { action: "review_closure_attestation", attestationId: "att-1" }
+    const refusal = await refuseDualControl({ mode: "firebase", userId: "uid-a", firmId: "firm-1" }, body)
     expect(refusal).toBeNull()
-    expect(dualControlSecondUid(body)).toBe("uid-c")
+    expect(dualControlSecondUid(body)).toBeNull()
+    expect(bodyNeedsSecondActor(body, "uid-a")).toBe(false)
+    const minted = await mint("review_closure_attestation", "uid-c", "op-review")
+    expect(minted.ok).toBe(false)
+    if (!minted.ok) expect(minted.code).toBe("second_actor_step")
   })
 })

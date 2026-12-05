@@ -74,6 +74,10 @@ test("C3 a cross-user cancellation notice does not name the other user's op", as
     await startBatchD(page, requiredEnv("E2E_OPS_MATTER_ID"))
     await confirm
     await heldRequest
+    await page.evaluate((uid: string) => {
+      const bridge = (window as unknown as { __sikanderE2eSession?: { collideRun?: (foreignUid: string) => boolean } }).__sikanderE2eSession
+      if (!bridge?.collideRun || bridge.collideRun(uid) !== true) throw new Error("run id collision was not armed")
+    }, uidB)
     await forceFirebaseUser(page, requiredEnv("E2E_OPS_EMAIL_B"), requiredEnv("E2E_OPS_PASSWORD_B"))
     await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidB, { timeout: 20_000 })
     await expect(page.getByText("Step cancelled")).toHaveCount(0)
@@ -98,6 +102,7 @@ test("C3 a cross-user cancellation notice does not name the other user's op", as
     await expect(notice).toBeVisible()
     await expect(notice).toContainText("record_case_number")
     await expect(notice).not.toContainText("Tenancy audit read")
+    await expect(notice).not.toContainText("foreign-colliding-op")
   } finally {
     releaseA()
     releaseB()
@@ -145,7 +150,11 @@ test("C6 a cross-user switch keeps the flow hold", async ({ page }) => {
     )
     await page.getByRole("button", { name: /Read tenancy audit/ }).click()
     await auditSent
+    const responseA = page.waitForResponse(
+      (response) => response.request().method() === "POST" && (response.request().postData() ?? "").includes("record_case_number")
+    )
     releaseA()
+    await responseA
     await expect(switchButton).toBeDisabled()
     await expect(signOutButton).toBeDisabled()
     releaseB()

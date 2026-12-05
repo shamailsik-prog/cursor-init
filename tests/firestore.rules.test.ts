@@ -2113,3 +2113,18 @@ describe("W1-Q08B — evidence and custody are Functions-only, and custody reads
     expect(privileged.data()?.note).toBe("privileged custody note")
   })
 })
+
+describe("second actor tickets are server-only", () => {
+  const PARTNER = { firmId: "firmA", role: "partner", clearanceLevel: "privileged" }
+  it("no client can read or write a ticket or a rate row", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "second_actor_approvals", "ticket-1"), { firmId: "firmA", used: false })
+      await setDoc(doc(ctx.firestore(), "second_actor_approval_rates", "partner_a"), { count: 1 })
+    })
+    const db = await authed("ticket-partner", PARTNER)
+    await assertFails(getDoc(doc(db, "second_actor_approvals", "ticket-1")))
+    await assertFails(setDoc(doc(db, "second_actor_approvals", "ticket-2"), { firmId: "firmA", used: false }))
+    await assertFails(getDoc(doc(db, "second_actor_approval_rates", "partner_a")))
+    await assertFails(setDoc(doc(db, "second_actor_approval_rates", "partner_a"), { count: 2 }))
+  })
+})

@@ -39,6 +39,37 @@ describe("production bundle bridge scan", () => {
     expect(result.status).toBe(0)
   })
 
+  it("exits 1 when the needle is only in a source map", () => {
+    const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
+    writeFileSync(path.join(dir, ".next/static/chunks/app.js.map"), "window.__sikanderE2eSession = {}")
+    const result = run(dir)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("app.js.map")
+  })
+
+  it("exits 1 when .next/static is missing", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "bridge-scan-"))
+    dirs.push(dir)
+    mkdirSync(path.join(dir, ".next", "server"), { recursive: true })
+    writeFileSync(path.join(dir, ".next", "server", "app.js"), "console.log('ok')")
+    const result = run(dir)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("static")
+  })
+
+  it("exits 1 when a bundle directory cannot be read", () => {
+    const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
+    const folder = path.join(dir, ".next/static/chunks")
+    chmodSync(folder, 0)
+    try {
+      const result = run(dir)
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("EACCES")
+    } finally {
+      chmodSync(folder, 0o755)
+    }
+  })
+
   it("exits 1 when a bundle file cannot be read", () => {
     const dir = buildTree(".next/static/chunks/app.js", "console.log('ok')")
     const file = path.join(dir, ".next/static/chunks/app.js")

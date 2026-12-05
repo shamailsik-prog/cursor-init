@@ -36,7 +36,7 @@ function walk(dir) {
       }
       failScan(err, full)
     }
-    if (name.endsWith(".js") && text.includes(needle)) {
+    if ((name.endsWith(".js") || name.endsWith(".js.map")) && text.includes(needle)) {
       hits.push(path.relative(root, full))
     }
   }
@@ -48,6 +48,10 @@ const serverOk = walk(path.join(root, "server"))
 if (!staticOk && !serverOk) {
   console.error(`missing production build output at ${root}`)
   process.exit(2)
+}
+if (!staticOk) {
+  console.error(`missing production build output at ${root}/static`)
+  process.exit(1)
 }
 if (hits.length > 0) {
   console.error(`production bundle contains the e2e session bridge:\n${hits.join("\n")}`)

@@ -5,6 +5,7 @@ import { fingerprintOf } from "@/platform/http/validation"
 import { PublicError } from "@/platform/http/publicError"
 import { withSession, type HandlerSession } from "@/platform/http/withSession"
 import { dualControlSecondUid, refuseDualControl } from "@/platform/auth/secondActorApproval"
+import { enterSecondActorAudit } from "@/platform/audit/requestAudit"
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_FILINGS } from "@/platform/authority/f02Routes"
 import { gateByFlag } from "@/platform/flags/routeGate"
@@ -7167,13 +7168,10 @@ async function handlePost(request: Request, session: HandlerSession | null) {
   const repos: FirmBoundSpineRepositories = bindRouteRepos(spineRepos, firmScope)
 
   try {
-    const dualControlRefusal = refuseDualControl(session, parsed)
-    if (dualControlRefusal) {
-      return NextResponse.json(
-        { error: dualControlRefusal.error, code: dualControlRefusal.code },
-        { status: dualControlRefusal.status }
-      )
-    }
+    const dualControlRefusal = await refuseDualControl(session, parsed)
+    if (dualControlRefusal) return NextResponse.json({ error: dualControlRefusal.error, code: dualControlRefusal.code }, { status: dualControlRefusal.status })
+    const secondActorUid = dualControlSecondUid(parsed)
+    if (secondActorUid) enterSecondActorAudit(secondActorUid)
     if (parsed.action === "create_package") {
       if (
         !parsed.actorId ||
@@ -11041,7 +11039,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
           { status: 422 }
         )
       }
-      const reviewerId = dualControlSecondUid(parsed) ?? actor.id
+      const reviewerId = actor.id
       if (attestation.secondReviewerId && attestation.secondReviewerId !== reviewerId) {
         return NextResponse.json(
           { error: "only the designated second reviewer may review this attestation" },

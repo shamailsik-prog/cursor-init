@@ -1,21 +1,16 @@
 export type SecondActorCredential = { idToken: string; uid: string }
+export type SecondActorPromptRequest = { step: string; target: string }
 
-type Prompt = () => Promise<SecondActorCredential>
+type Prompt = (request: SecondActorPromptRequest) => Promise<SecondActorCredential>
 
 let prompt: Prompt | null = null
-let pending: Promise<SecondActorCredential> | null = null
 
 export function registerSecondActorPrompt(next: Prompt | null): void {
   prompt = next
 }
 
-export function ensureSecondActor(): Promise<SecondActorCredential> {
+/** Every dual-control step asks. A previous sign-in is not reused. */
+export function ensureSecondActor(request: SecondActorPromptRequest): Promise<SecondActorCredential> {
   if (!prompt) return Promise.reject(new Error("Second-actor sign-in is unavailable"))
-  if (!pending) {
-    const run = prompt()
-    pending = run.finally(() => {
-      pending = null
-    })
-  }
-  return pending
+  return prompt(request)
 }
