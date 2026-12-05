@@ -6,7 +6,6 @@
  */
 import "server-only"
 import { doc, runTransaction } from "@/platform/persistence/firestoreDbModular"
-import type { Firestore } from "firebase-admin/firestore"
 import type { DualControlStep } from "@/platform/auth/secondActorBinding"
 
 export const SECOND_ACTOR_TICKET_COLLECTION = "second_actor_approvals"
@@ -111,7 +110,7 @@ function exists(snap: { exists?: boolean | (() => boolean) }): boolean {
   return snap.exists === true
 }
 
-export function createFirestoreTicketStore(db: Firestore): SecondActorTicketStore {
+export function createFirestoreTicketStore(db: Parameters<typeof runTransaction>[0]): SecondActorTicketStore {
   return {
     async issue(ticket, now) {
       const rateRef = doc(db, SECOND_ACTOR_RATE_COLLECTION, ticket.firstUid)
@@ -147,17 +146,3 @@ export function createFirestoreTicketStore(db: Firestore): SecondActorTicketStor
   }
 }
 
-export class SecondActorStoreUnavailable extends Error {
-  constructor() {
-    super("second actor approval store is unavailable")
-    this.name = "SecondActorStoreUnavailable"
-  }
-}
-
-export async function openServerTicketStore(): Promise<SecondActorTicketStore> {
-  const { firestorePersistenceConfigured, getProductionFirestore } = await import(
-    "@/platform/persistence/adminFirestore"
-  )
-  if (!firestorePersistenceConfigured()) throw new SecondActorStoreUnavailable()
-  return createFirestoreTicketStore(await getProductionFirestore())
-}

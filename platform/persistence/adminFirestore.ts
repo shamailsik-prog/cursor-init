@@ -100,3 +100,12 @@ export async function getProductionFirestore(): Promise<Firestore> {
 export function resetProductionFirestoreForTests(): void {
   dbPromise = null
 }
+
+/** The shared second-actor ticket store. The handle stays in this module. */
+export async function openSecondActorTicketStore() {
+  if (!firestorePersistenceConfigured()) {
+    throw new PersistenceConfigurationError("second actor approval store is unavailable")
+  }
+  const { createFirestoreTicketStore } = await import("@/platform/auth/secondActorTickets")
+  return createFirestoreTicketStore(await getProductionFirestore())
+}

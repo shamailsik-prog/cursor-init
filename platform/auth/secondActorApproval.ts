@@ -61,8 +61,8 @@ export async function resetSecondActorApprovalsForTests(): Promise<void> {
 async function openStore(explicit?: SecondActorTicketStore): Promise<SecondActorTicketStore> {
   if (explicit) return explicit
   if (override) return override
-  const { openServerTicketStore } = await import("@/platform/auth/secondActorTickets")
-  return openServerTicketStore()
+  const { openSecondActorTicketStore } = await import("@/platform/persistence/adminFirestore")
+  return openSecondActorTicketStore()
 }
 
 export type MintResult =
