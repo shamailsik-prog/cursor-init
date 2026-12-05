@@ -3228,7 +3228,7 @@
     },
     {
       "file": "services/d2-2/courtOps.ts",
-      "line": 23,
+      "line": 22,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",

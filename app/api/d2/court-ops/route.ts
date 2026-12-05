@@ -17,7 +17,8 @@ import type { WorkflowStatus } from "@/platform/spine/store"
 import { getRuntimeStore } from "@/platform/spine/runtimeStore"
 import { getRuntimeRepositories } from "@/platform/persistence/runtimeRepositories"
 import { syncFirmMatters, syncFirmMembers } from "@/platform/persistence/memberSync"
-import { buildCourtOpsActivityRow, buildWorkflowEventActivityRow } from "@/platform/persistence/workflowOpsActivity"
+import { buildCourtOpsActivityRow } from "@/platform/persistence/workflowOpsActivity"
+import { transitionDocumentWorkflow } from "@/services/d1-7/documentWorkflow"
 import { WHATSAPP_GRAMMAR_HELP, handleWhatsApp, whatsAppCommandName } from "@/services/d2-1/whatsapp"
 import {
   CORPUS_UNAVAILABLE_CODE,
@@ -32,7 +33,6 @@ import {
   requireCourtOpsActor,
   resolveCourtOpsAckItem,
   courtOpsCanAccessMatter,
-  resolveWorkflowBlocker,
   type CourtOpsAckTarget,
 } from "@/services/d2-2/courtOps"
 import {
@@ -136,20 +136,6 @@ async function syncCourtOpsState(
   }
 
   return repos
-}
-
-async function persistWorkflowEventsSince(
-  repos: Awaited<ReturnType<typeof getRuntimeRepositories>>,
-  store: ReturnType<typeof getRuntimeStore>,
-  startIndex: number,
-  sourceAction: string
-): Promise<void> {
-  for (const event of store.workflowEvents.slice(startIndex)) {
-    await repos.workflowEvents.append(event)
-    await repos.workflowOpsActivity.upsert(
-      buildWorkflowEventActivityRow(event, { sourceAction })
-    )
-  }
 }
 
 export async function GET(request: Request) {
@@ -438,15 +424,25 @@ async function handlePost(request: Request) {
         )
       }
       const repos = await syncCourtOpsState(store, parsed.actorId)
-      const priorEvents = store.workflowEvents.length
-      const row = resolveWorkflowBlocker(store, {
-        actorId: parsed.actorId,
-        documentId: parsed.documentId,
-        nextStatus: parsed.nextStatus,
-        reason: parsed.reason,
-      })
-      await repos.workflow.createOrUpdate(row)
-      await persistWorkflowEventsSince(repos, store, priorEvents, "court_ops_resolve_workflow")
+      let row
+      try {
+        // The same transactional compare-and-swap as assign and review: version,
+        // legal status, terminal refusal, classification, tombstone, one event.
+        row = await transitionDocumentWorkflow(store, repos, {
+          actorId: parsed.actorId,
+          documentId: parsed.documentId,
+          nextStatus: parsed.nextStatus,
+          reason: parsed.reason ?? "court-ops-resolve",
+        })
+      } catch (err) {
+        if (err instanceof PublicError && typeof err.status === "number" && err.status !== 400) {
+          return NextResponse.json(
+            { error: err.message, code: err.code ?? REQUEST_FAILED_CODE },
+            { status: err.status }
+          )
+        }
+        throw err
+      }
       const payload = { action: "resolve_workflow", row }
       claim.complete(payload)
       return NextResponse.json({ result: payload, idempotencyKey: key, reused: false })

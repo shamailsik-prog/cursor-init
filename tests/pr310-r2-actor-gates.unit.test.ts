@@ -206,11 +206,30 @@ describe("E-009 assign barrier stays out of a hosted process", () => {
     expect(idle.stdout.trim()).toBe("undefined")
   })
 
+  it("throws when a race barrier is configured on a hosted process", async () => {
+    const { store, repos } = setup("partner")
+    await withEnv(
+      {
+        SIKANDER_WORKFLOW_RACE_BARRIER: "1",
+        SIKANDER_WORKFLOW_ASSIGN_BARRIER: undefined,
+        NODE_ENV: "production",
+        FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+      },
+      async () => {
+        await expect(
+          wf.transitionDocumentWorkflow(store, repos, { actorId: "u1", documentId: "d1", nextStatus: "processing" })
+        ).rejects.toThrow(/barrier refused/)
+      }
+    )
+    expect(store.documentWorkflow.has("d1")).toBe(false)
+  })
+
   it("does not arm the barrier when the flag is unset", async () => {
     const { store, repos } = setup("partner")
     await withEnv(
       {
         SIKANDER_WORKFLOW_ASSIGN_BARRIER: undefined,
+        SIKANDER_WORKFLOW_RACE_BARRIER: undefined,
         NODE_ENV: "production",
         FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
       },
