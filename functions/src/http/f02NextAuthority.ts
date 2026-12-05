@@ -43,6 +43,11 @@ function documentsMaxBodyBytes(): number {
   return Math.ceil(((max * 4) / 3) * 1.06) + 64 * 1024
 }
 
+function workflowWriteRefused(role: string, action: unknown): boolean {
+  if (action !== "transition" && action !== "assign_reviewer" && action !== "review_decision") return false
+  return role === "client" || role === "intern" || role === "accounts"
+}
+
 function matterIdOf(data: Data): string | undefined {
   const raw = data.matterId
   return typeof raw === "string" && raw !== "" ? raw : undefined
@@ -151,6 +156,9 @@ function f02Op(path: string, method: "GET" | "POST"): FirmOperation {
     run: async ({ caller }, data, audit) => {
       audit.firmId = caller.firmId
       audit.target = path
+      if (path === F02_DOCUMENT_WORKFLOW && workflowWriteRefused(caller.role, data.action)) {
+        throw new HttpError(403, "actor_role_not_allowed")
+      }
       await enforceMatterAndClassification(caller, data)
       const response = await callCore(path, method)
       const payload = await readPayload(response)

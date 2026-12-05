@@ -477,6 +477,12 @@ export type DocumentWorkflow = {
   status: WorkflowStatus
   reviewerId: string | null
   updatedAt: number
+  /**
+   * Generation of this row. Absent on rows written before E2E-API-002; readers
+   * treat that as 0. A transition commits only when the stored generation is
+   * still the one the caller observed, then stores the next integer.
+   */
+  version?: number
 }
 
 export type WorkflowEvent = {

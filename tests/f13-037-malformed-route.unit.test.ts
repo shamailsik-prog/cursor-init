@@ -146,7 +146,7 @@ describe("F13 FA-F13-037: malformed documents.get on routes", () => {
     expect([...store.documents.keys()]).toEqual([docId])
   })
 
-  it("workflow review_decision returns 400 and drops cache when documents.get throws DocumentMalformedError", async () => {
+  it("workflow review_decision returns 404 and drops cache when documents.get throws DocumentMalformedError", async () => {
     seedMatterAndDocument()
     const seam = await repoSeam()
     seam.__setDocumentsGet(async (id, _firmId) => {
@@ -170,8 +170,8 @@ describe("F13 FA-F13-037: malformed documents.get on routes", () => {
       })
     )
     const body = await res.json()
-    expect(res.status).toBe(400)
-    expect(body).toMatchObject({ error: "unknown document" })
+    expect(res.status).toBe(404)
+    expect(body).toMatchObject({ error: "unknown document", code: "unknown_document" })
     expect(store.documents.has(docId)).toBe(false)
   })
 })

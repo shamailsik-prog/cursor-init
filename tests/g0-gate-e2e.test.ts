@@ -360,6 +360,7 @@ describe("Gate G-0 end to end (FA-CI-001)", () => {
       const dir = caseTree(base);
       plant(dir, rel, body);
       for (const [extraRel, extraBody] of Object.entries(extra ?? {})) plant(dir, extraRel, extraBody);
+      git(dir, "add", "-A");
       const result = runGate(dir);
       for (const report of reports) expect(result.out).toContain(report);
       expect(result.out).toContain("=== Gate G-0 FAILED ===");
@@ -379,6 +380,7 @@ describe("Gate G-0 end to end (FA-CI-001)", () => {
         "functions/src/p1/zzLazy.ts",
         'export const a = () => import( "./month")\nexport const b = () => import(\n  "./month"\n)\nexport const c = () => require( \'./month\' )\nexport const d = () => import(/* lazy */ "./month")\n',
       );
+      git(dir, "add", "-A");
       const result = runGate(dir);
       expect(result.out).toMatch(/PASS: P1 transports are imported only by their grants/);
       expect(result.out).toContain("=== Gate G-0 PASSED (static) ===");

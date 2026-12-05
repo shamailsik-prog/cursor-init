@@ -1326,7 +1326,8 @@ describe("R-2 gaps — matter-derived collections require membership (L17 §1.5 
       const { matterId: _omit, ...legacy } = job
       void _omit
       await setDoc(doc(db, "jobs", "r2jobLegacy"), { ...legacy, id: "r2jobLegacy", classification: "internal" })
-      await setDoc(doc(db, "jobs", "r2jobLoose"), { ...job, id: "r2jobLoose", matterId: null, classification: "confidential" })
+      await setDoc(doc(db, "documents", "r2looseDoc"), { firmId: "firmA", matterId: null, classification: "confidential" })
+      await setDoc(doc(db, "jobs", "r2jobLoose"), { ...job, id: "r2jobLoose", matterId: null, documentId: "r2looseDoc", classification: "confidential" })
       await setDoc(doc(db, "follow_ups", "r2fuLegacy"), { firmId: "firmA", courtId: "SHC", raw: "CP 2" })
       // P3-14: P2 engine rows (engine: "p2") on the matter and firm-level, and a member partner.
       const engineJob = { engine: "p2", firmId: "firmA", matterId: "r2m", classification: "internal", jobType: "platform.diagnostic" }
@@ -1415,7 +1416,8 @@ describe("Audit F14 — a job row follows its matter's current label, not only t
       await setDoc(doc(db, "jobs", "f14job"), { ...job, id: "f14job" })
       await setDoc(doc(db, "jobs", "f14jobOrphan"), { ...job, id: "f14jobOrphan", matterId: "f14mMissing" })
       await setDoc(doc(db, "matter_members", "f14mMissing_f14-clerk"), { firmId: "firmA", matterId: "f14mMissing", userId: "f14-clerk" })
-      await setDoc(doc(db, "jobs", "f14jobLoose"), { ...job, id: "f14jobLoose", matterId: null, classification: "confidential" })
+      await setDoc(doc(db, "documents", "f14looseDoc"), { firmId: "firmA", matterId: null, classification: "confidential" })
+      await setDoc(doc(db, "jobs", "f14jobLoose"), { ...job, id: "f14jobLoose", matterId: null, documentId: "f14looseDoc", classification: "confidential" })
       // R1-D6: a row naming another firm's matter, with a membership forged on it (only the Admin SDK can write one).
       await setDoc(doc(db, "matters", "f14mOtherFirm"), { firmId: "firmB", title: "F14 other firm", classification: "internal" })
       await setDoc(doc(db, "matter_members", "f14mOtherFirm_f14-clerk"), { firmId: "firmA", matterId: "f14mOtherFirm", userId: "f14-clerk" })

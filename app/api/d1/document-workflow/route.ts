@@ -20,14 +20,12 @@ import { type Classification } from "@/platform/p1/types"
 import { rankOf, rankOfStoredOrMax, type DocumentRecord, type SpineStore } from "@/platform/spine/store"
 import { getRuntimeStore } from "@/platform/spine/runtimeStore"
 import type { WorkflowStatus } from "@/platform/spine/store"
-import { DocumentMalformedError } from "@/platform/d1/documentRecord"
 import { getRuntimeRepositories, resolvePersistenceMode } from "@/platform/persistence/runtimeRepositories"
 import { syncFirmMatters, syncFirmMembers } from "@/platform/persistence/memberSync"
-import { buildWorkflowEventActivityRow } from "@/platform/persistence/workflowOpsActivity"
 import {
-  applyReviewDecision,
-  assignReviewer,
-  transitionWorkflowStatus,
+  assignDocumentWorkflow,
+  reviewDocumentWorkflow,
+  transitionDocumentWorkflow,
 } from "@/services/d1-7/documentWorkflow"
 
 
@@ -51,21 +49,6 @@ function canViewWorkflowDocument(
   const user = store.users.get(userId)
   if (!user) return false
   return canReadDocument(store, user, doc)
-}
-
-async function persistWorkflowEventsSince(
-  repos: Awaited<ReturnType<typeof getRuntimeRepositories>>,
-  store: SpineStore,
-  startIndex: number,
-  sourceAction?: string
-): Promise<void> {
-  const newEvents = store.workflowEvents.slice(startIndex)
-  for (const event of newEvents) {
-    await repos.workflowEvents.append(event)
-    await repos.workflowOpsActivity.upsert(
-      buildWorkflowEventActivityRow(event, { sourceAction })
-    )
-  }
 }
 
 export async function GET(request: Request) {
@@ -240,15 +223,12 @@ async function handlePost(request: Request) {
       if (!actor) throw new PublicError("unknown actor")
       await syncFirmMembers(store, repos, actor.firmId)
       await syncFirmMatters(store, repos, actor.firmId)
-      const priorEvents = store.workflowEvents.length
-      const row = transitionWorkflowStatus(store, {
+      const row = await transitionDocumentWorkflow(store, repos, {
         actorId: parsed.actorId,
         documentId: parsed.documentId,
         nextStatus: parsed.nextStatus,
         reason: parsed.reason,
       })
-      await repos.workflow.createOrUpdate(row)
-      await persistWorkflowEventsSince(repos, store, priorEvents, "workflow_transition")
       const payload = { action: "transition", row }
       claim.complete(payload)
       return NextResponse.json({ result: payload, idempotencyKey: key, reused: false })
@@ -265,14 +245,11 @@ async function handlePost(request: Request) {
       if (!actor) throw new PublicError("unknown actor")
       await syncFirmMembers(store, repos, actor.firmId)
       await syncFirmMatters(store, repos, actor.firmId)
-      const priorEvents = store.workflowEvents.length
-      const row = assignReviewer(store, {
+      const row = await assignDocumentWorkflow(store, repos, {
         actorId: parsed.actorId,
         documentId: parsed.documentId,
         reviewerId: parsed.reviewerId,
       })
-      await repos.workflow.createOrUpdate(row)
-      await persistWorkflowEventsSince(repos, store, priorEvents, "workflow_assign_reviewer")
       const payload = { action: "assign_reviewer", row }
       claim.complete(payload)
       return NextResponse.json({ result: payload, idempotencyKey: key, reused: false })
@@ -289,40 +266,13 @@ async function handlePost(request: Request) {
       if (!actor) throw new PublicError("unknown actor")
       await syncFirmMembers(store, repos, actor.firmId)
       await syncFirmMatters(store, repos, actor.firmId)
-      const priorEvents = store.workflowEvents.length
-      const row = applyReviewDecision(store, {
+      const row = await reviewDocumentWorkflow(store, repos, {
         actorId: parsed.actorId,
         documentId: parsed.documentId,
         decision: parsed.decision,
         nextClassification: parsed.nextClassification,
         reason: parsed.reason,
       })
-      await repos.workflow.createOrUpdate(row)
-      await persistWorkflowEventsSince(repos, store, priorEvents, "workflow_review_decision")
-      const updatedDoc = store.documents.get(parsed.documentId)
-      if (updatedDoc) {
-        let persistedDoc: DocumentRecord | null
-        try {
-          persistedDoc = await repos.documents.get(updatedDoc.id, actor.firmId)
-        } catch (err) {
-          // FA-F13-026: a malformed stored row is not absence; do not recreate from the cache.
-          if (err instanceof DocumentMalformedError) {
-            store.documents.delete(updatedDoc.id)
-            throw new PublicError("unknown document")
-          }
-          throw err
-        }
-        if (persistedDoc) {
-          await repos.documents.update(updatedDoc.id, actor.firmId, {
-            classification: updatedDoc.classification,
-            matterId: updatedDoc.matterId,
-            sourceChannel: updatedDoc.sourceChannel,
-            contentHash: updatedDoc.contentHash,
-          })
-        } else {
-          await repos.documents.create(updatedDoc)
-        }
-      }
       const payload = { action: "review_decision", row }
       claim.complete(payload)
       return NextResponse.json({ result: payload, idempotencyKey: key, reused: false })
@@ -330,7 +280,14 @@ async function handlePost(request: Request) {
 
     return NextResponse.json({ error: "unknown action" }, { status: 400 })
   } catch (err) {
+    if (err instanceof PublicError && err.status && err.status !== 400) {
+      return NextResponse.json(
+        { error: err.message, code: err.code ?? REQUEST_FAILED_CODE },
+        { status: err.status }
+      )
+    }
     const message = publicErrorMessage(err, "workflow write failed")
-    return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
+    const code = err instanceof PublicError && err.code ? err.code : REQUEST_FAILED_CODE
+    return NextResponse.json({ error: message, code }, { status: 400 })
   }
 }
