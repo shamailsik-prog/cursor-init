@@ -656,8 +656,10 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     // a matter row names it in referenceId.
     ...(name === "matter_client_search_index" ? { rowType: "matter", referenceId: MATTER_A } : {}),
     // FA-F04-003: ocr_texts reads the named document's current label. The documents row is
-    // seeded at this same id, firm A, classification public.
-    ...(name === "ocr_texts" ? { documentId: "g2-a-doc" } : {}),
+    // seeded at this same id, firm A, classification public. Workflow rows do the same.
+    ...(name === "ocr_texts" || name === "document_workflow" || name === "workflow_events"
+      ? { documentId: "g2-a-doc" }
+      : {}),
     ...(name === "draft_template_analytics" ? { templateId: "g2_template" } : {}),
   })
 

@@ -485,24 +485,30 @@ def agent_model_findings(rel: str, p: pathlib.Path) -> list[str]:
 
 
 def symlinked_dirs(root: pathlib.Path) -> list[str]:
-    """Rule (g): every symlinked directory outside node_modules, .git and .next (FA-F18-002).
+    """Rule (g): every git-tracked symlink whose target is a directory (FA-F18-002).
 
-    The walk does not follow the link, so a directory planted under app/ would otherwise hide its files.
+    The index does not follow the link, so a tracked directory symlink under app/ would
+    otherwise hide the files behind it. Untracked build trees are not in the index.
     """
-    skip = frozenset({"node_modules", ".git", ".next"})
+    try:
+        proc = subprocess.run(
+            ["git", "-C", os.fspath(root), "ls-files", "-z"],
+            check=True,
+            capture_output=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise RuntimeError(f"symlink rule requires git ls-files in {root}") from err
     out: list[str] = []
-    for dirpath, dirnames, _filenames in os.walk(root):
-        rel_dir = pathlib.Path(dirpath).relative_to(root)
-        keep: list[str] = []
-        for name in dirnames:
-            if name in skip:
-                continue
-            if (pathlib.Path(dirpath) / name).is_symlink():
-                rel = (rel_dir / name).as_posix()
-                out.append(name if rel in {".", name} else rel[2:] if rel.startswith("./") else rel)
-            else:
-                keep.append(name)
-        dirnames[:] = sorted(keep)
+    for raw in proc.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = pathlib.Path(os.fsdecode(raw))
+        path = root / rel
+        try:
+            if path.is_symlink() and path.is_dir():
+                out.append(rel.as_posix())
+        except OSError:
+            continue
     return sorted(out)
 
 

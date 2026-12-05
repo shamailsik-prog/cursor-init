@@ -173,9 +173,11 @@ describe("FA-F42-R1-002: a legacy committee output (no matterId) is refused when
     await assertFails(getDoc(doc(db, "committee_outputs", "legacy-too-many")))
   })
 
-  it("RP4 control: a legacy output whose document is live, and a firm-level output with no documents, stay readable", async () => {
-    const db = await authed("f42r-outsider", as("partner"))
-    await assertSucceeds(getDoc(doc(db, "committee_outputs", "legacy-live-doc")))
-    await assertSucceeds(getDoc(doc(db, "committee_outputs", "firm-level")))
+  it("RP4 control: a member can read a legacy output whose document is live; a firm-level output needs no membership", async () => {
+    const member = await authed("f42r-clerk", as("clerk"))
+    const outsider = await authed("f42r-outsider", as("partner"))
+    await assertSucceeds(getDoc(doc(member, "committee_outputs", "legacy-live-doc")))
+    await assertFails(getDoc(doc(outsider, "committee_outputs", "legacy-live-doc")))
+    await assertSucceeds(getDoc(doc(outsider, "committee_outputs", "firm-level")))
   })
 })

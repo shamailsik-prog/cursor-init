@@ -14,6 +14,7 @@ import {
   looseNotFound,
   looseReader,
 } from "./flag"
+import { readDocumentMatterCopies, writeDocumentMatterCopies } from "./rescopeDocumentMatter"
 
 export type ConvertResult = {
   docId: string
@@ -37,6 +38,8 @@ function memberMatches(data: DocumentData | undefined, actor: Caller, matterId: 
  * Attach a loose file to one matter. The only document field written is `matterId`, so the
  * classification cannot move down (and is not raised either). The same target is idempotent.
  * A different matter is refused. There is no path that clears `matterId`.
+ * Copies that still say matterId null (workflow, events, jobs, versions, OCR, evidence,
+ * custody, audit, committee outputs) are set to this matter in the same transaction.
  */
 export async function convertToMatter(actor: Caller, docId: string, matterId: string): Promise<ConvertResult> {
   assertLooseVaultActor(actor)
@@ -60,10 +63,12 @@ export async function convertToMatter(actor: Caller, docId: string, matterId: st
     const targetSnap = await tx.get(adminDb().collection("matters").doc(matterId))
     const targetMember = await tx.get(adminDb().collection("matter_members").doc(`${matterId}_${actor.uid}`))
     const target = matterView(targetSnap.data(), matterId)
+    const copies = await readDocumentMatterCopies(tx, adminDb(), docId)
 
     if (current === matterId) {
       const readable = canReadBoundRow(actor, record, target, memberMatches(targetMember.data(), actor, matterId))
       if (!readable) throw looseNotFound()
+      writeDocumentMatterCopies(tx, actor.firmId, matterId, copies)
       auditLoose(tx, {
         firmId: actor.firmId,
         actorId: actor.uid,
@@ -83,6 +88,7 @@ export async function convertToMatter(actor: Caller, docId: string, matterId: st
     if (!canReadBoundRow(actor, projected, target, true)) throw looseNotFound()
 
     tx.update(ref, { matterId })
+    writeDocumentMatterCopies(tx, actor.firmId, matterId, copies)
     auditLoose(tx, {
       firmId: actor.firmId,
       actorId: actor.uid,

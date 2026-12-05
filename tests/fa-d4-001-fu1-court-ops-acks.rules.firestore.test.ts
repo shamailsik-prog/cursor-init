@@ -5,8 +5,8 @@
 // main let firm A plant at firm B's id are refused. Other workflow_ops_activity rows keep their rule. List stays
 // firm-scoped; no client writes. Firestore emulator.
 import { readFileSync } from "node:fs"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
+import { afterAll, beforeAll, describe, it, vi } from "vitest"
+import { assertFails, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
 import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, setLogLevel, updateDoc, where } from "firebase/firestore"
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
@@ -109,14 +109,13 @@ describe.runIf(HAS_FIRESTORE_EMULATOR)("FA-D4-001-FU1 rules: court-ops acknowled
     await env?.cleanup()
   })
 
-  it("control: each staff role of firm A gets firm A's canonical rows and its other activity rows, and lists firm A's rows", async () => {
+  it("control: a non-member of firm A is denied a missing-document ack, a follow_up ack, and an event copy, and cannot list those null-matter rows", async () => {
     for (const c of A_STAFF) {
       const db = await as(c)
-      await assertSucceeds(getDoc(doc(db, COLL, ID_A)))
-      await assertSucceeds(getDoc(doc(db, COLL, ID_A_FOLLOW)))
-      await assertSucceeds(getDoc(doc(db, COLL, EVENT)))
-      const listed = await assertSucceeds(firmList(db, FIRM_A))
-      expect(listed.docs.every((d) => d.data().firmId === FIRM_A)).toBe(true)
+      await assertFails(getDoc(doc(db, COLL, ID_A)))
+      await assertFails(getDoc(doc(db, COLL, ID_A_FOLLOW)))
+      await assertFails(getDoc(doc(db, COLL, EVENT)))
+      await assertFails(firmList(db, FIRM_A))
     }
   })
 
