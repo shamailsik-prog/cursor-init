@@ -89,6 +89,9 @@ export function transitionWorkflowStatus(
     input.actorId,
     input.documentId
   )
+  if (row.status === "complete" && input.nextStatus === "complete") {
+    throw new PublicError("workflow conflict", "workflow_conflict", 409)
+  }
   if (!TRANSITIONS[row.status].includes(input.nextStatus)) {
     throw new PublicError(`invalid transition: ${row.status} -> ${input.nextStatus}`)
   }
@@ -241,33 +244,22 @@ export function applyReviewDecision(
 
 type WorkflowRepos = Pick<SpineRepositories, "documents" | "workflow">
 
+const ASSIGN_BARRIER_HOOK = Symbol.for("sikander.workflowAssignBarrier")
+
 /**
- * Test-only overlap for the two-server assign race. Both processes record that
- * they have already read the generation, then wait until the other has too,
- * and only then enter the compare-and-swap. Off unless the emulator and the
- * barrier flag are both set, so a hosted process never waits.
+ * The two-server harness sets SIKANDER_WORKFLOW_ASSIGN_BARRIER and registers
+ * the overlap hook on the process before the server accepts traffic. This
+ * module does not load that hook. A hosted process, or one without the
+ * emulator, throws and does not call a hook even if one is present.
  */
 async function waitForAssignPeer(documentId: string): Promise<void> {
   if (process.env.SIKANDER_WORKFLOW_ASSIGN_BARRIER !== "1") return
-  if (!process.env.FIRESTORE_EMULATOR_HOST?.trim()) return
-  if (process.env.NODE_ENV === "production") return
-  const { getProductionFirestore } = await import("@/platform/persistence/adminFirestore")
-  const db = await getProductionFirestore()
-  const ref = db.collection("_e2e_assign_barrier").doc(documentId)
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref)
-    const current = snap.get("n")
-    const n = typeof current === "number" ? current + 1 : 1
-    tx.set(ref, { n })
-  })
-  const deadline = Date.now() + 15_000
-  while (Date.now() < deadline) {
-    const snap = await ref.get()
-    const n = snap.get("n")
-    if (typeof n === "number" && n >= 2) return
-    await new Promise((resolve) => setTimeout(resolve, 40))
+  if (process.env.NODE_ENV === "production" || !process.env.FIRESTORE_EMULATOR_HOST?.trim()) {
+    throw new PublicError("assign overlap barrier refused")
   }
-  throw new PublicError("assign overlap barrier timed out")
+  const hook = (globalThis as Record<symbol, unknown>)[ASSIGN_BARRIER_HOOK]
+  if (typeof hook !== "function") throw new PublicError("assign overlap barrier refused")
+  await hook(documentId)
 }
 
 /**

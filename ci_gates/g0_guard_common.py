@@ -30,13 +30,15 @@ PY_SUFFIXES = frozenset({".py"})
 SOURCE_SUFFIXES = JS_SUFFIXES | PY_SUFFIXES
 SHELL_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".ksh"})
 
-# Skipped at any depth. `.next-e2e-*` is the same kind of generated Next output as
-# `.next` (two local processes in the E2E-API-002 harness each get their own).
+# Skipped at any depth, including a git-tracked path: dependencies, VCS metadata,
+# and the Next build directory. `.next-e2e-*` is not in this set. Untracked build
+# output is already absent from `git ls-files`; a committed file under that name
+# is scanned.
 ANY_DEPTH_SKIP_DIRS = frozenset({"node_modules", ".git", ".next"})
 
 
 def is_generated_tree(name: str) -> bool:
-    return name in ANY_DEPTH_SKIP_DIRS or name.startswith(".next-e2e-")
+    return name in ANY_DEPTH_SKIP_DIRS
 # Skipped only as a top-level directory of the repository.
 ROOT_ONLY_SKIP_DIRS = frozenset({"ci_gates", "tests", "_superseded", ".eve"})
 # Root Playwright config for the e2e suite (root devDependency @playwright/test).
@@ -83,7 +85,13 @@ def rel_posix(p: pathlib.Path) -> str:
 
 
 def is_skipped_path(p: pathlib.Path) -> bool:
-    """True when a repository-relative path is outside the guards' scan."""
+    """True when a git-tracked path is outside the guards' scan.
+
+    `node_modules`, `.git`, and `.next` stay skipped at any depth. A name that
+    only means untracked Next output (`.next-e2e-*`) does not: the walker lists
+    `git ls-files`, so an untracked build dir is absent, and a committed file
+    under that name is scanned.
+    """
     parts = p.parts
     if not parts:
         return True

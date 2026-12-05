@@ -31,7 +31,7 @@ const TRANSITIONS: Record<WorkflowStatus, readonly WorkflowStatus[]> = {
   queued: ["processing", "review_required"],
   processing: ["review_required", "complete"],
   review_required: ["processing", "complete"],
-  complete: ["complete"],
+  complete: [],
 }
 
 export type DocumentWorkflowTransitionInput = {
@@ -170,6 +170,9 @@ export function planWorkflowTransition(
   const currentStatus: WorkflowStatus = workflow.kind === "row" ? workflow.row.status : "queued"
   const currentVersion = workflow.kind === "row" ? (workflow.row.version ?? 0) : 0
   if (input.expectedStatus !== currentStatus || input.expectedVersion !== currentVersion) {
+    return fail(409, WORKFLOW_CONFLICT_CODE, "workflow conflict")
+  }
+  if (currentStatus === "complete" && input.nextStatus === "complete") {
     return fail(409, WORKFLOW_CONFLICT_CODE, "workflow conflict")
   }
   if (!TRANSITIONS[currentStatus].includes(input.nextStatus)) {

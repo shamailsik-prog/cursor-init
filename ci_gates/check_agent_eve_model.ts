@@ -3,6 +3,7 @@
  * `committeeBrainLanguageModel` named import from exactly platform/p1/committeeBrainModel.
  * Invoked from ci_gates/check_next_ai_egress.py. Prints one finding per line; exit 1 if any.
  */
+import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import ts from "typescript"
@@ -14,11 +15,18 @@ const EVE_MODULE = "eve"
 
 const JS_SUFFIXES = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"])
 const ANY_DEPTH_SKIP_DIRS = new Set(["node_modules", ".git", ".next"])
-
-function isGeneratedTree(name: string): boolean {
-  return ANY_DEPTH_SKIP_DIRS.has(name) || name.startsWith(".next-e2e-")
-}
 const ROOT_ONLY_SKIP_DIRS = new Set(["ci_gates", "tests", "_superseded", ".eve"])
+
+function gitTrackedFiles(root: string): string[] {
+  const res = spawnSync("git", ["-C", root, "ls-files", "-z"], { encoding: "buffer" })
+  if (res.status !== 0) {
+    throw new Error(`eve model rule requires git ls-files in ${root}`)
+  }
+  return (res.stdout ?? Buffer.alloc(0))
+    .toString("utf8")
+    .split("\0")
+    .filter((rel) => rel.length > 0)
+}
 const FUNCTIONS_PREFIX = "functions/"
 const AGENT_PREFIX = "agent/"
 
@@ -110,44 +118,25 @@ function isCreateRequireCall(node: ts.CallExpression): boolean {
 function isSkippedRel(rel: string): boolean {
   const parts = rel.split("/").filter(Boolean)
   if (!parts.length) return true
-  if (parts.some((p) => isGeneratedTree(p))) return true
+  if (parts.some((part) => ANY_DEPTH_SKIP_DIRS.has(part))) return true
   if (parts.length > 1 && ROOT_ONLY_SKIP_DIRS.has(parts[0])) return true
   return false
 }
 
-function listAgentSourceFiles(agentDir: string): string[] {
-  const out: string[] = []
-  const walk = (dir: string) => {
-    for (const name of fs.readdirSync(dir)) {
-      const abs = path.join(dir, name)
-      const st = fs.statSync(abs)
-      if (st.isDirectory()) walk(abs)
-      else if (JS_SUFFIXES.has(path.extname(name).toLowerCase())) out.push(abs)
-    }
-  }
-  if (fs.existsSync(agentDir)) walk(agentDir)
-  return out.sort()
+function listAgentSourceFiles(root: string, tracked: readonly string[]): string[] {
+  return tracked
+    .filter((rel) => rel.startsWith("agent/") && JS_SUFFIXES.has(path.posix.extname(rel).toLowerCase()))
+    .filter((rel) => !isSkippedRel(rel))
+    .map((rel) => path.join(root, rel))
+    .sort()
 }
 
-function listRuntimeSourceFiles(root: string): string[] {
-  const out: string[] = []
-  const walk = (dir: string, relDir: string) => {
-    for (const name of fs.readdirSync(dir)) {
-      const abs = path.join(dir, name)
-      const rel = relDir ? `${relDir}/${name}` : name
-      if (isSkippedRel(rel)) continue
-      const st = fs.statSync(abs)
-      if (st.isDirectory()) {
-        if (isGeneratedTree(name)) continue
-        if (!relDir && ROOT_ONLY_SKIP_DIRS.has(name)) continue
-        walk(abs, rel)
-      } else if (JS_SUFFIXES.has(path.extname(name).toLowerCase())) {
-        out.push(abs)
-      }
-    }
-  }
-  walk(root, "")
-  return out.sort()
+function listRuntimeSourceFiles(root: string, tracked: readonly string[]): string[] {
+  return tracked
+    .filter((rel) => JS_SUFFIXES.has(path.posix.extname(rel).toLowerCase()))
+    .filter((rel) => !isSkippedRel(rel))
+    .map((rel) => path.join(root, rel))
+    .sort()
 }
 
 type ImportInfo = { local: string; imported: string; module: string; isTypeOnly: boolean }
@@ -1145,23 +1134,22 @@ const FORBIDDEN_AGENT_ENTRY_SUFFIXES = [".tsx", ".js", ".jsx", ".mjs", ".cjs", "
 
 function main(): number {
   const root = path.resolve(process.argv[2] ?? process.cwd())
-  const agentDir = path.join(root, "agent")
-  const agentDirExists = fs.existsSync(agentDir)
-  const files = listAgentSourceFiles(agentDir)
+  const tracked = gitTrackedFiles(root)
+  const agentTracked = tracked.some((rel) => rel === "agent" || rel.startsWith("agent/"))
+  const files = listAgentSourceFiles(root, tracked)
   const findings: string[] = []
   const defineAgentCalls: ts.CallExpression[] = []
-  const runtimeFiles = listRuntimeSourceFiles(root)
+  const runtimeFiles = listRuntimeSourceFiles(root, tracked)
   const touchesCanonical = buildTouchesCanonicalMap(root, runtimeFiles)
   const program = createProgram(root, files)
 
-  if (agentDirExists) {
-    const agentTs = path.join(agentDir, "agent.ts")
-    if (!fs.existsSync(agentTs)) {
+  if (agentTracked) {
+    if (!tracked.includes("agent/agent.ts")) {
       findings.push(`agent/: agent/agent.ts must exist when agent/ is present (FA-F18-028)`)
     }
     for (const suf of FORBIDDEN_AGENT_ENTRY_SUFFIXES) {
-      const alt = path.join(agentDir, `agent${suf}`)
-      if (fs.existsSync(alt)) {
+      const alt = `agent/agent${suf}`
+      if (tracked.includes(alt)) {
         findings.push(`agent/: forbidden entry file agent/agent${suf} (use agent/agent.ts only) (FA-F18-028)`)
       }
     }
@@ -1182,8 +1170,7 @@ function main(): number {
     forbiddenOpaqueModuleLoads(sf, rel, findings)
   }
 
-  const agentTs = path.join(agentDir, "agent.ts")
-  const hasAgentEntry = fs.existsSync(agentTs)
+  const hasAgentEntry = tracked.includes("agent/agent.ts")
   const eveDefineAgentCalls = defineAgentCalls.filter((c) => {
     const checker = program?.getTypeChecker()
     if (!checker) return false

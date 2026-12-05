@@ -53,7 +53,13 @@ function childEnv(port: number, distDir: string): NodeJS.ProcessEnv {
   }
   env.SIKANDER_PERSISTENCE_MODE = "firestore"
   // Both assign requests read the generation, then wait for each other, before the write.
+  // The wait is a process hook this harness registers. The service does not import it.
   env.SIKANDER_WORKFLOW_ASSIGN_BARRIER = "1"
+  const barrierRegister = path.join(ROOT, "tests/helpers/assignOverlapBarrier.cjs")
+  const barrierRequire = `--require=${barrierRegister}`
+  if (!env.NODE_OPTIONS?.includes(barrierRegister)) {
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, barrierRequire].filter(Boolean).join(" ")
+  }
   env.SIKANDER_DOCUMENT_OBJECT_BACKEND = "memory"
   env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY = ENCRYPTION_KEY
   env.SIKANDER_NEXT_DIST_DIR = distDir

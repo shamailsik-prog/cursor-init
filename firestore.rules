@@ -562,8 +562,39 @@ service cloud.firestore {
             && ((resource.data.queueType == 'workflow' && id == 'ops:court_ops:ack:' + resource.data.firmId + ':workflow:' + resource.data.documentId)
               || (resource.data.queueType == 'follow_up' && id == 'ops:court_ops:ack:' + resource.data.firmId + ':follow_up:' + resource.data.followUpId)));
       }
-      allow get: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(copiedDocumentMatterId()) && clearedForMatterNow(copiedDocumentMatterId(), resource.data.firmId) && courtOpsAckIdOk();
-      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(copiedDocumentMatterId()) && clearedForMatterNow(copiedDocumentMatterId(), resource.data.firmId);
+      // A queue row's documentId is an item id, not a documents/{id} that must exist.
+      // get() of a missing document is a null-value error and fails a whole list query.
+      function queueActivityRow() {
+        return id.matches('ops:.*');
+      }
+      function namedActivityDocument() {
+        let documentId = resource.data.get('documentId', '');
+        return resource.data.matterId == null && documentId is string && documentId.size() > 0;
+      }
+      function activityDocumentExists() {
+        let documentId = resource.data.get('documentId', '');
+        return namedActivityDocument()
+          && exists(/databases/$(database)/documents/documents/$(documentId));
+      }
+      // Get of a non-queue copy still denies when the named document is missing
+      // (bare get() fails the rule). A queue row and a list use exists() first,
+      // then the row's own matterId, so a missing item id does not error the query.
+      function activityGetMatterId() {
+        let documentId = resource.data.get('documentId', '');
+        return namedActivityDocument() && !queueActivityRow()
+          ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
+          : activityDocumentExists()
+            ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
+            : resource.data.matterId;
+      }
+      function activityListMatterId() {
+        let documentId = resource.data.get('documentId', '');
+        return activityDocumentExists()
+          ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
+          : resource.data.matterId;
+      }
+      allow get: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(activityGetMatterId()) && clearedForMatterNow(activityGetMatterId(), resource.data.firmId) && courtOpsAckIdOk();
+      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(activityListMatterId()) && clearedForMatterNow(activityListMatterId(), resource.data.firmId);
       allow write: if false;
     }
     match /workflow_ops_alert_digests/{id} { allow read: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(resource.data.matterId); allow write: if false; }

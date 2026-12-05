@@ -103,6 +103,7 @@ export default defineConfig({
             "tests/firestore.rules.e2e-api-002-document-workflow.test.ts",
             "tests/e2e-api-002-document-workflow.two-next.test.ts",
             "tests/pr310_leak_repro.rules.test.ts",
+            "tests/pr310-l008-missing-document.rules.test.ts",
             "tests/firestore.rules.pr310-loose-after-convert.test.ts",
             "tests/pr310-convert-rescope.firestore.test.ts",
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",

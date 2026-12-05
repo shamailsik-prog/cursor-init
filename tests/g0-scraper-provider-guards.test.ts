@@ -22,7 +22,16 @@ function copyGuardTree(targetDir: string) {
   writeAllowlist(targetDir, [], []);
 }
 
+function trackProbe(cwd: string): void {
+  if (path.resolve(cwd) === path.resolve(repoRoot)) return
+  const env = { ...process.env }
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]) delete env[key]
+  execSync("git init -q", { cwd, stdio: "ignore", env })
+  execSync("git add -A", { cwd, stdio: "ignore", env })
+}
+
 function runGuard(script: string, cwd: string): { status: number; out: string } {
+  trackProbe(cwd)
   try {
     const out = execSync(`python3 ${script}`, {
       cwd,
@@ -903,6 +912,14 @@ describe("G-0 full-tree scraper/provider guards (FA-CI-001)", () => {
     expect(result.status).not.toBe(0);
     expect(result.out).toMatch(/stale allowlist entry.*puppeteer/);
   });
+
+  it("reports a tracked lib/.next-e2e-x file that imports openai", () => {
+    const dir = mkProbe()
+    plant(dir, [{ rel: "lib/.next-e2e-x/p.ts", body: OPENAI_IMPORT }])
+    const result = runGuard(PROVIDER, dir)
+    expect(result.status, result.out).not.toBe(0)
+    expect(result.out).toContain("lib/.next-e2e-x/p.ts: provider SDK (openai)")
+  })
 
   it("fails on stale provider allowlist entry with no matching finding", () => {
     const dir = mkProbe();
