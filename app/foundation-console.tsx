@@ -34,7 +34,10 @@ import type { CourtRecord, NormaliseResult } from "@/core/case-number-normaliser
 import type { DocumentType } from "@/lib/foundation-data"
 import { useConsoleAuth } from "@/app/console-auth-provider"
 import { SystemMonitor } from "@/app/system-monitor"
-import { CommitteeBrainMatterField } from "@/app/committee-brain-matter-field"
+import {
+  CommitteeBrainMatterField,
+  CommitteeBrainResultPanel,
+} from "@/app/committee-brain-matter-field"
 import {
   COMMITTEE_BRAIN_MATTER_MESSAGE,
   committeeBrainMatterGate,
@@ -66,21 +69,6 @@ const TABS = [
   { value: "open", label: "Open items" },
 ] as const
 
-type CommitteeBrainResult = {
-  blocked: boolean
-  reason?: string
-  text?: string
-  outbound: {
-    body: string
-    metadata: {
-      classification: string
-      purpose: string
-      redactionCounts: Record<string, number>
-    }
-  }
-  agent?: string
-}
-
 export function FoundationConsole({ courts, fixtures, types }: Props) {
   const consoleAuth = useConsoleAuth()
   const [tab, setTab] = useState("monitor")
@@ -99,7 +87,7 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
   const [p1Purpose, setP1Purpose] = useState("summarise")
   const [p1Parties, setP1Parties] = useState("Muhammad Ali Khan")
   const [p1MatterId, setP1MatterId] = useState("")
-  const [p1Result, setP1Result] = useState<CommitteeBrainResult | null>(null)
+  const [p1Result, setP1Result] = useState<unknown>(null)
   const [p1Busy, setP1Busy] = useState(false)
   const [p1Error, setP1Error] = useState<string | null>(null)
 
@@ -177,7 +165,7 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
         partyNames,
       })
       const json = res.body as {
-        result?: CommitteeBrainResult
+        result?: unknown
         error?: { code?: string; message?: string } | string
       }
       if (!res.ok) {
@@ -189,7 +177,11 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
         setP1Error(err)
         return
       }
-      setP1Result((json as { result?: CommitteeBrainResult }).result ?? (json as CommitteeBrainResult))
+      const payload =
+        json && typeof json === "object" && "result" in json && json.result !== undefined
+          ? json.result
+          : json
+      setP1Result(payload)
     } catch (err) {
       setP1Result(null)
       setP1Error(
@@ -396,29 +388,8 @@ export function FoundationConsole({ courts, fixtures, types }: Props) {
                   ) : null}
                 </div>
                 <div className="space-y-3">
-                  {p1Result ? (
-                    <>
-                      <p className="text-sm">
-                        {p1Result.blocked ? "Blocked" : "Accepted"} · agent{" "}
-                        {p1Result.agent ?? "sikander-ai"}
-                      </p>
-                      {p1Result.reason ? (
-                        <p className="text-muted-foreground text-sm">
-                          {p1Result.reason}
-                        </p>
-                      ) : null}
-                      <label className="text-xs tracking-wide uppercase">
-                        Outbound body (masked)
-                      </label>
-                      <pre className="bg-muted overflow-auto p-3 text-xs whitespace-pre-wrap">
-                        {p1Result.outbound.body}
-                      </pre>
-                      <p className="text-muted-foreground text-xs">
-                        Rank in metadata:{" "}
-                        {p1Result.outbound.metadata.classification}. Purpose:{" "}
-                        {p1Result.outbound.metadata.purpose}.
-                      </p>
-                    </>
+                  {p1Result !== null ? (
+                    <CommitteeBrainResultPanel value={p1Result} />
                   ) : (
                     <p className="text-muted-foreground text-sm">
                       Submit public text to see the mask. Privileged/internal

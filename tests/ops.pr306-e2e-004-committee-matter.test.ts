@@ -7,12 +7,14 @@
  * call: the synthetic firm has no AI budget, and provider key variables are
  * cleared in this process.
  */
+import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { Timestamp } from "firebase-admin/firestore"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { createElement } from "react"
 import { executeConsoleApiCall } from "@/lib/console/execute-console-api-call"
+import { functionsApiBaseUrl } from "@/lib/console/functions-emulator-url"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import {
   HAS_AUTH_FIRESTORE_EMULATORS,
@@ -296,5 +298,49 @@ describe.skipIf(!EMULATORS)("PR306-E2E-004 Committee Brain against the Functions
     const clearance = await post(low.token)
     expect(clearance.status).toBe(403)
     expect(errorCode(clearance.body)).toBe("clearance")
+  })
+
+  it("Functions returns 400 matter_required for a missing matterId and a blank one", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Synthetic Firm", plan: "internal" })
+    const caller = await mintIdToken({
+      firmId,
+      role: "partner",
+      clearanceLevel: "privileged-restricted",
+    })
+    const postDirect = async (body: Record<string, unknown>) => {
+      const response = await fetch(`${functionsApiBaseUrl()}/api/platform/brain/committeeBrain`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${caller.token}`,
+          "x-firm-id": firmId,
+          "idempotency-key": randomUUID(),
+        },
+        body: JSON.stringify(body),
+      })
+      const text = await response.text()
+      let parsed: unknown = text
+      try {
+        parsed = text ? (JSON.parse(text) as unknown) : null
+      } catch {
+        parsed = text
+      }
+      return { status: response.status, body: parsed }
+    }
+    const fields = {
+      firmId,
+      body: "Draft a reply about the synthetic notice.",
+      classification: "internal",
+      purpose: "summarise",
+      partyNames: ["Synthetic Party"],
+    }
+    const missing = await postDirect(fields)
+    expect(missing.status).toBe(400)
+    expect(errorCode(missing.body)).toBe("matter_required")
+
+    const blank = await postDirect({ ...fields, matterId: "" })
+    expect(blank.status).toBe(400)
+    expect(errorCode(blank.body)).toBe("matter_required")
   })
 })

@@ -22,6 +22,58 @@ export type CommitteeBrainConsoleFields = {
   partyNames: string[]
 }
 
+export type CommitteeBrainResultView = {
+  status: string
+  reason: string | null
+  classification: string | null
+  text: string | null
+  usage: string | null
+  outboundBody: string | null
+  purpose: string | null
+  agent: string
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null
+  return value as Record<string, unknown>
+}
+
+function textOf(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null
+}
+
+function countOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+/**
+ * Fields the home console can show for any Committee Brain body.
+ * A missing `outbound` (the Functions 200) is a blank mask, not a throw.
+ */
+export function committeeBrainResultView(value: unknown): CommitteeBrainResultView {
+  const record = recordOf(value) ?? {}
+  const outbound = recordOf(record.outbound)
+  const metadata = outbound ? recordOf(outbound.metadata) : null
+  const usage = recordOf(record.usage)
+  const inputTokens = usage ? countOf(usage.inputTokens) : null
+  const outputTokens = usage ? countOf(usage.outputTokens) : null
+  const costMicroUsd = usage ? countOf(usage.costMicroUsd) : null
+  const classification = textOf(record.classification) ?? (metadata ? textOf(metadata.classification) : null)
+  return {
+    status: record.blocked === true ? "Blocked" : record.blocked === false ? "Accepted" : "Response",
+    reason: textOf(record.reason),
+    classification,
+    text: textOf(record.text),
+    usage:
+      inputTokens !== null && outputTokens !== null && costMicroUsd !== null
+        ? `${inputTokens} in / ${outputTokens} out / ${costMicroUsd} micro-USD`
+        : null,
+    outboundBody: outbound && typeof outbound.body === "string" ? outbound.body : null,
+    purpose: metadata ? textOf(metadata.purpose) : null,
+    agent: textOf(record.agent) ?? "sikander-ai",
+  }
+}
+
 /** Body for a console Committee Brain POST. No body when the matter was not chosen. */
 export function committeeBrainConsoleBody(input: {
   matterId: unknown
