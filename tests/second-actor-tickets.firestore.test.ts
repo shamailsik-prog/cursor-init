@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto"
 import { afterAll, describe, expect, it } from "vitest"
-import { createFirestoreTicketStore, type IssuedTicket } from "@/platform/auth/secondActorTickets"
+import { createFirestoreTicketStore, SECOND_ACTOR_RATE_WINDOW_MS, type IssuedTicket } from "@/platform/auth/secondActorTickets"
 import { hashDualControlBody } from "@/platform/auth/secondActorBinding"
 import { getProductionFirestore } from "@/platform/persistence/adminFirestore"
 
@@ -52,6 +53,43 @@ describe("firestore second-actor tickets", () => {
     expect((await store.issue(ticket, 2_000)).ok).toBe(true)
     const raced = await Promise.all(Array.from({ length: 20 }, () => store.consume({ ...ticket, now: 2_000 })))
     expect(raced.filter((result) => result.ok)).toHaveLength(1)
+  })
+
+  it("stores a hash of the nonce and refuses a different nonce", async () => {
+    const db = await getProductionFirestore()
+    const store = createFirestoreTicketStore(db)
+    const hash = await hashDualControlBody(body)
+    const ticket = issued("nonce-1", hash, "uid-nonce", 5_000 + 120_000)
+    expect((await store.issue(ticket, 5_000)).ok).toBe(true)
+    const saved = await db.collection("second_actor_approvals").doc(ticket.approvalId).get()
+    const data = saved.data() ?? {}
+    const nonceHash = createHash("sha256").update(ticket.nonce).digest("hex")
+    expect(data.nonce).toBeUndefined()
+    expect(JSON.stringify(data)).not.toContain(ticket.nonce)
+    expect(data.nonceHash).toBe(nonceHash)
+    const wrong = await store.consume({ ...ticket, nonce: "other-nonce", now: 5_000 })
+    expect(wrong.ok).toBe(false)
+    if (!wrong.ok) expect(wrong.code).toBe("second_actor_mismatch")
+    const used = await store.consume({ ...ticket, now: 5_000 })
+    expect(used.ok).toBe(true)
+  })
+
+  it("rate limits one first actor inside the window and allows the next window", async () => {
+    const db = await getProductionFirestore()
+    const store = createFirestoreTicketStore(db)
+    const hash = await hashDualControlBody(body)
+    const now = 8_000
+    for (let i = 0; i < 10; i += 1) {
+      const issuedOk = await store.issue(issued(`rate-${i}`, hash, "uid-rate", now + 120_000), now)
+      expect(issuedOk.ok).toBe(true)
+    }
+    const blocked = await store.issue(issued("rate-11", hash, "uid-rate", now + 120_000), now)
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) expect(blocked.code).toBe("second_actor_rate_limited")
+    const other = await store.issue(issued("rate-other", hash, "uid-rate-other", now + 120_000), now)
+    expect(other.ok).toBe(true)
+    const later = await store.issue(issued("rate-later", hash, "uid-rate", now + SECOND_ACTOR_RATE_WINDOW_MS + 120_000), now + SECOND_ACTOR_RATE_WINDOW_MS)
+    expect(later.ok).toBe(true)
   })
 
   it("stores expiresAt as a Firestore Timestamp on the ticket and the rate window", async () => {

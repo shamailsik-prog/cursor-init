@@ -214,6 +214,46 @@ describe("second actor ticket route", () => {
     expect(retry.ok).toBe(true)
   })
 
+  it("stamps the filings audit row with the second actor after the ticket is accepted", async () => {
+    vi.stubEnv("SIKANDER_FLAG_LEGACY_GOVERNANCE_CHAINS", "true")
+    const filings = {
+      action: "set_backup_owner",
+      actorId: "partner_a",
+      packageId: "pkg-audit",
+      backupOwnerId: "partner_c",
+    }
+    const minted = await post(dualControlPost, "http://127.0.0.1/api/p5/dual-control", {
+      idToken: "token-partner-c",
+      opId: "op-audit",
+      step: "set_backup_owner",
+      body: filings,
+    })
+    expect(minted.status).toBe(200)
+    const approval = await minted.json()
+    getRuntimeStore().filingPackages.set("pkg-audit", {
+      id: "pkg-audit",
+      firmId: "firmA",
+      matterId: "matter-audit",
+      draftId: "draft-audit",
+      classification: "internal",
+      citationStatus: "OK",
+      temporalAllOk: true,
+      status: "approved",
+      createdBy: "partner_a",
+      createdAt: 1,
+      approvedBy: "partner_a",
+      approvalReason: "synthetic",
+    })
+    const before = getRuntimeStore().audit.length
+    const response = await post(filingsPost, "http://127.0.0.1/api/d4/filings", {
+      ...filings,
+      secondActorApproval: approval,
+    })
+    expect(response.status).toBe(403)
+    const created = getRuntimeStore().audit.slice(before)
+    expect(created.some((entry) => entry.action === "permission_check" && entry.secondActorId === "partner_c")).toBe(true)
+  })
+
   it("records the attempted second actor uid on a denial", async () => {
     const user = getRuntimeStore().users.get("partner_c")
     if (!user) throw new Error("partner_c missing")

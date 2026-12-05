@@ -1,5 +1,18 @@
 import { signInWithEmailAndPassword, signOut, type Auth } from "firebase/auth"
-import { collideTrackedRun } from "@/lib/console/live-session"
+import { lastTrackedCall, recordTrackedCall } from "@/lib/console/live-session"
+
+/** Copy the latest call's run onto another uid. Dev bridge only, not a production export. */
+export function collideTrackedRun(foreignUid: string): boolean {
+  const last = lastTrackedCall()
+  if (!last || !foreignUid || foreignUid === last.uid) return false
+  recordTrackedCall({
+    uid: foreignUid,
+    generation: last.generation,
+    runId: last.runId,
+    op: "foreign-colliding-op",
+  })
+  return true
+}
 
 /**
  * Dev/emulator only. firebase-client loads this behind NODE_ENV !== "production"

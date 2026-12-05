@@ -5,6 +5,7 @@
  * which is the failure the Firestore store exists to close.
  */
 import "server-only"
+import { createHash } from "node:crypto"
 import { doc, runTransaction, timestampFromMillis, timestampToMillis } from "@/platform/persistence/firestoreDbModular"
 import type { DualControlStep } from "@/platform/auth/secondActorBinding"
 
@@ -105,6 +106,11 @@ export function createMemoryTicketStore(): SecondActorTicketStore {
   }
 }
 
+/** The value stored for a ticket nonce. The plaintext nonce never lands in Firestore. */
+export function secondActorNonceHash(nonce: string): string {
+  return createHash("sha256").update(nonce).digest("hex")
+}
+
 function exists(snap: { exists?: boolean | (() => boolean) }): boolean {
   if (typeof snap.exists === "function") return snap.exists()
   return snap.exists === true
@@ -131,7 +137,13 @@ export function createFirestoreTicketStore(db: Parameters<typeof runTransaction>
           firmId: ticket.firmId,
           expiresAt: timestampFromMillis(storedWindow + SECOND_ACTOR_RATE_WINDOW_MS),
         })
-        tx.set(ticketRef, { ...ticket, used: false, expiresAt: timestampFromMillis(ticket.expiresAt) })
+        const { nonce, ...stored } = ticket
+        tx.set(ticketRef, {
+          ...stored,
+          used: false,
+          expiresAt: timestampFromMillis(ticket.expiresAt),
+          nonceHash: secondActorNonceHash(nonce),
+        })
         return { ok: true as const }
       })
     },
@@ -139,10 +151,16 @@ export function createFirestoreTicketStore(db: Parameters<typeof runTransaction>
       const ticketRef = doc(db, SECOND_ACTOR_TICKET_COLLECTION, input.approvalId)
       return runTransaction(db, async (tx) => {
         const snap = await tx.get(ticketRef)
-        const raw = exists(snap) ? (snap.data() as { expiresAt?: unknown; used?: unknown } | undefined) : undefined
+        const raw = exists(snap)
+          ? (snap.data() as { expiresAt?: unknown; used?: unknown; nonceHash?: unknown } | undefined)
+          : undefined
         const expiresAt = timestampToMillis(raw?.expiresAt)
+        const storedHash = typeof raw?.nonceHash === "string" ? raw.nonceHash : ""
+        const nonceMatches = storedHash !== "" && storedHash === secondActorNonceHash(input.nonce)
         const ticket =
-          raw && expiresAt !== null ? ({ ...raw, expiresAt, used: raw.used === true } as IssuedTicket) : undefined
+          raw && expiresAt !== null
+            ? ({ ...raw, nonce: nonceMatches ? input.nonce : "", expiresAt, used: raw.used === true } as IssuedTicket)
+            : undefined
         const result = decide(ticket, input)
         if (result.ok && raw) tx.set(ticketRef, { ...raw, used: true })
         return result

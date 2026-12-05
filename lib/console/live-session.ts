@@ -188,12 +188,16 @@ export function noteCancelledStep<T extends { runId: number; uid?: string; gener
   return logsAfterCancel(logs, { uid, generation, runId })
 }
 
-/** Test and emulator bridge: copy the latest call's run onto another uid. */
-export function collideTrackedRun(foreignUid: string): boolean {
+/** The latest tracked call, for the dev session bridge. */
+export function lastTrackedCall(): { uid: string; generation: number; runId: number } | null {
   const last = tracked[tracked.length - 1]
-  if (!last || !foreignUid || foreignUid === last.uid) return false
-  tracked.push({ uid: foreignUid, generation: last.generation, runId: last.runId, op: "foreign-colliding-op", status: null })
-  return true
+  if (!last) return null
+  return { uid: last.uid, generation: last.generation, runId: last.runId }
+}
+
+/** Record one tracked call, for the dev session bridge. */
+export function recordTrackedCall(call: { uid: string; generation: number; runId: number; op: string }): void {
+  tracked.push({ ...call, status: null })
 }
 
 /** Drop this step's calls after it finishes, so they cannot attach to a later notice. */

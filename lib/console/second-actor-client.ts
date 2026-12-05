@@ -3,11 +3,14 @@ import { discardSecondActorAuth } from "@/lib/console/second-actor-auth"
 import { ensureSecondActor } from "@/lib/console/second-actor-prompt"
 import {
   bodyNeedsSecondActor,
+  canonicalDualControlBody,
   dualControlTargetId,
   isMintedDualControlStep,
   rewriteSecondActorBody,
   rewriteSecondActorIdentity,
 } from "@/platform/auth/secondActorBinding"
+
+const mintInflight = new Map<string, Promise<unknown>>()
 
 export type SecondActorTicket = {
   approvalId: string
@@ -55,7 +58,21 @@ export async function requestSecondActorTicket(
 }
 
 /** Attach a second-actor ticket when this body is a dual-control step still naming the session. */
-export async function bindSecondActorApproval(body: unknown, fetchImpl?: TicketFetch, stepLabel?: string): Promise<unknown> {
+export function bindSecondActorApproval(body: unknown, fetchImpl?: TicketFetch, stepLabel?: string): Promise<unknown> {
+  const before = readLiveSession()
+  const sessionUid = before?.uid ?? ""
+  if (!body || typeof body !== "object" || !bodyNeedsSecondActor(body, sessionUid)) return Promise.resolve(body)
+  const key = `${sessionUid}:${canonicalDualControlBody(body as Record<string, unknown>)}`
+  const pending = mintInflight.get(key)
+  if (pending) return pending
+  const run = bindSecondActorApprovalOnce(body, fetchImpl, stepLabel).finally(() => {
+    if (mintInflight.get(key) === run) mintInflight.delete(key)
+  })
+  mintInflight.set(key, run)
+  return run
+}
+
+async function bindSecondActorApprovalOnce(body: unknown, fetchImpl?: TicketFetch, stepLabel?: string): Promise<unknown> {
   const before = readLiveSession()
   const sessionUid = before?.uid ?? ""
   if (!body || typeof body !== "object" || !bodyNeedsSecondActor(body, sessionUid)) return body

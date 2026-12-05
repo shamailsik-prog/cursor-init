@@ -56,6 +56,39 @@ describe("ops second-actor bind", () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  it("mints once when the same step is submitted twice together", async () => {
+    publishLiveSession({
+      generation: 1,
+      uid: "uid-a",
+      idToken: "session-token",
+      firmId: "firm-1",
+      consistent: true,
+    })
+    registerSecondActorPrompt(async () => ({ idToken: "second-token", uid: "uid-c" }))
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      await gate
+      const sent = JSON.parse(String(init?.body)) as { opId: string }
+      return new Response(JSON.stringify({ approvalId: "ap-1", nonce: "n-1", opId: sent.opId, secondUid: "uid-c" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    })
+    const body = { action: "set_backup_owner", actorId: "uid-a", packageId: "pkg-1", backupOwnerId: "uid-a" }
+    const first = bindSecondActorApproval(body, fetchImpl)
+    const second = bindSecondActorApproval({ ...body }, fetchImpl)
+    release()
+    const [left, right] = await Promise.all([first, second])
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(left).toEqual(right)
+    const third = await bindSecondActorApproval({ ...body }, fetchImpl)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(third).toMatchObject({ secondActorApproval: { approvalId: "ap-1" } })
+  })
+
   it("refuses to reuse the signed-in person as the second actor", async () => {
     publishLiveSession({
       generation: 1,

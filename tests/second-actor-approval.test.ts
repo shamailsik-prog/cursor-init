@@ -77,8 +77,8 @@ type Issued = {
 
 function redeem(approval: Issued, step: DualControlStep, now: number, extra: Partial<Issued & { secondUid: string; firmId: string }> = {}) {
   return {
-    approvalId: approval.approvalId,
-    nonce: approval.nonce,
+    approvalId: extra.approvalId ?? approval.approvalId,
+    nonce: extra.nonce ?? approval.nonce,
     opId: extra.opId ?? approval.opId,
     step,
     firstUid: "uid-a",
@@ -148,6 +148,26 @@ describe("second actor approval", () => {
     if (!again.ok) expect(again.code).toBe("second_actor_replayed")
     const other = await consumeSecondActorApproval(redeem(second.approval, "record_closure_attestation", 1_000))
     expect(other.ok).toBe(true)
+  })
+
+  it("refuses a ticket whose nonce, first actor, second actor, target, or body hash differs", async () => {
+    const minted = await mint("set_backup_owner", "uid-c", "op-fields", 1_000)
+    expect(minted.ok).toBe(true)
+    if (!minted.ok) return
+    const cases = [
+      redeem(minted.approval, "set_backup_owner", 1_000, { nonce: "other-nonce" }),
+      redeem(minted.approval, "set_backup_owner", 1_000, { secondUid: "uid-other" }),
+      { ...redeem(minted.approval, "set_backup_owner", 1_000), firstUid: "uid-other" },
+      redeem(minted.approval, "set_backup_owner", 1_000, { targetId: "pkg-other" }),
+      redeem(minted.approval, "set_backup_owner", 1_000, { bodyHash: "other-hash" }),
+    ]
+    for (const input of cases) {
+      const refused = await consumeSecondActorApproval(input)
+      expect(refused.ok).toBe(false)
+      if (!refused.ok) expect(refused.code).toBe("second_actor_mismatch")
+    }
+    const kept = await consumeSecondActorApproval(redeem(minted.approval, "set_backup_owner", 1_000))
+    expect(kept.ok).toBe(true)
   })
 
   it("refuses redemption when the body, the target, the step, or the firm differs", async () => {
