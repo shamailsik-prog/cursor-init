@@ -8,6 +8,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
 import { seedJudgment, seedTreatment } from "@/services/d4-2/draftingIntelligence"
 import { getDocumentTypes } from "@/lib/foundation-data"
 import { withPetitionChecklist } from "./petitionFilingProduced"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 
 afterEach(() => resetRuntimeStoreForTests())
 let n = 0
@@ -67,6 +68,7 @@ describe("citation override audit rows", () => {
       title: "x", body: "Relying on 2018 CLC 789.", classification: "confidential",
     })
     const draftId = ((await composed.json()) as { result: { draft: { id: string } } }).result.draft.id
+    markDraftReadyForFiling(store, draftId)
     const created = await post(FILINGS, "/api/d4/filings", { action: "create_package", actorId: "associate_a", matterId, draftId, classification: "confidential" })
     const pkg = ((await created.json()) as { result: { filingPackage: { id: string } } }).result.filingPackage.id
     seedTreatment(store, "j-new", "j-x", "overruled", "larger")

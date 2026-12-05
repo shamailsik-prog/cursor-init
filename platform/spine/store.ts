@@ -510,10 +510,10 @@ export type FilingPackage = {
   createdAt: number
   approvedBy: string | null
   approvalReason: string | null
-  /** sha256 (hex) of the draft body the gate checked at creation; approval requires a match. */
   draftBodySha256?: string
-  /** Judgment ids / citations the caller listed at creation; re-checked at approval (R1 #8). */
+  /** Refs extracted from the gated text. `draftVersion` is the Functions version filed. */
   citedRefs?: string[]
+  draftVersion?: number
   filingChecklist?: import("@/platform/d4/filingChecklistGate").FilingReleaseRecord
 }
 

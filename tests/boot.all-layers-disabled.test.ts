@@ -26,6 +26,7 @@ import { resetSessionStateForTests } from "@/platform/p5/session"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
 import { composeDraft } from "@/services/d4-1/drafts"
+import { markDraftReadyForFiling } from "./helpers/markDraftReadyForFiling"
 import { uploadDocument } from "@/services/d1-6/uploadDocument"
 import { getDocumentTypes } from "@/lib/foundation-data"
 import { petitionFilingProduced } from "./petitionFilingProduced"
@@ -151,6 +152,7 @@ async function seedMatterAndDraft() {
       temporalCitations: [],
     },
   })
+  markDraftReadyForFiling(store, draft.id)
   const doc = await uploadDocument(store, {
     firmId: "firmA",
     matterId: matter.id,
