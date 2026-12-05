@@ -105,7 +105,7 @@ describe("operator console authenticated fetch", () => {
       firmId: "firmA",
       consistent: true,
     })
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200 }))
     vi.stubGlobal("fetch", fetchImpl)
     const owner = { generation: 4, uid: "uid-a", runId: 1 }
     await guardedConsoleCall(
