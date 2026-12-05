@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -527,14 +528,43 @@ def check_canonical_deploy_env_path(root: Path, manifest: dict, profile: str, en
     return out
 
 
+# Per-project browser origins. Not in environments.env: staging and production
+# must not be forced to the same value, and an unset deployed runtime fails closed.
+OPTIONAL_CONSOLE_ORIGINS = "SIKANDER_CONSOLE_ALLOWED_ORIGINS"
+
+
+def exact_console_origins(value: str) -> bool:
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if not parts:
+        return False
+    for part in parts:
+        if "*" in part or any(ch.isspace() for ch in part):
+            return False
+        parsed = urllib.parse.urlparse(part)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return False
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.params:
+            return False
+        if parsed.path not in ("",):
+            return False
+        if part != f"{parsed.scheme}://{parsed.netloc}":
+            return False
+    return True
+
+
 def check_env_file(manifest: dict, profile: str, text: str) -> list[Finding]:
     out: list[Finding] = []
     expected = manifest.get("environments", {}).get(profile, {}).get("env", {})
     parsed = parse_dotenv(text)
     allowed = set(expected.keys())
     for key in parsed:
-        if key not in allowed:
-            out.append(_fail("env-file", f"unknown env key {key} for profile {profile}"))
+        if key in allowed:
+            continue
+        if key == OPTIONAL_CONSOLE_ORIGINS:
+            if not exact_console_origins(parsed[key]):
+                out.append(_fail("env-file", f"{key} must be a comma-separated list of exact origins"))
+            continue
+        out.append(_fail("env-file", f"unknown env key {key} for profile {profile}"))
     for key, value in expected.items():
         if parsed.get(key) != value:
             out.append(_fail("env-file", f"missing or wrong {key} for profile {profile}"))

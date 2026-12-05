@@ -11,7 +11,8 @@ import { ROUTES } from "./routes"
  * the P5 operations (U-1: there are no onCall callables); the firm comes from X-Firm-Id,
  * never the body, and every POST needs an Idempotency-Key.
  *
- * Per request: route (404 route_not_found / 405 method_not_allowed) → body
+ * Per request: CORS (OPTIONS preflight ends here; an allowlisted Origin is echoed,
+ * Vary: Origin, no cookies) → route (404 route_not_found / 405 method_not_allowed) → body
  * checks for POST/PUT (413 payload_too_large over 1 MB, 415
  * unsupported_media_type unless JSON, 400 invalid_body unless an object) →
  * auth (401/403; a failure is audited as a deny unless the client IP is over
@@ -44,6 +45,10 @@ const router = createRouter(ROUTES)
 export const api = onRequest(
   {
     ...RUNTIME_DEFAULTS,
+    // The Functions emulator sets FIREBASE_DEBUG_FEATURES.enableCors. firebase-functions
+    // then reflects every Origin unless this is exactly false. Production does not.
+    // The router applies SIKANDER_CONSOLE_ALLOWED_ORIGINS itself.
+    cors: false,
     maxInstances: 20,
     timeoutSeconds: FUNCTION_TIMEOUT_SECONDS,
     ingressSettings: INGRESS_SETTINGS,
