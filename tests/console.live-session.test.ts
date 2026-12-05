@@ -171,7 +171,7 @@ describe("live session ownership", () => {
     // A same-uid re-sign-in does not publish a new generation while the step
     // is busy, so the step keeps sending as that user.
     live("uid-a", 4)
-    const logged: number[] = []
+    const logged: Array<number | string> = []
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })))
     await guardedConsoleCall(
       slot.current,
@@ -216,5 +216,43 @@ describe("live session ownership", () => {
     expect(notice).not.toContain("B_PRIVATE_ACTION")
     expect(notice).toContain("record_case_number")
     expect(notice).toContain("at least")
+  })
+
+  it("logs an unknown outcome when a call times out and the session is unchanged", async () => {
+    live("uid-a", 6)
+    const slot = { current: { generation: 0, uid: "", runId: 0 } }
+    beginStepOwner(slot)
+    const logs: Array<{ status: number | string; responseBody: unknown }> = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          })
+        })
+      })
+    )
+    const pending = guardedConsoleCall(
+      slot.current,
+      {
+        step: "Confirm engagement",
+        method: "POST",
+        path: "/api/d1/matters",
+        body: { action: "confirm_engagement" },
+        timeoutMs: 30,
+      },
+      (log) => logs.push({ status: log.status, responseBody: log.responseBody })
+    )
+    await expect(pending).rejects.toThrow(
+      "Console call timed out; it may already have reached the server. Check the audit log."
+    )
+    expect(logs).toEqual([
+      {
+        status: "outcome unknown (timeout)",
+        responseBody: "confirm_engagement: outcome unknown (timeout)",
+      },
+    ])
+    vi.unstubAllGlobals()
   })
 })

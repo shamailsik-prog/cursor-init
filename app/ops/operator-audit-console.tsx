@@ -35,7 +35,7 @@ type ApiLog = {
   method: "GET" | "POST"
   url: string
   requestBody: unknown
-  status: number
+  status: number | string
   ok: boolean
   responseBody: unknown
   atIso: string

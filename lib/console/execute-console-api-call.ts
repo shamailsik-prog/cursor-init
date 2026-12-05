@@ -20,12 +20,19 @@ export type ConsoleApiCallRequest = ConsoleApiCallOptions & {
 
 const DEFAULT_CONSOLE_CALL_TIMEOUT_MS = 60_000
 
+export const CONSOLE_CALL_TIMEOUT_MESSAGE =
+  "Console call timed out; it may already have reached the server. Check the audit log."
+
+export function isConsoleCallTimeout(err: unknown): boolean {
+  return err instanceof Error && err.message === CONSOLE_CALL_TIMEOUT_MESSAGE
+}
+
 async function withCallTimeout<T>(timeoutMs: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController()
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       controller.abort()
-      reject(new Error("console call timed out"))
+      reject(new Error(CONSOLE_CALL_TIMEOUT_MESSAGE))
     }, timeoutMs)
     work(controller.signal).then(
       (value) => {
@@ -34,7 +41,7 @@ async function withCallTimeout<T>(timeoutMs: number, work: (signal: AbortSignal)
       },
       (err: unknown) => {
         clearTimeout(timer)
-        if (controller.signal.aborted) reject(new Error("console call timed out"))
+        if (controller.signal.aborted) reject(new Error(CONSOLE_CALL_TIMEOUT_MESSAGE))
         else reject(err)
       }
     )

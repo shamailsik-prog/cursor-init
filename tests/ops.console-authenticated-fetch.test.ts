@@ -95,15 +95,16 @@ describe("operator console authenticated fetch", () => {
     expect(guard).toContain("noteDispatchedCall(")
     const recordedAt = guard.indexOf("noteLandedCall(owner, op, result.status)")
     const checkedAt = guard.indexOf("assertStepStillOwnsSession(owner)", recordedAt)
+    const loggedAt = guard.indexOf("onLog({", checkedAt)
     expect(recordedAt).toBeGreaterThan(0)
     expect(checkedAt).toBeGreaterThan(recordedAt)
-    expect(guard.indexOf("onLog({")).toBeGreaterThan(checkedAt)
+    expect(loggedAt).toBeGreaterThan(checkedAt)
     expect(guard).toContain("idToken: current.idToken")
     expect(guard).toContain("firmId: current.firmId")
     expect(guard).not.toMatch(/\bfetch\s*\(/)
     const executeSource = readFileSync("lib/console/execute-console-api-call.ts", "utf8")
     expect(executeSource).toContain("new AbortController()")
-    expect(executeSource).toContain("console call timed out")
+    expect(executeSource).toContain("Console call timed out; it may already have reached the server. Check the audit log.")
   })
 
   it("sends the bearer through guardedConsoleCall and skips a superseded step", async () => {
@@ -168,11 +169,13 @@ describe("operator console authenticated fetch", () => {
   })
 
   it("aborts a console call that does not return", async () => {
+    let signal: AbortSignal | undefined
     const fetchImpl = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal ?? undefined
       return new Promise<Response>((_resolve, reject) => {
-        const signal = init?.signal
-        if (!signal) return
-        signal.addEventListener("abort", () => {
+        const abort = init?.signal
+        if (!abort) return
+        abort.addEventListener("abort", () => {
           reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
         })
       })
@@ -183,7 +186,8 @@ describe("operator console authenticated fetch", () => {
         { method: "GET", path: "/api/d2/ops-reporting" },
         { fetchImpl, timeoutMs: 30 }
       )
-    ).rejects.toThrow(/timed out/)
+    ).rejects.toThrow("Console call timed out; it may already have reached the server. Check the audit log.")
+    expect(signal?.aborted).toBe(true)
   }, 1_000)
 
   it("rejects invalid committee-brain payloads without calling Next fetch", async () => {

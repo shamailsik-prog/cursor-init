@@ -2,7 +2,7 @@
  * Production bundles must not contain the dev-only Firebase session bridge.
  * Run after `next build`, against the `.next` output in the working directory.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 
 const needle = "__sikanderE2eSession"
@@ -17,11 +17,15 @@ function walk(dir) {
     return false
   }
   for (const name of entries) {
-    if (name === "dev") continue
     const full = path.join(dir, name)
-    const info = statSync(full)
-    if (info.isDirectory()) walk(full)
-    else if (name.endsWith(".js") && readFileSync(full).includes(needle)) {
+    let text
+    try {
+      text = readFileSync(full)
+    } catch (err) {
+      if (err && err.code === "EISDIR") walk(full)
+      continue
+    }
+    if (name.endsWith(".js") && text.includes(needle)) {
       hits.push(path.relative(root, full))
     }
   }

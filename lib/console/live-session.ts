@@ -3,7 +3,11 @@
  * call. A switch or sign-out publishes a new generation before the next call.
  */
 
-import { executeConsoleApiCall, type ConsoleApiCallResult } from "@/lib/console/execute-console-api-call"
+import {
+  executeConsoleApiCall,
+  isConsoleCallTimeout,
+  type ConsoleApiCallResult,
+} from "@/lib/console/execute-console-api-call"
 import type { ConsoleApiCallRequest } from "@/lib/console/execute-console-api-call"
 
 export type LiveSessionSnapshot = {
@@ -26,7 +30,7 @@ export type GuardedCallLog = {
   method: "GET" | "POST"
   url: string
   requestBody: unknown
-  status: number
+  status: number | string
   ok: boolean
   responseBody: unknown
   atIso: string
@@ -177,22 +181,36 @@ export function beginStepOwner(slot: { current: StepOwner }): number {
  */
 export async function guardedConsoleCall(
   owner: StepOwner,
-  options: ConsoleApiCallRequest & { step: string },
+  options: ConsoleApiCallRequest & { step: string; timeoutMs?: number },
   onLog: (log: GuardedCallLog) => void
 ): Promise<Pick<ConsoleApiCallResult, "ok" | "status" | "body">> {
   assertStepStillOwnsSession(owner)
   const current = readLiveSession()
   const op = callOpName(options.step, options.body)
   noteDispatchedCall(owner, op)
-  const { step: _step, ...request } = options
+  const { step: _step, timeoutMs, ...request } = options
   let result: ConsoleApiCallResult
   try {
     result = await executeConsoleApiCall(
       { idToken: current.idToken, firmId: current.firmId },
-      request
+      request,
+      { timeoutMs }
     )
   } catch (err) {
     assertStepStillOwnsSession(owner)
+    if (isConsoleCallTimeout(err)) {
+      onLog({
+        id: crypto.randomUUID(),
+        step: options.step,
+        method: options.method,
+        url: options.path,
+        requestBody: options.body ?? null,
+        status: "outcome unknown (timeout)",
+        ok: false,
+        responseBody: `${op}: outcome unknown (timeout)`,
+        atIso: new Date().toISOString(),
+      })
+    }
     throw err
   }
   // Record op and status for the uid that sent the call before the stale-session
