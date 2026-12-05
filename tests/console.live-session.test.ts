@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   assertStepStillOwnsSession,
   beginStepOwner,
   cancellationNoticeFor,
+  guardedConsoleCall,
   isSessionSuperseded,
   noteCancelledStep,
+  noteDispatchedCall,
   publishLiveSession,
   rememberLandedCall,
   type StepOwner,
@@ -45,19 +47,25 @@ describe("live session ownership", () => {
 
   it("names landed ops on the user who started a cancelled step", () => {
     rememberLandedCall({
+      uid: "uid-a",
+      generation: 1,
       runId: 3,
       step: "Batch D: confirm engagement source action",
       status: 200,
       requestBody: { action: "confirm_engagement", actorId: "uid-a" },
     })
     rememberLandedCall({
+      uid: "uid-a",
+      generation: 1,
       runId: 9,
       step: "other",
       status: 201,
       requestBody: { action: "create" },
     })
+    noteDispatchedCall({ uid: "uid-a", generation: 1, runId: 3 }, "record_case_number")
     const kept = noteCancelledStep(
       "uid-a",
+      1,
       3,
       [
         { runId: 3, step: "Batch D: confirm engagement source action", status: 200, requestBody: { action: "confirm_engagement" } },
@@ -65,7 +73,9 @@ describe("live session ownership", () => {
       ]
     )
     expect(kept.map((log) => log.runId)).toEqual([9])
-    expect(cancellationNoticeFor("uid-a")).toBe("Step cancelled: 1 calls already sent: confirm_engagement 200")
+    expect(cancellationNoticeFor("uid-a")).toBe(
+      "Step cancelled: at least 2 calls sent: confirm_engagement 200, in flight, outcome unknown: record_case_number. The server audit log is the authoritative record."
+    )
     expect(cancellationNoticeFor("uid-b")).toBeNull()
     expect(cancellationNoticeFor("")).toBeNull()
   })
@@ -76,5 +86,135 @@ describe("live session ownership", () => {
     const runId = beginStepOwner(slot)
     expect(runId).toBe(1)
     expect(slot.current).toEqual({ generation: 7, uid: "uid-a", runId: 1 })
+  })
+
+  it("names a call that was still in flight when the session changed", async () => {
+    live("uid-a", 1)
+    const slot = { current: { generation: 0, uid: "", runId: 0 } }
+    const runId = beginStepOwner(slot)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        await gate
+        return new Response("{}", { status: 200 })
+      })
+    )
+    const pending = guardedConsoleCall(
+      slot.current,
+      {
+        step: "Record case number",
+        method: "POST",
+        path: "/api/d1/matters",
+        body: { action: "record_case_number", actorId: "uid-a" },
+      },
+      () => {
+        throw new Error("logged after the session changed")
+      }
+    )
+    live("", 2, false)
+    release()
+    await expect(pending).rejects.toSatisfy(isSessionSuperseded)
+    noteCancelledStep(slot.current.uid, slot.current.generation, runId, [])
+    const notice = cancellationNoticeFor("uid-a") ?? ""
+    expect(notice).toContain("at least 1 calls sent")
+    expect(notice).toContain("record_case_number 200")
+    expect(notice).not.toContain("in flight, outcome unknown: record_case_number")
+    expect(notice).toContain("The server audit log is the authoritative record.")
+    vi.unstubAllGlobals()
+  })
+
+  it("names a call that never returns as in flight with an unknown outcome", async () => {
+    live("uid-a", 8)
+    const slot = { current: { generation: 0, uid: "", runId: 0 } }
+    const runId = beginStepOwner(slot)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        await gate
+        throw new Error("socket closed")
+      })
+    )
+    const pending = guardedConsoleCall(
+      slot.current,
+      {
+        step: "Record case number",
+        method: "POST",
+        path: "/api/d1/matters",
+        body: { action: "record_case_number" },
+      },
+      () => {
+        throw new Error("logged without a response")
+      }
+    )
+    live("", 9, false)
+    release()
+    await expect(pending).rejects.toSatisfy(isSessionSuperseded)
+    noteCancelledStep(slot.current.uid, slot.current.generation, runId, [])
+    const notice = cancellationNoticeFor("uid-a") ?? ""
+    expect(notice).toContain("in flight, outcome unknown: record_case_number")
+    expect(notice).not.toContain("record_case_number 200")
+    vi.unstubAllGlobals()
+  })
+
+  it("continues the step when the same user signs in again", async () => {
+    live("uid-a", 4)
+    const slot = { current: { generation: 0, uid: "", runId: 0 } }
+    beginStepOwner(slot)
+    // A same-uid re-sign-in does not publish a new generation while the step
+    // is busy, so the step keeps sending as that user.
+    live("uid-a", 4)
+    const logged: number[] = []
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })))
+    await guardedConsoleCall(
+      slot.current,
+      {
+        step: "Confirm engagement",
+        method: "POST",
+        path: "/api/d1/matters",
+        body: { action: "confirm_engagement" },
+      },
+      (log) => logged.push(log.status)
+    )
+    expect(logged).toEqual([200])
+    expect(cancellationNoticeFor("uid-a")).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it("does not put B's op on A's notice when a remount restarts the run id", () => {
+    live("uid-a", 11)
+    const slotA = { current: { generation: 0, uid: "", runId: 0 } }
+    const runA = beginStepOwner(slotA)
+    rememberLandedCall({
+      uid: slotA.current.uid,
+      generation: slotA.current.generation,
+      runId: runA,
+      step: "record",
+      status: 200,
+      requestBody: { action: "record_case_number" },
+    })
+    live("uid-b", 12)
+    const slotB = { current: { generation: 0, uid: "", runId: 0 } }
+    const runB = beginStepOwner(slotB)
+    rememberLandedCall({
+      uid: slotB.current.uid,
+      generation: slotB.current.generation,
+      runId: runB,
+      step: "private",
+      status: 200,
+      requestBody: { action: "B_PRIVATE_ACTION" },
+    })
+    noteCancelledStep(slotA.current.uid, slotA.current.generation, runA, [])
+    const notice = cancellationNoticeFor("uid-a") ?? ""
+    expect(notice).not.toContain("B_PRIVATE_ACTION")
+    expect(notice).toContain("record_case_number")
+    expect(notice).toContain("at least")
   })
 })

@@ -92,9 +92,18 @@ describe("operator console authenticated fetch", () => {
     expect(consoleSource).not.toMatch(/\bfetch\s*\(/)
     expect(consoleSource).toContain('path: "/api/d2/ops-reporting"')
     expect(guard).toContain("executeConsoleApiCall(")
+    expect(guard).toContain("noteDispatchedCall(")
+    const recordedAt = guard.indexOf("noteLandedCall(owner, op, result.status)")
+    const checkedAt = guard.indexOf("assertStepStillOwnsSession(owner)", recordedAt)
+    expect(recordedAt).toBeGreaterThan(0)
+    expect(checkedAt).toBeGreaterThan(recordedAt)
+    expect(guard.indexOf("onLog({")).toBeGreaterThan(checkedAt)
     expect(guard).toContain("idToken: current.idToken")
     expect(guard).toContain("firmId: current.firmId")
     expect(guard).not.toMatch(/\bfetch\s*\(/)
+    const executeSource = readFileSync("lib/console/execute-console-api-call.ts", "utf8")
+    expect(executeSource).toContain("new AbortController()")
+    expect(executeSource).toContain("console call timed out")
   })
 
   it("sends the bearer through guardedConsoleCall and skips a superseded step", async () => {
@@ -157,6 +166,25 @@ describe("operator console authenticated fetch", () => {
     expect(result.ok).toBe(false)
     expect(fetchImpl).toHaveBeenCalled()
   })
+
+  it("aborts a console call that does not return", async () => {
+    const fetchImpl = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal
+        if (!signal) return
+        signal.addEventListener("abort", () => {
+          reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+        })
+      })
+    })
+    await expect(
+      executeConsoleApiCall(
+        { idToken: "test-jwt-token", firmId: "firmA" },
+        { method: "GET", path: "/api/d2/ops-reporting" },
+        { fetchImpl, timeoutMs: 30 }
+      )
+    ).rejects.toThrow(/timed out/)
+  }, 1_000)
 
   it("rejects invalid committee-brain payloads without calling Next fetch", async () => {
     const nextFetch = vi.fn(async () => new Response("{}", { status: 200 }))

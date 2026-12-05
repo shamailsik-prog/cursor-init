@@ -74,43 +74,88 @@ export function assertStepStillOwnsSession(owner: StepOwner) {
   }
 }
 
-type CancelledLog = {
+type TrackedCall = {
+  uid: string
+  generation: number
+  runId: number
+  op: string
+  /** Null while the response has not been accepted for this session. */
+  status: number | null
+}
+
+const tracked: TrackedCall[] = []
+// In memory for this tab only. Not persisted. The server audit log is the authoritative record.
+const cancellationByUid = new Map<string, string>()
+const CANCELLATION_AUTHORITY = "The server audit log is the authoritative record."
+let nextRunId = 0
+
+export function callOpName(step: string, body: unknown): string {
+  if (body && typeof body === "object" && "action" in body && typeof body.action === "string" && body.action) {
+    return body.action
+  }
+  return step
+}
+
+function sameStep(call: TrackedCall, key: { uid: string; generation: number; runId: number }) {
+  return call.uid === key.uid && call.generation === key.generation && call.runId === key.runId
+}
+
+/** A call left the browser. Its outcome is unknown until this step accepts the response. */
+export function noteDispatchedCall(owner: StepOwner, op: string) {
+  tracked.push({ uid: owner.uid, generation: owner.generation, runId: owner.runId, op, status: null })
+}
+
+/** The response came back. Keep it for the uid that sent the call, even if the session has changed. */
+export function noteLandedCall(owner: StepOwner, op: string, status: number) {
+  const open = tracked.find((call) => sameStep(call, owner) && call.op === op && call.status === null)
+  if (open) open.status = status
+  else tracked.push({ uid: owner.uid, generation: owner.generation, runId: owner.runId, op, status })
+}
+
+/** A call that returned while this step still owned the session. */
+export function rememberLandedCall(log: {
+  uid: string
+  generation: number
   runId: number
   step: string
   status: number
   requestBody: unknown
+}) {
+  noteLandedCall({ uid: log.uid, generation: log.generation, runId: log.runId }, callOpName(log.step, log.requestBody), log.status)
 }
 
-const landedBuffer: CancelledLog[] = []
-const cancellationByUid = new Map<string, string>()
-
-function landedOp(log: CancelledLog): string {
-  const body = log.requestBody
-  const action =
-    body && typeof body === "object" && "action" in body && typeof body.action === "string" && body.action
-      ? body.action
-      : log.step
-  return `${action} ${log.status}`
-}
-
-/** A call that returned while this step still owned the session. */
-export function rememberLandedCall(log: CancelledLog) {
-  landedBuffer.push(log)
+function describeCall(call: TrackedCall): string {
+  return call.status === null ? `in flight, outcome unknown: ${call.op}` : `${call.op} ${call.status}`
 }
 
 /**
- * The step was cancelled. Remember, for the user who started it, which ops
- * had already landed. Drop those logs from the list the next session renders.
+ * The step was cancelled. Remember every call that was dispatched for this
+ * uid, generation, and run, including one whose response never came back.
+ * Drop those logs from the list the next session renders.
  */
-export function noteCancelledStep<T extends CancelledLog>(uid: string, runId: number, logs: T[]): T[] {
-  const landed = landedBuffer.filter((log) => log.runId === runId)
-  const named = landed.map(landedOp).join(", ")
+export function noteCancelledStep<T extends { runId: number }>(
+  uid: string,
+  generation: number,
+  runId: number,
+  logs: T[]
+): T[] {
+  const mine = tracked.filter((call) => call.uid === uid && call.generation === generation && call.runId === runId)
+  const named = mine.map(describeCall).join(", ")
   const suffix = named ? `: ${named}` : ""
-  if (uid) cancellationByUid.set(uid, `Step cancelled: ${landed.length} calls already sent${suffix}`)
-  for (let i = landedBuffer.length - 1; i >= 0; i -= 1) {
-    if (landedBuffer[i]?.runId === runId) landedBuffer.splice(i, 1)
+  if (uid) cancellationByUid.set(uid, `Step cancelled: at least ${mine.length} calls sent${suffix}. ${CANCELLATION_AUTHORITY}`)
+  for (let i = tracked.length - 1; i >= 0; i -= 1) {
+    const call = tracked[i]
+    if (call && call.uid === uid && call.generation === generation && call.runId === runId) tracked.splice(i, 1)
   }
   return logs.filter((log) => log.runId !== runId)
+}
+
+/** Drop this step's calls after it finishes, so they cannot attach to a later notice. */
+export function forgetStepCalls(owner: StepOwner) {
+  for (let i = tracked.length - 1; i >= 0; i -= 1) {
+    const call = tracked[i]
+    if (call && sameStep(call, owner)) tracked.splice(i, 1)
+  }
 }
 
 /** Shown only while this uid is the signed-in user. Never for someone else. */
@@ -120,8 +165,7 @@ export function cancellationNoticeFor(uid: string): string | null {
 }
 
 export function beginStepOwner(slot: { current: StepOwner }): number {
-  const runId = slot.current.runId + 1
-  landedBuffer.length = 0
+  const runId = ++nextRunId
   if (live.uid) cancellationByUid.delete(live.uid)
   slot.current = { generation: live.generation, uid: live.uid, runId }
   return runId
@@ -138,11 +182,22 @@ export async function guardedConsoleCall(
 ): Promise<Pick<ConsoleApiCallResult, "ok" | "status" | "body">> {
   assertStepStillOwnsSession(owner)
   const current = readLiveSession()
+  const op = callOpName(options.step, options.body)
+  noteDispatchedCall(owner, op)
   const { step: _step, ...request } = options
-  const result = await executeConsoleApiCall(
-    { idToken: current.idToken, firmId: current.firmId },
-    request
-  )
+  let result: ConsoleApiCallResult
+  try {
+    result = await executeConsoleApiCall(
+      { idToken: current.idToken, firmId: current.firmId },
+      request
+    )
+  } catch (err) {
+    assertStepStillOwnsSession(owner)
+    throw err
+  }
+  // Record op and status for the uid that sent the call before the stale-session
+  // check. onLog still runs only when this step still owns the session.
+  noteLandedCall(owner, op, result.status)
   assertStepStillOwnsSession(owner)
   onLog({
     id: crypto.randomUUID(),

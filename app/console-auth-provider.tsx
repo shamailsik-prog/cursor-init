@@ -19,6 +19,7 @@ import {
 import { firebaseWebAuth } from "@/lib/console/firebase-client"
 import type { ConsoleAuthContext } from "@/lib/console/auth-headers"
 import { resolveActingFirm, type ActingFirmSource } from "@/lib/console/acting-identity"
+import { createFlowHolds } from "@/lib/console/flow-holds"
 import { publishLiveSession, type LiveSessionSnapshot } from "@/lib/console/live-session"
 import { sessionIsConsistent, shouldCommitSession } from "@/lib/console/session-consistency"
 import { signInBlocksInitialLoad, signInNeedsLocalApply } from "@/lib/console/sign-in-transition"
@@ -48,8 +49,11 @@ type ConsoleAuthState = ConsoleAuthContext & {
   signOutUser: () => Promise<void>
   /** True while an /ops step is in flight. Switch and sign-out stay disabled. */
   flowBusy: boolean
-  setFlowBusy: (busy: boolean) => void
+  acquireFlow: () => number
+  releaseFlow: (token: number) => void
 }
+
+const FLOW_HELD = "A step is still running. Wait for it to finish before changing session."
 
 function liveSnapshot(generation: number, session: AppliedSession, refreshing: boolean): LiveSessionSnapshot {
   return {
@@ -88,9 +92,19 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [flowBusy, setFlowBusyState] = useState(false)
+  const [flowBusy, setFlowHeld] = useState(false)
   const generation = useRef(0)
-  const setFlowBusy = useCallback((busy: boolean) => setFlowBusyState(busy), [])
+  const holds = useRef(createFlowHolds())
+  const acquireFlow = useCallback(() => {
+    const token = holds.current.acquire()
+    setFlowHeld(holds.current.busy)
+    return token
+  }, [])
+  const releaseFlow = useCallback((token: number) => {
+    holds.current.release(token)
+    setFlowHeld(holds.current.busy)
+    if (!holds.current.busy) setError((current) => (current === FLOW_HELD ? null : current))
+  }, [])
 
   const applySignedInUser = useCallback(async (next: User) => {
     const gen = ++generation.current
@@ -154,7 +168,10 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
   }, [applySignedInUser])
 
   const signIn = useCallback(async (email: string, password: string) => {
-    if (flowBusy) return
+    if (flowBusy) {
+      setError(FLOW_HELD)
+      return
+    }
     setError(null)
     const auth = firebaseWebAuth()
     const previousUid = auth.currentUser?.uid ?? null
@@ -175,7 +192,10 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
   }, [applySignedInUser, flowBusy])
 
   const signOutUser = useCallback(async () => {
-    if (flowBusy) return
+    if (flowBusy) {
+      setError(FLOW_HELD)
+      return
+    }
     setError(null)
     generation.current += 1
     publishLiveSession(liveSnapshot(generation.current, EMPTY_SESSION, false))
@@ -199,9 +219,10 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
       signIn,
       signOutUser,
       flowBusy,
-      setFlowBusy,
+      acquireFlow,
+      releaseFlow,
     }),
-    [session, loading, sessionConsistent, error, signIn, signOutUser, flowBusy, setFlowBusy]
+    [session, loading, sessionConsistent, error, signIn, signOutUser, flowBusy, acquireFlow, releaseFlow]
   )
 
   return (

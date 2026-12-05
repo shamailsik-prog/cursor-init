@@ -145,6 +145,7 @@ test("a busy flow ignores a programmatic switch", async ({ page }) => {
     await page.getByPlaceholder("session email").fill(requiredEnv("E2E_OPS_EMAIL_B"))
     await page.getByPlaceholder("session password").fill(requiredEnv("E2E_OPS_PASSWORD_B"))
     await invokeDisabled(switchButton)
+    await expect(page.getByText("A step is still running")).toHaveCount(2)
     await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidA)
     await expect(page.getByTestId("ops-acting-firm")).toContainText(firmA)
     await expect(page.getByText("Signed in")).toBeVisible()
@@ -167,6 +168,7 @@ test("a busy flow ignores a programmatic sign-out", async ({ page }) => {
     const signOutButton = page.getByRole("button", { name: "Sign out" })
     await expect(signOutButton).toBeDisabled()
     await invokeDisabled(signOutButton)
+    await expect(page.getByText("A step is still running")).toHaveCount(2)
     await expect(page.getByText("Signed in")).toBeVisible()
     await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidA)
     await expect(page.getByPlaceholder("email", { exact: true })).toHaveCount(0)
@@ -208,7 +210,11 @@ test("a forced session change sends no further posts as A", async ({ page }) => 
     await expect(page.getByTestId("ops-acting-firm")).toContainText(firmB)
     await expect(page.getByText("Step cancelled")).toHaveCount(0)
     carrying.arm()
+    const recorded = page.waitForResponse(
+      (response) => response.request().method() === "POST" && (response.request().postData() ?? "").includes("record_case_number")
+    )
     release()
+    const recordResponse = await recorded
     await page.waitForTimeout(2_500)
     expect(carrying.found, carrying.found.join("\n")).toEqual([])
 
@@ -218,8 +224,11 @@ test("a forced session change sends no further posts as A", async ({ page }) => 
     await page.getByRole("button", { name: "Switch session" }).click()
     await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidA, { timeout: 20_000 })
     await expect(
-      page.getByText(`Step cancelled: 1 calls already sent: confirm_engagement ${confirmResponse.status()}`)
+      page.getByText(
+        `at least 2 calls sent: confirm_engagement ${confirmResponse.status()}, record_case_number ${recordResponse.status()}`
+      )
     ).toBeVisible()
+    await expect(page.getByText("The server audit log is the authoritative record.")).toBeVisible()
   } finally {
     release()
   }
@@ -254,7 +263,11 @@ test("a forced sign-out sends no further posts as A", async ({ page }) => {
     await expect(page.getByText("Signed in")).toHaveCount(0)
     await expect(page.getByText("Step cancelled")).toHaveCount(0)
     carrying.arm()
+    const recorded = page.waitForResponse(
+      (response) => response.request().method() === "POST" && (response.request().postData() ?? "").includes("record_case_number")
+    )
     release()
+    const recordResponse = await recorded
     await page.waitForTimeout(2_500)
     expect(carrying.found, carrying.found.join("\n")).toEqual([])
 
@@ -267,8 +280,57 @@ test("a forced sign-out sends no further posts as A", async ({ page }) => {
     await signIn(page, emailA, passwordA)
     await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidA, { timeout: 20_000 })
     await expect(
-      page.getByText(`Step cancelled: 1 calls already sent: confirm_engagement ${confirmResponse.status()}`)
+      page.getByText(
+        `at least 2 calls sent: confirm_engagement ${confirmResponse.status()}, record_case_number ${recordResponse.status()}`
+      )
     ).toBeVisible()
+    await expect(page.getByText("The server audit log is the authoritative record.")).toBeVisible()
+  } finally {
+    release()
+  }
+})
+
+test("a confirm response that lands after the switch is on A's notice", async ({ page }) => {
+  test.setTimeout(180_000)
+  const uidA = requiredEnv("E2E_OPS_UID")
+  const emailA = requiredEnv("E2E_CONSOLE_EMAIL")
+  const passwordA = requiredEnv("E2E_CONSOLE_PASSWORD")
+  const uidB = requiredEnv("E2E_OPS_UID_B")
+  const firmB = requiredEnv("E2E_OPS_FIRM_ID_B")
+  const carrying = postsCarrying(page, uidA)
+
+  await page.goto("/ops")
+  await signIn(page, emailA, passwordA)
+  await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidA)
+
+  const release = await holdPost(page, "confirm_engagement")
+  const held = page.waitForRequest((request) => (request.postData() ?? "").includes("confirm_engagement"))
+  const confirm = page.waitForResponse(
+    (response) => response.request().method() === "POST" && (response.request().postData() ?? "").includes("confirm_engagement")
+  )
+  try {
+    await startBatchD(page, requiredEnv("E2E_OPS_MATTER_ID"))
+    await held
+    await forceFirebaseUser(page, requiredEnv("E2E_OPS_EMAIL_B"), requiredEnv("E2E_OPS_PASSWORD_B"))
+    await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidB, { timeout: 20_000 })
+    await expect(page.getByTestId("ops-acting-firm")).toContainText(firmB)
+    await expect(page.getByText("Step cancelled")).toHaveCount(0)
+    carrying.arm()
+    release()
+    const confirmResponse = await confirm
+    await page.waitForTimeout(2_500)
+    expect(carrying.found, carrying.found.join("\n")).toEqual([])
+
+    await expect(page.getByRole("button", { name: "Switch session" })).toBeEnabled({ timeout: 20_000 })
+    await page.getByPlaceholder("session email").fill(emailA)
+    await page.getByPlaceholder("session password").fill(passwordA)
+    await page.getByRole("button", { name: "Switch session" }).click()
+    await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidA, { timeout: 20_000 })
+    await expect(
+      page.getByText(`at least 1 calls sent: confirm_engagement ${confirmResponse.status()}`)
+    ).toBeVisible()
+    await expect(page.getByText("The server audit log is the authoritative record.")).toBeVisible()
+    await expect(page.getByText("record_case_number")).toHaveCount(0)
   } finally {
     release()
   }

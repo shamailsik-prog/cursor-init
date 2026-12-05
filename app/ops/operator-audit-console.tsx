@@ -20,10 +20,10 @@ import {
   assertStepStillOwnsSession,
   beginStepOwner,
   cancellationNoticeFor,
+  forgetStepCalls,
   guardedConsoleCall,
   isSessionSuperseded,
   noteCancelledStep,
-  rememberLandedCall,
   type StepOwner,
 } from "@/lib/console/live-session"
 import { committeeBrainConsoleBody } from "@/lib/console/committee-brain-matter"
@@ -84,7 +84,6 @@ export function OperatorAuditConsole() {
   const stepOwner = useRef<StepOwner>({ generation: 0, uid: "", runId: 0 })
 
   function appendLog(log: ApiLog) {
-    rememberLandedCall(log)
     setLogs((prev) => [log, ...prev])
   }
 
@@ -163,8 +162,8 @@ export function OperatorAuditConsole() {
 
   async function runStep(name: string, fn: () => Promise<void>) {
     const runId = beginStepOwner(stepOwner)
+    const flowToken = consoleAuth.acquireFlow()
     setBusy(true)
-    consoleAuth.setFlowBusy(true)
     setError(null)
     setNotice(null)
     try {
@@ -173,7 +172,7 @@ export function OperatorAuditConsole() {
       setNotice(name)
     } catch (err) {
       if (isSessionSuperseded(err)) {
-        noteCancelledStep(stepOwner.current.uid, runId, [])
+        noteCancelledStep(stepOwner.current.uid, stepOwner.current.generation, runId, [])
         setLogs((prev) => prev.filter((log) => log.runId !== runId))
         return
       }
@@ -182,8 +181,9 @@ export function OperatorAuditConsole() {
       if (outcome.kind === "notice") setNotice(outcome.message)
       else setError(outcome.message)
     } finally {
+      forgetStepCalls(stepOwner.current)
       setBusy(false)
-      consoleAuth.setFlowBusy(false)
+      consoleAuth.releaseFlow(flowToken)
     }
   }
 
