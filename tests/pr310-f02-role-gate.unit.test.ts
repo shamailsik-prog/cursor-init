@@ -4,8 +4,13 @@ import { describe, expect, it } from "vitest"
 import { F02_NEXT_AUTHORITY_ROUTES } from "../functions/src/http/f02NextAuthority"
 import { F02_DOCUMENT_WORKFLOW } from "@/platform/authority/f02Routes"
 
-const route = F02_NEXT_AUTHORITY_ROUTES.find((entry) => entry.method === "POST" && entry.path === F02_DOCUMENT_WORKFLOW)
-if (!route) throw new Error("no document-workflow route")
+function requireWorkflowRoute() {
+  const found = F02_NEXT_AUTHORITY_ROUTES.find((entry) => entry.method === "POST" && entry.path === F02_DOCUMENT_WORKFLOW)
+  if (!found) throw new Error("no document-workflow route")
+  return found
+}
+
+const route = requireWorkflowRoute()
 
 const audit = { firmId: "", target: "", allow: async () => {}, deny: async () => {} }
 

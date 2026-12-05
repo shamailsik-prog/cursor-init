@@ -35,6 +35,13 @@ const eslintConfig = defineConfig([
     languageOptions: { globals: globals.node },
     rules: offForFunctions,
   },
+  {
+    // CommonJS files are loaded with node --require, which has no import syntax.
+    files: ["**/*.cjs"],
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

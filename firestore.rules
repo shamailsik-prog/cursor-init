@@ -554,7 +554,11 @@ service cloud.firestore {
     // FA-D4-001-FU1: a court-ops acknowledgement row (an id under ops:court_ops:ack:) is keyed
     // ops:court_ops:ack:{firmId}:{queueType}:{itemId}. A get of one also needs the id built from the row's own firm, queue
     // and item (a legacy, mismatched or planted row is refused); other rows keep their rule. A list stays firm-scoped (a
-    // legacy ack row is one firm's own complete write, never mixed). Only the server (Admin SDK) writes.
+    // legacy ack row is one firm's own write, never mixed). Only the server (Admin SDK) writes.
+    // A null matterId follows the named document while that document exists. When the parent is
+    // missing and the matterId is null, the row is denied for every reader, whatever the id is
+    // (a workflow ack, a workflow_event copy, or a follow_up ack). exists() runs before get() so
+    // a missing document does not null-error a list.
     match /workflow_ops_activity/{id} {
       function courtOpsAckIdOk() {
         return !id.matches('ops:court_ops:ack:.*')
@@ -562,39 +566,25 @@ service cloud.firestore {
             && ((resource.data.queueType == 'workflow' && id == 'ops:court_ops:ack:' + resource.data.firmId + ':workflow:' + resource.data.documentId)
               || (resource.data.queueType == 'follow_up' && id == 'ops:court_ops:ack:' + resource.data.firmId + ':follow_up:' + resource.data.followUpId)));
       }
-      // A queue row's documentId is an item id, not a documents/{id} that must exist.
-      // get() of a missing document is a null-value error and fails a whole list query.
-      function queueActivityRow() {
-        return id.matches('ops:.*');
-      }
-      function namedActivityDocument() {
-        let documentId = resource.data.get('documentId', '');
-        return resource.data.matterId == null && documentId is string && documentId.size() > 0;
+      function activityDocumentId() {
+        return resource.data.get('documentId', '');
       }
       function activityDocumentExists() {
-        let documentId = resource.data.get('documentId', '');
-        return namedActivityDocument()
+        let documentId = activityDocumentId();
+        return documentId is string && documentId.size() > 0
           && exists(/databases/$(database)/documents/documents/$(documentId));
       }
-      // Get of a non-queue copy still denies when the named document is missing
-      // (bare get() fails the rule). A queue row and a list use exists() first,
-      // then the row's own matterId, so a missing item id does not error the query.
-      function activityGetMatterId() {
-        let documentId = resource.data.get('documentId', '');
-        return namedActivityDocument() && !queueActivityRow()
-          ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
-          : activityDocumentExists()
-            ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
-            : resource.data.matterId;
+      function unresolvedNullMatter() {
+        return resource.data.get('matterId', null) == null && !activityDocumentExists();
       }
-      function activityListMatterId() {
-        let documentId = resource.data.get('documentId', '');
-        return activityDocumentExists()
+      function activityMatterId() {
+        let documentId = activityDocumentId();
+        return resource.data.get('matterId', null) == null && activityDocumentExists()
           ? get(/databases/$(database)/documents/documents/$(documentId)).data.matterId
-          : resource.data.matterId;
+          : resource.data.get('matterId', null);
       }
-      allow get: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(activityGetMatterId()) && clearedForMatterNow(activityGetMatterId(), resource.data.firmId) && courtOpsAckIdOk();
-      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(activityListMatterId()) && clearedForMatterNow(activityListMatterId(), resource.data.firmId);
+      allow get: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId) && courtOpsAckIdOk();
+      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId);
       allow write: if false;
     }
     match /workflow_ops_alert_digests/{id} { allow read: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(resource.data.matterId); allow write: if false; }
