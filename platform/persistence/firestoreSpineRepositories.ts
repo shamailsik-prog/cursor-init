@@ -40,6 +40,17 @@ import {
 } from "@/platform/d1/matterDocument"
 import { requireCallerFirmId } from "@/platform/persistence/callerFirm"
 import { rowIsTombstoned } from "@/platform/persistence/matterTombstones"
+import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
+import {
+  planAssignReviewer,
+  planReviewDecision,
+  planWorkflowTransition,
+  viewStoredDocument,
+  viewStoredWorkflow,
+  type DocumentWorkflowTransitionResult,
+  type StoredDocumentView,
+  type StoredWorkflowView,
+} from "@/platform/persistence/documentWorkflowTransition"
 import {
   asFirmScopedList,
   listAllRowsByFirm,
@@ -302,6 +313,61 @@ type StoredRow = Record<string, unknown> & { firmId: string }
 function matterFromRow(id: string, row: unknown): Matter | null {
   const matter = readMatterDocument(row)
   return matter ? ({ ...matter, id } as Matter) : null
+}
+
+/** Firestore rejects undefined field values. Null stays. */
+function omitUndefined(row: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined))
+}
+
+async function commitFirestoreWorkflow(
+  db: Firestore,
+  firmId: string,
+  input: { documentId: string; eventId: string; auditId: string },
+  planOf: (document: StoredDocumentView, workflow: StoredWorkflowView) => DocumentWorkflowTransitionResult
+): Promise<DocumentWorkflowTransitionResult> {
+  const docRef = doc(db, "documents", input.documentId)
+  const workflowRef = doc(db, "document_workflow", input.documentId)
+  const auditRef = doc(db, "audit_log", input.auditId)
+  const eventRef = doc(db, "workflow_events", input.eventId)
+  return runTransaction(db, async (tx) => {
+    const docSnap = await tx.get(docRef)
+    let document: StoredDocumentView = viewStoredDocument(
+      input.documentId,
+      docSnap.exists() ? docSnap.data() : null,
+      firmId
+    )
+    const matterId = document.kind === "row" ? document.row.matterId : null
+    const tombSnap = matterId ? await tx.get(doc(db, MATTER_TOMBSTONES, matterId)) : null
+    const workflowSnap = await tx.get(workflowRef)
+    const auditSnap = await tx.get(auditRef)
+    const eventSnap = await tx.get(eventRef)
+    if (
+      document.kind === "row" &&
+      matterId &&
+      tombSnap?.exists() &&
+      isTombstoneFor(tombSnap.data(), firmId, matterId)
+    ) {
+      document = { kind: "tombstoned" }
+    }
+    const plan = planOf(document, viewStoredWorkflow(workflowSnap.exists() ? workflowSnap.data() : null, firmId))
+    if (!plan.ok) return plan
+    const auditPayload = omitUndefined(plan.audit as unknown as Record<string, unknown>)
+    const eventPayload = omitUndefined(plan.event as unknown as Record<string, unknown>)
+    if (auditSnap.exists() && !auditRowsEqual(auditSnap.data(), auditPayload)) {
+      throw new AuditAppendConflictError(input.auditId)
+    }
+    if (eventSnap.exists() && !auditRowsEqual(eventSnap.data(), eventPayload)) {
+      throw new Error(`workflow event ${input.eventId} already exists with different content`)
+    }
+    refuseBlindCourtOpsAckWrite(plan.activity.id)
+    if (plan.documentClassification) tx.update(docRef, { classification: plan.documentClassification })
+    if (!auditSnap.exists()) tx.set(auditRef, auditPayload)
+    if (!eventSnap.exists()) tx.set(eventRef, eventPayload)
+    tx.set(doc(db, "workflow_ops_activity", plan.activity.id), plan.activity)
+    tx.set(workflowRef, omitUndefined(plan.row as unknown as Record<string, unknown>))
+    return plan
+  })
 }
 
 export function createFirestoreRepositories(db: Firestore): SpineRepositories {
@@ -574,6 +640,24 @@ export function createFirestoreRepositories(db: Firestore): SpineRepositories {
       },
       async listByFirm(firmId) {
         return listByFirm<DocumentWorkflow>(db, "document_workflow", firmId)
+      },
+      async transitionIfCurrent(input) {
+        const firmId = requireCallerFirmId(input.firmId, "workflow.transitionIfCurrent")
+        return commitFirestoreWorkflow(db, firmId, input, (document, workflow) =>
+          planWorkflowTransition(document, workflow, { ...input, firmId })
+        )
+      },
+      async assignIfCurrent(input) {
+        const firmId = requireCallerFirmId(input.firmId, "workflow.assignIfCurrent")
+        return commitFirestoreWorkflow(db, firmId, input, (document, workflow) =>
+          planAssignReviewer(document, workflow, { ...input, firmId })
+        )
+      },
+      async reviewIfCurrent(input) {
+        const firmId = requireCallerFirmId(input.firmId, "workflow.reviewIfCurrent")
+        return commitFirestoreWorkflow(db, firmId, input, (document, workflow) =>
+          planReviewDecision(document, workflow, { ...input, firmId })
+        )
       },
     },
     filings: {

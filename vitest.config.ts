@@ -100,6 +100,11 @@ export default defineConfig({
             "tests/f02-next-authority.e2e.firestore.test.ts",
             "tests/f42-tombstone-next.e2e.firestore.test.ts",
             "tests/firestore.rules.f42-tombstone.test.ts",
+            "tests/firestore.rules.e2e-api-002-document-workflow.test.ts",
+            "tests/e2e-api-002-document-workflow.two-next.test.ts",
+            "tests/pr310_leak_repro.rules.test.ts",
+            "tests/firestore.rules.pr310-loose-after-convert.test.ts",
+            "tests/pr310-convert-rescope.firestore.test.ts",
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",
           ]),
       // E2E-UI-001 builds a production client bundle (`next build`) and drives

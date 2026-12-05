@@ -14,6 +14,10 @@ const EVE_MODULE = "eve"
 
 const JS_SUFFIXES = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"])
 const ANY_DEPTH_SKIP_DIRS = new Set(["node_modules", ".git", ".next"])
+
+function isGeneratedTree(name: string): boolean {
+  return ANY_DEPTH_SKIP_DIRS.has(name) || name.startsWith(".next-e2e-")
+}
 const ROOT_ONLY_SKIP_DIRS = new Set(["ci_gates", "tests", "_superseded", ".eve"])
 const FUNCTIONS_PREFIX = "functions/"
 const AGENT_PREFIX = "agent/"
@@ -106,7 +110,7 @@ function isCreateRequireCall(node: ts.CallExpression): boolean {
 function isSkippedRel(rel: string): boolean {
   const parts = rel.split("/").filter(Boolean)
   if (!parts.length) return true
-  if (parts.some((p) => ANY_DEPTH_SKIP_DIRS.has(p))) return true
+  if (parts.some((p) => isGeneratedTree(p))) return true
   if (parts.length > 1 && ROOT_ONLY_SKIP_DIRS.has(parts[0])) return true
   return false
 }
@@ -134,7 +138,7 @@ function listRuntimeSourceFiles(root: string): string[] {
       if (isSkippedRel(rel)) continue
       const st = fs.statSync(abs)
       if (st.isDirectory()) {
-        if (ANY_DEPTH_SKIP_DIRS.has(name)) continue
+        if (isGeneratedTree(name)) continue
         if (!relDir && ROOT_ONLY_SKIP_DIRS.has(name)) continue
         walk(abs, rel)
       } else if (JS_SUFFIXES.has(path.extname(name).toLowerCase())) {

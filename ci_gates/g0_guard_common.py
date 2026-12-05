@@ -29,8 +29,13 @@ PY_SUFFIXES = frozenset({".py"})
 SOURCE_SUFFIXES = JS_SUFFIXES | PY_SUFFIXES
 SHELL_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".ksh"})
 
-# Skipped at any depth.
+# Skipped at any depth. `.next-e2e-*` is the same kind of generated Next output as
+# `.next` (two local processes in the E2E-API-002 harness each get their own).
 ANY_DEPTH_SKIP_DIRS = frozenset({"node_modules", ".git", ".next"})
+
+
+def is_generated_tree(name: str) -> bool:
+    return name in ANY_DEPTH_SKIP_DIRS or name.startswith(".next-e2e-")
 # Skipped only as a top-level directory of the repository.
 ROOT_ONLY_SKIP_DIRS = frozenset({"ci_gates", "tests", "_superseded", ".eve"})
 # Root Playwright config for the e2e suite (root devDependency @playwright/test).
@@ -81,7 +86,7 @@ def is_skipped_path(p: pathlib.Path) -> bool:
     parts = p.parts
     if not parts:
         return True
-    if any(part in ANY_DEPTH_SKIP_DIRS for part in parts):
+    if any(is_generated_tree(part) for part in parts):
         return True
     if len(parts) > 1 and parts[0] in ROOT_ONLY_SKIP_DIRS:
         return True
@@ -101,7 +106,7 @@ def iter_scan_files(root: pathlib.Path = pathlib.Path(".")):
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if d not in ANY_DEPTH_SKIP_DIRS and not (at_root and d in ROOT_ONLY_SKIP_DIRS)
+            if not is_generated_tree(d) and not (at_root and d in ROOT_ONLY_SKIP_DIRS)
         )
         for name in sorted(filenames):
             rel = rel_dir / name

@@ -86,6 +86,7 @@ from check_provider_imports import SDK_PACKAGE_SET  # noqa: E402
 from g0_guard_common import (  # noqa: E402
     DOCKERFILE_NAME_RE,
     file_kind,
+    is_generated_tree,
     iter_scan_files,
     JS_WS,
     js_imported_packages,
@@ -485,17 +486,16 @@ def agent_model_findings(rel: str, p: pathlib.Path) -> list[str]:
 
 
 def symlinked_dirs(root: pathlib.Path) -> list[str]:
-    """Rule (g): every symlinked directory outside node_modules, .git and .next (FA-F18-002).
+    """Rule (g): every symlinked directory outside node_modules, .git, .next and .next-e2e-* (FA-F18-002).
 
     The walk does not follow the link, so a directory planted under app/ would otherwise hide its files.
     """
-    skip = frozenset({"node_modules", ".git", ".next"})
     out: list[str] = []
     for dirpath, dirnames, _filenames in os.walk(root):
         rel_dir = pathlib.Path(dirpath).relative_to(root)
         keep: list[str] = []
         for name in dirnames:
-            if name in skip:
+            if is_generated_tree(name):
                 continue
             if (pathlib.Path(dirpath) / name).is_symlink():
                 rel = (rel_dir / name).as_posix()
