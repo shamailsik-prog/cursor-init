@@ -58,7 +58,16 @@ function probe(files: Record<string, string>): string {
   return dir
 }
 
+function trackProbe(cwd: string): void {
+  if (path.resolve(cwd) === path.resolve(repoRoot)) return
+  const env = { ...process.env }
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"]) delete env[key]
+  spawnSync("git", ["init", "-q"], { cwd, stdio: "ignore", env })
+  spawnSync("git", ["add", "-A"], { cwd, stdio: "ignore", env })
+}
+
 function run(cwd: string, ...args: string[]): { status: number | null; out: string } {
+  trackProbe(cwd)
   const res = spawnSync("python3", [GATE, ...args], {
     cwd,
     encoding: "utf8",

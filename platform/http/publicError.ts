@@ -7,9 +7,11 @@
  */
 export class PublicError extends Error {
   readonly code?: string
-  constructor(message: string, code?: string) {
+  readonly status?: number
+  constructor(message: string, code?: string, status?: number) {
     super(message)
     this.name = "PublicError"
     this.code = code
+    this.status = status
   }
 }

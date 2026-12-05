@@ -198,6 +198,17 @@ import {
   AuditAppendConflictError,
   auditRowsEqual,
 } from "@/platform/persistence/auditAppendConflictError"
+import {
+  planAssignReviewer,
+  planReviewDecision,
+  planWorkflowTransition,
+  viewStoredDocument,
+  viewStoredWorkflow,
+  type AssignReviewerPlanInput,
+  type DocumentWorkflowTransitionInput,
+  type DocumentWorkflowTransitionResult,
+  type ReviewDecisionPlanInput,
+} from "@/platform/persistence/documentWorkflowTransition"
 import { requireCallerFirmId } from "@/platform/persistence/callerFirm"
 export { AuditAppendConflictError }
 export type MatterRepository = {
@@ -273,6 +284,17 @@ export type WorkflowRepository = {
   createOrUpdate(row: DocumentWorkflow): Promise<void>
   get(documentId: string, firmId: string): Promise<DocumentWorkflow | null>
   listByFirm(firmId: string): Promise<DocumentWorkflow[]>
+  /**
+   * E2E-API-002: one status change, committed only while the stored status and
+   * version are still the ones the caller observed. The workflow row, the
+   * status event, the audit row, and the ops-activity row commit together.
+   * Memory applies the check and the writes with no await between them.
+   */
+  transitionIfCurrent(input: DocumentWorkflowTransitionInput): Promise<DocumentWorkflowTransitionResult>
+  /** Same generation check as transition. The stored version becomes current + 1, or is left unchanged. */
+  assignIfCurrent(input: AssignReviewerPlanInput): Promise<DocumentWorkflowTransitionResult>
+  /** Refuses a completed row and a reviewerId that is no longer the one the caller observed. */
+  reviewIfCurrent(input: ReviewDecisionPlanInput): Promise<DocumentWorkflowTransitionResult>
 }
 
 /** Outcome of a one-shot filing package decision (final audit F2). */
@@ -1972,6 +1994,72 @@ function firmScoped<T extends { firmId: string }>(row: T | null | undefined, fir
   return row && row.firmId === firmId ? row : null
 }
 
+/**
+ * E2E-API-002 memory adapter. The check and every write happen before this
+ * function returns, so a second caller on the same process observes the winner.
+ */
+function commitMemoryWorkflowPlan(
+  store: SpineStore,
+  input: { auditId: string },
+  plan: DocumentWorkflowTransitionResult
+): DocumentWorkflowTransitionResult {
+  if (!plan.ok) return plan
+
+  const existingAudit = store.audit.find((entry) => entry.id === plan.audit.id)
+  if (existingAudit && !auditRowsEqual(existingAudit, plan.audit)) {
+    throw new AuditAppendConflictError(plan.audit.id ?? input.auditId)
+  }
+  const existingEvent = store.workflowEvents.find((event) => event.id === plan.event.id)
+  if (existingEvent && !auditRowsEqual(existingEvent, plan.event)) {
+    throw new Error(`workflow event ${plan.event.id} already exists with different content`)
+  }
+  refuseBlindCourtOpsAckWrite(plan.activity.id)
+
+  if (existingAudit) markAuditRowPersisted(existingAudit)
+  else {
+    markAuditRowPersisted(plan.audit)
+    store.audit.push(plan.audit)
+  }
+  if (!existingEvent) store.workflowEvents.push(plan.event)
+  store.workflowOpsActivity.set(plan.activity.id, plan.activity)
+  store.documentWorkflow.set(plan.row.documentId, plan.row)
+  if (plan.documentClassification) {
+    const cached = store.documents.get(plan.row.documentId)
+    if (cached && cached.firmId === plan.row.firmId) cached.classification = plan.documentClassification
+  }
+  return plan
+}
+
+function applyMemoryWorkflowTransition(
+  store: SpineStore,
+  input: DocumentWorkflowTransitionInput
+): DocumentWorkflowTransitionResult {
+  const firmId = requireCallerFirmId(input.firmId, "workflow.transitionIfCurrent")
+  const document = viewStoredDocument(input.documentId, store.documents.get(input.documentId), firmId)
+  const workflow = viewStoredWorkflow(store.documentWorkflow.get(input.documentId), firmId)
+  return commitMemoryWorkflowPlan(store, input, planWorkflowTransition(document, workflow, { ...input, firmId }))
+}
+
+function applyMemoryAssignReviewer(
+  store: SpineStore,
+  input: AssignReviewerPlanInput
+): DocumentWorkflowTransitionResult {
+  const firmId = requireCallerFirmId(input.firmId, "workflow.assignIfCurrent")
+  const document = viewStoredDocument(input.documentId, store.documents.get(input.documentId), firmId)
+  const workflow = viewStoredWorkflow(store.documentWorkflow.get(input.documentId), firmId)
+  return commitMemoryWorkflowPlan(store, input, planAssignReviewer(document, workflow, { ...input, firmId }))
+}
+
+function applyMemoryReviewDecision(
+  store: SpineStore,
+  input: ReviewDecisionPlanInput
+): DocumentWorkflowTransitionResult {
+  const firmId = requireCallerFirmId(input.firmId, "workflow.reviewIfCurrent")
+  const document = viewStoredDocument(input.documentId, store.documents.get(input.documentId), firmId)
+  const workflow = viewStoredWorkflow(store.documentWorkflow.get(input.documentId), firmId)
+  return commitMemoryWorkflowPlan(store, input, planReviewDecision(document, workflow, { ...input, firmId }))
+}
+
 export function createMemoryRepositories(store: SpineStore): SpineRepositories {
   return {
     matters: {
@@ -2138,6 +2226,16 @@ export function createMemoryRepositories(store: SpineStore): SpineRepositories {
       },
       async listByFirm(firmId) {
         return [...store.documentWorkflow.values()].filter((row) => row.firmId === firmId)
+      },
+      async transitionIfCurrent(input) {
+        // No await in this method: the read and the writes run in one turn.
+        return applyMemoryWorkflowTransition(store, input)
+      },
+      async assignIfCurrent(input) {
+        return applyMemoryAssignReviewer(store, input)
+      },
+      async reviewIfCurrent(input) {
+        return applyMemoryReviewDecision(store, input)
       },
     },
     filings: {

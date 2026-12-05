@@ -2801,7 +2801,7 @@
     },
     {
       "file": "functions/src/http/f02NextAuthority.ts",
-      "line": 55,
+      "line": 60,
       "via": "checkPermission",
       "binding": "literal",
       "action": "matter.read",
