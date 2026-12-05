@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react"
@@ -18,11 +19,28 @@ import {
 import { firebaseWebAuth } from "@/lib/console/firebase-client"
 import type { ConsoleAuthContext } from "@/lib/console/auth-headers"
 import { resolveActingFirm, type ActingFirmSource } from "@/lib/console/acting-identity"
+import { sessionIsConsistent, shouldCommitSession } from "@/lib/console/session-consistency"
 import { signInBlocksInitialLoad, signInNeedsLocalApply } from "@/lib/console/sign-in-transition"
+
+type AppliedSession = {
+  user: User | null
+  idToken: string | null
+  firmId: string
+  firmSource: ActingFirmSource
+}
+
+const EMPTY_SESSION: AppliedSession = {
+  user: null,
+  idToken: null,
+  firmId: "",
+  firmSource: "none",
+}
 
 type ConsoleAuthState = ConsoleAuthContext & {
   user: User | null
   loading: boolean
+  /** False while a token refresh is in flight or the bearer uid is not the shown uid. */
+  sessionConsistent: boolean
   error: string | null
   firmSource: ActingFirmSource
   signIn: (email: string, password: string) => Promise<void>
@@ -52,34 +70,49 @@ async function readTenancyMemberships(idToken: string, uid: string): Promise<unk
 }
 
 export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
-  const [idToken, setIdToken] = useState<string | null>(null)
-  const [firmId, setFirmId] = useState("")
-  const [firmSource, setFirmSource] = useState<ActingFirmSource>("none")
+  const [session, setSession] = useState<AppliedSession>(EMPTY_SESSION)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const generation = useRef(0)
 
   const applySignedInUser = useCallback(async (next: User) => {
-    setUser(next)
+    const gen = ++generation.current
+    // Keep the previous user and bearer on screen. Buttons go quiet until
+    // this refresh commits, or a newer one replaces it.
+    setRefreshing(true)
+    const stillCurrent = () =>
+      shouldCommitSession({
+        generation: gen,
+        currentGeneration: generation.current,
+        currentUid: firebaseWebAuth().currentUser?.uid ?? null,
+        resultUid: next.uid,
+      })
     try {
       const tokenResult = await next.getIdTokenResult(true)
+      if (!stillCurrent()) return
       let tenancy: unknown = null
       if (!tokenResult.claims.firmId || String(tokenResult.claims.firmId).trim() === "") {
         tenancy = await readTenancyMemberships(tokenResult.token, next.uid)
       }
+      if (!stillCurrent()) return
       const acting = resolveActingFirm({
         claims: tokenResult.claims as Record<string, unknown>,
         tenancy,
       })
-      setIdToken(tokenResult.token)
-      setFirmId(acting.firmId ?? "")
-      setFirmSource(acting.source)
+      setSession({
+        user: next,
+        idToken: tokenResult.token,
+        firmId: acting.firmId ?? "",
+        firmSource: acting.source,
+      })
+      setRefreshing(false)
     } catch {
-      setIdToken(null)
-      setFirmId("")
-      setFirmSource("none")
+      if (gen !== generation.current) return
+      setSession(EMPTY_SESSION)
+      setRefreshing(false)
     } finally {
-      setLoading(false)
+      if (gen === generation.current) setLoading(false)
     }
   }, [])
 
@@ -87,10 +120,9 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
     const auth = firebaseWebAuth()
     return onAuthStateChanged(auth, (next) => {
       if (!next) {
-        setUser(null)
-        setIdToken(null)
-        setFirmId("")
-        setFirmSource("none")
+        generation.current += 1
+        setSession(EMPTY_SESSION)
+        setRefreshing(false)
         setLoading(false)
         return
       }
@@ -113,30 +145,35 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed")
       setLoading(false)
+      setRefreshing(false)
       throw err
     }
   }, [applySignedInUser])
 
   const signOutUser = useCallback(async () => {
     setError(null)
+    generation.current += 1
+    setRefreshing(false)
+    setSession(EMPTY_SESSION)
     await signOut(firebaseWebAuth())
-    setIdToken(null)
-    setFirmId("")
-    setFirmSource("none")
   }, [])
+
+  const sessionConsistent =
+    !refreshing && sessionIsConsistent(session.user?.uid, session.idToken)
 
   const value = useMemo<ConsoleAuthState>(
     () => ({
-      user,
-      idToken,
-      firmId,
-      firmSource,
+      user: session.user,
+      idToken: session.idToken,
+      firmId: session.firmId,
+      firmSource: session.firmSource,
       loading,
+      sessionConsistent,
       error,
       signIn,
       signOutUser,
     }),
-    [user, idToken, firmId, firmSource, loading, error, signIn, signOutUser]
+    [session, loading, sessionConsistent, error, signIn, signOutUser]
   )
 
   return (

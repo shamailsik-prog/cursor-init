@@ -126,9 +126,25 @@ if (!opened || typeof opened.matterId !== "string") {
   throw new Error("openMatter returned no matterId")
 }
 
+const emailB = `e2e-ops-b-${randomUUID().slice(0, 8)}@example.test`
+const passwordB = `emu-${randomUUID().slice(0, 12)}`
+const userB = await auth.createUser({ email: emailB, password: passwordB })
+await auth.setCustomUserClaims(userB.uid, { firmId, role, clearanceLevel })
+await db.collection("users").doc(userB.uid).set({
+  firmId,
+  role,
+  clearanceLevel,
+  mfaEnabled: false,
+  active: true,
+  createdAt: FieldValue.serverTimestamp(),
+})
+
 process.stderr.write(`seeded ops matter ${opened.matterId} for firm ${firmId}\n`)
 process.stdout.write(`export E2E_CONSOLE_EMAIL='${email}'\n`)
 process.stdout.write(`export E2E_CONSOLE_PASSWORD='${password}'\n`)
 process.stdout.write(`export E2E_OPS_MATTER_ID='${opened.matterId}'\n`)
 process.stdout.write(`export E2E_OPS_UID='${user.uid}'\n`)
 process.stdout.write(`export E2E_OPS_FIRM_ID='${firmId}'\n`)
+process.stdout.write(`export E2E_OPS_EMAIL_B='${emailB}'\n`)
+process.stdout.write(`export E2E_OPS_PASSWORD_B='${passwordB}'\n`)
+process.stdout.write(`export E2E_OPS_UID_B='${userB.uid}'\n`)

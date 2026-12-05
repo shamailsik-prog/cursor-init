@@ -25,7 +25,7 @@ describe("/ops design review: labels, landmark, readable actions", () => {
   })
 
   it("every audited action button wraps instead of clipping its label", () => {
-    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy\}/g) ?? []
+    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy \|\| !consoleAuth\.sessionConsistent\}/g) ?? []
     expect(actionButtons.length).toBe(39)
     for (const button of actionButtons) {
       expect(button).toContain("whitespace-normal")
@@ -55,7 +55,7 @@ describe("/ops design review: labels, landmark, readable actions", () => {
   })
 
   it("controls are at least 44px tall on small screens and compact from md up", () => {
-    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy\}/g) ?? []
+    const actionButtons = source.match(/<Button\s+(?:variant="secondary"\s+)?className="[^"]*"\s+disabled=\{busy \|\| !consoleAuth\.sessionConsistent\}/g) ?? []
     expect(actionButtons.length).toBe(39)
     for (const button of actionButtons) expect(button).toContain("min-h-11 w-full md:min-h-9")
     const inputs = source.match(/<Input className="[^"]*"/g) ?? []

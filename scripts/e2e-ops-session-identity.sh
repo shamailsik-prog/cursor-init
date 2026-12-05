@@ -55,25 +55,25 @@ fi
 
 PORT="${E2E_OPS_PORT:-43128}"
 export PLAYWRIGHT_BASE_URL="http://127.0.0.1:${PORT}"
+export E2E_NEXT_LOG=/tmp/e2e-ops-next-dev.log
+# shellcheck disable=SC1091
+source "$ROOT/scripts/e2e-next-server.sh"
 
-if OLD_PID="$(lsof -ti:"$PORT" 2>/dev/null || true)"; then
-  kill $OLD_PID 2>/dev/null || true
+# The previous job step may still hold the dev lock on another port.
+e2e_release_stale_next_lock
+if ! e2e_port_free "$PORT"; then
+  listeners="$(e2e_port_listeners "$PORT")"
+  # shellcheck disable=SC2086
+  kill -TERM $listeners 2>/dev/null || true
   sleep 1
 fi
 
-# `next dev` directly, so the port is the one Playwright uses. `npm run dev`
-# already passes --port 43127.
-: >/tmp/e2e-ops-next-dev.log
-start_next() {
-  npx next dev --port "$PORT" >>/tmp/e2e-ops-next-dev.log 2>&1 &
-  DEV_PID=$!
-}
 wait_ready() {
   for _ in $(seq 1 45); do
     if curl -sf "${PLAYWRIGHT_BASE_URL}/" >/dev/null 2>&1; then
       return 0
     fi
-    if ! kill -0 "$DEV_PID" 2>/dev/null; then
+    if ! kill -0 "$E2E_NEXT_PID" 2>/dev/null; then
       return 1
     fi
     sleep 1
@@ -81,20 +81,17 @@ wait_ready() {
   return 1
 }
 cleanup() {
-  if [[ -n "${DEV_PID:-}" ]]; then
-    kill "$DEV_PID" 2>/dev/null || true
-  fi
+  e2e_stop_next "$PORT"
 }
 trap cleanup EXIT
 
-start_next
+e2e_start_next "$PORT"
 if ! wait_ready; then
   # A fresh Next 16 install stops the first `next dev` to print a security
   # notice and asks for a retry. Retry the same command. Do not upgrade Next.
-  kill "$DEV_PID" 2>/dev/null || true
-  wait "$DEV_PID" 2>/dev/null || true
+  e2e_stop_next "$PORT" || true
   sleep 1
-  start_next
+  e2e_start_next "$PORT"
 fi
 if ! wait_ready; then
   echo "FAIL: Next dev did not become ready on ${PLAYWRIGHT_BASE_URL}" >&2
@@ -102,4 +99,5 @@ if ! wait_ready; then
   exit 1
 fi
 
-npx playwright test tests/e2e/ops-session-identity.spec.ts
+# shellcheck disable=SC2086
+npx playwright test ${E2E_OPS_SPECS:-tests/e2e/ops-session-identity.spec.ts tests/e2e/ops-session-switch.spec.ts}
