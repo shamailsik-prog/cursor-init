@@ -126,4 +126,107 @@ describe("second actor ticket route", () => {
     expect(response.status).toBe(403)
     expect(((await response.json()) as { code: string }).code).toBe("second_actor_unbound")
   })
+
+  it("does not consume a ticket when this instance has not loaded the second actor", async () => {
+    vi.stubEnv("SIKANDER_FLAG_LEGACY_GOVERNANCE_CHAINS", "true")
+    const filings = {
+      action: "set_backup_owner",
+      actorId: "partner_a",
+      packageId: "pkg-cold",
+      backupOwnerId: "partner_c",
+    }
+    const minted = await post(dualControlPost, "http://127.0.0.1/api/p5/dual-control", {
+      idToken: "token-partner-c",
+      opId: "op-cold",
+      step: "set_backup_owner",
+      body: filings,
+    })
+    expect(minted.status).toBe(200)
+    const approval = (await minted.json()) as {
+      approvalId: string
+      nonce: string
+      opId: string
+      targetId: string
+      bodyHash: string
+    }
+    getRuntimeStore().users.delete("partner_c")
+    const response = await post(filingsPost, "http://127.0.0.1/api/d4/filings", {
+      ...filings,
+      secondActorApproval: approval,
+    })
+    expect(response.status).toBe(404)
+    const denied = getRuntimeStore().audit.find((entry) => entry.action === "second_actor_ticket" && entry.reason?.includes("denied"))
+    expect(denied?.secondActorId).toBe("partner_c")
+    const retry = await consumeSecondActorApproval({
+      approvalId: approval.approvalId,
+      nonce: approval.nonce,
+      opId: approval.opId,
+      step: "set_backup_owner",
+      firstUid: "partner_a",
+      secondUid: "partner_c",
+      firmId: "firmA",
+      targetId: approval.targetId,
+      bodyHash: approval.bodyHash,
+      now: Date.now(),
+    })
+    expect(retry.ok).toBe(true)
+  })
+
+  it("does not consume a ticket when the filing package is missing", async () => {
+    vi.stubEnv("SIKANDER_FLAG_LEGACY_GOVERNANCE_CHAINS", "true")
+    const filings = {
+      action: "set_backup_owner",
+      actorId: "partner_a",
+      packageId: "pkg-missing",
+      backupOwnerId: "partner_c",
+    }
+    const minted = await post(dualControlPost, "http://127.0.0.1/api/p5/dual-control", {
+      idToken: "token-partner-c",
+      opId: "op-missing",
+      step: "set_backup_owner",
+      body: filings,
+    })
+    expect(minted.status).toBe(200)
+    const approval = (await minted.json()) as {
+      approvalId: string
+      nonce: string
+      opId: string
+      targetId: string
+      bodyHash: string
+    }
+    const response = await post(filingsPost, "http://127.0.0.1/api/d4/filings", {
+      ...filings,
+      secondActorApproval: approval,
+    })
+    expect(response.status).toBe(404)
+    const retry = await consumeSecondActorApproval({
+      approvalId: approval.approvalId,
+      nonce: approval.nonce,
+      opId: approval.opId,
+      step: "set_backup_owner",
+      firstUid: "partner_a",
+      secondUid: "partner_c",
+      firmId: "firmA",
+      targetId: approval.targetId,
+      bodyHash: approval.bodyHash,
+      now: Date.now(),
+    })
+    expect(retry.ok).toBe(true)
+  })
+
+  it("records the attempted second actor uid on a denial", async () => {
+    const user = getRuntimeStore().users.get("partner_c")
+    if (!user) throw new Error("partner_c missing")
+    getRuntimeStore().users.set("partner_c", { ...user, role: "clerk" })
+    const response = await post(dualControlPost, "http://127.0.0.1/api/p5/dual-control", {
+      idToken: "token-partner-c",
+      opId: "op-deny",
+      step: "set_backup_owner",
+      body: { action: "set_backup_owner", packageId: "pkg-1", backupOwnerId: "partner_c" },
+    })
+    expect(response.status).toBe(403)
+    const row = getRuntimeStore().audit.find((entry) => entry.action === "second_actor_ticket" && entry.reason?.includes("denied"))
+    expect(row?.secondActorId).toBe("partner_c")
+    expect(JSON.stringify(row)).not.toContain("token-partner")
+  })
 })

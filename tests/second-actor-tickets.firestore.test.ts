@@ -54,6 +54,24 @@ describe("firestore second-actor tickets", () => {
     expect(raced.filter((result) => result.ok)).toHaveLength(1)
   })
 
+  it("stores expiresAt as a Firestore Timestamp on the ticket and the rate window", async () => {
+    const db = await getProductionFirestore()
+    const store = createFirestoreTicketStore(db)
+    const hash = await hashDualControlBody(body)
+    const expiresAt = 4_000 + 120_000
+    const ticket = issued("ttl-type-1", hash, "uid-ttl", expiresAt)
+    expect((await store.issue(ticket, 4_000)).ok).toBe(true)
+    const saved = await db.collection("second_actor_approvals").doc(ticket.approvalId).get()
+    const stamp = saved.data()?.expiresAt as { toMillis?: () => number } | number | undefined
+    expect(typeof stamp).not.toBe("number")
+    expect(typeof stamp).toBe("object")
+    expect(stamp && typeof stamp === "object" ? stamp.toMillis?.() : null).toBe(expiresAt)
+    const rate = await db.collection("second_actor_approval_rates").doc(ticket.firstUid).get()
+    const rateStamp = rate.data()?.expiresAt as { toMillis?: () => number } | number | undefined
+    expect(typeof rateStamp).not.toBe("number")
+    expect(rateStamp && typeof rateStamp === "object" ? rateStamp.toMillis?.() : null).toBe(4_000 + 60_000)
+  })
+
   it("denies an expired ticket without marking it used", async () => {
     const db = await getProductionFirestore()
     const store = createFirestoreTicketStore(db)

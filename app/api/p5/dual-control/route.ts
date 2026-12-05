@@ -70,7 +70,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
     opId,
     result.ok ? "granted" : "denied",
     result.ok ? "ok" : result.code,
-    result.ok ? result.approval.secondUid : ""
+    result.ok ? result.approval.secondUid : result.secondUid ?? ""
   )
   if (!result.ok) return NextResponse.json({ error: result.error, code: result.code }, { status: result.status })
   return NextResponse.json(result.approval)

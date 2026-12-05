@@ -5,7 +5,7 @@
  * which is the failure the Firestore store exists to close.
  */
 import "server-only"
-import { doc, runTransaction } from "@/platform/persistence/firestoreDbModular"
+import { doc, runTransaction, timestampFromMillis, timestampToMillis } from "@/platform/persistence/firestoreDbModular"
 import type { DualControlStep } from "@/platform/auth/secondActorBinding"
 
 export const SECOND_ACTOR_TICKET_COLLECTION = "second_actor_approvals"
@@ -124,12 +124,14 @@ export function createFirestoreTicketStore(db: Parameters<typeof runTransaction>
         if (!freshWindow && count >= SECOND_ACTOR_RATE_LIMIT) {
           return { ok: false as const, code: "second_actor_rate_limited" as const }
         }
+        const storedWindow = freshWindow ? now : windowStart
         tx.set(rateRef, {
-          windowStart: freshWindow ? now : windowStart,
+          windowStart: storedWindow,
           count: freshWindow ? 1 : count + 1,
           firmId: ticket.firmId,
+          expiresAt: timestampFromMillis(storedWindow + SECOND_ACTOR_RATE_WINDOW_MS),
         })
-        tx.set(ticketRef, { ...ticket, used: false })
+        tx.set(ticketRef, { ...ticket, used: false, expiresAt: timestampFromMillis(ticket.expiresAt) })
         return { ok: true as const }
       })
     },
@@ -137,9 +139,12 @@ export function createFirestoreTicketStore(db: Parameters<typeof runTransaction>
       const ticketRef = doc(db, SECOND_ACTOR_TICKET_COLLECTION, input.approvalId)
       return runTransaction(db, async (tx) => {
         const snap = await tx.get(ticketRef)
-        const ticket = exists(snap) ? (snap.data() as IssuedTicket | undefined) : undefined
+        const raw = exists(snap) ? (snap.data() as { expiresAt?: unknown; used?: unknown } | undefined) : undefined
+        const expiresAt = timestampToMillis(raw?.expiresAt)
+        const ticket =
+          raw && expiresAt !== null ? ({ ...raw, expiresAt, used: raw.used === true } as IssuedTicket) : undefined
         const result = decide(ticket, input)
-        if (result.ok && ticket) tx.set(ticketRef, { ...ticket, used: true })
+        if (result.ok && raw) tx.set(ticketRef, { ...raw, used: true })
         return result
       })
     },

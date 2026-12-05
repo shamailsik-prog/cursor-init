@@ -4,7 +4,7 @@ import { parseLimit, parseCursor } from "@/platform/http/pagination"
 import { fingerprintOf } from "@/platform/http/validation"
 import { PublicError } from "@/platform/http/publicError"
 import { withSession, type HandlerSession } from "@/platform/http/withSession"
-import { dualControlSecondUid, refuseDualControl } from "@/platform/auth/secondActorApproval"
+import { dualControlSecondUid, guardDualControl } from "@/platform/auth/secondActorApproval"
 import { enterSecondActorAudit } from "@/platform/audit/requestAudit"
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_FILINGS } from "@/platform/authority/f02Routes"
@@ -7168,7 +7168,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
   const repos: FirmBoundSpineRepositories = bindRouteRepos(spineRepos, firmScope)
 
   try {
-    const dualControlRefusal = await refuseDualControl(session, parsed)
+    const dualControlRefusal = await guardDualControl(session, parsed, store, spineRepos, repos)
     if (dualControlRefusal) return NextResponse.json({ error: dualControlRefusal.error, code: dualControlRefusal.code }, { status: dualControlRefusal.status })
     const secondActorUid = dualControlSecondUid(parsed)
     if (secondActorUid) enterSecondActorAudit(secondActorUid)
