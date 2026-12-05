@@ -80,7 +80,7 @@ export async function lockFilingDraft(
   draftId: string,
   locked: boolean
 ): Promise<void> {
-  if (filingReleaseFor(draftId)?.origin === "functions") return
+  if (resolvePersistenceMode() === "firestore" || filingReleaseFor(draftId)?.origin === "functions") return
   await setLocked(draftId, locked)
 }
 

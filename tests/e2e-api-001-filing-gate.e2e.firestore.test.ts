@@ -480,4 +480,19 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("E2E-API-001 filings accept only ga
     })
     expect(live).toHaveLength(1)
   }, 180_000)
+
+  it("releases the slot when a package is rejected after its draft was deleted", async () => {
+    const firm = await newFirm()
+    const draftId = await composeFunctionsDraft(firm, firm.associate, CITED)
+    await gateAndApprove(firm, draftId)
+    const created = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const packageId = packageOf(created.body).id as string
+    await adminDb().collection("drafts").doc(draftId).delete()
+    const rejected = await decidePackage(firm.partner, firm.firmId, packageId, "reject")
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(200)
+    expect(packageOf(rejected.body).status).toBe("rejected")
+    const slot = await adminDb().collection("filing_draft_slots").doc(`${draftId}_1`).get()
+    expect(slot.exists).toBe(false)
+  }, 120_000)
 })

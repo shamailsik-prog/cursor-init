@@ -9,6 +9,7 @@ import {
   attestFilingChecklistForRelease,
 } from "@/platform/d4/filingChecklistGate"
 import { completeFilingProduced } from "@/functions/test/filingChecklistFixture"
+import { PackageAlreadyOpenError } from "@/platform/d4/filingSlot"
 import { createFirestoreRepositories } from "@/platform/persistence/firestoreSpineRepositories"
 import { testAdminFirestore } from "@/tests/helpers/admin-firestore"
 import { AuditAppendConflictError } from "@/platform/persistence/auditAppendConflictError"
@@ -4969,10 +4970,38 @@ describe("Firestore filings.decideIfPending (final audit F2)", () => {
       const db = testAdminFirestore("sikander-persistence-adapters")
       const repos = createFirestoreRepositories(db)
       await repos.filings.create({
+        id: "pkg_slot_open",
+        firmId: "firmA",
+        matterId: "mat_1",
+        draftId: "drf_slot",
+        classification: "internal",
+        citationStatus: "OK",
+        temporalAllOk: true,
+        status: "pending_partner_approval",
+        createdBy: "associate_a",
+        createdAt: 4,
+        approvedBy: null,
+        approvalReason: null,
+      })
+      await expect(repos.filings.create({
+        id: "pkg_slot_again",
+        firmId: "firmA",
+        matterId: "mat_1",
+        draftId: "drf_slot",
+        classification: "internal",
+        citationStatus: "OK",
+        temporalAllOk: true,
+        status: "pending_partner_approval",
+        createdBy: "associate_a",
+        createdAt: 5,
+        approvedBy: null,
+        approvalReason: null,
+      })).rejects.toBeInstanceOf(PackageAlreadyOpenError)
+      await repos.filings.create({
         id: "pkg_one_shot",
         firmId: "firmA",
         matterId: "mat_1",
-        draftId: "drf_1",
+        draftId: "drf_one_shot",
         classification: "internal",
         citationStatus: "OK",
         temporalAllOk: true,

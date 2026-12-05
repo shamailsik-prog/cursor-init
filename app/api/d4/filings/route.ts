@@ -7250,7 +7250,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
       const durablePackage = await repos.filings.get(parsed.packageId)
       if (durablePackage) store.filingPackages.set(durablePackage.id, durablePackage)
       const pendingPackage = store.filingPackages.get(parsed.packageId)
-      const pendingDraft = await canonicalDecisionDraft(store, pendingPackage, actor.firmId)
+      const pendingDraft = parsed.decision === "approve" ? await canonicalDecisionDraft(store, pendingPackage, actor.firmId) : undefined
       const decision = planFilingPackageDecision(store, {
         actorId: parsed.actorId,
         packageId: parsed.packageId,

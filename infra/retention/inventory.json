@@ -140,6 +140,7 @@
     {"id": "firestore:evidence_items", "kind": "firestore", "name": "evidence_items", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:feature_flags", "kind": "firestore", "name": "feature_flags", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:filing_annexures", "kind": "firestore", "name": "filing_annexures", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
+    {"id": "firestore:filing_draft_slots", "kind": "firestore", "name": "filing_draft_slots", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:filing_escalation_breach_waivers", "kind": "firestore", "name": "filing_escalation_breach_waivers", "profile": "legacy_matter_ops", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:filing_escalation_closure_adjudication_debt_burndown", "kind": "firestore", "name": "filing_escalation_closure_adjudication_debt_burndown", "profile": "legacy_matter_ops", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:filing_escalation_closure_adjudication_queue", "kind": "firestore", "name": "filing_escalation_closure_adjudication_queue", "profile": "legacy_matter_ops", "key": {"kind": "field", "field": "matterId"}},
