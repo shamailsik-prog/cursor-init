@@ -173,7 +173,8 @@ export function OperatorAuditConsole() {
       setNotice(name)
     } catch (err) {
       if (isSessionSuperseded(err)) {
-        setLogs((prev) => noteCancelledStep(stepOwner.current.uid, runId, prev))
+        noteCancelledStep(stepOwner.current.uid, runId, [])
+        setLogs((prev) => prev.filter((log) => log.runId !== runId))
         return
       }
       // A frozen layer (Erratum E-24) is a disabled state, not a failure.
