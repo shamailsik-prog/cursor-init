@@ -1,6 +1,6 @@
 import { consoleAuthHeaders, type ConsoleAuthContext } from "@/lib/console/auth-headers"
 import { tryDispatchConsoleCallToFunctions, type ConsoleApiCallOptions } from "@/lib/console/console-functions-dispatch"
-import { functionsApiBaseUrl } from "@/lib/console/functions-emulator-url"
+import { FunctionsApiBaseUrlError, functionsApiBaseUrl } from "@/lib/console/functions-emulator-url"
 import { idempotencyKeyForUserAction, type IdempotentUserAction } from "@/lib/console/idempotency"
 import type { FunctionsFetch } from "@/lib/console/functions-client"
 
@@ -40,7 +40,6 @@ export async function executeConsoleApiCall(
     deps.functionsFetchImpl
   )
   if (functionsResult !== null) {
-    const base = functionsApiBaseUrl()
     const qs = new URLSearchParams()
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value === undefined || value === "") continue
@@ -50,7 +49,16 @@ export async function executeConsoleApiCall(
       options.path === "/api/p1/committee-brain"
         ? "/api/platform/brain/committeeBrain"
         : options.path
-    const url = `${base}${path}${qs.toString() ? `?${qs.toString()}` : ""}`
+    const suffix = `${path}${qs.toString() ? `?${qs.toString()}` : ""}`
+    // Validation can answer before any Functions call. A missing base URL must
+    // not replace that result, and the logged URL must not become the Next origin.
+    // A real Functions call throws FunctionsApiBaseUrlError inside the dispatch.
+    let url = suffix
+    try {
+      url = `${functionsApiBaseUrl()}${suffix}`
+    } catch (err) {
+      if (!(err instanceof FunctionsApiBaseUrlError)) throw err
+    }
     return {
       ok: functionsResult.ok,
       status: functionsResult.status,
