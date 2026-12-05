@@ -1,9 +1,15 @@
 import { readFileSync } from "node:fs"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { executeConsoleApiCall } from "@/lib/console/execute-console-api-call"
+import {
+  guardedConsoleCall,
+  isSessionSuperseded,
+  publishLiveSession,
+} from "@/lib/console/live-session"
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
 })
 
 describe("operator console authenticated fetch", () => {
@@ -53,6 +59,7 @@ describe("operator console authenticated fetch", () => {
         path: "/api/p1/committee-brain",
         body: {
           actorId: "partner_a",
+          matterId: "matter-chosen",
           body: "test",
           classification: "internal",
           purpose: "ops-audit",
@@ -62,6 +69,7 @@ describe("operator console authenticated fetch", () => {
       { functionsFetchImpl: functionsFetch }
     )
     expect(result.transport).toBe("functions")
+    expect(JSON.parse(String(capturedInit?.body))).toMatchObject({ matterId: "matter-chosen" })
     expect(capturedUrl).toBe(
       "http://127.0.0.1:59991/e2e-ui-001/api/platform/brain/committeeBrain"
     )
@@ -75,9 +83,57 @@ describe("operator console authenticated fetch", () => {
   })
 
   it("keeps operator console call-site wiring for authenticated fetch", () => {
-    const source = readFileSync("app/ops/operator-audit-console.tsx", "utf8")
-    expect(source).toContain("executeConsoleApiCall")
-    expect(source).toContain('path: "/api/d2/ops-reporting"')
+    const consoleSource = readFileSync("app/ops/operator-audit-console.tsx", "utf8")
+    const liveSource = readFileSync("lib/console/live-session.ts", "utf8")
+    const guard = liveSource.slice(liveSource.indexOf("export async function guardedConsoleCall"))
+    expect(consoleSource).toContain("return guardedConsoleCall(stepOwner.current, options,")
+    expect(consoleSource).toContain("committeeBrainConsoleBody")
+    expect(consoleSource).not.toContain("executeConsoleApiCall")
+    expect(consoleSource).not.toMatch(/\bfetch\s*\(/)
+    expect(consoleSource).toContain('path: "/api/d2/ops-reporting"')
+    expect(guard).toContain("executeConsoleApiCall(")
+    expect(guard).toContain("idToken: current.idToken")
+    expect(guard).toContain("firmId: current.firmId")
+    expect(guard).not.toMatch(/\bfetch\s*\(/)
+  })
+
+  it("sends the bearer through guardedConsoleCall and skips a superseded step", async () => {
+    publishLiveSession({
+      generation: 4,
+      uid: "uid-a",
+      idToken: "test-jwt-token",
+      firmId: "firmA",
+      consistent: true,
+    })
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    vi.stubGlobal("fetch", fetchImpl)
+    const owner = { generation: 4, uid: "uid-a", runId: 1 }
+    await guardedConsoleCall(
+      owner,
+      { step: "ops reporting", method: "GET", path: "/api/d2/ops-reporting", query: { limit: 1 } },
+      () => undefined
+    )
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    const headers = new Headers(fetchImpl.mock.calls[0]?.[1]?.headers)
+    expect(headers.get("Authorization")).toBe("Bearer test-jwt-token")
+    expect(headers.get("X-Firm-Id")).toBe("firmA")
+
+    publishLiveSession({
+      generation: 5,
+      uid: "uid-b",
+      idToken: "other-token",
+      firmId: "firmB",
+      consistent: true,
+    })
+    fetchImpl.mockClear()
+    await expect(
+      guardedConsoleCall(
+        owner,
+        { step: "ops reporting", method: "GET", path: "/api/d2/ops-reporting" },
+        () => undefined
+      )
+    ).rejects.toSatisfy(isSessionSuperseded)
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it("operator console path: missing Bearer yields unauthorized (FA-F02-003)", async () => {

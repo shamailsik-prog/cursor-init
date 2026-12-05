@@ -19,10 +19,14 @@ import {
 import {
   assertStepStillOwnsSession,
   beginStepOwner,
+  cancellationNoticeFor,
   guardedConsoleCall,
   isSessionSuperseded,
+  noteCancelledStep,
+  rememberLandedCall,
   type StepOwner,
 } from "@/lib/console/live-session"
+import { committeeBrainConsoleBody } from "@/lib/console/committee-brain-matter"
 import type { IdempotentUserAction } from "@/lib/console/idempotency"
 
 type ApiLog = {
@@ -80,6 +84,7 @@ export function OperatorAuditConsole() {
   const stepOwner = useRef<StepOwner>({ generation: 0, uid: "", runId: 0 })
 
   function appendLog(log: ApiLog) {
+    rememberLandedCall(log)
     setLogs((prev) => [log, ...prev])
   }
 
@@ -168,7 +173,7 @@ export function OperatorAuditConsole() {
       setNotice(name)
     } catch (err) {
       if (isSessionSuperseded(err)) {
-        setLogs((prev) => prev.filter((log) => log.runId !== runId))
+        setLogs((prev) => noteCancelledStep(stepOwner.current.uid, runId, prev))
         return
       }
       // A frozen layer (Erratum E-24) is a disabled state, not a failure.
@@ -353,18 +358,9 @@ export function OperatorAuditConsole() {
   }
 
   async function postCommitteeBrainOutput() {
-    await runApiCall({
-      step: "Persist committee brain output",
-      method: "POST",
-      path: "/api/p1/committee-brain",
-      body: {
-        actorId: partnerId,
-        body: committeeBody,
-        classification: "internal",
-        purpose: committeePurpose,
-        partyNames: ["Client A"],
-      },
-    })
+    const prepared = committeeBrainConsoleBody({ matterId, actorId: partnerId, body: committeeBody, classification: "internal", purpose: committeePurpose, partyNames: ["Client A"] })
+    if (!prepared.ok) throw new Error(prepared.message)
+    await runApiCall({ step: "Persist committee brain output", method: "POST", path: "/api/p1/committee-brain", body: prepared.body })
   }
 
   async function readCommitteeBrainOutputs() {
@@ -3238,19 +3234,10 @@ export function OperatorAuditConsole() {
       [403, 409]
     )
 
+    const committeeProbe = committeeBrainConsoleBody({ matterId, actorId: partnerId, body: "Batch D frontend coverage probe", classification: "internal", purpose: "summarise", partyNames: ["Coverage Probe"] })
+    if (!committeeProbe.ok) throw new Error(committeeProbe.message)
     await runApiCallAllowingStatuses(
-      {
-        step: "Batch D: committee-brain write for list hydration",
-        method: "POST",
-        path: "/api/p1/committee-brain",
-        body: {
-          actorId: partnerId,
-          body: "Batch D frontend coverage probe",
-          classification: "internal",
-          purpose: "summarise",
-          partyNames: ["Coverage Probe"],
-        },
-      },
+      { step: "Batch D: committee-brain write for list hydration", method: "POST", path: "/api/p1/committee-brain", body: committeeProbe.body },
       [200, 400, 403, 404]
     )
   }
@@ -7105,7 +7092,7 @@ export function OperatorAuditConsole() {
               <Input className="h-11 rounded-none md:h-8" value={rebaselineTargetHours} onChange={(e) => setRebaselineTargetHours(e.target.value)} />
             </label>
           </div>
-          {notice ? <p className="text-sm text-emerald-700">{notice}</p> : null}
+          {(cancellationNoticeFor(sessionUserId) || notice) ? <p className="text-sm text-emerald-700">{cancellationNoticeFor(sessionUserId) || notice}</p> : null}
           {error ? <p className="text-destructive text-sm">{error}</p> : null}
         </CardContent>
       </Card>

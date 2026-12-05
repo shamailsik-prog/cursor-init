@@ -74,8 +74,55 @@ export function assertStepStillOwnsSession(owner: StepOwner) {
   }
 }
 
+type CancelledLog = {
+  runId: number
+  step: string
+  status: number
+  requestBody: unknown
+}
+
+const landedBuffer: CancelledLog[] = []
+const cancellationByUid = new Map<string, string>()
+
+function landedOp(log: CancelledLog): string {
+  const body = log.requestBody
+  const action =
+    body && typeof body === "object" && "action" in body && typeof body.action === "string" && body.action
+      ? body.action
+      : log.step
+  return `${action} ${log.status}`
+}
+
+/** A call that returned while this step still owned the session. */
+export function rememberLandedCall(log: CancelledLog) {
+  landedBuffer.push(log)
+}
+
+/**
+ * The step was cancelled. Remember, for the user who started it, which ops
+ * had already landed. Drop those logs from the list the next session renders.
+ */
+export function noteCancelledStep<T extends CancelledLog>(uid: string, runId: number, logs: T[]): T[] {
+  const landed = landedBuffer.filter((log) => log.runId === runId)
+  const named = landed.map(landedOp).join(", ")
+  const suffix = named ? `: ${named}` : ""
+  if (uid) cancellationByUid.set(uid, `Step cancelled: ${landed.length} calls already sent${suffix}`)
+  for (let i = landedBuffer.length - 1; i >= 0; i -= 1) {
+    if (landedBuffer[i]?.runId === runId) landedBuffer.splice(i, 1)
+  }
+  return logs.filter((log) => log.runId !== runId)
+}
+
+/** Shown only while this uid is the signed-in user. Never for someone else. */
+export function cancellationNoticeFor(uid: string): string | null {
+  if (!uid) return null
+  return cancellationByUid.get(uid) ?? null
+}
+
 export function beginStepOwner(slot: { current: StepOwner }): number {
   const runId = slot.current.runId + 1
+  landedBuffer.length = 0
+  if (live.uid) cancellationByUid.delete(live.uid)
   slot.current = { generation: live.generation, uid: live.uid, runId }
   return runId
 }

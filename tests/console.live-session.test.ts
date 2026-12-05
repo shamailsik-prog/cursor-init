@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest"
 import {
   assertStepStillOwnsSession,
   beginStepOwner,
+  cancellationNoticeFor,
   isSessionSuperseded,
+  noteCancelledStep,
   publishLiveSession,
+  rememberLandedCall,
   type StepOwner,
 } from "@/lib/console/live-session"
 
@@ -38,6 +41,33 @@ describe("live session ownership", () => {
     expect(() => assertStepStillOwnsSession(owner)).toThrow()
     live("", 6, false)
     expect(() => assertStepStillOwnsSession(owner)).toThrow()
+  })
+
+  it("names landed ops on the user who started a cancelled step", () => {
+    rememberLandedCall({
+      runId: 3,
+      step: "Batch D: confirm engagement source action",
+      status: 200,
+      requestBody: { action: "confirm_engagement", actorId: "uid-a" },
+    })
+    rememberLandedCall({
+      runId: 9,
+      step: "other",
+      status: 201,
+      requestBody: { action: "create" },
+    })
+    const kept = noteCancelledStep(
+      "uid-a",
+      3,
+      [
+        { runId: 3, step: "Batch D: confirm engagement source action", status: 200, requestBody: { action: "confirm_engagement" } },
+        { runId: 9, step: "other", status: 201, requestBody: { action: "create" } },
+      ]
+    )
+    expect(kept.map((log) => log.runId)).toEqual([9])
+    expect(cancellationNoticeFor("uid-a")).toBe("Step cancelled: 1 calls already sent: confirm_engagement 200")
+    expect(cancellationNoticeFor("uid-b")).toBeNull()
+    expect(cancellationNoticeFor("")).toBeNull()
   })
 
   it("stamps the step with the session that is live when it starts", () => {

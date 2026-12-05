@@ -19,6 +19,18 @@ describe("E2E-UI-003 /ops acting identity", () => {
     expect(source).toContain('path: "/api/p5/tenancy"')
     expect(source).toContain('view: "audit"')
 
+    const pageSource = readFileSync("app/ops/page.tsx", "utf8")
+    const provider = readFileSync("app/console-auth-provider.tsx", "utf8")
+    const banner = readFileSync("app/console-auth-banner.tsx", "utf8")
+    const panel = readFileSync("app/session-actor-panel.tsx", "utf8")
+    expect(pageSource).toContain('key={useConsoleAuth().user?.uid ?? "signed-out"}')
+    const signIn = provider.slice(provider.indexOf("const signIn = useCallback"))
+    const signOut = provider.slice(provider.indexOf("const signOutUser = useCallback"))
+    expect(signIn.slice(0, signIn.indexOf("setError"))).toContain("if (flowBusy) return")
+    expect(signOut.slice(0, signOut.indexOf("setError"))).toContain("if (flowBusy) return")
+    expect(banner).toContain("disabled={auth.flowBusy}")
+    expect(panel).toContain("disabled={auth.flowBusy}")
+
     for (const banned of [
       "partner_a",
       "partner_b",

@@ -154,6 +154,7 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
   }, [applySignedInUser])
 
   const signIn = useCallback(async (email: string, password: string) => {
+    if (flowBusy) return
     setError(null)
     const auth = firebaseWebAuth()
     const previousUid = auth.currentUser?.uid ?? null
@@ -171,16 +172,17 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
       setRefreshing(false)
       throw err
     }
-  }, [applySignedInUser])
+  }, [applySignedInUser, flowBusy])
 
   const signOutUser = useCallback(async () => {
+    if (flowBusy) return
     setError(null)
     generation.current += 1
     publishLiveSession(liveSnapshot(generation.current, EMPTY_SESSION, false))
     setRefreshing(false)
     setSession(EMPTY_SESSION)
     await signOut(firebaseWebAuth())
-  }, [])
+  }, [flowBusy])
 
   const sessionConsistent =
     !refreshing && sessionIsConsistent(session.user?.uid, session.idToken)
