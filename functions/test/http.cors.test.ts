@@ -12,6 +12,7 @@ import { mockRes } from "./emu"
 const ALLOWED = "https://legal-os-staging-omega.vercel.app"
 const EVIL = "https://evil.example"
 const LOOPBACK = "http://127.0.0.1:3000"
+const LOOPBACK_V6 = "http://[::1]:3000"
 const ENV_KEYS = ["SIKANDER_CONSOLE_ALLOWED_ORIGINS", "K_SERVICE", "FUNCTION_TARGET", "FUNCTIONS_EMULATOR"] as const
 
 const op: Operation = {
@@ -138,6 +139,15 @@ describe("Functions api CORS allowlist", () => {
     process.env.FUNCTIONS_EMULATOR = "true"
     const loopback = await call({ origin: LOOPBACK })
     expect(loopback.headers["access-control-allow-origin"]).toBe(LOOPBACK)
+    const loopbackV6 = await call({
+      method: "OPTIONS",
+      path: "/api/t/cors/probe",
+      origin: LOOPBACK_V6,
+      requestMethod: "POST",
+      requestHeaders: "authorization, content-type, x-firm-id, idempotency-key",
+    })
+    expect(loopbackV6.status).toBe(204)
+    expect(loopbackV6.headers["access-control-allow-origin"]).toBe(LOOPBACK_V6)
     const publicOrigin = await call({ origin: ALLOWED })
     expect(publicOrigin.headers["vary"]).toBe("Origin")
     expect(publicOrigin.headers["access-control-allow-origin"]).toBeUndefined()

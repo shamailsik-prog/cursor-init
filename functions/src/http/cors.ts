@@ -47,7 +47,8 @@ function configuredOrigins(env: Env): ReadonlySet<string> | null {
 
 function isLoopbackOrigin(origin: string): boolean {
   const url = new URL(origin)
-  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1"
+  // Node's URL.hostname keeps the brackets on an IPv6 address (`[::1]`).
+  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "::1"
 }
 
 function originAllowed(origin: string | null | undefined, env: Env): origin is string {
