@@ -23,17 +23,19 @@ describe("listed judgment ids are pinned on the package and re-checked at approv
     const m = createMatter(store, { firmId: "firmA", clientId: "client_a", title: "t", courtId: "SHC", classification: "internal" })
     addMember(store, m.id, "partner_a", "firmA")
     addMember(store, m.id, "associate_a", "firmA")
-    seedJudgment(store, "j-listed", "Listed only", "single")
+    seedJudgment(store, "j-listed", "2099 SCMR 7", "full", "2099 SCMR 7")
     const draft = composeDraft(store, {
-      actorId: "associate_a", matterId: m.id, templateId: getDocumentTypes()[0]!.id, title: "d", body: "Clean body.",
+      actorId: "associate_a", matterId: m.id, templateId: getDocumentTypes()[0]!.id, title: "d",
+      body: "The petitioner relies on 2099 SCMR 7.",
       classification: "internal",
       preflight: { actorId: "associate_a", matterId: m.id, classification: "internal", citedJudgmentIds: [], temporalCitations: [] },
     })
     markDraftReadyForFiling(store, draft.id)
-    const created = await post({ action: "create_package", actorId: "associate_a", matterId: m.id, draftId: draft.id, classification: "internal", citedJudgmentIds: ["j-listed", " j-listed "] })
+    const created = await post({ action: "create_package", actorId: "associate_a", matterId: m.id, draftId: draft.id, classification: "internal", citedJudgmentIds: ["j-not-in-the-draft"] })
     expect(created.status).toBe(200)
     const pkg = ((await created.json()) as { result: { filingPackage: { id: string; citedRefs: string[] } } }).result.filingPackage
-    expect(pkg.citedRefs).toEqual(["j-listed"])
+    expect(pkg.citedRefs).toContain("2099 SCMR 7")
+    expect(pkg.citedRefs).not.toContain("j-not-in-the-draft")
 
     seedJudgment(store, "j-larger", "Larger", "larger")
     seedTreatment(store, "j-larger", "j-listed", "overruled", "larger")
@@ -42,7 +44,7 @@ describe("listed judgment ids are pinned on the package and re-checked at approv
     const overridden = await post({ action: "decide_package", actorId: "partner_a", packageId: pkg.id, decision: "approve", reason: "ok", partnerOverride: { reason: "Distinguished" } })
     expect(overridden.status).toBe(200)
     const row = store.audit.filter((r) => r.action === "citation_gate_override").at(-1)
-    expect(row?.overriddenAuthorities).toEqual(["j-listed:OVERRULED"])
+    expect(row?.overriddenAuthorities).toEqual(["2099 SCMR 7:OVERRULED"])
   })
 
   it("the matter's own case number in the body passes creation and approval alike", async () => {

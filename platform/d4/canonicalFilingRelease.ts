@@ -33,6 +33,8 @@ export type CanonicalFilingRelease = {
   gate: CanonicalFilingGate | null
   override: CanonicalFilingOverride | null
   filingChecklist: FilingReleaseRecord | null
+  /** Set only when this release was read from Firestore on this request. */
+  origin?: "functions"
 }
 
 const releases = new Map<string, CanonicalFilingRelease>()
@@ -43,6 +45,10 @@ export function rememberFilingRelease(draftId: string, release: CanonicalFilingR
 
 export function filingReleaseFor(draftId: string): CanonicalFilingRelease | undefined {
   return releases.get(draftId)
+}
+
+export function forgetFilingRelease(draftId: string): void {
+  releases.delete(draftId)
 }
 
 /** Test isolation. `resetRuntimeStoreForTests` calls this so a release cannot outlive its draft. */

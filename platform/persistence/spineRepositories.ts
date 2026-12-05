@@ -1,4 +1,5 @@
 import { markAuditRowPersisted, type AuditDeadLetter } from "@/platform/audit/requestAudit"
+import { isLiveFilingStatus, PackageAlreadyOpenError } from "@/platform/d4/filingSlot"
 import {
   canonicalDocumentForCreate,
   DocumentMalformedError,
@@ -2142,6 +2143,14 @@ export function createMemoryRepositories(store: SpineStore): SpineRepositories {
     },
     filings: {
       async create(row) {
+        const version = typeof row.draftVersion === "number" ? row.draftVersion : 0
+        for (const pkg of store.filingPackages.values()) {
+          if (pkg.id === row.id) continue
+          const pkgVersion = typeof pkg.draftVersion === "number" ? pkg.draftVersion : 0
+          if (pkg.draftId === row.draftId && pkgVersion === version && isLiveFilingStatus(pkg.status)) {
+            throw new PackageAlreadyOpenError()
+          }
+        }
         store.filingPackages.set(row.id, row)
       },
       async get(id, firmId) {

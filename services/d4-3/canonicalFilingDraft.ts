@@ -20,14 +20,15 @@ import { readRuntimeDocument, resolvePersistenceMode } from "@/platform/persiste
 import type { DraftRecord, SpineStore } from "@/platform/spine/store"
 import {
   filingReleaseFor,
+  forgetFilingRelease,
   rememberFilingRelease,
   type CanonicalFilingGate,
   type CanonicalFilingOverride,
   type CanonicalFilingRelease,
 } from "@/platform/d4/canonicalFilingRelease"
-import { requireSupportedDraftTitle } from "@/services/d4-2/draftCharset"
+import { requireSupportedDraftBody, requireSupportedDraftTitle } from "@/services/d4-2/draftCharset"
 
-export { filingReleaseFor, rememberFilingRelease, clearFilingReleasesForTests } from "@/platform/d4/canonicalFilingRelease"
+export { filingReleaseFor, forgetFilingRelease, rememberFilingRelease, clearFilingReleasesForTests } from "@/platform/d4/canonicalFilingRelease"
 export type { CanonicalFilingRelease } from "@/platform/d4/canonicalFilingRelease"
 
 export class FilingPrerequisiteError extends PublicError {
@@ -207,7 +208,8 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
   if (!isClassification(data.classification)) return null
   const summary = isRecord(data.gateResult) ? data.gateResult : null
   const overridden = summary?.overridden === true
-  const title = version && typeof version.title === "string" ? version.title : typeof data.title === "string" ? data.title : ""
+  const versionTitle = version && typeof version.title === "string" ? version.title : ""
+  const draftTitle = typeof data.title === "string" ? data.title : versionTitle
   const body = version && typeof version.body === "string" ? version.body : ""
   const createdAt = timestampToMillis(data.createdAt) ?? Date.now()
   const release: CanonicalFilingRelease = {
@@ -217,7 +219,7 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
     approvedVersion: versionNumber(data.approvedVersion),
     approvedBy: typeof data.approvedBy === "string" ? data.approvedBy : "",
     currentBodySha256,
-    title,
+    title: versionTitle || draftTitle,
     documentTypeId,
     gate: gateOf(gate, currentVersion, overridden),
     override: overrideOf(override, currentVersion),
@@ -230,7 +232,7 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
       firmId,
       matterId,
       templateId: documentTypeId,
-      title: typeof data.title === "string" ? data.title : title,
+      title: draftTitle,
       body,
       classification: data.classification,
       createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
@@ -241,45 +243,25 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
   }
 }
 
-function projectNextDraft(draftId: string, data: Record<string, unknown>): DraftRecord | null {
-  if (typeof data.body !== "string" || typeof data.templateId !== "string") return null
-  if (typeof data.matterId !== "string" || typeof data.firmId !== "string") return null
-  if (!isClassification(data.classification)) return null
-  return {
-    id: draftId,
-    firmId: data.firmId,
-    matterId: data.matterId,
-    templateId: data.templateId,
-    title: typeof data.title === "string" ? data.title : "",
-    body: data.body,
-    classification: data.classification,
-    createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
-    createdAt: timestampToMillis(data.createdAt) ?? Date.now(),
-    status: "draft",
-    locked: data.locked === true,
-  }
-}
+export type FunctionsDraftRead =
+  | { kind: "missing" }
+  | { kind: "next" }
+  | { kind: "functions"; draft: DraftRecord; release: CanonicalFilingRelease }
 
 /**
- * When the draft is not already in the process store, load it from Firestore and project it.
- * A Functions draft carries the gate, override and checklist. A Next-shaped row is projected
- * without that proof, so package creation refuses it. A missing or other-firm row is left
- * absent (`unknown draft`), which does not say whether it exists.
+ * Read the Functions draft, its current version, the gate result and the override.
+ * Nothing is written to the process store or the release map. A Next compose row
+ * is reported as `next` and is not stored.
  */
-export async function prepareFilingDraft(store: SpineStore, draftId: string, firmId: string): Promise<void> {
-  if (store.drafts.has(draftId)) return
-  if (resolvePersistenceMode() !== "firestore") return
+export async function readFunctionsDraft(draftId: string, firmId: string): Promise<FunctionsDraftRead> {
+  if (resolvePersistenceMode() !== "firestore") return { kind: "missing" }
   const data = await readRuntimeDocument("drafts", draftId)
-  if (!data || data.firmId !== firmId) return
+  if (!data || data.firmId !== firmId) return { kind: "missing" }
   const functionsShaped =
     typeof data.documentTypeId === "string" &&
     typeof data.currentVersion === "number" &&
     typeof data.currentBodySha256 === "string"
-  if (!functionsShaped) {
-    const next = projectNextDraft(draftId, data)
-    if (next) store.drafts.set(draftId, next)
-    return
-  }
+  if (!functionsShaped) return { kind: "next" }
   const versionNo = versionNumber(data.currentVersion)
   const versionId = versionNo === null ? "" : `${draftId}_${versionNo}`
   const [version, gate, override] = versionId
@@ -296,9 +278,90 @@ export async function prepareFilingDraft(store: SpineStore, draftId: string, fir
     sameFirm(gate, firmId),
     sameFirm(override, firmId)
   )
-  if (!projected) return
-  store.drafts.set(draftId, projected.draft)
-  rememberFilingRelease(draftId, projected.release)
+  if (!projected) return { kind: "missing" }
+  return { kind: "functions", draft: projected.draft, release: { ...projected.release, origin: "functions" } }
+}
+
+function dropCachedDraft(store: SpineStore, draftId: string): void {
+  forgetFilingRelease(draftId)
+  store.drafts.delete(draftId)
+}
+
+/**
+ * Re-read Firestore and keep the projection only after the release still assesses.
+ * A miss or a failed assessment removes any previous projection. It does not store
+ * one. Callers must already have checked membership: this function is not used for
+ * a refused or non-member request.
+ */
+export async function installFreshFunctionsDraft(
+  store: SpineStore,
+  draftId: string,
+  firmId: string,
+  matterId: string
+): Promise<void> {
+  const loaded = await readFunctionsDraft(draftId, firmId)
+  if (loaded.kind === "next") {
+    forgetFilingRelease(draftId)
+    throw new FilingPrerequisiteError("draft_not_canonical", NOT_CANONICAL, 422)
+  }
+  if (loaded.kind !== "functions" || loaded.draft.firmId !== firmId || loaded.draft.matterId !== matterId) {
+    dropCachedDraft(store, draftId)
+    throw new PublicError("unknown draft")
+  }
+  try {
+    const body = requireSupportedDraftBody(loaded.draft.body)
+    const title = requireSupportedDraftTitle(loaded.draft.title)
+    assessCanonicalFilingRelease(loaded.release, body, title)
+  } catch (err) {
+    dropCachedDraft(store, draftId)
+    throw err
+  }
+  store.drafts.set(draftId, loaded.draft)
+  rememberFilingRelease(draftId, loaded.release)
+}
+
+/**
+ * Decide-time reload. Memory mode keeps the draft the test fixture placed in the
+ * store. Firestore mode never uses that copy: a missing, unapproved, changed or
+ * ungated draft is refused before the package decision is planned.
+ */
+export async function canonicalDecisionDraft(
+  store: SpineStore,
+  filingPackage: { draftId: string; draftBodySha256?: string } | undefined,
+  firmId: string
+): Promise<DraftRecord | undefined> {
+  if (!filingPackage) return undefined
+  if (resolvePersistenceMode() !== "firestore") return store.drafts.get(filingPackage.draftId)
+  const loaded = await readFunctionsDraft(filingPackage.draftId, firmId)
+  if (loaded.kind !== "functions") {
+    dropCachedDraft(store, filingPackage.draftId)
+    throw new FilingPrerequisiteError("draft_not_canonical", NOT_CANONICAL, 422)
+  }
+  let body = ""
+  try {
+    body = requireSupportedDraftBody(loaded.draft.body)
+    const title = requireSupportedDraftTitle(loaded.draft.title)
+    assessCanonicalFilingRelease(loaded.release, body, title)
+  } catch (err) {
+    dropCachedDraft(store, filingPackage.draftId)
+    throw err
+  }
+  if (filingPackage.draftBodySha256 && bodyHash(body) !== filingPackage.draftBodySha256) {
+    dropCachedDraft(store, filingPackage.draftId)
+    throw new FilingPrerequisiteError("draft_content_changed", CONTENT_CHANGED, 409)
+  }
+  store.drafts.set(loaded.draft.id, loaded.draft)
+  rememberFilingRelease(loaded.draft.id, loaded.release)
+  return loaded.draft
+}
+
+/**
+ * Kept on the route so the filings handler stays inside its line budget.
+ * Package creation re-reads Firestore itself, after the membership check, and
+ * this function does not fill the release map.
+ */
+export async function prepareFilingDraft(_store: SpineStore, _draftId: string, _firmId: string): Promise<void> {
+  return
 }
 
 export function canonicalFilingRefusal(draftId: string): FilingPrerequisiteError | null {

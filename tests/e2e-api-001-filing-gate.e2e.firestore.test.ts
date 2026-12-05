@@ -43,6 +43,7 @@ const TYPE_ID = "constitutional_petition_199"
 const CITED =
   "The petitioner relies on 2099 SCMR 7 for the rule that the period runs from knowledge of the order."
 const UNCITED = "The petitioner asks the court to set the impugned order aside."
+const AMENDED = `${CITED} The respondent is also liable for the costs of the earlier suit.`
 const CLEARED_KEYS = [
   ...PROVIDER_KEY_ENV_NAMES,
   "SIKANDER_CORPUS_READER_URL",
@@ -57,6 +58,7 @@ type DraftBody = { draftId: string }
 const createApi = viaApi<DraftBody>("createDraft")
 const gateApi = viaApi<GateBody>("gateDraft")
 const approveApi = viaApi<Record<string, unknown>>("approveDraft")
+const saveApi = viaApi<Record<string, unknown>>("saveDraftVersion")
 
 function clearProviderKeys(): void {
   for (const name of CLEARED_KEYS) delete process.env[name]
@@ -161,7 +163,13 @@ async function gateAndApprove(firm: Awaited<ReturnType<typeof newFirm>>, draftId
   } as never)
 }
 
-async function createPackage(actor: Member, firmId: string, matterId: string, draftId: string): Promise<{ status: number; body: Record<string, unknown> }> {
+async function createPackage(
+  actor: Member,
+  firmId: string,
+  matterId: string,
+  draftId: string,
+  extra: Record<string, unknown> = {}
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await FILINGS(
     new Request("http://127.0.0.1/api/d4/filings", {
       method: "POST",
@@ -177,10 +185,44 @@ async function createPackage(actor: Member, firmId: string, matterId: string, dr
         matterId,
         draftId,
         classification: "internal",
+        ...extra,
       }),
     })
   )
   return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+async function decidePackage(
+  actor: Member,
+  firmId: string,
+  packageId: string,
+  decision: "approve" | "reject"
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await FILINGS(
+    new Request("http://127.0.0.1/api/d4/filings", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${actor.token}`,
+        "X-Firm-Id": firmId,
+        "Idempotency-Key": randomUUID(),
+      },
+      body: JSON.stringify({
+        action: "decide_package",
+        actorId: actor.uid,
+        packageId,
+        decision,
+        reason: "Partner review of the synthetic draft.",
+        filingProduced: completeFilingProduced(TYPE_ID),
+      }),
+    })
+  )
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+function packageOf(body: Record<string, unknown>): { id?: string; draftBodySha256?: string; status?: string; citedRefs?: string[] } {
+  const result = body.result as { filingPackage?: { id?: string; draftBodySha256?: string; status?: string; citedRefs?: string[] } } | undefined
+  return result?.filingPackage ?? {}
 }
 
 function codeOf(body: Record<string, unknown>): string | undefined {
@@ -311,4 +353,131 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("E2E-API-001 filings accept only ga
     expect(res.status, JSON.stringify(res.body)).toBe(422)
     expect(codeOf(res.body)).toBe("citation_gate_required")
   }, 120_000)
+
+  it("re-reads Firestore on every create, so a warm process cannot file an ungated later version", async () => {
+    const firm = await newFirm()
+    const draftId = await composeFunctionsDraft(firm, firm.associate, CITED)
+    const before = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(before.status).toBe(409)
+    await gateAndApprove(firm, draftId)
+    const created = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const packageId = packageOf(created.body).id
+    expect(typeof packageId).toBe("string")
+    const rejected = await decidePackage(firm.partner, firm.firmId, packageId as string, "reject")
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(200)
+    const afterReject = (await adminDb().collection("drafts").doc(draftId).get()).data() ?? {}
+    expect(afterReject.locked).toBe(true)
+    expect(afterReject.status).toBe("approved")
+    await adminDb().collection("drafts").doc(draftId).update({ locked: false })
+    await saveApi({
+      token: firm.associate.token,
+      data: { firmId: firm.firmId, draftId, baseVersion: 1, title: "Draft for review", body: AMENDED },
+    } as never)
+    const again = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(again.status, JSON.stringify(again.body)).toBe(409)
+    expect(["draft_not_approved", "draft_content_changed"]).toContain(codeOf(again.body))
+    expect(packageOf(again.body).draftBodySha256).not.toBe(createHash("sha256").update(CITED, "utf8").digest("hex"))
+    resetRuntimeStoreForTests()
+    const cold = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(cold.status, JSON.stringify(cold.body)).toBe(409)
+  }, 120_000)
+
+  it("refuses create after delete, un-approval and a content change, and does not cache a non-member refusal", async () => {
+    const firm = await newFirm()
+    const draftId = await composeFunctionsDraft(firm, firm.associate, CITED)
+    const outsider = await mintIdToken({ firmId: firm.firmId, role: "associate", clearanceLevel: "privileged-restricted" })
+    const hidden = await createPackage({ uid: outsider.uid, token: outsider.token }, firm.firmId, firm.matterId, draftId)
+    const missing = await createPackage(firm.associate, firm.firmId, firm.matterId, `missing-${draftId}`)
+    expect(hidden.status).toBe(missing.status)
+    expect(hidden.body.error).toBe(missing.body.error)
+    expect(codeOf(hidden.body)).toBe(codeOf(missing.body))
+    await gateAndApprove(firm, draftId)
+    const filed = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId, {
+      citedJudgmentIds: ["j-not-in-the-draft"],
+    })
+    expect(filed.status, JSON.stringify(filed.body)).toBe(200)
+    const hash = createHash("sha256").update(CITED, "utf8").digest("hex")
+    expect(packageOf(filed.body).draftBodySha256).toBe(hash)
+    expect(packageOf(filed.body).citedRefs ?? []).not.toContain("j-not-in-the-draft")
+
+    const changedHash = createHash("sha256").update(AMENDED, "utf8").digest("hex")
+    await adminDb().collection("draft_versions").doc(`${draftId}_1`).update({ body: AMENDED, bodySha256: changedHash })
+    await adminDb().collection("drafts").doc(draftId).update({ currentBodySha256: changedHash, title: "Draft for review" })
+    const changed = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(changed.status).toBe(409)
+    expect(codeOf(changed.body)).toBe("draft_content_changed")
+    await adminDb().collection("draft_versions").doc(`${draftId}_1`).update({ body: CITED, bodySha256: hash })
+    await adminDb().collection("drafts").doc(draftId).update({ currentBodySha256: hash })
+
+    await adminDb().collection("drafts").doc(draftId).update({ status: "draft", locked: false, approvedBy: null, approvedVersion: null })
+    const unapproved = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(unapproved.status).toBe(409)
+    expect(codeOf(unapproved.body)).toBe("draft_not_approved")
+    await adminDb().collection("drafts").doc(draftId).update({
+      status: "approved",
+      locked: true,
+      approvedBy: firm.partner.uid,
+      approvedVersion: 1,
+    })
+
+    await adminDb().collection("drafts").doc(draftId).delete()
+    const gone = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(gone.status).toBe(missing.status)
+    expect(gone.body.error).toBe(missing.body.error)
+  }, 120_000)
+
+  it("approves a good package on a cold process and refuses a deleted or changed draft", async () => {
+    const firm = await newFirm()
+    const draftId = await composeFunctionsDraft(firm, firm.associate, CITED)
+    await gateAndApprove(firm, draftId)
+    const created = await createPackage(firm.associate, firm.firmId, firm.matterId, draftId)
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const packageId = packageOf(created.body).id as string
+    resetRuntimeStoreForTests()
+    const approved = await decidePackage(firm.partner, firm.firmId, packageId, "approve")
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    expect(packageOf(approved.body).status).toBe("approved")
+
+    const otherId = await composeFunctionsDraft(firm, firm.associate, CITED)
+    await gateAndApprove(firm, otherId)
+    const second = await createPackage(firm.associate, firm.firmId, firm.matterId, otherId)
+    expect(second.status, JSON.stringify(second.body)).toBe(200)
+    const secondId = packageOf(second.body).id as string
+    const changedHash = createHash("sha256").update(AMENDED, "utf8").digest("hex")
+    await adminDb().collection("draft_versions").doc(`${otherId}_1`).update({ body: AMENDED, bodySha256: changedHash })
+    await adminDb().collection("drafts").doc(otherId).update({ currentBodySha256: changedHash })
+    const stale = await decidePackage(firm.partner, firm.firmId, secondId, "approve")
+    expect(stale.status).toBe(409)
+    expect(codeOf(stale.body)).toBe("draft_content_changed")
+
+    const thirdId = await composeFunctionsDraft(firm, firm.associate, CITED)
+    await gateAndApprove(firm, thirdId)
+    const third = await createPackage(firm.associate, firm.firmId, firm.matterId, thirdId)
+    const thirdPackage = packageOf(third.body).id as string
+    await adminDb().collection("drafts").doc(thirdId).delete()
+    const deleted = await decidePackage(firm.partner, firm.firmId, thirdPackage, "approve")
+    expect(deleted.status).not.toBe(200)
+    expect(codeOf(deleted.body)).toBe("draft_not_canonical")
+  }, 180_000)
+
+  it("allows one live package per draft version when twenty creates race", async () => {
+    const firm = await newFirm()
+    const draftId = await composeFunctionsDraft(firm, firm.associate, CITED)
+    await gateAndApprove(firm, draftId)
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => createPackage(firm.associate, firm.firmId, firm.matterId, draftId))
+    )
+    const won = results.filter((res) => res.status === 200)
+    expect(won).toHaveLength(1)
+    const refused = results.filter((res) => res.status !== 200)
+    expect(refused).toHaveLength(19)
+    for (const res of refused) expect(codeOf(res.body)).toBe("package_already_open")
+    const stored = await adminDb().collection("filing_packages").where("draftId", "==", draftId).get()
+    const live = stored.docs.filter((doc) => {
+      const status = doc.data().status
+      return status === "pending_partner_approval" || status === "approved"
+    })
+    expect(live).toHaveLength(1)
+  }, 180_000)
 })

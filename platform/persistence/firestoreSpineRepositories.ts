@@ -1,3 +1,4 @@
+import { filingSlotId, isLiveFilingStatus, PackageAlreadyOpenError } from "@/platform/d4/filingSlot"
 import {
   DocumentMalformedError,
   canonicalDocumentForCreate,
@@ -578,7 +579,21 @@ export function createFirestoreRepositories(db: Firestore): SpineRepositories {
     },
     filings: {
       async create(row) {
-        await setById(db, "filing_packages", row)
+        const version = typeof row.draftVersion === "number" ? row.draftVersion : 0
+        const slotRef = doc(db, "filing_draft_slots", filingSlotId(row.draftId, version))
+        const packageRef = doc(db, "filing_packages", row.id)
+        await runTransaction(db, async (tx) => {
+          const slot = await tx.get(slotRef)
+          if (slot.exists()) {
+            const data = slot.data() as { firmId?: string; packageId?: string }
+            if (data.firmId !== row.firmId) throw new PackageAlreadyOpenError()
+            const existing = data.packageId ? await tx.get(doc(db, "filing_packages", data.packageId)) : null
+            const existingStatus = (existing?.data() as { status?: unknown } | undefined)?.status
+            if (isLiveFilingStatus(existingStatus)) throw new PackageAlreadyOpenError()
+          }
+          tx.set(packageRef, row)
+          tx.set(slotRef, { firmId: row.firmId, draftId: row.draftId, version, packageId: row.id })
+        })
       },
       async get(id, firmId) {
         return getById<FilingPackage>(db, "filing_packages", id, firmId)
@@ -601,12 +616,31 @@ export function createFirestoreRepositories(db: Firestore): SpineRepositories {
                 getDraft: async (draftId) => {
                   const draftSnap = await tx.get(doc(db, "drafts", draftId))
                   if (!draftSnap.exists()) return null
-                  return draftSnap.data() as { templateId?: string }
+                  const data = (draftSnap.data() ?? {}) as Record<string, unknown>
+                  let body = typeof data.body === "string" ? data.body : undefined
+                  let title = typeof data.title === "string" ? data.title : undefined
+                  const version = typeof data.currentVersion === "number" ? data.currentVersion : null
+                  if (version !== null && typeof body !== "string") {
+                    const versionSnap = await tx.get(doc(db, "draft_versions", `${draftId}_${version}`))
+                    const row = versionSnap.data() as Record<string, unknown> | undefined
+                    if (typeof row?.body === "string") body = row.body
+                    if (typeof row?.title === "string") title = row.title
+                  }
+                  const templateId =
+                    typeof data.templateId === "string"
+                      ? data.templateId
+                      : typeof data.documentTypeId === "string"
+                        ? data.documentTypeId
+                        : undefined
+                  return { ...data, body, title, templateId }
                 },
               })
             : undefined
           const written = filingChecklist ? { ...patch, filingChecklist } : patch
           tx.update(ref, written as Record<string, unknown>)
+          if (patch.status === "rejected" && typeof current.draftVersion === "number") {
+            tx.delete(doc(db, "filing_draft_slots", filingSlotId(current.draftId, current.draftVersion)))
+          }
           return { kind: "decided" as const, row: { ...current, ...written } }
         })
       },

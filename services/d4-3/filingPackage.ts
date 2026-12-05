@@ -24,9 +24,17 @@ import {
 } from "@/services/d4-1/drafts"
 import { extractCitations } from "@/services/d4-2/citations"
 import { requireSupportedDraftBody, requireSupportedDraftTitle } from "@/services/d4-2/draftCharset"
-import { assessCanonicalFilingRelease, canonicalFilingRefusal, filingReleaseFor } from "@/services/d4-3/canonicalFilingDraft"
+import { resolvePersistenceMode } from "@/platform/persistence/runtimeRepositories"
+import {
+  assessCanonicalFilingRelease,
+  canonicalFilingRefusal,
+  FilingPrerequisiteError,
+  installFreshFunctionsDraft,
+  filingReleaseFor,
+} from "@/services/d4-3/canonicalFilingDraft"
 
-export { FilingPrerequisiteError, prepareFilingDraft } from "@/services/d4-3/canonicalFilingDraft"
+export { FilingPrerequisiteError, prepareFilingDraft, canonicalDecisionDraft } from "@/services/d4-3/canonicalFilingDraft"
+export { PackageAlreadyOpenError } from "@/platform/d4/filingSlot"
 import { verifyCitations } from "@/services/d4-2/draftingIntelligence"
 import type { PartnerOverride } from "@/services/d4-2/partnerOverride"
 
@@ -62,6 +70,20 @@ function overrideAuditClassification(store: SpineStore, matterId: string): Class
   return isClassification(label) ? label : "privileged-restricted"
 }
 
+/**
+ * A Next draft stays locked while any package referencing it is pending or approved.
+ * A Functions approval lock is not this flag: reject must not clear it.
+ */
+export async function lockFilingDraft(
+  setLocked: (id: string, locked: boolean) => Promise<unknown> | unknown,
+  _store: SpineStore,
+  draftId: string,
+  locked: boolean
+): Promise<void> {
+  if (filingReleaseFor(draftId)?.origin === "functions") return
+  await setLocked(draftId, locked)
+}
+
 /** A draft stays locked while any package referencing it is pending or approved. */
 export function draftShouldBeLocked(store: SpineStore, draftId: string): boolean {
   for (const pkg of store.filingPackages.values()) {
@@ -72,27 +94,30 @@ export function draftShouldBeLocked(store: SpineStore, draftId: string): boolean
   return false
 }
 
-export function createFilingPackage(
+export async function createFilingPackage(
   store: SpineStore,
   input: {
     actorId: string
     matterId: string
     draftId: string
     preflight: DraftPreflightInput
-  }
-): {
+  },
+  repos?: { filings: Pick<FilingRepository, "create"> }
+): Promise<{
   filingPackage: FilingPackage
   preflight: { ok: true; citationStatus: FilingPackage["citationStatus"]; citations: []; temporal: [] }
-} {
+}> {
   const actor = store.users.get(input.actorId)
   if (!actor) throw new PublicError("unknown actor")
   const matter = store.matters.get(input.matterId)
   if (!matter) throw new PublicError("unknown matter")
-  const draft = store.drafts.get(input.draftId)
-  if (!draft) throw new PublicError("unknown draft")
-  if (draft.matterId !== input.matterId) throw new PublicError("draft does not belong to matter")
   const permission = checkPermission(store, actor.id, "draft", input.matterId)
-  if (!permission.allow) throw new PublicError(`permission denied: ${permission.reason}`)
+  if (!permission.allow) throw new PublicError("unknown draft")
+  if (resolvePersistenceMode() === "firestore") {
+    await installFreshFunctionsDraft(store, input.draftId, actor.firmId, input.matterId)
+  }
+  const draft = store.drafts.get(input.draftId)
+  if (!draft || draft.matterId !== input.matterId || draft.firmId !== actor.firmId) throw new PublicError("unknown draft")
   if (rankOfStoredOrMax(draft.classification) < rankOfStoredOrMax(matter.classification)) {
     throw new PublicError("draft classification cannot be lower than matter classification")
   }
@@ -120,16 +145,20 @@ export function createFilingPackage(
     approvedBy: null,
     approvalReason: null,
     draftBodySha256: draftBodySha256(body),
+    draftVersion: filingReleaseFor(draft.id)?.currentVersion,
     citedRefs: [
       ...new Set(
-        (input.preflight.citedJudgmentIds ?? [])
-          .map((ref) => (typeof ref === "string" ? ref.trim() : ""))
-          .filter((ref) => ref.length > 0)
+        extractCitations(gatedDraftText(title, body), {
+          isOwnCaseReference: ownCaseReferenceMatcher(matter),
+        })
       ),
     ],
   }
+  if (repos) await repos.filings.create(filingPackage)
   store.filingPackages.set(filingPackage.id, filingPackage)
-  store.drafts.set(draft.id, { ...draft, locked: true })
+  if (filingReleaseFor(draft.id)?.origin !== "functions") {
+    store.drafts.set(draft.id, { ...draft, locked: true })
+  }
   store.audit.push({
     action: "filing_package_create",
     actorId: actor.id,
@@ -215,33 +244,37 @@ export function planFilingPackageDecision(
     if (!filingPackage.draftBodySha256 || draftBodySha256(body) !== filingPackage.draftBodySha256) {
       throw new DraftChangedError()
     }
-    // Body citations (re-extracted) plus the refs listed at creation (review R1 #8).
+    // A Functions release was re-assessed on this request. The Next citation
+    // engine is not a second gate for that draft. Memory drafts still use it.
     const packageMatter = store.matters.get(filingPackage.matterId)
-    const refs = [
-      ...extractCitations(
-        gatedDraftText(draftTitle, body),
-        packageMatter ? { isOwnCaseReference: ownCaseReferenceMatcher(packageMatter) } : {}
-      ),
-      ...(filingPackage.citedRefs ?? []),
-    ]
-    const gate = verifyCitations(store, refs, input.partnerOverride, {
-      actorId: actor.id,
-      firmId: filingPackage.firmId,
-    })
-    if (gate.blocked) {
-      throw new PublicError(`preflight blocked approval: citation gate ${gate.status}`)
-    }
-    if (gate.overridden && input.partnerOverride) {
-      auditRows.push({
-        action: "citation_gate_override",
+    if (filingReleaseFor(filingPackage.draftId)?.origin !== "functions") {
+      // Body citations (re-extracted) plus the refs listed at creation (review R1 #8).
+      const refs = [
+        ...extractCitations(
+          gatedDraftText(draftTitle, body),
+          packageMatter ? { isOwnCaseReference: ownCaseReferenceMatcher(packageMatter) } : {}
+        ),
+        ...(filingPackage.citedRefs ?? []),
+      ]
+      const gate = verifyCitations(store, refs, input.partnerOverride, {
         actorId: actor.id,
-        target: filingPackage.matterId,
-        classification: overrideAuditClassification(store, filingPackage.matterId),
-        reason: input.partnerOverride.reason.trim(),
-        overriddenAuthorities: gate.findings
-          .filter((f) => f.status !== "VERIFIED")
-          .map((f) => `${f.ref}:${f.status}`),
+        firmId: filingPackage.firmId,
       })
+      if (gate.blocked) {
+        throw new PublicError(`preflight blocked approval: citation gate ${gate.status}`)
+      }
+      if (gate.overridden && input.partnerOverride) {
+        auditRows.push({
+          action: "citation_gate_override",
+          actorId: actor.id,
+          target: filingPackage.matterId,
+          classification: overrideAuditClassification(store, filingPackage.matterId),
+          reason: input.partnerOverride.reason.trim(),
+          overriddenAuthorities: gate.findings
+            .filter((f) => f.status !== "VERIFIED")
+            .map((f) => `${f.ref}:${f.status}`),
+        })
+      }
     }
     // A-6: the citation gate has passed. An open, empty, or unknown filing checklist refuses
     // the approval. The client's tick `by` is replaced with the authenticated partner.
@@ -295,11 +328,39 @@ export async function commitFilingPackageDecision(
     release
       ? {
           beforeWrite: async (ctx) => {
-            // The transaction read wins. A draft that was never durable is the copy the
-            // pre-check loaded; an empty or unknown type still fails closed.
-            const durable = await ctx.getDraft(decision.decided.draftId)
+            // The transaction read wins. A Functions draft is re-read here, including
+            // its version body, so a delete or a later edit cannot approve.
+            const durable = (await ctx.getDraft(decision.decided.draftId)) as
+              | (Record<string, unknown> & { templateId?: string })
+              | null
+            const functionsRow =
+              !!durable &&
+              typeof durable.documentTypeId === "string" &&
+              typeof durable.currentVersion === "number"
+            if (resolvePersistenceMode() === "firestore" && !durable) {
+              throw new FilingPrerequisiteError(
+                "draft_not_canonical",
+                "filing requires a draft that passed the citation gate and partner approval",
+                422
+              )
+            }
+            if (functionsRow && durable) {
+              if (durable.status !== "approved" || durable.locked !== true) {
+                throw new FilingPrerequisiteError("draft_not_approved", "draft is not approved and locked", 409)
+              }
+              const rawBody = typeof durable.body === "string" ? durable.body : ""
+              const body = requireSupportedDraftBody(rawBody)
+              if (!decision.decided.draftBodySha256 || draftBodySha256(body) !== decision.decided.draftBodySha256) {
+                throw new FilingPrerequisiteError("draft_content_changed", "draft content changed after the citation gate", 409)
+              }
+            }
             const draft = durable ?? (await readDraft(decision.decided.draftId)) ?? null
-            return attestFilingChecklistForRelease(draft?.templateId ?? "", release.produced, release.by, release.at)
+            const typeId =
+              draft?.templateId ||
+              (draft && typeof (draft as { documentTypeId?: unknown }).documentTypeId === "string"
+                ? (draft as { documentTypeId: string }).documentTypeId
+                : "")
+            return attestFilingChecklistForRelease(typeId, release.produced, release.by, release.at)
           },
         }
       : undefined,
@@ -320,7 +381,9 @@ export function applyFilingPackageDecision(store: SpineStore, decision: FilingPa
   const { decided } = decision
   store.filingPackages.set(decided.id, decided)
   const draft = store.drafts.get(decided.draftId)
-  if (draft) store.drafts.set(draft.id, { ...draft, locked: draftShouldBeLocked(store, draft.id) })
+  if (draft && filingReleaseFor(draft.id)?.origin !== "functions") {
+    store.drafts.set(draft.id, { ...draft, locked: draftShouldBeLocked(store, draft.id) })
+  }
   store.audit.push(...decision.auditRows)
   return decided
 }
