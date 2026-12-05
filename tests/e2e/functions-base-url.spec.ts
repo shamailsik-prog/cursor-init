@@ -23,6 +23,7 @@ test("Committee Brain browser request uses the inlined Functions origin", async 
   await expect(page.getByText("Signed in")).toBeVisible()
 
   await page.getByRole("tab", { name: "Committee Brain" }).click()
+  await page.locator("#committee-brain-matter").fill("matter-synthetic-e2e")
   const requestPromise = page.waitForRequest((req) =>
     req.url().includes("/api/platform/brain/committeeBrain")
   )
