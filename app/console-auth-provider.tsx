@@ -19,6 +19,7 @@ import {
 import { firebaseWebAuth } from "@/lib/console/firebase-client"
 import type { ConsoleAuthContext } from "@/lib/console/auth-headers"
 import { resolveActingFirm, type ActingFirmSource } from "@/lib/console/acting-identity"
+import { publishLiveSession, type LiveSessionSnapshot } from "@/lib/console/live-session"
 import { sessionIsConsistent, shouldCommitSession } from "@/lib/console/session-consistency"
 import { signInBlocksInitialLoad, signInNeedsLocalApply } from "@/lib/console/sign-in-transition"
 
@@ -45,6 +46,19 @@ type ConsoleAuthState = ConsoleAuthContext & {
   firmSource: ActingFirmSource
   signIn: (email: string, password: string) => Promise<void>
   signOutUser: () => Promise<void>
+  /** True while an /ops step is in flight. Switch and sign-out stay disabled. */
+  flowBusy: boolean
+  setFlowBusy: (busy: boolean) => void
+}
+
+function liveSnapshot(generation: number, session: AppliedSession, refreshing: boolean): LiveSessionSnapshot {
+  return {
+    generation,
+    uid: session.user?.uid ?? "",
+    idToken: session.idToken,
+    firmId: session.firmId,
+    consistent: !refreshing && sessionIsConsistent(session.user?.uid, session.idToken),
+  }
 }
 
 const ConsoleAuthContextReact = createContext<ConsoleAuthState | null>(null)
@@ -74,10 +88,15 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [flowBusy, setFlowBusyState] = useState(false)
   const generation = useRef(0)
+  const setFlowBusy = useCallback((busy: boolean) => setFlowBusyState(busy), [])
 
   const applySignedInUser = useCallback(async (next: User) => {
     const gen = ++generation.current
+    // Drop the generation before the token returns so an in-flight step
+    // cannot send another call as the user it started with.
+    publishLiveSession({ generation: gen, uid: "", idToken: null, firmId: "", consistent: false })
     // Keep the previous user and bearer on screen. Buttons go quiet until
     // this refresh commits, or a newer one replaces it.
     setRefreshing(true)
@@ -100,15 +119,18 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
         claims: tokenResult.claims as Record<string, unknown>,
         tenancy,
       })
-      setSession({
+      const committed: AppliedSession = {
         user: next,
         idToken: tokenResult.token,
         firmId: acting.firmId ?? "",
         firmSource: acting.source,
-      })
+      }
+      publishLiveSession(liveSnapshot(gen, committed, false))
+      setSession(committed)
       setRefreshing(false)
     } catch {
       if (gen !== generation.current) return
+      publishLiveSession(liveSnapshot(gen, EMPTY_SESSION, false))
       setSession(EMPTY_SESSION)
       setRefreshing(false)
     } finally {
@@ -121,6 +143,7 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
     return onAuthStateChanged(auth, (next) => {
       if (!next) {
         generation.current += 1
+        publishLiveSession(liveSnapshot(generation.current, EMPTY_SESSION, false))
         setSession(EMPTY_SESSION)
         setRefreshing(false)
         setLoading(false)
@@ -153,6 +176,7 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
   const signOutUser = useCallback(async () => {
     setError(null)
     generation.current += 1
+    publishLiveSession(liveSnapshot(generation.current, EMPTY_SESSION, false))
     setRefreshing(false)
     setSession(EMPTY_SESSION)
     await signOut(firebaseWebAuth())
@@ -172,8 +196,10 @@ export function ConsoleAuthProvider({ children }: { children: ReactNode }) {
       error,
       signIn,
       signOutUser,
+      flowBusy,
+      setFlowBusy,
     }),
-    [session, loading, sessionConsistent, error, signIn, signOutUser]
+    [session, loading, sessionConsistent, error, signIn, signOutUser, flowBusy, setFlowBusy]
   )
 
   return (

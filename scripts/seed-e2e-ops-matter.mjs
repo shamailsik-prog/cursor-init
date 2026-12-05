@@ -128,15 +128,23 @@ if (!opened || typeof opened.matterId !== "string") {
 
 const emailB = `e2e-ops-b-${randomUUID().slice(0, 8)}@example.test`
 const passwordB = `emu-${randomUUID().slice(0, 12)}`
+// A different firm from A. A same-firm partner hides a stale bearer and a
+// stale firm header, because both sessions would send the same X-Firm-Id.
+const firmIdB = "e2eopb"
 const userB = await auth.createUser({ email: emailB, password: passwordB })
-await auth.setCustomUserClaims(userB.uid, { firmId, role, clearanceLevel })
+await auth.setCustomUserClaims(userB.uid, { firmId: firmIdB, role, clearanceLevel })
 await db.collection("users").doc(userB.uid).set({
-  firmId,
+  firmId: firmIdB,
   role,
   clearanceLevel,
   mfaEnabled: false,
   active: true,
   createdAt: FieldValue.serverTimestamp(),
+})
+await db.collection("firms").doc(firmIdB).set({
+  id: firmIdB,
+  name: "E2E ops firm B",
+  mfaEnforcedRoles: [],
 })
 
 process.stderr.write(`seeded ops matter ${opened.matterId} for firm ${firmId}\n`)
@@ -148,3 +156,4 @@ process.stdout.write(`export E2E_OPS_FIRM_ID='${firmId}'\n`)
 process.stdout.write(`export E2E_OPS_EMAIL_B='${emailB}'\n`)
 process.stdout.write(`export E2E_OPS_PASSWORD_B='${passwordB}'\n`)
 process.stdout.write(`export E2E_OPS_UID_B='${userB.uid}'\n`)
+process.stdout.write(`export E2E_OPS_FIRM_ID_B='${firmIdB}'\n`)

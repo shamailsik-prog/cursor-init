@@ -55,18 +55,9 @@ fi
 
 PORT="${E2E_OPS_PORT:-43128}"
 export PLAYWRIGHT_BASE_URL="http://127.0.0.1:${PORT}"
-export E2E_NEXT_LOG=/tmp/e2e-ops-next-dev.log
+export E2E_NEXT_LOG="$(mktemp "${TMPDIR:-/tmp}/e2e-next-${PORT}.XXXXXX.log")"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/e2e-next-server.sh"
-
-# The previous job step may still hold the dev lock on another port.
-e2e_release_stale_next_lock
-if ! e2e_port_free "$PORT"; then
-  listeners="$(e2e_port_listeners "$PORT")"
-  # shellcheck disable=SC2086
-  kill -TERM $listeners 2>/dev/null || true
-  sleep 1
-fi
 
 wait_ready() {
   for _ in $(seq 1 45); do
@@ -95,9 +86,9 @@ if ! wait_ready; then
 fi
 if ! wait_ready; then
   echo "FAIL: Next dev did not become ready on ${PLAYWRIGHT_BASE_URL}" >&2
-  tail -40 /tmp/e2e-ops-next-dev.log >&2 || true
+  tail -40 "$E2E_NEXT_LOG" >&2 || true
   exit 1
 fi
 
 # shellcheck disable=SC2086
-npx playwright test ${E2E_OPS_SPECS:-tests/e2e/ops-session-identity.spec.ts tests/e2e/ops-session-switch.spec.ts}
+npx playwright test ${E2E_OPS_SPECS:-tests/e2e/ops-session-identity.spec.ts tests/e2e/ops-session-switch.spec.ts tests/e2e/ops-session-inflight.spec.ts}

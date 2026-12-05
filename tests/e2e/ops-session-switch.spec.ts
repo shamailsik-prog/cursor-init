@@ -58,12 +58,15 @@ test("actor fields follow the signed-in uid across two sessions", async ({ page 
   const emailA = requiredEnv("E2E_CONSOLE_EMAIL")
   const passwordA = requiredEnv("E2E_CONSOLE_PASSWORD")
   const uidA = requiredEnv("E2E_OPS_UID")
+  const firmA = requiredEnv("E2E_OPS_FIRM_ID")
   const emailB = requiredEnv("E2E_OPS_EMAIL_B")
   const passwordB = requiredEnv("E2E_OPS_PASSWORD_B")
   const uidB = requiredEnv("E2E_OPS_UID_B")
+  const firmB = requiredEnv("E2E_OPS_FIRM_ID_B")
 
-  async function actorFieldsFor(uid: string) {
+  async function actorFieldsFor(uid: string, firm: string) {
     await expect(page.getByTestId("ops-acting-uid")).toHaveText(uid)
+    await expect(page.getByTestId("ops-acting-firm")).toContainText(firm)
     await expect(page.getByRole("button", { name: /Dispatch update/ })).toBeEnabled()
     await page.locator("label").filter({ hasText: /^matterId/ }).locator("input").fill("matter-synthetic")
     await page.locator("label").filter({ hasText: /^packageId/ }).locator("input").fill("package-synthetic")
@@ -95,10 +98,11 @@ test("actor fields follow the signed-in uid across two sessions", async ({ page 
 
   await page.goto("/ops")
   await signIn(page, emailA, passwordA)
-  const first = await actorFieldsFor(uidA)
+  const first = await actorFieldsFor(uidA, firmA)
   await switchSession(page, emailB, passwordB)
-  const second = await actorFieldsFor(uidB)
+  const second = await actorFieldsFor(uidB, firmB)
   expect(first).not.toBe(second)
+  expect(firmA).not.toBe(firmB)
 })
 
 test("A to B to A with a slow token refresh never sends a mismatched bearer", async ({ page }) => {
@@ -106,9 +110,11 @@ test("A to B to A with a slow token refresh never sends a mismatched bearer", as
   const emailA = requiredEnv("E2E_CONSOLE_EMAIL")
   const passwordA = requiredEnv("E2E_CONSOLE_PASSWORD")
   const uidA = requiredEnv("E2E_OPS_UID")
+  const firmA = requiredEnv("E2E_OPS_FIRM_ID")
   const emailB = requiredEnv("E2E_OPS_EMAIL_B")
   const passwordB = requiredEnv("E2E_OPS_PASSWORD_B")
   const uidB = requiredEnv("E2E_OPS_UID_B")
+  const firmB = requiredEnv("E2E_OPS_FIRM_ID_B")
   const mismatches: string[] = []
 
   await page.goto("/ops")
@@ -125,10 +131,13 @@ test("A to B to A with a slow token refresh never sends a mismatched bearer", as
   await watchIdentity(page, mismatches)
 
   await switchSession(page, emailB, passwordB)
-  // The refresh is held. A consistent console keeps A's uid on screen and
-  // refuses the click. The old console paints B immediately and the click
-  // leaves with A's bearer.
+  // The refresh is held. The shown uid and firm stay A's, and the action
+  // stays disabled. Painting B before the token, or leaving the button
+  // enabled, fails this wait.
   const audit = page.getByRole("button", { name: /Read tenancy audit/ })
+  await expect(audit).toBeDisabled()
+  await expect(page.getByTestId("ops-acting-uid")).toHaveText(uidA)
+  await expect(page.getByTestId("ops-acting-firm")).toContainText(firmA)
   await audit.click({ timeout: 800 }).catch(() => undefined)
   await switchSession(page, emailA, passwordA)
 
@@ -140,7 +149,9 @@ test("A to B to A with a slow token refresh never sends a mismatched bearer", as
   await audit.click()
   const settledRequest = await settled
   expect(tokenUid(settledRequest.headers().authorization)).toBe(uidA)
+  await expect(page.getByTestId("ops-acting-firm")).toContainText(firmA)
   expect(delayedRefreshes).toBeGreaterThan(0)
   expect(mismatches, mismatches.join("\n")).toEqual([])
   expect(uidA).not.toBe(uidB)
+  expect(firmA).not.toBe(firmB)
 })

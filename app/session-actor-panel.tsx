@@ -72,7 +72,7 @@ export function SessionActorPanel() {
             autoComplete="current-password"
           />
         </label>
-        <Button type="submit" variant="secondary" className="h-11 rounded-none md:h-8">
+        <Button type="submit" variant="secondary" className="h-11 rounded-none md:h-8" disabled={auth.flowBusy}>
           Switch session
         </Button>
         {auth.error ? <p className="text-destructive text-sm">{auth.error}</p> : null}

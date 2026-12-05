@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -16,7 +16,13 @@ import {
   stepFailureOutcome,
   type ApiCallResult,
 } from "@/app/ops/api-call-helpers"
-import { executeConsoleApiCall } from "@/lib/console/execute-console-api-call"
+import {
+  assertStepStillOwnsSession,
+  beginStepOwner,
+  guardedConsoleCall,
+  isSessionSuperseded,
+  type StepOwner,
+} from "@/lib/console/live-session"
 import type { IdempotentUserAction } from "@/lib/console/idempotency"
 
 type ApiLog = {
@@ -29,6 +35,7 @@ type ApiLog = {
   ok: boolean
   responseBody: unknown
   atIso: string
+  runId: number
 }
 
 type ApiCallOptions = {
@@ -70,38 +77,15 @@ export function OperatorAuditConsole() {
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [logs, setLogs] = useState<ApiLog[]>([])
+  const stepOwner = useRef<StepOwner>({ generation: 0, uid: "", runId: 0 })
 
   function appendLog(log: ApiLog) {
     setLogs((prev) => [log, ...prev])
   }
 
   async function runApiCallWithStatus(options: ApiCallOptions): Promise<ApiCallResult> {
-    if (!consoleAuth.sessionConsistent || !consoleAuth.idToken || !sessionUserId || !sessionFirmId) {
-      throw new Error("Sign in required. The operator console does not call the API without a Firebase session.")
-    }
-    const result = await executeConsoleApiCall(consoleAuth, {
-      method: options.method,
-      path: options.path,
-      query: options.query,
-      body: options.body,
-      idempotentAction: options.idempotentAction,
-    })
-    appendLog({
-      id: crypto.randomUUID(),
-      step: options.step,
-      method: options.method,
-      url: result.url,
-      requestBody: options.body ?? null,
-      status: result.status,
-      ok: result.ok,
-      responseBody: result.body,
-      atIso: new Date().toISOString(),
-    })
-    return {
-      ok: result.ok,
-      status: result.status,
-      body: result.body,
-    }
+    const runId = stepOwner.current.runId
+    return guardedConsoleCall(stepOwner.current, options, (log) => appendLog({ ...log, runId }))
   }
 
   async function runApiCall(options: ApiCallOptions): Promise<unknown> {
@@ -173,19 +157,27 @@ export function OperatorAuditConsole() {
   }
 
   async function runStep(name: string, fn: () => Promise<void>) {
+    const runId = beginStepOwner(stepOwner)
     setBusy(true)
+    consoleAuth.setFlowBusy(true)
     setError(null)
     setNotice(null)
     try {
       await fn()
+      assertStepStillOwnsSession(stepOwner.current)
       setNotice(name)
     } catch (err) {
+      if (isSessionSuperseded(err)) {
+        setLogs((prev) => prev.filter((log) => log.runId !== runId))
+        return
+      }
       // A frozen layer (Erratum E-24) is a disabled state, not a failure.
       const outcome = stepFailureOutcome(name, err)
       if (outcome.kind === "notice") setNotice(outcome.message)
       else setError(outcome.message)
     } finally {
       setBusy(false)
+      consoleAuth.setFlowBusy(false)
     }
   }
 

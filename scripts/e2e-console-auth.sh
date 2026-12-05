@@ -22,17 +22,9 @@ eval "$(node scripts/seed-e2e-console-user.mjs)"
 
 PORT="${E2E_CONSOLE_PORT:-43127}"
 export PLAYWRIGHT_BASE_URL="http://127.0.0.1:${PORT}"
-export E2E_NEXT_LOG=/tmp/e2e-next-dev.log
+export E2E_NEXT_LOG="$(mktemp "${TMPDIR:-/tmp}/e2e-next-${PORT}.XXXXXX.log")"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/e2e-next-server.sh"
-
-e2e_release_stale_next_lock
-if ! e2e_port_free "$PORT"; then
-  listeners="$(e2e_port_listeners "$PORT")"
-  # shellcheck disable=SC2086
-  kill -TERM $listeners 2>/dev/null || true
-  sleep 1
-fi
 
 cleanup() {
   e2e_stop_next "$PORT"
@@ -69,7 +61,7 @@ if [[ "$ready" -ne 1 ]]; then
 fi
 if [[ "$ready" -ne 1 ]]; then
   echo "FAIL: Next dev did not become ready on ${PLAYWRIGHT_BASE_URL}" >&2
-  tail -40 /tmp/e2e-next-dev.log >&2 || true
+  tail -40 "$E2E_NEXT_LOG" >&2 || true
   exit 1
 fi
 

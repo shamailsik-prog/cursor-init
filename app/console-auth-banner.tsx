@@ -27,9 +27,16 @@ export function ConsoleAuthBanner() {
         <span className="font-mono" data-testid="console-firm">
           {auth.firmId || "no firm on this session"}
         </span>
-        <Button type="button" size="sm" variant="outline" onClick={() => auth.signOutUser()}>
-          Sign out
-        </Button>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void auth.signOutUser()
+          }}
+        >
+          <Button type="submit" size="sm" variant="outline" disabled={auth.flowBusy}>
+            Sign out
+          </Button>
+        </form>
         {auth.error ? <span className="text-destructive">{auth.error}</span> : null}
       </div>
     )
