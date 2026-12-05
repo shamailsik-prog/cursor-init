@@ -1,4 +1,5 @@
 import type { ConsoleAuthContext } from "@/lib/console/auth-headers"
+import { committeeBrainConsoleBody } from "@/lib/console/committee-brain-matter"
 import {
   callFunctionsApi,
   committeeBrainViaFunctions,
@@ -50,9 +51,25 @@ export async function tryDispatchConsoleCallToFunctions(
     const partyNames = Array.isArray(body.partyNames)
       ? body.partyNames.filter((n): n is string => typeof n === "string")
       : []
+    const prepared = committeeBrainConsoleBody({
+      matterId: body.matterId,
+      body: body.body,
+      classification,
+      purpose,
+      partyNames,
+    })
+    if (!prepared.ok) {
+      return committeeBrainValidationError("matter_required", prepared.message)
+    }
     return committeeBrainViaFunctions(
       auth,
-      { body: body.body, classification, purpose, partyNames },
+      {
+        matterId: prepared.body.matterId,
+        body: prepared.body.body,
+        classification: prepared.body.classification,
+        purpose: prepared.body.purpose,
+        partyNames: prepared.body.partyNames,
+      },
       fetchImpl,
       { idempotencyKey: options.idempotencyKey }
     )

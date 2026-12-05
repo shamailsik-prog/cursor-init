@@ -21,6 +21,7 @@ async function signIn(page: Page, origin: string, email: string, password: strin
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByText("Signed in")).toBeVisible()
   await page.getByRole("tab", { name: "Committee Brain" }).click()
+  await page.locator("#committee-brain-matter").fill("matter-synthetic-e2e")
 }
 
 test("allowed console origin completes the functions preflight and POST", async ({ page }) => {
