@@ -36,6 +36,7 @@
     "test:f02-functions-http": "npm run functions:build && firebase emulators:exec --only auth,firestore,functions --project demo-sikander \"FIREBASE_FUNCTIONS_EMULATOR_HOST=127.0.0.1:15001 npx vitest run --no-file-parallelism tests/audit-f02-functions-http-emulator.e2e.test.ts tests/ops.pr306-e2e-004-committee-matter.test.ts\"",
     "test:f02-authority": "firebase emulators:exec --only auth,firestore --project demo-sikander \"npx vitest run --no-file-parallelism tests/f02-next-authority.e2e.firestore.test.ts\"",
     "test:e2e:console-auth": "npm run functions:build && firebase emulators:exec --only auth,firestore,functions --project demo-sikander \"FIREBASE_FUNCTIONS_EMULATOR_HOST=127.0.0.1:15001 bash scripts/e2e-console-auth.sh\"",
+    "test:e2e:ops-session": "npm run functions:build && firebase emulators:exec --only auth,firestore,functions --project demo-sikander \"FIREBASE_FUNCTIONS_EMULATOR_HOST=127.0.0.1:15001 bash scripts/e2e-ops-session-identity.sh\"",
     "test:e2e:functions-base-url": "E2E_UI_001_BUNDLE=1 vitest run --no-file-parallelism tests/e2e-ui-001.functions-base-url.bundle.test.ts",
     "test:e2e:functions-cors": "PR306_CI_001_CORS=1 vitest run --no-file-parallelism tests/pr306-ci-001.functions-cors.e2e.test.ts",
     "gate:g0": "bash ci_gates/gate_g0.sh",

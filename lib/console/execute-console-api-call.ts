@@ -18,14 +18,46 @@ export type ConsoleApiCallRequest = ConsoleApiCallOptions & {
   idempotentAction?: IdempotentUserAction
 }
 
+const DEFAULT_CONSOLE_CALL_TIMEOUT_MS = 60_000
+
+export const CONSOLE_CALL_TIMEOUT_MESSAGE =
+  "Console call timed out; it may already have reached the server. Check the audit log."
+
+export function isConsoleCallTimeout(err: unknown): boolean {
+  return err instanceof Error && err.message === CONSOLE_CALL_TIMEOUT_MESSAGE
+}
+
+async function withCallTimeout<T>(timeoutMs: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error(CONSOLE_CALL_TIMEOUT_MESSAGE))
+    }, timeoutMs)
+    work(controller.signal).then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (err: unknown) => {
+        clearTimeout(timer)
+        if (controller.signal.aborted) reject(new Error(CONSOLE_CALL_TIMEOUT_MESSAGE))
+        else reject(err)
+      }
+    )
+  })
+}
+
 export async function executeConsoleApiCall(
   auth: ConsoleAuthContext,
   options: ConsoleApiCallRequest,
   deps: {
     fetchImpl?: typeof fetch
     functionsFetchImpl?: FunctionsFetch
+    timeoutMs?: number
   } = {}
 ): Promise<ConsoleApiCallResult> {
+  return withCallTimeout(deps.timeoutMs ?? DEFAULT_CONSOLE_CALL_TIMEOUT_MS, async (signal) => {
   let idempotencyKey = options.idempotencyKey
   if (options.method === "POST") {
     idempotencyKey = await idempotencyKeyForUserAction(
@@ -34,10 +66,14 @@ export async function executeConsoleApiCall(
   }
 
   const withKey = { ...options, idempotencyKey }
+  const functionsFetch: FunctionsFetch = (input, init) => {
+    const fetchFn = deps.functionsFetchImpl ?? fetch
+    return fetchFn(input, { ...init, signal })
+  }
   const functionsResult = await tryDispatchConsoleCallToFunctions(
     auth,
     withKey,
-    deps.functionsFetchImpl
+    functionsFetch
   )
   if (functionsResult !== null) {
     const qs = new URLSearchParams()
@@ -86,7 +122,7 @@ export async function executeConsoleApiCall(
     requestInit.body = JSON.stringify(options.body)
   }
   const fetchFn = deps.fetchImpl ?? fetch
-  const response = await fetchFn(url, requestInit)
+  const response = await fetchFn(url, { ...requestInit, signal })
   const text = await response.text()
   let parsed: unknown = text
   try {
@@ -101,4 +137,5 @@ export async function executeConsoleApiCall(
     url,
     transport: "next",
   }
+  })
 }

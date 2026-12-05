@@ -199,6 +199,8 @@ jobs:
         run: npx playwright install chromium --with-deps
       - name: F02 browser console auth (Playwright)
         run: npm run test:e2e:console-auth
+      - name: E2E-UI-003 ops session identity (Playwright)
+        run: npm run test:e2e:ops-session
 
   functions:
     name: Cloud Functions
@@ -360,6 +362,8 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       - name: next build
         run: npm run build
+      - name: production bundle has no e2e session bridge
+        run: node scripts/assert-no-e2e-session-bridge.mjs
       - name: Install Playwright Chromium
         run: npx playwright install chromium --with-deps
       - name: E2E-UI-001 functions base URL is inlined in the browser

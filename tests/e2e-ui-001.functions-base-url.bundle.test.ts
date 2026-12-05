@@ -240,6 +240,11 @@ it(
     })
     writeFileSync(buildLog, `${build.stdout ?? ""}\n${build.stderr ?? ""}`)
     expect(build.status, `next build failed\n${tail(buildLog)}`).toBe(0)
+    const bridge = spawnSync(process.execPath, [path.join(ROOT, "scripts/assert-no-e2e-session-bridge.mjs")], {
+      cwd: ROOT,
+      encoding: "utf8",
+    })
+    expect(bridge.status, `${bridge.stdout ?? ""}\n${bridge.stderr ?? ""}`).toBe(0)
 
     const inlined = clientBundleContains(functionsBase)
 
