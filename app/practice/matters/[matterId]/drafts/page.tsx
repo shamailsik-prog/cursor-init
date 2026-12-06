@@ -89,7 +89,7 @@ function DraftsScreen() {
       <form className="flex flex-col gap-3" onSubmit={(event) => void onSubmit(event)}>
         <label className="flex flex-col gap-1 text-sm">
           Document type
-          <select className="h-8 border px-2" value={documentTypeId} onChange={(event) => setDocumentTypeId(event.target.value)}>
+          <select className="h-8 border px-2" value={documentTypeId} disabled={!signedIn} onChange={(event) => setDocumentTypeId(event.target.value)}>
             {TYPES.map((type) => (
               <option key={type.id} value={type.id}>
                 {type.id}
@@ -99,15 +99,15 @@ function DraftsScreen() {
         </label>
         <label className="flex flex-col gap-1 text-sm">
           Draft title
-          <Input value={title} onChange={(event) => setTitle(event.target.value)} required />
+          <Input value={title} onChange={(event) => setTitle(event.target.value)} disabled={!signedIn} required />
         </label>
         <label className="flex flex-col gap-1 text-sm">
           Draft body
-          <textarea className="min-h-32 border px-2 py-1 text-sm" value={body} onChange={(event) => setBody(event.target.value)} required />
+          <textarea className="min-h-32 border px-2 py-1 text-sm" value={body} onChange={(event) => setBody(event.target.value)} disabled={!signedIn} required />
         </label>
         <label className="flex flex-col gap-1 text-sm">
           Classification
-          <select className="h-8 border px-2" value={classification} onChange={(event) => setClassification(event.target.value)}>
+          <select className="h-8 border px-2" value={classification} disabled={!signedIn} onChange={(event) => setClassification(event.target.value)}>
             {CLASSIFICATIONS.map((label) => (
               <option key={label} value={label}>
                 {label}
