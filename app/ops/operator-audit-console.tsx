@@ -137,7 +137,7 @@ export function OperatorAuditConsole() {
       if (mark) mark.settled = true
       return result
     } catch (err) {
-      if (isSessionSuperseded(err)) throw err
+      if (isSessionSuperseded(err) || callTimedOut(err)) throw err
       if (err instanceof FeatureDisabledError) {
         const body = { error: "feature_disabled", flag: err.flag }
         appendLog({
@@ -158,22 +158,20 @@ export function OperatorAuditConsole() {
         if (mark) mark.settled = true
         throw err
       }
-      if (!callTimedOut(err)) {
-        appendLog({
-          id: crypto.randomUUID(),
-          step: options.step,
-          method: options.method,
-          url: options.path,
-          requestBody: options.body ?? null,
-          status: 0,
-          ok: false,
-          responseBody: { error: { code: "request_failed" } },
-          atIso: new Date().toISOString(),
-          runId: owner.runId,
-          uid: owner.uid,
-          generation: owner.generation,
-        })
-      }
+      appendLog({
+        id: crypto.randomUUID(),
+        step: options.step,
+        method: options.method,
+        url: options.path,
+        requestBody: options.body ?? null,
+        status: 0,
+        ok: false,
+        responseBody: { error: { code: "request_failed" } },
+        atIso: new Date().toISOString(),
+        runId: owner.runId,
+        uid: owner.uid,
+        generation: owner.generation,
+      })
       remember(options.step, 0, { error: { code: "request_failed" } })
       if (mark) mark.settled = true
       throw err
@@ -200,7 +198,7 @@ export function OperatorAuditConsole() {
         execute: () => runApiCallWithStatus({ ...options, idempotentAction }, mark),
       })
     } catch (err) {
-      if (isSessionSuperseded(err)) throw err
+      if (isSessionSuperseded(err) || callTimedOut(err)) throw err
       if (!mark.settled) remember(options.step, 0, { error: { code: "request_failed" } })
       if (err instanceof FeatureDisabledError) {
         return { ok: false, status: 404, body: { error: "feature_disabled", flag: err.flag } }
