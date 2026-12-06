@@ -104,19 +104,58 @@ python3 ci_gates/check_node_toolchains.py || fail=1
 python3 ci_gates/test_check_node_toolchains.py >/dev/null 2>&1 || { echo "FAIL: ci_gates/test_check_node_toolchains.py"; fail=1; }
 
 echo "[26] S-02 TTL manifest, load balancer dry-run, staging precondition order"
-bash scripts/apply-firestore-ttl.sh --check || fail=1
-bash scripts/gclb-asia-south1.sh --dry-run || fail=1
-s02_state="$(mktemp)"
-if bash scripts/staging-deploy-runbook.sh --step ddl --state "$s02_state"; then
-  echo "FAIL: ddl ran before firestore"
+s02_bin="$(mktemp -d)"
+cat > "$s02_bin/gcloud" <<'EOF'
+#!/bin/sh
+python3 - "$@" <<'PY'
+import json, sys
+args = sys.argv[1:]
+if "describe" in args:
+    sys.stdout.write("api\n")
+    sys.exit(0)
+if "indexes" in args and "list" in args:
+    json.dump([{"state": "READY"} for _ in range(60)], sys.stdout)
+    sys.exit(0)
+if "ttls" in args and "list" in args:
+    groups = [
+        "idempotency_keys", "idempotency_effects", "rate_limits",
+        "second_actor_approval_rates", "second_actor_approvals",
+        "conflict_index_breaks", "counters", "whatsapp_outbound_keys",
+        "upload_sessions",
+    ]
+    json.dump([
+        {"name": f"projects/p/databases/(default)/collectionGroups/{group}/fields/expiresAt", "state": "ACTIVE"}
+        for group in groups
+    ], sys.stdout)
+    sys.exit(0)
+sys.exit(99)
+PY
+EOF
+chmod +x "$s02_bin/gcloud"
+PATH="$s02_bin:$PATH" bash scripts/apply-firestore-ttl.sh --check || fail=1
+PATH="$s02_bin:$PATH" bash scripts/gclb-asia-south1.sh --dry-run || fail=1
+if PATH="$s02_bin:$PATH" bash scripts/apply-firestore-ttl.sh --apply --check; then
+  echo "FAIL: --apply --check was not refused"
   fail=1
 fi
-bash scripts/staging-deploy-runbook.sh --step firestore --state "$s02_state" || fail=1
+if bash scripts/gclb-asia-south1.sh --apply --dry-run; then
+  echo "FAIL: --apply --dry-run was not refused"
+  fail=1
+fi
+s02_state="$(mktemp)"
+python3 - "$s02_state" <<'PY'
+import json, sys
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps({
+    "env": {"status": "passed"},
+    "vercel-build": {"status": "passed"},
+}))
+PY
 if bash scripts/staging-deploy-runbook.sh --step vercel-build --state "$s02_state"; then
-  echo "FAIL: vercel-build ran before the load balancer"
+  echo "FAIL: forged state unlocked vercel-build"
   fail=1
 fi
 rm -f "$s02_state"
+rm -rf "$s02_bin"
 
 if [ "${SIKANDER_LIVE:-0}" = "1" ] && [ -x ci_gates/gate_g0_live.sh ]; then ./ci_gates/gate_g0_live.sh || fail=1; fi
 

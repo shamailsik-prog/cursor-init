@@ -226,6 +226,8 @@ it(
     const build = spawnSync(process.execPath, [NEXT_BIN, "build"], {
       cwd: ROOT,
       env: keptEnv({
+        SIKANDER_DEPLOY_PROFILE: "local",
+        SIKANDER_FUNCTIONS_API_BASE_URL: functionsBase,
         NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: functionsBase,
         NEXT_PUBLIC_FIREBASE_PROJECT_ID: "demo-sikander",
         NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",
@@ -272,6 +274,8 @@ it(
       ["start", "--hostname", "127.0.0.1", "--port", String(nextPort)],
       keptEnv({
         SIKANDER_AUTH_MODE: "firebase",
+        SIKANDER_DEPLOY_PROFILE: "local",
+        SIKANDER_FUNCTIONS_API_BASE_URL: functionsBase,
         NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: functionsBase,
         NEXT_PUBLIC_FIREBASE_PROJECT_ID: "demo-sikander",
         NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",

@@ -18,11 +18,45 @@ resource "google_compute_region_network_endpoint_group" "api" {
   }
 }
 
+resource "google_compute_security_policy" "api" {
+  project     = var.project_id
+  name        = "sikander-api-armor"
+  description = "Basic Cloud Armor policy for the Functions API load balancer"
+
+  rule {
+    action   = "deny(403)"
+    priority = 1000
+    match {
+      expr {
+        expression = "evaluatePreconfiguredWaf('xss-v33-stable')"
+      }
+    }
+    description = "preconfigured xss"
+  }
+
+  rule {
+    action   = "allow"
+    priority = 2147483647
+    match {
+      versioned_expr = "SRC_IPS_V1"
+      config {
+        src_ip_ranges = ["*"]
+      }
+    }
+    description = "default allow"
+  }
+}
+
 resource "google_compute_backend_service" "api" {
   project               = var.project_id
   name                  = "sikander-api-backend"
   protocol              = "HTTPS"
   load_balancing_scheme = "EXTERNAL_MANAGED"
+  security_policy       = google_compute_security_policy.api.id
+  log_config {
+    enable      = true
+    sample_rate = 1.0
+  }
   backend {
     group = google_compute_region_network_endpoint_group.api.id
   }

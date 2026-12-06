@@ -1,14 +1,26 @@
 /**
- * S-02 staging preconditions. Local checks only: no gcloud, firebase, psql,
- * terraform apply, or next build. Live apply stays refused.
+ * S-02 staging preconditions. Local checks only: no terraform apply, psql,
+ * firebase deploy, or next build. Live apply stays refused. READY and ACTIVE
+ * are read from gcloud. A forged state file does not skip a check.
  */
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
 const ROOT = path.resolve(__dirname, "..")
+const GROUPS = [
+  "idempotency_keys",
+  "idempotency_effects",
+  "rate_limits",
+  "second_actor_approval_rates",
+  "second_actor_approvals",
+  "conflict_index_breaks",
+  "counters",
+  "whatsapp_outbound_keys",
+  "upload_sessions",
+]
 
 function run(script: string, args: string[], env: NodeJS.ProcessEnv = {}): { status: number | null; text: string } {
   const result = spawnSync("bash", [path.join(ROOT, script), ...args], {
@@ -23,6 +35,44 @@ function run(script: string, args: string[], env: NodeJS.ProcessEnv = {}): { sta
   return { status: result.status, text: `${result.stdout ?? ""}\n${result.stderr ?? ""}` }
 }
 
+function installGcloud(mode: "ready" | "creating" | "missing-api"): { bin: string; marker: string } {
+  const bin = mkdtempSync(path.join(tmpdir(), "s02-gcloud-"))
+  const marker = path.join(bin, "called")
+  const groups = JSON.stringify(GROUPS)
+  const body = `#!/usr/bin/env python3
+import json, pathlib, sys
+path = pathlib.Path(${JSON.stringify(marker)})
+path.write_text((path.read_text() if path.exists() else "") + " ".join(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+mode = ${JSON.stringify(mode)}
+if "describe" in args:
+    if mode == "missing-api":
+        sys.stderr.write("not found\\n")
+        sys.exit(1)
+    sys.stdout.write("api\\n")
+    sys.exit(0)
+if "indexes" in args and "list" in args:
+    state = "CREATING" if mode == "creating" else "READY"
+    json.dump([{"state": state} for _ in range(60)], sys.stdout)
+    sys.exit(0)
+if "ttls" in args and "list" in args:
+    state = "CREATING" if mode == "creating" else "ACTIVE"
+    rows = []
+    for group in json.loads(${JSON.stringify(groups)}):
+        rows.append({
+            "name": f"projects/p/databases/(default)/collectionGroups/{group}/fields/expiresAt",
+            "state": state,
+        })
+    json.dump(rows, sys.stdout)
+    sys.exit(0)
+sys.stderr.write("unexpected gcloud\\n")
+sys.exit(99)
+`
+  writeFileSync(path.join(bin, "gcloud"), body)
+  spawnSync("chmod", ["+x", path.join(bin, "gcloud")])
+  return { bin, marker }
+}
+
 const ENV_OK: NodeJS.ProcessEnv = {
   SIKANDER_PERSISTENCE_MODE: "firestore",
   SIKANDER_AUTH_MODE: "firebase",
@@ -35,125 +85,209 @@ const ENV_OK: NodeJS.ProcessEnv = {
 }
 
 describe("Firestore TTL manifest", () => {
-  it("checks all 9 policies, including ticket and rate expiresAt, without calling gcloud", () => {
-    const bin = mkdtempSync(path.join(tmpdir(), "s02-ttl-"))
-    writeFileSync(path.join(bin, "gcloud"), "#!/bin/sh\necho called > \"$HOME/gcloud-called\"\nexit 99\n")
-    spawnSync("chmod", ["+x", path.join(bin, "gcloud")])
-    const home = mkdtempSync(path.join(tmpdir(), "s02-ttl-home-"))
-    const checked = run("scripts/apply-firestore-ttl.sh", ["--check"], {
-      PATH: `${bin}:${process.env.PATH}`,
-      HOME: home,
+  it("reads live READY and ACTIVE state and refuses apply even beside --check", () => {
+    const ready = installGcloud("ready")
+    const checked = run("scripts/apply-firestore-ttl.sh", ["--check", "--project", "sikander-legal-os-stg"], {
+      PATH: `${ready.bin}:${process.env.PATH}`,
     })
     expect(checked.status, checked.text).toBe(0)
     expect(checked.text).toContain("second_actor_approvals")
     expect(checked.text).toContain("second_actor_approval_rates")
     expect(checked.text).toContain("rate_limits")
     expect(checked.text).toContain("expiresAt")
-    expect(checked.text).toMatch(/9/)
+    expect(checked.text).toContain("READY")
+    expect(checked.text).toContain("ACTIVE")
+    expect(readFileSync(ready.marker, "utf8")).toContain("indexes")
 
+    const creating = installGcloud("creating")
+    const blocked = run("scripts/apply-firestore-ttl.sh", ["--check"], {
+      PATH: `${creating.bin}:${process.env.PATH}`,
+    })
+    expect(blocked.status, blocked.text).not.toBe(0)
+    expect(blocked.text).toContain("not READY")
+    expect(blocked.text).not.toContain("Traceback")
+
+    const dryBin = installGcloud("ready")
     const dry = run("scripts/apply-firestore-ttl.sh", ["--dry-run"], {
-      PATH: `${bin}:${process.env.PATH}`,
-      HOME: home,
+      PATH: `${dryBin.bin}:${process.env.PATH}`,
     })
     expect(dry.status, dry.text).toBe(0)
     expect(dry.text).toContain("asia-south1")
     expect(dry.text).toContain("dry-run")
-    expect(dry.text).not.toContain("called")
+    expect(dry.text).toContain("--database='(default)'")
+    expect(spawnSync("test", ["-f", dryBin.marker]).status).not.toBe(0)
 
-    const applied = run("scripts/apply-firestore-ttl.sh", ["--apply"], {
-      PATH: `${bin}:${process.env.PATH}`,
-      HOME: home,
-    })
+    const applied = run("scripts/apply-firestore-ttl.sh", ["--apply", "--check"])
     expect(applied.status, applied.text).not.toBe(0)
     expect(applied.text).toContain("deploy hold is in force; refusing live apply")
+    const flipped = run("scripts/apply-firestore-ttl.sh", ["--check", "--apply"])
+    expect(flipped.status, flipped.text).not.toBe(0)
+  })
+
+  it("reports a missing TTL field without a KeyError", () => {
+    const source = JSON.parse(readFileSync(path.join(ROOT, "infra/firestore-ttl-policies.json"), "utf8")) as {
+      policies: Array<Record<string, string>>
+    }
+    delete source.policies[0]?.field
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "s02-ttl-gap-")), "policies.json")
+    writeFileSync(file, JSON.stringify(source))
+    const result = run("scripts/apply-firestore-ttl.sh", ["--check", "--policies", file])
+    expect(result.status, result.text).not.toBe(0)
+    expect(result.text).toContain("missing field")
+    expect(result.text).not.toContain("KeyError")
+    expect(result.text).not.toContain("Traceback")
   })
 })
 
 describe("asia-south1 load balancer", () => {
-  it("dry-runs the HTTPS load balancer and refuses live apply", () => {
-    const bin = mkdtempSync(path.join(tmpdir(), "s02-gclb-"))
-    writeFileSync(path.join(bin, "gcloud"), "#!/bin/sh\nexit 99\n")
-    writeFileSync(path.join(bin, "terraform"), "#!/bin/sh\nexit 99\n")
-    spawnSync("chmod", ["+x", path.join(bin, "gcloud"), path.join(bin, "terraform")])
-    const dry = run("scripts/gclb-asia-south1.sh", ["--dry-run", "--domain", "lb.example.test"], {
-      PATH: `${bin}:${process.env.PATH}`,
-    })
+  it("describes the api function before the backend and refuses apply beside dry-run", () => {
+    const ready = installGcloud("ready")
+    const dry = run(
+      "scripts/gclb-asia-south1.sh",
+      ["--dry-run", "--domain", "lb.example.test", "--project", "sikander-legal-os-stg"],
+      { PATH: `${ready.bin}:${process.env.PATH}` }
+    )
     expect(dry.status, dry.text).toBe(0)
     expect(dry.text).toContain("asia-south1")
-    expect(dry.text).toContain("api")
     expect(dry.text).toContain("serverless")
     expect(dry.text).toContain("https://lb.example.test")
-    expect(dry.text).toContain("dry-run")
+    expect(dry.text).toContain("logging=backend log_config")
+    expect(dry.text).toContain("cloud-armor=sikander-api-armor")
+    expect(dry.text).toContain("provider=hashicorp/google")
+    expect(dry.text).toContain("dns:")
+    const describeAt = dry.text.indexOf("gcloud functions describe")
+    const backendAt = dry.text.indexOf("gcloud compute backend-services create")
+    expect(describeAt).toBeGreaterThanOrEqual(0)
+    expect(backendAt).toBeGreaterThan(describeAt)
 
-    const applied = run("scripts/gclb-asia-south1.sh", ["--apply", "--domain", "lb.example.test"], {
-      PATH: `${bin}:${process.env.PATH}`,
+    const missing = installGcloud("missing-api")
+    const refused = run("scripts/gclb-asia-south1.sh", ["--dry-run", "--project", "sikander-legal-os-stg"], {
+      PATH: `${missing.bin}:${process.env.PATH}`,
     })
+    expect(refused.status, refused.text).not.toBe(0)
+    expect(refused.text).toContain("api function is not present")
+    expect(refused.text).not.toContain("backend-services create")
+
+    const applied = run("scripts/gclb-asia-south1.sh", ["--apply", "--dry-run", "--domain", "lb.example.test"])
     expect(applied.status, applied.text).not.toBe(0)
     expect(applied.text).toContain("deploy hold is in force; refusing live apply")
   })
 })
 
 describe("staging deploy runbook order", () => {
-  it("refuses a step before the prior precondition has passed", () => {
-    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-state-")), "state.json")
-    const early = run("scripts/staging-deploy-runbook.sh", ["--step", "ddl", "--state", state])
-    expect(early.status, early.text).not.toBe(0)
-    expect(early.text).toContain("refusing step ddl")
-    expect(early.text).toContain("firestore")
+  it("ignores a forged state file and refuses apply beside dry-run", () => {
+    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-forged-")), "state.json")
+    writeFileSync(
+      state,
+      JSON.stringify({
+        "terraform-stage-1": { status: "passed" },
+        "pg-roles": { status: "passed" },
+        env: { status: "passed" },
+        preflight: { status: "passed" },
+        firestore: { status: "passed" },
+        functions: { status: "passed" },
+        "load-balancer": { status: "passed" },
+        "vercel-build": { status: "passed" },
+      })
+    )
+    const forged = run("scripts/staging-deploy-runbook.sh", ["--step", "vercel-build", "--state", state])
+    expect(forged.status, forged.text).not.toBe(0)
+    expect(forged.text).toContain("SIKANDER_PERSISTENCE_MODE")
 
-    const skipped = run("scripts/staging-deploy-runbook.sh", ["--step", "vercel-build", "--state", state], ENV_OK)
-    expect(skipped.status, skipped.text).not.toBe(0)
-    expect(skipped.text).toContain("refusing step vercel-build")
-
-    const hold = run("scripts/staging-deploy-runbook.sh", ["--step", "firestore", "--state", state, "--apply"])
+    const hold = run("scripts/staging-deploy-runbook.sh", [
+      "--apply",
+      "--dry-run",
+      "--step",
+      "terraform-stage-1",
+      "--state",
+      state,
+    ])
     expect(hold.status, hold.text).not.toBe(0)
     expect(hold.text).toContain("deploy hold is in force; refusing live apply")
   })
 
-  it("runs firestore, then DDL, then env, then the load balancer, then the Vercel build check", () => {
+  it("runs terraform stage 1, pg roles, env, preflight, firestore, functions, then the load balancer", () => {
+    const ready = installGcloud("ready")
     const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-order-")), "state.json")
-    const steps = ["firestore", "ddl", "env", "load-balancer", "vercel-build"] as const
-    for (const step of steps) {
-      const result = run("scripts/staging-deploy-runbook.sh", ["--step", step, "--state", state], ENV_OK)
-      expect(result.status, result.text).toBe(0)
-      expect(result.text).toContain(`recorded step ${step}`)
-    }
-    const again = run("scripts/staging-deploy-runbook.sh", ["--step", "load-balancer", "--state", state], ENV_OK)
-    expect(again.status, again.text).toBe(0)
-  })
-
-  it("prints the DDL order and does not apply SQL", () => {
-    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-ddl-")), "state.json")
-    run("scripts/staging-deploy-runbook.sh", ["--step", "firestore", "--state", state])
-    const ddl = run("scripts/staging-deploy-runbook.sh", ["--step", "ddl", "--state", state])
-    expect(ddl.status, ddl.text).toBe(0)
-    const order = [
-      "corpus_service/init.sql",
-      "postgres/ddl/001_corpus_contract.sql",
-      "postgres/ddl/003_corpus_publication.sql",
-      "postgres/ddl/004_authority_read_views.sql",
-      "postgres/ddl/005_research_reader.sql",
-      "postgres/ddl/006_research_terms.sql",
-      "postgres/ddl/007_classification_coverage.sql",
-      "postgres/ddl/008_classification_inventory.sql",
-      "postgres/ddl/002_platform.sql",
-      "postgres/ddl/009_p6_master.sql",
-      "postgres/ddl/010_p6_learners_flag.sql",
-      "postgres/ddl/011_p6_actor_key.sql",
+    const result = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", "vercel-build", "--state", state, "--project", "sikander-legal-os-stg", "--profile", "staging"],
+      { ...ENV_OK, PATH: `${ready.bin}:${process.env.PATH}` }
+    )
+    expect(result.status, result.text).toBe(0)
+    const steps = [
+      "terraform-stage-1",
+      "pg-roles",
+      "env",
+      "preflight",
+      "firestore",
+      "functions",
+      "load-balancer",
+      "vercel-build",
     ]
     let at = -1
-    for (const file of order) {
-      const idx = ddl.text.indexOf(file)
-      expect(idx, file).toBeGreaterThan(at)
+    for (const step of steps) {
+      const idx = result.text.indexOf(`recorded step ${step}`)
+      expect(idx, result.text).toBeGreaterThan(at)
       at = idx
     }
-    expect(ddl.text).not.toContain("012")
+    expect(result.text.indexOf("functions deploy is before the load balancer")).toBeLessThan(
+      result.text.indexOf("gcloud compute backend-services create")
+    )
+    expect(result.text).toContain("READY")
+    expect(result.text).toContain("ACTIVE")
+    expect(result.text).not.toContain("012")
+  }, 60_000)
+
+  it("checks every allowed origin, not only the first", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "s02-origins-"))
+    const badSecond = path.join(dir, "bad-second.env")
+    const badFirst = path.join(dir, "bad-first.env")
+    const good = path.join(dir, "good.env")
+    const base = [
+      "SIKANDER_DEPLOY_PROFILE=staging",
+      "SIKANDER_INGRESS_SETTINGS=ALLOW_INTERNAL_AND_GCLB",
+      "TRUSTED_PROXY_HOPS=1",
+    ]
+    writeFileSync(badSecond, [...base, "SIKANDER_CONSOLE_ALLOWED_ORIGINS=https://ok.example,http://bad.example"].join("\n"))
+    writeFileSync(badFirst, [...base, "SIKANDER_CONSOLE_ALLOWED_ORIGINS=http://bad.example,https://ok.example"].join("\n"))
+    writeFileSync(good, [...base, "SIKANDER_CONSOLE_ALLOWED_ORIGINS=https://ok.example,https://also.example"].join("\n"))
+    const state = path.join(dir, "state.json")
+    const second = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", "env", "--state", state, "--functions-env", badSecond, "--profile", "staging"],
+      ENV_OK
+    )
+    expect(second.status, second.text).not.toBe(0)
+    expect(second.text).toContain("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+    expect(second.text).not.toContain("http://bad.example")
+    const first = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", "env", "--state", path.join(dir, "state-first.json"), "--functions-env", badFirst, "--profile", "staging"],
+      ENV_OK
+    )
+    expect(first.status, first.text).not.toBe(0)
+    const passed = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", "env", "--state", path.join(dir, "state-good.json"), "--functions-env", good, "--profile", "staging"],
+      ENV_OK
+    )
+    expect(passed.status, passed.text).toBe(0)
+  })
+
+  it("accepts the production profile and project parameters", () => {
+    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-prod-")), "state.json")
+    const result = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", "env", "--state", state, "--project", "sikander-legal-os-prod", "--profile", "production"],
+      ENV_OK
+    )
+    expect(result.status, result.text).toBe(0)
+    expect(result.text).toContain("recorded step env")
   })
 
   it("refuses the env step when persistence is unset or auth mode is insecure-dev, without printing secret material", () => {
     const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-env-")), "state.json")
-    expect(run("scripts/staging-deploy-runbook.sh", ["--step", "firestore", "--state", state]).status).toBe(0)
-    expect(run("scripts/staging-deploy-runbook.sh", ["--step", "ddl", "--state", state]).status).toBe(0)
     const missing = run("scripts/staging-deploy-runbook.sh", ["--step", "env", "--state", state], {
       SIKANDER_AUTH_MODE: "firebase",
     })
@@ -170,16 +304,19 @@ describe("staging deploy runbook order", () => {
   })
 
   it("refuses the Vercel build step when the public URL is not https", () => {
+    const ready = installGcloud("ready")
     const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-web-")), "state.json")
-    for (const step of ["firestore", "ddl", "env", "load-balancer"] as const) {
-      expect(run("scripts/staging-deploy-runbook.sh", ["--step", step, "--state", state], ENV_OK).status).toBe(0)
-    }
-    const bad = run("scripts/staging-deploy-runbook.sh", ["--step", "vercel-build", "--state", state], {
-      ...ENV_OK,
-      NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
-      SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
-    })
+    const bad = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", "vercel-build", "--state", state, "--project", "sikander-legal-os-stg", "--profile", "staging"],
+      {
+        ...ENV_OK,
+        PATH: `${ready.bin}:${process.env.PATH}`,
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
+        SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
+      }
+    )
     expect(bad.status, bad.text).not.toBe(0)
     expect(bad.text).not.toContain("http://lb.example.test")
-  })
+  }, 60_000)
 })

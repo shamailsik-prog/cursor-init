@@ -1,75 +1,58 @@
 #!/usr/bin/env bash
-# Staging precondition order for S-02. Each step is a local check. A later
-# step is refused until every earlier step has passed:
-#   firestore -> ddl -> env -> load-balancer -> vercel-build
-# Firestore rules and indexes (9 TTL policies, including ticket and rate
-# expiresAt) come first. Then the platform DDL order. Then env vars. Then
-# the asia-south1 load balancer. Then the Vercel build check, which requires
-# the public Functions URL to be https.
-# --apply is refused while the deploy hold is in force. This script does not
-# call gcloud, firebase, psql, terraform apply, or next build.
+# Staging precondition order from E2E R2. Each step re-runs every earlier
+# check. A state file is a log only: a pre-seeded "passed" status is ignored.
+#   terraform-stage-1 -> pg-roles -> env -> preflight -> firestore ->
+#   functions -> load-balancer -> vercel-build
+# --project and --profile select the Firebase project and the deploy profile.
+# --apply is refused wherever it appears. This script does not call
+# terraform apply, psql, firebase deploy, or next build. Firestore READY and
+# TTL ACTIVE are live gcloud reads. The load balancer describes the api
+# function before it prints a backend command.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+for arg in "$@"; do
+  if [ "$arg" = "--apply" ]; then
+    echo "deploy hold is in force; refusing live apply" >&2
+    exit 3
+  fi
+done
 STEP=""
 STATE=""
-APPLY=0
+PROJECT="${GCLOUD_PROJECT:-sikander-legal-os-stg}"
+PROFILE="${SIKANDER_DEPLOY_PROFILE:-staging}"
+FUNCTIONS_ENV=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --step) STEP="$2"; shift 2 ;;
     --state) STATE="$2"; shift 2 ;;
-    --apply) APPLY=1; shift ;;
-    --dry-run) APPLY=0; shift ;;
+    --project) PROJECT="$2"; shift 2 ;;
+    --profile) PROFILE="$2"; shift 2 ;;
+    --functions-env) FUNCTIONS_ENV="$2"; shift 2 ;;
+    --dry-run) shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
 
-if [ -z "$STEP" ] || [ -z "$STATE" ]; then
-  echo "usage: staging-deploy-runbook.sh --step <name> --state <file>" >&2
+if [ -z "$STEP" ] || [ -z "$STATE" ] || [ -z "$PROJECT" ] || [ -z "$PROFILE" ]; then
+  echo "usage: staging-deploy-runbook.sh --step <name> --state <file> [--project id] [--profile name]" >&2
   exit 2
 fi
 
-if [ "$APPLY" -eq 1 ]; then
-  echo "deploy hold is in force; refusing live apply" >&2
-  exit 3
-fi
-
-python3 - "$STATE" "$STEP" <<'PY'
+record_step() {
+  python3 - "$STATE" "$1" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 state_path = Path(sys.argv[1])
 step = sys.argv[2]
-order = ["firestore", "ddl", "env", "load-balancer", "vercel-build"]
-if step not in order:
-    print(f"unknown step {step}", file=sys.stderr)
-    sys.exit(2)
 raw = state_path.read_text(encoding="utf-8") if state_path.exists() else ""
 try:
     data = json.loads(raw) if raw.strip() else {}
 except json.JSONDecodeError:
-    print("state file is not json", file=sys.stderr)
-    sys.exit(2)
+    data = {}
 if not isinstance(data, dict):
-    print("state file is not an object", file=sys.stderr)
-    sys.exit(2)
-for prev in order[: order.index(step)]:
-    entry = data.get(prev)
-    if not isinstance(entry, dict) or entry.get("status") != "passed":
-        print(f"refusing step {step}: prior step {prev} has not passed", file=sys.stderr)
-        sys.exit(1)
-PY
-
-record_step() {
-  python3 - "$STATE" "$STEP" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-state_path = Path(sys.argv[1])
-step = sys.argv[2]
-raw = state_path.read_text(encoding="utf-8") if state_path.exists() else ""
-data = json.loads(raw) if raw.strip() else {}
+    data = {}
 data[step] = {"status": "passed", "mode": "check"}
 state_path.parent.mkdir(parents=True, exist_ok=True)
 state_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -77,17 +60,37 @@ print(f"recorded step {step}")
 PY
 }
 
-case "$STEP" in
-  firestore)
-    bash "$ROOT/scripts/apply-firestore-ttl.sh" --check
-    record_step
-    ;;
-  ddl)
-    python3 - "$ROOT" <<'PY'
+run_named() {
+  local name="$1"
+  case "$name" in
+    terraform-stage-1)
+      python3 - "$ROOT" "$PROJECT" <<'PY'
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
+project = sys.argv[2]
+required = ["variables.tf", "iam.tf", "database.tf", "alerts.tf"]
+base = root / "infra/terraform"
+for name in required:
+    if not (base / name).is_file():
+        print(f"missing infra/terraform/{name}", file=sys.stderr)
+        sys.exit(1)
+print(f"terraform apply stage 1 project={project}")
+print("terraform stage 1 was not applied")
+PY
+      ;;
+    pg-roles)
+      python3 - "$ROOT" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+roles = root / "corpus_service/docker/postgres/provision-roles.sh"
+if not roles.is_file():
+    print("missing provision-roles.sh", file=sys.stderr)
+    sys.exit(1)
+print("pg roles: bash corpus_service/docker/postgres/provision-roles.sh")
 order = [
     "corpus_service/init.sql",
     "postgres/ddl/001_corpus_contract.sql",
@@ -114,16 +117,19 @@ if unexpected:
     sys.exit(1)
 print("ddl order checked; SQL was not applied")
 PY
-    record_step
-    ;;
-  env)
-    python3 - "$ROOT" <<'PY'
+      ;;
+    env)
+      python3 - "$ROOT" "$PROJECT" "$PROFILE" "$FUNCTIONS_ENV" <<'PY'
 import os
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 root = Path(sys.argv[1])
-env_file = root / "functions/.env.sikander-legal-os-stg"
+project = sys.argv[2]
+profile = sys.argv[3].strip().lower()
+override = sys.argv[4]
+env_file = Path(override) if override else root / f"functions/.env.{project}"
 if not env_file.is_file():
     print("functions env file missing", file=sys.stderr)
     sys.exit(1)
@@ -139,15 +145,26 @@ def refuse(name: str) -> None:
     print(f"{name} refused", file=sys.stderr)
     sys.exit(1)
 
-if values.get("SIKANDER_DEPLOY_PROFILE") != "staging":
+if values.get("SIKANDER_DEPLOY_PROFILE", "").strip().lower() != profile:
     refuse("SIKANDER_DEPLOY_PROFILE")
 if values.get("SIKANDER_INGRESS_SETTINGS") != "ALLOW_INTERNAL_AND_GCLB":
     refuse("SIKANDER_INGRESS_SETTINGS")
 if values.get("TRUSTED_PROXY_HOPS") != "1":
     refuse("TRUSTED_PROXY_HOPS")
 origin = values.get("SIKANDER_CONSOLE_ALLOWED_ORIGINS", "")
-if not origin.startswith("https://") or "*" in origin or " " in origin:
+parts = [part.strip() for part in origin.split(",") if part.strip()]
+if not parts:
     refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+for item in parts:
+    if "*" in item or any(ch.isspace() for ch in item):
+        refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+    parsed = urlparse(item)
+    if parsed.scheme != "https" or not parsed.hostname:
+        refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+    if parsed.path not in ("", "/"):
+        refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
 
 missing = []
 if os.environ.get("SIKANDER_PERSISTENCE_MODE", "").strip() != "firestore":
@@ -173,27 +190,69 @@ if missing:
     sys.exit(1)
 print("env names set")
 PY
-    record_step
-    ;;
-  load-balancer)
-    bash "$ROOT/scripts/gclb-asia-south1.sh" --dry-run
-    record_step
-    ;;
-  vercel-build)
-    public="${NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL-}"
-    server="${SIKANDER_FUNCTIONS_API_BASE_URL-}"
-    if [ "$public" != "$server" ] || [ -z "$public" ]; then
-      echo "Functions API base URL is not an https load balancer URL" >&2
-      exit 1
-    fi
-    SIKANDER_DEPLOY_PROFILE=staging \
-      NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL="$public" \
-      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-functions-base-url-build.ts" --enforce
-    echo "vercel-build precondition passed"
-    record_step
-    ;;
-  *)
-    echo "unknown step $STEP" >&2
-    exit 2
-    ;;
-esac
+      ;;
+    preflight)
+      python3 "$ROOT/ci_gates/check_deploy_contract.py" --validate-profile-project --profile "$PROFILE" --project-id "$PROJECT"
+      echo "preflight command (not executed): bash scripts/deploy-preflight.sh --profile ${PROFILE} --project-id ${PROJECT}"
+      ;;
+    firestore)
+      bash "$ROOT/scripts/apply-firestore-ttl.sh" --check --project "$PROJECT"
+      ;;
+    functions)
+      python3 - "$ROOT" "$PROJECT" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+project = sys.argv[2]
+if not (root / "firebase.json").is_file():
+    print("firebase.json missing", file=sys.stderr)
+    sys.exit(1)
+if not (root / "functions/src").is_dir():
+    print("functions source missing", file=sys.stderr)
+    sys.exit(1)
+print(f"functions deploy command (not executed): npx firebase-tools@15.36.0 deploy --only functions --project {project}")
+print("functions deploy is before the load balancer")
+PY
+      ;;
+    load-balancer)
+      bash "$ROOT/scripts/gclb-asia-south1.sh" --dry-run --project "$PROJECT" --domain "${SIKANDER_GCLB_DOMAIN:-lb.example.test}"
+      ;;
+    vercel-build)
+      public="${NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL-}"
+      server="${SIKANDER_FUNCTIONS_API_BASE_URL-}"
+      if [ "$public" != "$server" ] || [ -z "$public" ]; then
+        echo "Functions API base URL is not an https load balancer URL" >&2
+        exit 1
+      fi
+      SIKANDER_DEPLOY_PROFILE="$PROFILE" \
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL="$public" \
+        SIKANDER_FUNCTIONS_API_BASE_URL="$server" \
+        "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-functions-base-url-build.ts" --enforce
+      echo "vercel-build precondition passed"
+      ;;
+    *)
+      echo "unknown step $name" >&2
+      exit 2
+      ;;
+  esac
+  record_step "$name"
+}
+
+known=0
+priors=()
+for name in terraform-stage-1 pg-roles env preflight firestore functions load-balancer vercel-build; do
+  if [ "$name" = "$STEP" ]; then
+    known=1
+    break
+  fi
+  priors+=("$name")
+done
+if [ "$known" -ne 1 ]; then
+  echo "unknown step $STEP" >&2
+  exit 2
+fi
+for prev in "${priors[@]}"; do
+  run_named "$prev"
+done
+run_named "$STEP"

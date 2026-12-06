@@ -1,8 +1,7 @@
 /**
- * S-02: a staging or production build must refuse a missing or non-https
- * Functions base URL, and the client must keep a direct NEXT_PUBLIC_ read so
- * Next inlines the value. A CI `next build` sets NODE_ENV=production and does
- * not set VERCEL, so that shape stays a no-op.
+ * S-02 / L2-314-02: a deployed build refuses a missing or non-https Functions
+ * base URL on both the public and the server variable. A local dev profile
+ * may use http. A Vercel preview with no profile may omit the URL.
  */
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
@@ -15,8 +14,9 @@ import {
 
 const ROOT = path.resolve(__dirname, "..")
 const HTTPS = "https://lb.example.test"
+const REFUSAL = FUNCTIONS_API_BASE_URL_BUILD_REFUSAL
 
-function hosted(extra: Record<string, string | undefined>): NodeJS.ProcessEnv {
+function productionEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
     NODE_ENV: "production",
     VERCEL: "1",
@@ -25,96 +25,162 @@ function hosted(extra: Record<string, string | undefined>): NodeJS.ProcessEnv {
   }
 }
 
+function both(url: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return productionEnv({
+    NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: url,
+    SIKANDER_FUNCTIONS_API_BASE_URL: url,
+    ...extra,
+  })
+}
+
+function refuses(env: NodeJS.ProcessEnv, label: string): void {
+  expect(() => enforceFunctionsApiBaseUrlAtBuild(env), label).toThrow(REFUSAL)
+}
+
+function allows(env: NodeJS.ProcessEnv, label: string): void {
+  expect(() => enforceFunctionsApiBaseUrlAtBuild(env), label).not.toThrow()
+}
+
 describe("enforceFunctionsApiBaseUrlAtBuild", () => {
-  it("does not throw for a CI next build that has no Vercel marker and no deploy profile", () => {
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild({ NODE_ENV: "production" })
-    ).not.toThrow()
+  it("requires https on a NODE_ENV=production build, on VERCEL=1 with no VERCEL_ENV, and on a garbled profile", () => {
+    refuses({ NODE_ENV: "production" }, "production-only")
+    refuses({ NODE_ENV: "production", VERCEL: "1" }, "vercel without VERCEL_ENV")
+    refuses({ SIKANDER_DEPLOY_PROFILE: "not-a-profile" }, "unknown profile")
+    refuses({ SIKANDER_DEPLOY_PROFILE: "stag1ng" }, "garbled profile")
+    refuses({ SIKANDER_DEPLOY_PROFILE: " STAGE " }, "cased staging")
+    refuses({ SIKANDER_DEPLOY_PROFILE: "stage" }, "stage alias")
+    refuses({ SIKANDER_DEPLOY_PROFILE: "PROD" }, "cased prod")
+    refuses({ SIKANDER_DEPLOY_PROFILE: "production" }, "production profile")
+    allows(
+      {
+        NODE_ENV: "production",
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+        SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+      },
+      "production-only with both https origins"
+    )
   })
 
-  it("does not throw for vercel dev", () => {
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild({
-        NODE_ENV: "development",
-        VERCEL: "1",
-        VERCEL_ENV: "development",
-      })
-    ).not.toThrow()
+  it("fails a preview that sets a staging or prod profile and no URL, and a production Vercel env with no URL", () => {
+    refuses(
+      { VERCEL: "1", VERCEL_ENV: "preview", SIKANDER_DEPLOY_PROFILE: "staging" },
+      "preview staging"
+    )
+    refuses(
+      { VERCEL: "1", VERCEL_ENV: "preview", SIKANDER_DEPLOY_PROFILE: "prod" },
+      "preview prod"
+    )
+    refuses(productionEnv(), "VERCEL_ENV=production")
+    allows({ VERCEL: "1", VERCEL_ENV: "preview" }, "preview may omit")
+    allows(
+      { NODE_ENV: "development", VERCEL: "1", VERCEL_ENV: "development" },
+      "vercel dev"
+    )
   })
 
-  it("fails closed when the public URL is missing on staging or production", () => {
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild({ SIKANDER_DEPLOY_PROFILE: "staging" })
-    ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild(
-        hosted({ VERCEL_ENV: "preview", NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "  " })
-      )
-    ).not.toThrow()
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild(hosted({ SIKANDER_DEPLOY_PROFILE: "production" }))
-    ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+  it("fails when the server URL is missing, http, or a different origin", () => {
+    refuses(
+      productionEnv({ NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS }),
+      "server missing"
+    )
+    refuses(
+      productionEnv({
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+        SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
+      }),
+      "server http"
+    )
+    refuses(
+      productionEnv({
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+        SIKANDER_FUNCTIONS_API_BASE_URL: "https://other.example.test",
+      }),
+      "origin mismatch"
+    )
   })
 
-  it("fails a Vercel preview that sets a non-https URL, and allows a preview that omits it", () => {
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild({
-        VERCEL: "1",
-        VERCEL_ENV: "preview",
-        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
-      })
-    ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild({ VERCEL: "1", VERCEL_ENV: "preview" })
-    ).not.toThrow()
-  })
-
-  it("fails closed when the public URL is not https on staging or production", () => {
+  it("rejects a non-https scheme, userinfo, a query, and a fragment", () => {
     for (const value of [
       "http://lb.example.test",
-      "http://127.0.0.1:15001/demo/asia-south1/api",
       "ftp://lb.example.test",
       "lb.example.test",
+      "https://user:pass@lb.example.test",
+      "https://lb.example.test?x=1",
+      "https://lb.example.test#frag",
     ]) {
-      expect(() =>
-        enforceFunctionsApiBaseUrlAtBuild(
-          hosted({ NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: value })
-        ),
-        value
-      ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+      refuses(both(value), value)
     }
+    allows(both("HTTPS://lb.example.test"), "uppercase scheme")
   })
 
-  it("fails closed for a direct Cloud Functions or Cloud Run host even when it is https", () => {
+  it("rejects a non-root path and accepts a trailing slash", () => {
+    refuses(both(`${HTTPS}/api`), "path")
+    refuses(both(`${HTTPS}/api/`), "path with slash")
+    allows(both(HTTPS), "origin")
+    allows(both(`${HTTPS}/`), "trailing slash")
+  })
+
+  it("rejects blocked hosts by label and private addresses, and allows a lookalike registrable name", () => {
     for (const value of [
       "https://asia-south1-sikander-legal-os-stg.cloudfunctions.net/api",
+      "https://api.cloudfunctions.net",
       "https://api-hash-as.a.run.app",
       "https://api.run.app",
+      "https://localhost",
+      "https://127.0.0.1",
+      "https://10.1.2.3",
+      "https://172.16.0.1",
+      "https://172.31.255.1",
+      "https://192.168.1.1",
+      "https://lb.example.test.vercel.app",
+      "https://vercel.app",
     ]) {
-      expect(() =>
-        enforceFunctionsApiBaseUrlAtBuild(
-          hosted({ NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: value })
-        ),
-        value
-      ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+      refuses(both(value), value)
+    }
+    for (const value of [
+      "https://cloudfunctions.net.example.test",
+      "https://notcloudfunctions.net",
+      "https://run.app.example.test",
+      "https://vercel.app.example.test",
+      "https://172.15.0.1",
+      "https://172.32.0.1",
+      "https://192.169.0.1",
+    ]) {
+      allows(both(value), value)
     }
   })
 
-  it("accepts an https load balancer URL and does not echo it", () => {
-    expect(() =>
-      enforceFunctionsApiBaseUrlAtBuild(
-        hosted({ NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: `${HTTPS}/` })
-      )
-    ).not.toThrow()
+  it("allows http only for a local dev profile, including a path", () => {
+    const local = "http://127.0.0.1:15001/demo/asia-south1/api"
+    allows(
+      {
+        NODE_ENV: "production",
+        SIKANDER_DEPLOY_PROFILE: "local",
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: local,
+        SIKANDER_FUNCTIONS_API_BASE_URL: local,
+      },
+      "local profile"
+    )
+    allows({ NODE_ENV: "test" }, "test process")
+    refuses(
+      {
+        NODE_ENV: "production",
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: local,
+        SIKANDER_FUNCTIONS_API_BASE_URL: local,
+      },
+      "http outside a local profile"
+    )
+  })
+
+  it("does not echo the URL or the variable name", () => {
     try {
-      enforceFunctionsApiBaseUrlAtBuild(
-        hosted({ NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test" })
-      )
+      enforceFunctionsApiBaseUrlAtBuild(both("http://lb.example.test"))
     } catch (err) {
       expect(err).toBeInstanceOf(Error)
-      expect((err as Error).message).toBe(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+      expect((err as Error).message).toBe(REFUSAL)
       expect((err as Error).message).not.toContain("lb.example.test")
       expect((err as Error).message).not.toContain("NEXT_PUBLIC_")
+      expect((err as Error).message).not.toContain("SIKANDER_FUNCTIONS_API_BASE_URL")
     }
   })
 })
@@ -127,24 +193,33 @@ describe("S-02 client inlining and next config", () => {
     expect(helper).toContain("process.env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL")
   })
 
-  it("runs the fail-closed check when the Next config loads", () => {
+  it("runs the fail-closed check when the Next config loads and sets the security headers", () => {
     expect(nextConfig).toContain("enforceFunctionsApiBaseUrlAtBuild(")
+    expect(nextConfig).toContain("Content-Security-Policy")
+    expect(nextConfig).toContain("X-Frame-Options")
+    expect(nextConfig).toContain("X-Content-Type-Options")
+    expect(nextConfig).toContain("Referrer-Policy")
+    expect(nextConfig).toContain("Permissions-Policy")
   })
 })
 
 describe("S-02 next config load", () => {
   const tsx = path.join(ROOT, "node_modules/tsx/dist/cli.mjs")
 
-  function loadConfig(env: Record<string, string>): { status: number | null; text: string } {
-    const result = spawnSync(process.execPath, [tsx, path.join(ROOT, "scripts/check-functions-base-url-build.ts"), "--load-config"], {
-      cwd: ROOT,
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        ...env,
-      },
-      encoding: "utf8",
-    })
+  function loadConfig(input: Record<string, string>): { status: number | null; text: string } {
+    const result = spawnSync(
+      process.execPath,
+      [tsx, path.join(ROOT, "scripts/check-functions-base-url-build.ts"), "--load-config"],
+      {
+        cwd: ROOT,
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          ...input,
+        },
+        encoding: "utf8",
+      }
+    )
     return { status: result.status, text: `${result.stdout ?? ""}\n${result.stderr ?? ""}` }
   }
 
@@ -164,15 +239,21 @@ describe("S-02 next config load", () => {
       NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",
     })
     expect(missing.status, missing.text).not.toBe(0)
-    expect(missing.text).toContain(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+    expect(missing.text).toContain(REFUSAL)
 
+    const raw = "http://lb.example.test"
     const http = loadConfig({
       SIKANDER_DEPLOY_PROFILE: "staging",
-      NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
+      NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: raw,
+      SIKANDER_FUNCTIONS_API_BASE_URL: raw,
     })
     expect(http.status, http.text).not.toBe(0)
-    expect(http.text).toContain(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
-    expect(http.text).not.toContain("http://lb.example.test")
+    expect(http.text).toContain(REFUSAL)
+    const host = new URL(raw).hostname
+    expect(http.text.split(/[^A-Za-z0-9.-]+/).some((part) => part.toLowerCase() === host)).toBe(false)
+
+    const bare = loadConfig({ NODE_ENV: "production" })
+    expect(bare.status, bare.text).not.toBe(0)
 
     const ok = loadConfig({
       VERCEL: "1",
@@ -180,10 +261,8 @@ describe("S-02 next config load", () => {
       NEXT_PUBLIC_FIREBASE_PROJECT_ID: "sikander-legal-os-stg",
       NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",
       NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+      SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
     })
     expect(ok.status, ok.text).toBe(0)
-
-    const ci = loadConfig({ NODE_ENV: "production" })
-    expect(ci.status, ci.text).toBe(0)
   }, 60_000)
 })
