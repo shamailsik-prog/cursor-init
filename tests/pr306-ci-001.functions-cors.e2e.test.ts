@@ -223,6 +223,8 @@ it(
 
     const nextEnv = {
       SIKANDER_AUTH_MODE: "firebase",
+      SIKANDER_DEPLOY_PROFILE: "local",
+      SIKANDER_FUNCTIONS_API_BASE_URL: functionsBase,
       NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: functionsBase,
       NEXT_PUBLIC_FIREBASE_PROJECT_ID: "demo-sikander",
       NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",

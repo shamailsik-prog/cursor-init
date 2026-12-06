@@ -25,6 +25,11 @@
 .DS_Store
 *.pem
 
+# terraform provider cache. The stage 2 lock file stays tracked.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+
 # debug
 npm-debug.log*
 yarn-debug.log*
@@ -37,6 +42,7 @@ yarn-error.log*
 !functions/.env
 !functions/.env.demo-sikander
 !functions/.env.sikander-legal-os-stg
+!functions/.env.sikander-legal-os-prod
 
 # vercel
 .vercel
