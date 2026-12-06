@@ -1,5 +1,6 @@
-import { isClassification, type Classification } from "@/platform/p1/types"
+import { classificationRank, isClassification, type Classification } from "@/platform/p1/types"
 import { PublicError } from "@/platform/http/publicError"
+import { decideRestrictedRow } from "@/platform/p5/restrictedRowAccess"
 import type { Matter, SpineStore } from "@/platform/spine/store"
 import { notifyAccounts } from "@/platform/p4/intimation"
 
@@ -57,7 +58,13 @@ export function addMember(
 /** Refused membership assignment (review R1 #6); carries a stable code and HTTP status. */
 export class MembershipAssignmentError extends PublicError {
   constructor(
-    readonly code: "self_assignment_forbidden" | "partner_required" | "not_member" | "assignee_role_forbidden",
+    readonly code:
+      | "self_assignment_forbidden"
+      | "partner_required"
+      | "not_member"
+      | "assignee_role_forbidden"
+      | "assignee_clearance"
+      | "clearance",
     message: string
   ) {
     super(message)
@@ -98,7 +105,20 @@ export function validateMatterAssignment(
   if (!store.members.has(store.memberKey(input.matterId, actor.id))) {
     throw new MembershipAssignmentError("not_member", "only a member of the matter assigns its members")
   }
-  validateMatterAssignee(store, matter.firmId, input.userId)
+  // E2E-AUTH-001: the membership row stores the matter's label. A partner below that label
+  // cannot seat anyone, including on a privileged-restricted matter.
+  const clearance = decideRestrictedRow({
+    collection: "matter_members",
+    op: "create",
+    role: actor.role,
+    clearanceLevel: actor.clearanceLevel,
+    member: true,
+    classification: matter.classification,
+  })
+  if (!clearance.allow) {
+    throw new MembershipAssignmentError("clearance", "actor clearance is below the matter classification")
+  }
+  validateMatterAssignee(store, matter.firmId, input.userId, matter.classification)
   return { matter, member: { matterId: input.matterId, userId: input.userId, firmId: matter.firmId } }
 }
 
@@ -116,13 +136,28 @@ export function cacheMember(store: SpineStore, member: { matterId: string; userI
  * matters through matters.clientId (L8.1), and accounts is register-only (L17.6 #41). A
  * cross-firm user is reported exactly like a nonexistent one (no existence oracle).
  */
-export function validateMatterAssignee(store: SpineStore, firmId: string, userId: string): void {
+export function validateMatterAssignee(
+  store: SpineStore,
+  firmId: string,
+  userId: string,
+  matterClassification: Classification
+): void {
   const assignee = store.users.get(userId)
   if (!assignee || assignee.firmId !== firmId) throw new PublicError("unknown member user")
   if (assignee.role === "client" || assignee.role === "accounts") {
     throw new MembershipAssignmentError(
       "assignee_role_forbidden",
       "client and accounts users are not assigned to matters"
+    )
+  }
+  if (
+    !isClassification(assignee.clearanceLevel) ||
+    !isClassification(matterClassification) ||
+    classificationRank(assignee.clearanceLevel) < classificationRank(matterClassification)
+  ) {
+    throw new MembershipAssignmentError(
+      "assignee_clearance",
+      "assignee clearance is below the matter classification"
     )
   }
 }

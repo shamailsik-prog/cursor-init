@@ -25,6 +25,7 @@ export function recordCaseNumber(
       status: "open",
       resolvedBy: null,
       resolvedAt: null,
+      classification: matter.classification,
     })
     return { status: "REJECT" }
   }

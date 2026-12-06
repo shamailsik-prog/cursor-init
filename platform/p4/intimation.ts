@@ -10,6 +10,7 @@ export function notifyAccounts(store: SpineStore, matterId: string, now = Date.n
     matterId,
     notifiedAt: now,
     confirmedAt: null,
+    classification: matter.classification,
   })
 }
 
@@ -44,6 +45,7 @@ export function escalateSilence(
         status: "open",
         resolvedBy: null,
         resolvedAt: null,
+        classification: matter.classification,
       })
       return
     }

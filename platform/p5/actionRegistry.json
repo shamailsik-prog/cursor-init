@@ -3239,7 +3239,7 @@
     },
     {
       "file": "services/d2-2/courtOps.ts",
-      "line": 22,
+      "line": 24,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",
