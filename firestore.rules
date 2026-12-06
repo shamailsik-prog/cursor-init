@@ -61,25 +61,6 @@ service cloud.firestore {
     function notDeleted(matterId) { return !exists(/databases/$(database)/documents/matter_tombstones/$(matterId)); }
     // A row that names no matter (null) passes; one that names a tombstoned matter does not.
     function matterLive(matterId) { return matterId == null || notDeleted(matterId); }
-    // Audit F42 (FA-F42-R1-002, spec R22): a legacy committee output (written before matterId was required) is linked to
-    // its matter only through documentIds. It is readable only while each of its documents exists, is the row's firm's
-    // and its matter is not tombstoned. A document that names a matter also requires membership of that
-    // matter, so a converted document cannot keep a legacy output on the loose-vault path. At most three
-    // documents are checked. Three documents on three different matters can exceed the 10-call budget and
-    // are denied (fail closed). A row naming more than three is denied.
-    function liveDocument(id) {
-      let path = /databases/$(database)/documents/documents/$(id);
-      return exists(path)
-        && get(path).data.firmId == resource.data.firmId
-        && matterLive(get(path).data.get('matterId', null))
-        && (get(path).data.get('matterId', null) == null || memberReader(get(path).data.get('matterId', null)));
-    }
-    function legacyOutputLive(ids) {
-      return ids is list && ids.size() <= 3
-        && (ids.size() < 1 || liveDocument(ids[0]))
-        && (ids.size() < 2 || liveDocument(ids[1]))
-        && (ids.size() < 3 || liveDocument(ids[2]));
-    }
     function isAuthor() { return role() in ['partner', 'associate', 'clerk']; }   // interns/accounts/clients never author
     function clearedNew() { return cleared(request.resource.data.classification); }
     // Matter-bound -> membership; loose vault (matterId == null) -> clerk/partner with confidential+ clearance (L4.5).
@@ -147,6 +128,31 @@ service cloud.firestore {
       return matterId == null
         || (get(/databases/$(database)/documents/matters/$(matterId)).data.firmId == firmId
           && cleared(get(/databases/$(database)/documents/matters/$(matterId)).data.classification));
+    }
+    // Audit F42 (FA-F42-R1-002, spec R22): a legacy committee output (written before matterId was required) is linked to
+    // its matter only through documentIds. It is readable only while each of its documents exists, is the row's firm's
+    // and its matter is not tombstoned. A document that names a matter also requires membership of that
+    // matter, so a converted document cannot keep a legacy output on the loose-vault path. At most three
+    // documents are checked. Three documents on three different matters can exceed the 10-call budget and
+    // are denied (fail closed). A row naming more than three is denied.
+    // F319-M-01: the document's own label and its matter's current label bind the output as well. A member
+    // cleared only for the output row cannot read it over a raised matter or a higher-labelled document.
+    // cleared() reuses the document get. clearedForMatterNow adds one matter get per distinct matter.
+    // Defined after clearedForMatterNow so the call resolves.
+    function liveDocument(id) {
+      let path = /databases/$(database)/documents/documents/$(id);
+      return exists(path)
+        && get(path).data.firmId == resource.data.firmId
+        && cleared(get(path).data.classification)
+        && matterLive(get(path).data.get('matterId', null))
+        && clearedForMatterNow(get(path).data.get('matterId', null), get(path).data.firmId)
+        && (get(path).data.get('matterId', null) == null || memberReader(get(path).data.get('matterId', null)));
+    }
+    function legacyOutputLive(ids) {
+      return ids is list && ids.size() <= 3
+        && (ids.size() < 1 || liveDocument(ids[0]))
+        && (ids.size() < 2 || liveDocument(ids[1]))
+        && (ids.size() < 3 || liveDocument(ids[2]));
     }
     // L1-11: a child row is readable only when the caller is cleared for the parent matter's current
     // label, and the matter is not tombstoned. The matter get and the tombstone exists are two calls.
@@ -358,11 +364,13 @@ service cloud.firestore {
       // Audit F14 / O-76: and cleared for the matter's current label (versions carry their document's matterId), on a
       // matter of the row's own firm (Copilot C1).
       // L1-17: get may default a missing documentId. list reads it directly (listedMatterId).
-      allow get: if sameFirm() && isMatterStaff() && cleared(resource.data.classification)
+      // F319-L-02: an intern may sit on the matter and still may not read version metadata. The role set
+      // matches the documents read rule (partner, associate, clerk).
+      allow get: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
         && canAccessScope(copiedDocumentMatterId())
         && clearedForMatterNow(copiedDocumentMatterId(), resource.data.firmId)
         && (copiedDocumentMatterId() == null || notDeleted(copiedDocumentMatterId()));
-      allow list: if sameFirm() && isMatterStaff() && cleared(resource.data.classification)
+      allow list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
         && canAccessScope(listedMatterId())
         && clearedForMatterNow(listedMatterId(), resource.data.firmId)
         && (listedMatterId() == null || notDeleted(listedMatterId()));
@@ -585,10 +593,19 @@ service cloud.firestore {
       allow write: if false;
     }
     // Audit F42 (spec R23): a user's own notification needs no membership, so one about a tombstoned matter is refused.
+    // F319-L-04: a matter-keyed notification also needs the matter's current label. A null matterId names no
+    // matter and stays readable. List reads matterId directly, so the query has to constrain it. Update uses the
+    // same gate as get, so a row the caller can no longer read cannot be marked read.
     match /notifications/{id} {
-      allow get: if sameFirm() && resource.data.userId == request.auth.uid && matterLive(resource.data.get('matterId', null));
-      allow list: if sameFirm() && resource.data.userId == request.auth.uid && matterLive(resource.data.matterId);
-      allow update: if sameFirm() && resource.data.userId == request.auth.uid && matterLive(resource.data.get('matterId', null))
+      allow get: if sameFirm() && resource.data.userId == request.auth.uid
+        && matterLive(resource.data.get('matterId', null))
+        && clearedForMatterNow(resource.data.get('matterId', null), resource.data.firmId);
+      allow list: if sameFirm() && resource.data.userId == request.auth.uid
+        && matterLive(resource.data.matterId)
+        && clearedForMatterNow(resource.data.matterId, resource.data.firmId);
+      allow update: if sameFirm() && resource.data.userId == request.auth.uid
+        && matterLive(resource.data.get('matterId', null))
+        && clearedForMatterNow(resource.data.get('matterId', null), resource.data.firmId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
       allow create, delete: if false;
     }
@@ -600,17 +617,21 @@ service cloud.firestore {
     // so a matter raised after the job was written binds the job too, and the matter must be the row's
     // firm's (R1-D6, now inside clearedForMatterNow as for documents); a loose-vault row is unchanged.
     match /jobs/{id}           {
-      // L1-17: get may treat a missing documentId as absent and may use `in` for engine.
-      // list reads documentId directly (listedMatterId) and requires engine == null, so a query
+      // L1-17: list reads documentId directly (listedMatterId) and reads engine directly, so a query
       // that does not constrain those fields is denied and cannot return an engine row or a row
       // whose document now sits on a matter get would refuse.
-      allow get: if sameFirm() && resource.data.get('engine', null) == null
+      // F319-L-03: get keeps the base test. A missing engine key is a product job. An explicit null is
+      // a present key and stays denied, as `!('engine' in resource.data)` denied it before the list split.
+      // List keeps the direct `engine == null` read and also requires the key to be absent. A query can
+      // prove `engine == null` only by constraining the key, and that constraint means the key is present,
+      // so the list is denied. No client list returns a row get denies.
+      allow get: if sameFirm() && !('engine' in resource.data)
         && role() in ['partner', 'associate', 'clerk']
         && cleared(resource.data.classification)
         && canAccessScope(copiedDocumentMatterId())
         && clearedForMatterNow(copiedDocumentMatterId(), resource.data.firmId)
         && (copiedDocumentMatterId() == null || notDeleted(copiedDocumentMatterId()));
-      allow list: if sameFirm() && resource.data.engine == null
+      allow list: if sameFirm() && resource.data.engine == null && !('engine' in resource.data)
         && role() in ['partner', 'associate', 'clerk']
         && cleared(resource.data.classification)
         && canAccessScope(listedMatterId())

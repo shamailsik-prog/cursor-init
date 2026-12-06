@@ -1,7 +1,10 @@
 /**
  * AUTH-001b. List queries must not return a row get denies (L1-17). A matter-keyed
  * read follows the matter's current label (L1-18). An intern does not read documents
- * (F-D2-01). A row labelled above its matter stays unreadable (Q03-05, Q10, Q14,
+ * or document version metadata (F-D2-01, F319-L-02). A legacy committee output follows
+ * each document's label and that document's matter (F319-M-01). An explicit jobs.engine
+ * null stays denied (F319-L-03). A notification follows its matter's current label
+ * (F319-L-04). A row labelled above its matter stays unreadable (Q03-05, Q10, Q14,
  * Q16, Q17, Q19, Q20). A proposition label equals its matter's label (Q26).
  */
 import { readFileSync } from "node:fs"
@@ -46,6 +49,9 @@ const MATTER_PRIV = "b-priv"
 const MATTER_TOMB = "b-tomb"
 const MATTER_LIFT = "b-lift"
 const MATTER_ABOVE = "b-above"
+const MATTER_M01 = "b-m01"
+const MATTER_RAISE = "b-raise"
+const MATTER_NOTE = "b-note"
 const INTERNAL = "internal"
 const PRIVILEGED = "privileged"
 const PR = "privileged-restricted"
@@ -81,6 +87,9 @@ beforeAll(async () => {
     await matter(MATTER_TOMB, INTERNAL)
     await matter(MATTER_LIFT, INTERNAL)
     await matter(MATTER_ABOVE, INTERNAL)
+    await matter(MATTER_M01, INTERNAL)
+    await matter(MATTER_RAISE, INTERNAL)
+    await matter(MATTER_NOTE, INTERNAL)
     await setDoc(doc(db, "matter_tombstones", MATTER_TOMB), { firmId: FIRM, matterId: MATTER_TOMB })
     for (const actor of Object.values(ACTORS)) {
       await setDoc(doc(db, "users", actor.uid), {
@@ -103,6 +112,12 @@ beforeAll(async () => {
     await member(MATTER_ABOVE, ACTORS.assoc.uid)
     await member(MATTER_ABOVE, ACTORS.assocTop.uid)
     await member(MATTER_ABOVE, ACTORS.accounts.uid)
+    await member(MATTER_M01, ACTORS.assoc.uid)
+    await member(MATTER_M01, ACTORS.assocTop.uid)
+    await member(MATTER_RAISE, ACTORS.assoc.uid)
+    await member(MATTER_RAISE, ACTORS.assocTop.uid)
+    await member(MATTER_NOTE, ACTORS.assoc.uid)
+    await member(MATTER_NOTE, ACTORS.assocTop.uid)
 
     const docRow = (id: string, matterId: string | null, classification: string) =>
       setDoc(doc(db, "documents", id), { firmId: FIRM, matterId, classification })
@@ -110,6 +125,10 @@ beforeAll(async () => {
     await docRow("doc-priv", MATTER_PRIV, INTERNAL)
     await docRow("doc-tomb", MATTER_TOMB, INTERNAL)
     await docRow("doc-in", MATTER_IN, INTERNAL)
+    await docRow("doc-m01-a", MATTER_M01, INTERNAL)
+    await docRow("doc-m01-b", MATTER_M01, INTERNAL)
+    await docRow("doc-m01-pr", MATTER_M01, PR)
+    await docRow("doc-m01-lift", MATTER_RAISE, INTERNAL)
 
     await setDoc(doc(db, "committee_outputs", "co-ok"), {
       firmId: FIRM,
@@ -129,10 +148,24 @@ beforeAll(async () => {
       classification: INTERNAL,
       documentIds: ["doc-tomb"],
     })
+    const legacy = (id: string, documentIds: string[]) =>
+      setDoc(doc(db, "committee_outputs", id), {
+        firmId: FIRM,
+        matterId: null,
+        classification: INTERNAL,
+        documentIds,
+      })
+    await legacy("co-m01-one", ["doc-m01-a"])
+    await legacy("co-m01-pr", ["doc-m01-pr"])
+    await legacy("co-m01-both", ["doc-m01-a", "doc-m01-b"])
+    await legacy("co-m01-mixed", ["doc-m01-a", "doc-m01-pr"])
+    await legacy("co-m01-mixed-rev", ["doc-m01-pr", "doc-m01-a"])
+    await legacy("co-m01-lift", ["doc-m01-lift"])
 
     const job = (id: string, extra: Record<string, unknown>) =>
-      setDoc(doc(db, "jobs", id), { firmId: FIRM, classification: CONFIDENTIAL, matterId: null, documentId: "doc-loose", engine: null, ...extra })
+      setDoc(doc(db, "jobs", id), { firmId: FIRM, classification: CONFIDENTIAL, matterId: null, documentId: "doc-loose", ...extra })
     await job("job-ok", {})
+    await job("job-null", { engine: null })
     await job("job-priv", { documentId: "doc-priv" })
     await job("job-tomb", { documentId: "doc-tomb" })
     await job("job-engine", { engine: "p2" })
@@ -147,7 +180,6 @@ beforeAll(async () => {
       classification: INTERNAL,
       matterId: MATTER_IN,
       documentId: "doc-in",
-      engine: null,
     })
     await setDoc(doc(db, "jobs", "job-live"), {
       firmId: FIRM,
@@ -188,6 +220,30 @@ beforeAll(async () => {
     await setDoc(doc(db, "routing_queue", "above-rq"), above)
     await setDoc(doc(db, "propositions", "prop-high"), above)
     await setDoc(doc(db, "propositions", "prop-eq"), { firmId: FIRM, matterId: MATTER_ABOVE, classification: INTERNAL })
+    await setDoc(doc(db, "notifications", "note-lift-assoc"), {
+      firmId: FIRM,
+      matterId: MATTER_NOTE,
+      userId: ACTORS.assoc.uid,
+      read: false,
+    })
+    await setDoc(doc(db, "notifications", "note-lift-top"), {
+      firmId: FIRM,
+      matterId: MATTER_NOTE,
+      userId: ACTORS.assocTop.uid,
+      read: false,
+    })
+    await setDoc(doc(db, "notifications", "note-in"), {
+      firmId: FIRM,
+      matterId: MATTER_IN,
+      userId: ACTORS.assoc.uid,
+      read: false,
+    })
+    await setDoc(doc(db, "notifications", "note-null"), {
+      firmId: FIRM,
+      matterId: null,
+      userId: ACTORS.assoc.uid,
+      read: false,
+    })
   })
 })
 
@@ -265,41 +321,39 @@ describe("L1-17 list matches get", () => {
   it("jobs: a matterId null list cannot return an engine row or a row whose document get denies", async () => {
     await allowGet("clerk", "jobs", "job-ok")
     await allowGet("clerk", "jobs", "job-absent")
+    await denyGet("clerk", "jobs", "job-null")
+    await denyGet("partner", "jobs", "job-null")
     await denyGet("clerk", "jobs", "job-priv")
     await denyGet("clerk", "jobs", "job-tomb")
     await denyGet("clerk", "jobs", "job-engine")
     await allowGet("partner", "jobs", "job-priv")
+    await denyGet("partner", "jobs", "job-tomb")
     await denyGet("partner", "jobs", "job-engine")
     await denyList("clerk", "jobs", { firmId: FIRM, matterId: null, classification: CONFIDENTIAL })
-    expect(
-      await listed("clerk", "jobs", {
-        firmId: FIRM,
-        matterId: null,
-        classification: CONFIDENTIAL,
-        documentId: "doc-loose",
-        engine: null,
-      })
-    ).toEqual(["job-ok"])
     await denyList("clerk", "jobs", {
+      firmId: FIRM,
+      matterId: null,
+      classification: CONFIDENTIAL,
+      documentId: "doc-loose",
+      engine: null,
+    })
+    await denyList("partner", "jobs", {
       firmId: FIRM,
       matterId: null,
       classification: CONFIDENTIAL,
       documentId: "doc-priv",
       engine: null,
     })
-    expect(
-      await listed("partner", "jobs", {
-        firmId: FIRM,
-        matterId: null,
-        classification: CONFIDENTIAL,
-        documentId: "doc-priv",
-        engine: null,
-      })
-    ).toEqual(["job-priv"])
+    await denyList("clerk", "jobs", {
+      firmId: FIRM,
+      matterId: null,
+      classification: CONFIDENTIAL,
+      documentId: "doc-loose",
+      engine: "p2",
+    })
     await allowGet("assoc", "jobs", "job-bound")
-    expect(
-      await listed("assoc", "jobs", { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL, engine: null })
-    ).toEqual(["job-bound"])
+    await denyList("assoc", "jobs", { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL })
+    await denyList("assoc", "jobs", { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL, engine: null })
   })
 
   it("document_versions: a matterId null list cannot return a row whose document get denies", async () => {
@@ -391,8 +445,192 @@ describe("F-D2-01 interns do not read documents", () => {
     await allowGet("clerk", "documents", "doc-in")
     await allowGet("partner", "documents", "doc-in")
     expect(await listed("assoc", "documents", { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL })).toEqual(["doc-in"])
-    await allowGet("intern", "document_versions", "ver-bound")
+    await denyGet("intern", "document_versions", "ver-bound")
+    await denyList("intern", "document_versions", { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL })
     await allowGet("intern", "follow_ups", "fu-in")
+  })
+})
+
+describe("F319-M-01 a legacy committee output follows each document", () => {
+  it("get and list allow a single internal document and deny a privileged-restricted document", async () => {
+    await allowGet("assoc", "committee_outputs", "co-m01-one")
+    await denyGet("assoc", "committee_outputs", "co-m01-pr")
+    await allowGet("assocTop", "committee_outputs", "co-m01-pr")
+    expect(
+      await listed("assoc", "committee_outputs", {
+        firmId: FIRM,
+        matterId: null,
+        classification: INTERNAL,
+        documentIds: ["doc-m01-a"],
+      })
+    ).toEqual(["co-m01-one"])
+    await denyList("assoc", "committee_outputs", {
+      firmId: FIRM,
+      matterId: null,
+      classification: INTERNAL,
+      documentIds: ["doc-m01-pr"],
+    })
+    expect(
+      await listed("assocTop", "committee_outputs", {
+        firmId: FIRM,
+        matterId: null,
+        classification: INTERNAL,
+        documentIds: ["doc-m01-pr"],
+      })
+    ).toEqual(["co-m01-pr"])
+  })
+
+  it("get and list allow two cleared documents and deny a mix in either order", async () => {
+    await allowGet("assoc", "committee_outputs", "co-m01-both")
+    await denyGet("assoc", "committee_outputs", "co-m01-mixed")
+    await denyGet("assoc", "committee_outputs", "co-m01-mixed-rev")
+    await allowGet("assocTop", "committee_outputs", "co-m01-mixed")
+    await allowGet("assocTop", "committee_outputs", "co-m01-mixed-rev")
+    expect(
+      await listed("assoc", "committee_outputs", {
+        firmId: FIRM,
+        matterId: null,
+        classification: INTERNAL,
+        documentIds: ["doc-m01-a", "doc-m01-b"],
+      })
+    ).toEqual(["co-m01-both"])
+    await denyList("assoc", "committee_outputs", {
+      firmId: FIRM,
+      matterId: null,
+      classification: INTERNAL,
+      documentIds: ["doc-m01-a", "doc-m01-pr"],
+    })
+    await denyList("assoc", "committee_outputs", {
+      firmId: FIRM,
+      matterId: null,
+      classification: INTERNAL,
+      documentIds: ["doc-m01-pr", "doc-m01-a"],
+    })
+    expect(
+      await listed("assocTop", "committee_outputs", {
+        firmId: FIRM,
+        matterId: null,
+        classification: INTERNAL,
+        documentIds: ["doc-m01-a", "doc-m01-pr"],
+      })
+    ).toEqual(["co-m01-mixed"])
+  })
+
+  it("a raise of the document's matter after the output exists denies the internal member", async () => {
+    await allowGet("assoc", "committee_outputs", "co-m01-lift")
+    expect(
+      await listed("assoc", "committee_outputs", {
+        firmId: FIRM,
+        matterId: null,
+        classification: INTERNAL,
+        documentIds: ["doc-m01-lift"],
+      })
+    ).toEqual(["co-m01-lift"])
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), "matters", MATTER_RAISE), { classification: PR })
+    })
+    try {
+      await denyGet("assoc", "committee_outputs", "co-m01-lift")
+      await denyList("assoc", "committee_outputs", {
+        firmId: FIRM,
+        matterId: null,
+        classification: INTERNAL,
+        documentIds: ["doc-m01-lift"],
+      })
+      await allowGet("assocTop", "committee_outputs", "co-m01-lift")
+      expect(
+        await listed("assocTop", "committee_outputs", {
+          firmId: FIRM,
+          matterId: null,
+          classification: INTERNAL,
+          documentIds: ["doc-m01-lift"],
+        })
+      ).toEqual(["co-m01-lift"])
+    } finally {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), "matters", MATTER_RAISE), { classification: INTERNAL })
+      })
+    }
+  })
+})
+
+describe("F319-L-02 interns do not read document version metadata", () => {
+  it("an intern member is denied get and list; a cleared associate still reads both", async () => {
+    await denyGet("intern", "document_versions", "ver-bound")
+    await denyList("intern", "document_versions", { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL, documentId: "doc-in" })
+    await allowGet("assoc", "document_versions", "ver-bound")
+    await allowGet("clerk", "document_versions", "ver-bound")
+    await allowGet("partner", "document_versions", "ver-bound")
+    expect(
+      await listed("assoc", "document_versions", {
+        firmId: FIRM,
+        matterId: MATTER_IN,
+        classification: INTERNAL,
+        documentId: "doc-in",
+      })
+    ).toEqual(["ver-bound"])
+  })
+})
+
+describe("F319-L-03 an explicit jobs engine null stays denied", () => {
+  it("get allows a missing engine key and denies null and a named engine; list of either is denied", async () => {
+    await allowGet("clerk", "jobs", "job-absent")
+    await allowGet("assoc", "jobs", "job-live")
+    await denyGet("clerk", "jobs", "job-null")
+    await denyGet("assoc", "jobs", "job-null")
+    await denyGet("partner", "jobs", "job-null")
+    await denyGet("clerk", "jobs", "job-engine")
+    await denyList("clerk", "jobs", { firmId: FIRM, classification: CONFIDENTIAL, matterId: null, documentId: "doc-loose", engine: null })
+    await denyList("partner", "jobs", { firmId: FIRM, classification: CONFIDENTIAL, matterId: null, documentId: "doc-loose", engine: "p2" })
+    await denyList("assoc", "jobs", { firmId: FIRM, classification: INTERNAL, matterId: MATTER_IN, documentId: "doc-in" })
+  })
+})
+
+describe("F319-L-04 a notification follows the matter's current label", () => {
+  async function markRead(key: ActorKey, id: string) {
+    await assertSucceeds(updateDoc(doc(await client(key), "notifications", id), { read: true, readAt: 1 }))
+  }
+
+  async function denyMarkRead(key: ActorKey, id: string) {
+    await assertFails(updateDoc(doc(await client(key), "notifications", id), { read: true, readAt: 1 }))
+  }
+
+  it("before a raise the owner reads and marks the row; a null matterId stays readable", async () => {
+    await allowGet("assoc", "notifications", "note-lift-assoc")
+    await markRead("assoc", "note-lift-assoc")
+    expect(
+      await listed("assoc", "notifications", { firmId: FIRM, userId: ACTORS.assoc.uid, matterId: MATTER_NOTE })
+    ).toEqual(["note-lift-assoc"])
+    await allowGet("assoc", "notifications", "note-null")
+    expect(
+      await listed("assoc", "notifications", { firmId: FIRM, userId: ACTORS.assoc.uid, matterId: null })
+    ).toEqual(["note-null"])
+    await allowGet("assoc", "notifications", "note-in")
+  })
+
+  it("after the matter is raised the owner is denied get, list and update; a cleared owner keeps the row", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), "matters", MATTER_NOTE), { classification: PR })
+    })
+    try {
+      await denyGet("assoc", "notifications", "note-lift-assoc")
+      await denyList("assoc", "notifications", { firmId: FIRM, userId: ACTORS.assoc.uid, matterId: MATTER_NOTE })
+      await denyMarkRead("assoc", "note-lift-assoc")
+      await allowGet("assocTop", "notifications", "note-lift-top")
+      expect(
+        await listed("assocTop", "notifications", { firmId: FIRM, userId: ACTORS.assocTop.uid, matterId: MATTER_NOTE })
+      ).toEqual(["note-lift-top"])
+      await markRead("assocTop", "note-lift-top")
+      await allowGet("assoc", "notifications", "note-in")
+      await allowGet("assoc", "notifications", "note-null")
+      expect(
+        await listed("assoc", "notifications", { firmId: FIRM, userId: ACTORS.assoc.uid, matterId: MATTER_IN })
+      ).toEqual(["note-in"])
+    } finally {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), "matters", MATTER_NOTE), { classification: INTERNAL })
+      })
+    }
   })
 })
 
