@@ -16,7 +16,7 @@ const TYPES = listDocumentTypes({})
 
 type DraftItem = { draftId?: string; title?: string; status?: string; currentVersion?: number }
 
-export default function DraftsPage() {
+function DraftsScreen() {
   const params = useParams<{ matterId: string }>()
   const matterId = params.matterId
   const { auth, ready, signedIn } = useLawyerAuth()
@@ -130,4 +130,9 @@ export default function DraftsPage() {
       ) : null}
     </main>
   )
+}
+
+export default function DraftsPage() {
+  const { auth } = useLawyerAuth()
+  return <DraftsScreen key={auth.uid || "signed-out"} />
 }

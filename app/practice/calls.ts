@@ -4,6 +4,7 @@ import { consoleAuthHeaders } from "@/lib/console/auth-headers"
 import { callFunctionsApi, type FunctionsCallResult } from "@/lib/console/functions-client"
 import { FunctionsApiBaseUrlError } from "@/lib/console/functions-emulator-url"
 import { newIdempotencyKey } from "@/lib/console/idempotency"
+import { readLiveSession, refreshLiveBearerIfStale } from "@/lib/console/live-session"
 import { bindSecondActorApproval } from "@/lib/console/second-actor-client"
 
 export type LawyerAuth = {
@@ -34,6 +35,19 @@ function unsigned(): LawyerCall {
   return { ok: false, status: 401, body: { error: { code: "authentication_required" } } }
 }
 
+/** Use a refreshed bearer for this uid. A different signed-in uid is refused. */
+async function bearerFor(auth: LawyerAuth): Promise<LawyerAuth> {
+  await refreshLiveBearerIfStale()
+  const live = readLiveSession()
+  if (live.uid && auth.uid && live.uid !== auth.uid) {
+    return { idToken: null, firmId: "", uid: live.uid }
+  }
+  if (live.consistent && live.idToken && live.uid && live.uid === auth.uid) {
+    return { idToken: live.idToken, firmId: live.firmId || auth.firmId, uid: live.uid }
+  }
+  return auth
+}
+
 function asFailure(err: unknown): LawyerCall {
   const code = err instanceof FunctionsApiBaseUrlError ? "functions_base_url_missing" : "request_failed"
   return { ok: false, status: 0, body: { error: { code } } }
@@ -55,10 +69,11 @@ export async function postFunction(
   body: Record<string, unknown>,
   idempotencyKey?: string
 ): Promise<LawyerCall> {
-  if (!auth.idToken) return unsigned()
+  const current = await bearerFor(auth)
+  if (!current.idToken) return unsigned()
   try {
     const result: FunctionsCallResult = await callFunctionsApi(
-      { idToken: auth.idToken, firmId: auth.firmId },
+      { idToken: current.idToken, firmId: current.firmId },
       {
         method: "POST",
         path,
@@ -77,20 +92,22 @@ export async function getFunction(
   path: string,
   query: Record<string, string | number | undefined>
 ): Promise<LawyerCall> {
-  if (!auth.idToken) return unsigned()
+  const current = await bearerFor(auth)
+  if (!current.idToken) return unsigned()
   try {
-    return await callFunctionsApi({ idToken: auth.idToken, firmId: auth.firmId }, { method: "GET", path, query })
+    return await callFunctionsApi({ idToken: current.idToken, firmId: current.firmId }, { method: "GET", path, query })
   } catch (err) {
     return asFailure(err)
   }
 }
 
 export async function postNext(auth: LawyerAuth, path: string, body: Record<string, unknown>): Promise<LawyerCall> {
-  if (!auth.idToken) return unsigned()
+  const current = await bearerFor(auth)
+  if (!current.idToken) return unsigned()
   try {
     const bound = await bindSecondActorApproval(body)
     const key = await newIdempotencyKey()
-    const headers = consoleAuthHeaders({ idToken: auth.idToken, firmId: auth.firmId }, { idempotencyKey: key })
+    const headers = consoleAuthHeaders({ idToken: current.idToken, firmId: current.firmId }, { idempotencyKey: key })
     const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(bound) })
     return { ok: response.ok, status: response.status, body: await readBody(response) }
   } catch (err) {
@@ -101,9 +118,10 @@ export async function postNext(auth: LawyerAuth, path: string, body: Record<stri
 }
 
 export async function getNext(auth: LawyerAuth, path: string): Promise<LawyerCall> {
-  if (!auth.idToken) return unsigned()
+  const current = await bearerFor(auth)
+  if (!current.idToken) return unsigned()
   try {
-    const headers = consoleAuthHeaders({ idToken: auth.idToken, firmId: auth.firmId }, { json: false })
+    const headers = consoleAuthHeaders({ idToken: current.idToken, firmId: current.firmId }, { json: false })
     const response = await fetch(path, { method: "GET", headers })
     return { ok: response.ok, status: response.status, body: await readBody(response) }
   } catch (err) {

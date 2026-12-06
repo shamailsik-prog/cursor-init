@@ -12,7 +12,7 @@ import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 type DraftRead = { title?: string; body?: string; version?: number; draftId?: string }
 
-export default function DraftEditorPage() {
+function DraftEditorScreen() {
   const params = useParams<{ matterId: string; draftId: string }>()
   const { matterId, draftId } = params
   const { auth, ready, signedIn } = useLawyerAuth()
@@ -24,22 +24,23 @@ export default function DraftEditorPage() {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!signedIn || !draftId) return
+    if (!signedIn || !draftId || !auth.uid) return
     let cancelled = false
-    void getFunction(auth, "/api/d4/drafting/getDraft", { draftId }).then((result) => {
-      if (cancelled) return
-      setLoaded(result)
-      if (result.ok && result.body && typeof result.body === "object") {
+    void getFunction({ idToken: null, firmId: auth.firmId, uid: auth.uid }, "/api/d4/drafting/getDraft", { draftId }).then(
+      (result) => {
+        if (cancelled) return
+        setLoaded(result)
+        if (!result.ok || !result.body || typeof result.body !== "object") return
         const draft = result.body as DraftRead
         setTitle(typeof draft.title === "string" ? draft.title : "")
         setBody(typeof draft.body === "string" ? draft.body : "")
         setBaseVersion(typeof draft.version === "number" ? draft.version : null)
       }
-    })
+    )
     return () => {
       cancelled = true
     }
-  }, [signedIn, draftId, auth])
+  }, [signedIn, draftId, auth.uid, auth.firmId])
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -84,4 +85,9 @@ export default function DraftEditorPage() {
       <Link href={`/practice/matters/${matterId}/drafts/${draftId}/gate`}>Citation gate</Link>
     </main>
   )
+}
+
+export default function DraftEditorPage() {
+  const { auth } = useLawyerAuth()
+  return <DraftEditorScreen key={auth.uid || "signed-out"} />
 }

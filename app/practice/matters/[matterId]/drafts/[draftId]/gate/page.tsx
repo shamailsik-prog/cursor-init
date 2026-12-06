@@ -17,7 +17,7 @@ function preflightDetail(body: unknown): { ok?: boolean; citationStatus?: string
   return inner ?? {}
 }
 
-export default function GatePage() {
+function GateScreen() {
   const params = useParams<{ matterId: string; draftId: string }>()
   const { matterId, draftId } = params
   const { auth, ready, signedIn } = useLawyerAuth()
@@ -28,17 +28,20 @@ export default function GatePage() {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!signedIn || !draftId) return
+    if (!signedIn || !draftId || !auth.uid) return
     let cancelled = false
-    void getFunction(auth, "/api/d4/drafting/getDraft", { draftId }).then((result) => {
-      if (cancelled) return
-      setDraftCall(result)
-      if (result.ok && result.body && typeof result.body === "object") setDraft(result.body as DraftRead)
-    })
+    void getFunction({ idToken: null, firmId: auth.firmId, uid: auth.uid }, "/api/d4/drafting/getDraft", { draftId }).then(
+      (result) => {
+        if (cancelled) return
+        setDraftCall(result)
+        if (result.ok && result.body && typeof result.body === "object") setDraft(result.body as DraftRead)
+        else setDraft(null)
+      }
+    )
     return () => {
       cancelled = true
     }
-  }, [signedIn, draftId, auth])
+  }, [signedIn, draftId, auth.uid, auth.firmId])
 
   const gateBody =
     gate?.body && typeof gate.body === "object"
@@ -115,4 +118,9 @@ export default function GatePage() {
       ) : null}
     </main>
   )
+}
+
+export default function GatePage() {
+  const { auth } = useLawyerAuth()
+  return <GateScreen key={auth.uid || "signed-out"} />
 }

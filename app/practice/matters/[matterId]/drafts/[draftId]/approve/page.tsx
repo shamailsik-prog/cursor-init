@@ -15,7 +15,7 @@ type GateView = { status?: string; resultId?: string; version?: number }
 type Report = { gateResult?: GateView | null; override?: unknown }
 type DraftRead = { documentTypeId?: string; draftId?: string }
 
-export default function ApprovePage() {
+function ApproveScreen() {
   const params = useParams<{ matterId: string; draftId: string }>()
   const { matterId, draftId } = params
   const { auth, ready, signedIn } = useLawyerAuth()
@@ -32,12 +32,13 @@ export default function ApprovePage() {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!signedIn || !draftId) return
+    if (!signedIn || !draftId || !auth.uid) return
     let cancelled = false
+    const current = { idToken: null, firmId: auth.firmId, uid: auth.uid }
     void (async () => {
       const [draftResult, reportResult] = await Promise.all([
-        getFunction(auth, "/api/d4/drafting/getDraft", { draftId }),
-        getFunction(auth, "/api/d4/intelligence/getVerificationReport", { draftId }),
+        getFunction(current, "/api/d4/drafting/getDraft", { draftId }),
+        getFunction(current, "/api/d4/intelligence/getVerificationReport", { draftId }),
       ])
       if (cancelled) return
       setDraftCall(draftResult)
@@ -62,7 +63,7 @@ export default function ApprovePage() {
     return () => {
       cancelled = true
     }
-  }, [signedIn, draftId, auth])
+  }, [signedIn, draftId, auth.uid, auth.firmId])
 
   const type = documentTypeId ? getDocumentType(documentTypeId) : null
   const reviewItems = type ? reviewChecklistOf(type) : []
@@ -95,6 +96,7 @@ export default function ApprovePage() {
         setBusy(false)
         return
       }
+      setHasOverride(true)
     }
     const approved = await postFunction(auth, "/api/d4/drafting/approveDraft", {
       draftId,
@@ -181,4 +183,9 @@ export default function ApprovePage() {
       ) : null}
     </main>
   )
+}
+
+export default function ApprovePage() {
+  const { auth } = useLawyerAuth()
+  return <ApproveScreen key={auth.uid || "signed-out"} />
 }
