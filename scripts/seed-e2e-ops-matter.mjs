@@ -12,19 +12,14 @@ import { randomUUID } from "node:crypto"
 import { initializeApp, getApps } from "firebase-admin/app"
 import { getAuth } from "firebase-admin/auth"
 import { FieldValue, getFirestore } from "firebase-admin/firestore"
+import { requireE2eSeedTarget } from "./lib/e2eSeedGuard.mjs"
 
-const projectId = process.env.GCLOUD_PROJECT ?? process.env.FIREBASE_PROJECT_ID ?? "demo-sikander"
+const projectId = requireE2eSeedTarget()
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST
 const functionsHost = (process.env.FIREBASE_FUNCTIONS_EMULATOR_HOST ?? "127.0.0.1:15001").replace(
   /^https?:\/\//,
   ""
 )
-if (!authHost) {
-  throw new Error("FIREBASE_AUTH_EMULATOR_HOST is required")
-}
-if (!process.env.FIRESTORE_EMULATOR_HOST) {
-  throw new Error("FIRESTORE_EMULATOR_HOST is required")
-}
 
 const app = getApps()[0] ?? initializeApp({ projectId })
 const auth = getAuth(app)

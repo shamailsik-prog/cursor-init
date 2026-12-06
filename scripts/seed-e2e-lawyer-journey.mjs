@@ -7,8 +7,9 @@ import { randomUUID } from "node:crypto"
 import { initializeApp, getApps } from "firebase-admin/app"
 import { getAuth } from "firebase-admin/auth"
 import { FieldValue, getFirestore } from "firebase-admin/firestore"
+import { requireE2eSeedTarget } from "./lib/e2eSeedGuard.mjs"
 
-const projectId = process.env.GCLOUD_PROJECT ?? process.env.FIREBASE_PROJECT_ID ?? "demo-sikander"
+const projectId = requireE2eSeedTarget()
 const app = getApps()[0] ?? initializeApp({ projectId })
 const auth = getAuth(app)
 const db = getFirestore(app)
