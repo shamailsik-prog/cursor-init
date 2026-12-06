@@ -45,14 +45,10 @@ export FIREBASE_PROJECT_ID="${FIREBASE_PROJECT_ID:-demo-sikander}"
 export GCLOUD_PROJECT="${GCLOUD_PROJECT:-demo-sikander}"
 export NEXT_PUBLIC_FIREBASE_PROJECT_ID="${NEXT_PUBLIC_FIREBASE_PROJECT_ID:-demo-sikander}"
 export NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST="${NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST:-127.0.0.1:19099}"
-# Local emulator vault only. Memory backend. The key is generated in this process
-# and is not a provider key. The vault refuses a repeated-byte key.
-export SIKANDER_DOCUMENT_OBJECT_BACKEND=memory
-SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-if [[ "${SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY}" =~ ^(..)\1{31}$ ]]; then
-  SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY="$(openssl rand -hex 32)"
-fi
-export SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+# Same filesystem vault the Functions emulator was started with. Sourcing this
+# does not replace a key or root that is already set.
+# shellcheck disable=SC1091
+source "$ROOT/scripts/e2e-document-vault.sh"
 
 PROJECT="${GCLOUD_PROJECT}"
 REGION="asia-south1"

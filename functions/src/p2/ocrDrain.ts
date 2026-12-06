@@ -5,6 +5,7 @@ import { HttpError } from "../http/errors"
 import { aggregateClassification } from "../p1/ocrAggregate"
 import type { JobDeps } from "./dispatch"
 import { enqueueJob, jobIdFor } from "./enqueue"
+import { logFailure } from "../log"
 import { JobError } from "./errors"
 import { isCompleteLegacyOcrJob, loadOcrSubject, OCR_JOB_TYPE, OCR_PAYLOAD_VERSION, recordLegacyOcr } from "./ocrJob"
 
@@ -39,6 +40,7 @@ export async function acceptLegacyOcrJob(jobId: string, data: DocumentData | und
     // FA-F04-002: only a permanent JobError is recorded and acknowledged. A retryable one
     // (a transient object-store read) is rethrown so the create trigger runs the drain again.
     if (err instanceof JobError && err.permanent) {
+      if (err.code === "object_unavailable") logFailure("ocr object unavailable", err)
       await recordLegacyOcr(jobId, firmId, { ocrStatus: "failed", ocrFailureCode: err.code })
       return
     }

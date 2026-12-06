@@ -42,6 +42,26 @@ export type DocumentObjectPutResult = {
 
 export type DocumentObjectBackendKind = "memory" | "fs" | "s3"
 
+/**
+ * A computed env read. The functions bundle replaces the identifier
+ * `process.env.NODE_ENV` with the string production, so a direct comparison is
+ * true inside the emulator and every non-S3 read throws. A computed read stays
+ * live: a deployed function still sees production, and the emulator does not.
+ */
+function envValue(name: string): string | undefined {
+  return process.env[name]
+}
+
+/**
+ * True only on a deployed production process. The functions emulator sets
+ * FUNCTIONS_EMULATOR and may use the memory or filesystem vault. A deploy
+ * does not set that variable, so fs and memory stay forbidden there.
+ */
+export function documentObjectDeployedProduction(): boolean {
+  if (envValue("FUNCTIONS_EMULATOR") === "true") return false
+  return envValue("NODE_ENV") === "production"
+}
+
 function explicitBackendFromEnv(): DocumentObjectBackendKind | null {
   const raw = process.env.SIKANDER_DOCUMENT_OBJECT_BACKEND?.trim().toLowerCase()
   if (!raw) return null
@@ -59,7 +79,7 @@ function explicitBackendFromEnv(): DocumentObjectBackendKind | null {
  */
 export function resolveDocumentObjectBackendKind(): DocumentObjectBackendKind {
   const explicit = explicitBackendFromEnv()
-  if (process.env.NODE_ENV === "production") {
+  if (documentObjectDeployedProduction()) {
     if (explicit === "fs" || explicit === "memory") {
       throw new DocumentObjectConfigurationError(
         "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
@@ -262,7 +282,7 @@ async function readPayload(storagePath: string): Promise<Buffer> {
     }
     return readS3Payload(storagePath)
   }
-  if (process.env.NODE_ENV === "production") {
+  if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
       "production document object reads require s3:// storage paths"
     )
@@ -281,7 +301,7 @@ async function deleteDocumentObjectStrict(storagePath: string): Promise<void> {
     await deleteS3Payload(storagePath, { strict: true })
     return
   }
-  if (process.env.NODE_ENV === "production") {
+  if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
       "production document object deletes require s3:// storage paths"
     )
@@ -303,7 +323,7 @@ export async function deleteDocumentObject(storagePath: string): Promise<void> {
     await deleteS3Payload(storagePath)
     return
   }
-  if (process.env.NODE_ENV === "production") {
+  if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
       "production document object deletes require s3:// storage paths"
     )
@@ -381,7 +401,7 @@ export async function restoreDocumentObjectFile(
         "document storage path uses s3:// but the active backend is not S3-compatible"
       )
     }
-  } else if (process.env.NODE_ENV === "production") {
+  } else if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
       "production document object restores require s3:// storage paths"
     )

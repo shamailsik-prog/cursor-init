@@ -22,6 +22,7 @@ import {
   filesystemPathForStoragePath,
   getImmutableDocumentObject,
   putImmutableDocumentObject,
+  documentObjectDeployedProduction,
   resetDocumentObjectStoreForTests,
   resolveDocumentObjectBackendKind,
   restoreDocumentObjectFile,
@@ -59,6 +60,7 @@ const VAULT_ENV = [
   "SIKANDER_DOCUMENT_OBJECT_S3_TIMEOUT_MS",
   "SIKANDER_DOCUMENT_OBJECT_S3_SETTLE_MS",
   "SIKANDER_MAX_UPLOAD_BYTES",
+  "FUNCTIONS_EMULATOR",
 ] as const
 const saved = new Map<string, string | undefined>()
 const BUCKET = "sikander-documents-contract"
@@ -96,6 +98,7 @@ function vaultOnS3(extra: Partial<Record<(typeof VAULT_ENV)[number], string | un
 /** All four S3 settings present, pointing nowhere (production paths that must refuse before any call). */
 const productionS3 = {
   NODE_ENV: "production",
+  FUNCTIONS_EMULATOR: undefined,
   SIKANDER_DOCUMENT_OBJECT_BACKEND: undefined,
   SIKANDER_DOCUMENT_OBJECT_S3_ENDPOINT: "https://account.r2.cloudflarestorage.com",
   SIKANDER_DOCUMENT_OBJECT_S3_BUCKET: BUCKET,
@@ -438,6 +441,19 @@ describe("backend choice", () => {
     expect(() => resolveDocumentObjectBackendKind()).toThrow(
       new DocumentObjectConfigurationError(
         "production requires S3-compatible document object storage (configure Cloudflare R2 / S3 env vars)"
+      )
+    )
+  })
+
+  it("the functions emulator may use the filesystem vault; a deploy may not", () => {
+    setEnv({ ...productionS3, FUNCTIONS_EMULATOR: "true", SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs", SIKANDER_DOCUMENT_OBJECT_ROOT: root })
+    expect(documentObjectDeployedProduction()).toBe(false)
+    expect(resolveDocumentObjectBackendKind()).toBe("fs")
+    setEnv({ FUNCTIONS_EMULATOR: undefined, SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs" })
+    expect(documentObjectDeployedProduction()).toBe(true)
+    expect(() => resolveDocumentObjectBackendKind()).toThrow(
+      new DocumentObjectConfigurationError(
+        "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
       )
     )
   })

@@ -1,7 +1,7 @@
 import { Timestamp, type DocumentData, type Transaction } from "firebase-admin/firestore"
 import type { Classification } from "@/platform/p1/types"
 import { getImmutableDocumentObject } from "@/platform/documents/documentObjectStore"
-import { DocumentObjectStoreError } from "@/platform/documents/documentObjectStoreTypes"
+import { DocumentObjectConfigurationError, DocumentObjectStoreError } from "@/platform/documents/documentObjectStoreTypes"
 import { newStore } from "@/platform/spine/store"
 import { adminDb } from "../admin"
 import { callP1Ocr, OcrAdmissionError, ocrTextId } from "../p1/ocrCall"
@@ -67,6 +67,7 @@ function permanent(code: string): JobError {
 
 /** A read that proves the object is not there. Timeouts, throttling and 5xx are not absence. */
 function objectIsAbsent(err: unknown): boolean {
+  if (typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === "ENOENT") return true
   if (err instanceof DocumentObjectStoreError) {
     if (err.httpStatus === 404) return true
     const code = (err.s3Code ?? "").toLowerCase()
@@ -122,7 +123,10 @@ export async function loadOcrSubject(
     const message = err instanceof Error ? err.message : ""
     if (message.includes("integrity") || message.includes("hash mismatch")) throw permanent("object_tampered")
     if (err instanceof DocumentObjectStoreError && err.failure === "integrity") throw permanent("object_tampered")
-    if (objectIsAbsent(err)) throw permanent("object_unavailable")
+    // A missing object, or a store this process cannot use, is permanent. A retryable
+    // throw here is what the functions emulator reports as an unhandled kill, and the
+    // legacy row stays queued. Timeouts and 5xx stay retryable below.
+    if (err instanceof DocumentObjectConfigurationError || objectIsAbsent(err)) throw permanent("object_unavailable")
     throw new JobError("object_unavailable")
   }
   if (bytes.length === 0) throw permanent("empty_object")

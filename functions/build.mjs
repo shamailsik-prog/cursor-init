@@ -42,6 +42,9 @@ await build({
   // Defence in depth: the deployed bundle is production whatever the host's NODE_ENV, so the test seams that
   // check it (p1TestSeam, p1OpsTestSeam; the set*ForTests refusals) stay inert. The route check and the
   // operator CLI are not deployed and keep the runtime value.
+  // Document-object production checks must not use this identifier. A direct comparison is folded
+  // true, and the emulator then refuses every memory and filesystem read. Those checks read
+  // process.env["NODE_ENV"] and FUNCTIONS_EMULATOR at runtime (documentObjectDeployedProduction).
   define: { "process.env.NODE_ENV": '"production"' },
   logLevel: "info",
 })

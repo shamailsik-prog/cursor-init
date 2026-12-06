@@ -557,6 +557,26 @@ describe.skipIf(!EMULATORS)("F04: a queued OCR job is picked up and completed (e
     expect((await adminDb().collection("p1_ocr_operations").doc(engineJobId).get()).get("calls")).toBe(1)
   })
 
+  it("an unavailable document store records object_unavailable and the trigger returns", async () => {
+    const firmId = await firm()
+    const doc = await seedDoc({ firmId, matterId: null, classification: "internal" })
+    const jobId = uniq("f04-unconfigured")
+    const row = legacyRow({ id: jobId, firmId, documentId: doc.docId, matterId: null, classification: "internal" })
+    await writeLegacy(row)
+    const key = process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+    delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+    try {
+      await expect(onJobCreatedCore(jobId, row, deps)).resolves.toBeUndefined()
+    } finally {
+      if (key === undefined) delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+      else process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY = key
+    }
+    const legacy = await adminDb().collection("jobs").doc(jobId).get()
+    expect(legacy.get("ocrStatus")).toBe("failed")
+    expect(legacy.get("ocrFailureCode")).toBe("object_unavailable")
+    expect(deps.dispatcher.tasks).toEqual([])
+  })
+
   it("FA-F04-002: a transient object-store error is retried, and a missing object stays permanent", async () => {
     const firmId = await firm()
     const matterId = await matter(firmId, "internal")
