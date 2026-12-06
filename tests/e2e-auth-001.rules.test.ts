@@ -22,7 +22,6 @@ import {
   serverTimestamp,
   setDoc,
   where,
-  type Firestore,
 } from "firebase/firestore"
 
 const PROVIDER_KEYS = [
@@ -155,7 +154,7 @@ afterAll(async () => {
   await env?.cleanup()
 })
 
-async function client(key: ActorKey): Promise<Firestore> {
+async function client(key: ActorKey) {
   const actor = ACTORS[key]
   const firebase = { sign_in_provider: "password", sign_in_second_factor: "phone" } as unknown as {
     sign_in_provider: "password"
