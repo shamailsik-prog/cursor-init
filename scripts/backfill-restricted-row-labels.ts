@@ -5,37 +5,54 @@
  * A missing label is filled. A stored label below the matter is raised. A label at or
  * above the matter is left.
  *
- * Dry-run by default; pass --apply to write. Idempotent. Refuses unless
- * FIRESTORE_EMULATOR_HOST is set, before any app is initialized, so this command
- * never writes a real project.
+ * Dry-run by default. It reports the count it would change in each collection and writes nothing.
+ * Pass --apply to write. On a real project, --apply also needs --confirm set to the same
+ * project id. Writes are batched. Each batch logs one audit line and a resume cursor.
+ *
+ * Emulator mode refuses unless FIRESTORE_EMULATOR_HOST is a loopback address, before
+ * initializeApp. Real-project mode requires --project. The id must be the staging project
+ * in infra/deploy-manifest.json. The production id also needs --allow-production.
+ * Any other id is refused. The guard runs before initializeApp.
  *
  *   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run backfill:restricted-row-labels -- [--apply]
- *
- * NOT run as part of this change. Run the stamp before deploying the firestore.rules that
- * require a label on matter_members lists.
+ *   npm run backfill:restricted-row-labels -- --project sikander-legal-os-stg
+ *   npm run backfill:restricted-row-labels -- --project sikander-legal-os-stg --apply --confirm sikander-legal-os-stg --marker /path/marker.json
  */
 import { applicationDefault, initializeApp } from "firebase-admin/app"
 import { getFirestore } from "firebase-admin/firestore"
 import {
-  assertRestrictedLabelEmulator,
   readRestrictedLabelRows,
   stampRestrictedRowLabel,
+  stampRestrictedRowLabelBatch,
 } from "./lib/restrictedRowLabelBackfillAdmin"
 import { runRestrictedRowLabelBackfill } from "./lib/restrictedRowLabelBackfillCli"
+import {
+  assertRestrictedLabelApplyConfirmed,
+  resolveRestrictedLabelTarget,
+  restrictedLabelFlag,
+  writeRestrictedLabelMarker,
+} from "./lib/restrictedRowLabelBackfillTarget"
 
 async function main(argv: string[]): Promise<void> {
-  assertRestrictedLabelEmulator()
-  const projectFlag = argv.indexOf("--project")
-  const projectId = projectFlag >= 0 ? argv[projectFlag + 1] : undefined
+  const target = resolveRestrictedLabelTarget(argv)
+  assertRestrictedLabelApplyConfirmed(argv, target)
+  const projectId = restrictedLabelFlag(argv, "--project")
+  const markerPath = restrictedLabelFlag(argv, "--marker")
   const app = initializeApp({
     ...(process.env.FIRESTORE_EMULATOR_HOST ? {} : { credential: applicationDefault() }),
     ...(projectId ? { projectId } : {}),
   })
   const db = getFirestore(app)
-  process.exitCode = await runRestrictedRowLabelBackfill(argv, {
-    load: () => readRestrictedLabelRows(db as never),
-    stamp: (planned) => stampRestrictedRowLabel(db as never, planned),
-  })
+  process.exitCode = await runRestrictedRowLabelBackfill(
+    argv,
+    {
+      load: () => readRestrictedLabelRows(db as never),
+      stamp: (planned) => stampRestrictedRowLabel(db as never, planned),
+      stampBatch: (planned) => stampRestrictedRowLabelBatch(db as never, planned),
+      recordMarker: markerPath ? (marker) => writeRestrictedLabelMarker(markerPath, marker) : undefined,
+    },
+    { target }
+  )
 }
 
 main(process.argv.slice(2)).catch((err: unknown) => {

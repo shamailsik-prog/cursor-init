@@ -96,6 +96,26 @@ export async function readRestrictedLabelRows(
 }
 
 /**
+ * The matter's label when the row should be raised to it. Null when the row is left:
+ * missing row or matter, firm mismatch, unknown non-empty label, or a label already at
+ * or above the matter.
+ */
+export function labelToStamp(
+  row: Record<string, unknown>,
+  matter: Record<string, unknown>
+): Classification | null {
+  if (!isClassification(matter.classification)) return null
+  if (typeof matter.firmId !== "string" || matter.firmId.length === 0 || matter.firmId !== row.firmId) return null
+  const stored = row.classification
+  if (isClassification(stored)) {
+    if (clearanceCovers(stored, matter.classification)) return null
+  } else if (!absentLabel(stored)) {
+    return null
+  }
+  return matter.classification
+}
+
+/**
  * Writes the matter's current label when the row has none, or when its stored label is below
  * the matter. A label at or above the matter is left. An unknown non-empty label is left.
  */
@@ -103,24 +123,47 @@ export async function stampRestrictedRowLabel(
   db: LabelAdminLike,
   planned: RestrictedLabelStamp
 ): Promise<"written" | "skipped"> {
-  const rowRef = db.collection(planned.collection).doc(planned.id)
-  const matterRef = db.collection("matters").doc(planned.matterId)
+  const result = await stampRestrictedRowLabelBatch(db, [planned])
+  return result.written === 1 ? "written" : "skipped"
+}
+
+/**
+ * One transaction for the batch: every read finishes before any update.
+ * A row that no longer needs the stamp is skipped inside the same transaction.
+ */
+export async function stampRestrictedRowLabelBatch(
+  db: LabelAdminLike,
+  planned: readonly RestrictedLabelStamp[]
+): Promise<{ written: number; skipped: number }> {
+  if (planned.length === 0) return { written: 0, skipped: 0 }
   return db.runTransaction(async (tx) => {
-    const rowSnap = await tx.get(rowRef)
-    const matterSnap = await tx.get(matterRef)
-    if (!rowSnap.exists || !matterSnap.exists) return "skipped"
-    const row = (rowSnap.data() ?? {}) as Record<string, unknown>
-    const matter = (matterSnap.data() ?? {}) as Record<string, unknown>
-    if (!isClassification(matter.classification)) return "skipped"
-    if (typeof matter.firmId !== "string" || matter.firmId.length === 0 || matter.firmId !== row.firmId) return "skipped"
-    const stored = row.classification
-    if (isClassification(stored)) {
-      if (clearanceCovers(stored, matter.classification)) return "skipped"
-    } else if (!absentLabel(stored)) {
-      return "skipped"
+    const loaded = []
+    for (const item of planned) {
+      const rowRef = db.collection(item.collection).doc(item.id)
+      const matterRef = db.collection("matters").doc(item.matterId)
+      loaded.push({
+        rowRef,
+        rowSnap: await tx.get(rowRef),
+        matterSnap: await tx.get(matterRef),
+      })
     }
-    const classification: Classification = matter.classification
-    tx.update(rowRef, { classification })
-    return "written"
+    let written = 0
+    let skipped = 0
+    for (const entry of loaded) {
+      if (!entry.rowSnap.exists || !entry.matterSnap.exists) {
+        skipped += 1
+        continue
+      }
+      const row = (entry.rowSnap.data() ?? {}) as Record<string, unknown>
+      const matter = (entry.matterSnap.data() ?? {}) as Record<string, unknown>
+      const classification = labelToStamp(row, matter)
+      if (!classification) {
+        skipped += 1
+        continue
+      }
+      tx.update(entry.rowRef, { classification })
+      written += 1
+    }
+    return { written, skipped }
   })
 }

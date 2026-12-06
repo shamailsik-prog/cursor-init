@@ -8,6 +8,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import { RESTRICTED_ROW_COLLECTIONS } from "@/platform/persistence/restrictedRowLabelBackfill"
+import { writeRestrictedLabelMarker, type RestrictedLabelMarker } from "../scripts/lib/restrictedRowLabelBackfillTarget"
 
 const ROOT = path.resolve(__dirname, "..")
 const GROUPS = [
@@ -71,6 +73,26 @@ sys.exit(99)
   writeFileSync(path.join(bin, "gcloud"), body)
   spawnSync("chmod", ["+x", path.join(bin, "gcloud")])
   return { bin, marker }
+}
+
+function labelMarker(projectId: string, kind: RestrictedLabelMarker["kind"], pending: number, mode: RestrictedLabelMarker["mode"] = "project"): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "s02-marker-"))
+  const file = path.join(dir, "marker.json")
+  const byCollection = Object.fromEntries(
+    RESTRICTED_ROW_COLLECTIONS.map((name) => [name, { change: 0, alreadyLabeled: 0, skipped: 0 }])
+  ) as RestrictedLabelMarker["byCollection"]
+  const marker: RestrictedLabelMarker = {
+    kind,
+    mode,
+    projectId,
+    pending,
+    written: 0,
+    skipped: 0,
+    batches: kind === "restricted-row-label-apply" ? 1 : 0,
+    byCollection,
+  }
+  writeRestrictedLabelMarker(file, marker)
+  return file
 }
 
 const ENV_OK: NodeJS.ProcessEnv = {
@@ -404,12 +426,26 @@ describe("staging deploy runbook order", () => {
     expect(hold.text).toContain("deploy hold is in force; refusing live apply")
   })
 
-  it("runs terraform stage 1, pg roles, env, preflight, firestore, functions, then the load balancer", () => {
+  it("runs terraform stage 1, pg roles, env, preflight, firestore, the label stamp, rules, functions, then the load balancer", () => {
     const ready = installGcloud("ready")
     const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-order-")), "state.json")
+    const marker = labelMarker("sikander-legal-os-stg", "restricted-row-label-apply", 0)
     const result = run(
       "scripts/staging-deploy-runbook.sh",
-      ["--step", "vercel-build", "--state", state, "--project", "sikander-legal-os-stg", "--profile", "staging"],
+      [
+        "--step",
+        "vercel-build",
+        "--state",
+        state,
+        "--project",
+        "sikander-legal-os-stg",
+        "--profile",
+        "staging",
+        "--confirm",
+        "sikander-legal-os-stg",
+        "--marker",
+        marker,
+      ],
       { ...ENV_OK, PATH: `${ready.bin}:${process.env.PATH}` }
     )
     expect(result.status, result.text).toBe(0)
@@ -419,6 +455,9 @@ describe("staging deploy runbook order", () => {
       "env",
       "preflight",
       "firestore",
+      "restricted-labels-dry-run",
+      "restricted-labels-apply",
+      "firestore-rules",
       "functions",
       "load-balancer",
       "vercel-build",
@@ -551,9 +590,23 @@ describe("staging deploy runbook order", () => {
   it("refuses the Vercel build step when the public URL is not https", () => {
     const ready = installGcloud("ready")
     const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-web-")), "state.json")
+    const marker = labelMarker("sikander-legal-os-stg", "restricted-row-label-apply", 0)
     const bad = run(
       "scripts/staging-deploy-runbook.sh",
-      ["--step", "vercel-build", "--state", state, "--project", "sikander-legal-os-stg", "--profile", "staging"],
+      [
+        "--step",
+        "vercel-build",
+        "--state",
+        state,
+        "--project",
+        "sikander-legal-os-stg",
+        "--profile",
+        "staging",
+        "--confirm",
+        "sikander-legal-os-stg",
+        "--marker",
+        marker,
+      ],
       {
         ...ENV_OK,
         PATH: `${ready.bin}:${process.env.PATH}`,
@@ -563,5 +616,112 @@ describe("staging deploy runbook order", () => {
     )
     expect(bad.status, bad.text).not.toBe(0)
     expect(bad.text).not.toContain("http://lb.example.test")
+  }, 180_000)
+})
+
+describe("restricted-row label steps before rules deploy", () => {
+  function chain(step: string, extra: string[] = [], project = "sikander-legal-os-stg") {
+    const ready = installGcloud("ready")
+    const bin = mkdtempSync(path.join(tmpdir(), "s02-label-bin-"))
+    const called = path.join(bin, "called")
+    writeFileSync(path.join(bin, "npm"), "#!/bin/sh\necho npm >> \"$CALLED\"\nexit 99\n")
+    writeFileSync(path.join(bin, "firebase"), "#!/bin/sh\necho firebase >> \"$CALLED\"\nexit 99\n")
+    spawnSync("chmod", ["+x", path.join(bin, "npm"), path.join(bin, "firebase")])
+    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-label-")), "state.json")
+    const result = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", step, "--state", state, "--project", project, "--profile", "staging", ...extra],
+      { ...ENV_OK, PATH: `${bin}:${ready.bin}:${process.env.PATH}`, CALLED: called }
+    )
+    return { ...result, called }
+  }
+
+  it("refuses apply without the operator confirmation and refuses rules without a marker", () => {
+    const apply = chain("restricted-labels-apply")
+    expect(apply.status, apply.text).not.toBe(0)
+    expect(apply.text).toContain("operator confirmation")
+    expect(apply.text).not.toContain("restricted-row label apply (not executed)")
+    expect(spawnSync("test", ["-f", apply.called]).status).not.toBe(0)
+
+    const rules = chain("firestore-rules", ["--confirm", "sikander-legal-os-stg"])
+    expect(rules.status, rules.text).not.toBe(0)
+    expect(rules.text).toContain("marker refused: missing")
+    expect(rules.text).not.toContain("firestore:rules")
+    expect(spawnSync("test", ["-f", rules.called]).status).not.toBe(0)
+  }, 180_000)
+
+  it("refuses a pending verification, an emulator marker, the wrong project, and a forged state file", () => {
+    const pending = labelMarker("sikander-legal-os-stg", "restricted-row-label-verify", 4)
+    const pendingRun = chain("firestore-rules", ["--confirm", "sikander-legal-os-stg", "--marker", pending])
+    expect(pendingRun.status, pendingRun.text).not.toBe(0)
+    expect(pendingRun.text).toContain("marker refused: pending")
+    expect(pendingRun.text).not.toContain("firestore:rules")
+
+    const emulator = labelMarker("sikander-legal-os-stg", "restricted-row-label-apply", 0, "emulator")
+    const emulatorRun = chain("firestore-rules", ["--confirm", "sikander-legal-os-stg", "--marker", emulator])
+    expect(emulatorRun.status, emulatorRun.text).not.toBe(0)
+    expect(emulatorRun.text).toContain("marker refused: mode")
+
+    const other = labelMarker("sikander-legal-os-prod", "restricted-row-label-apply", 0)
+    const otherRun = chain("firestore-rules", ["--confirm", "sikander-legal-os-stg", "--marker", other])
+    expect(otherRun.status, otherRun.text).not.toBe(0)
+    expect(otherRun.text).toContain("marker refused: project")
+
+    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-forged-rules-")), "state.json")
+    writeFileSync(state, JSON.stringify({ "firestore-rules": { status: "passed" }, "restricted-labels-apply": { status: "passed" } }))
+    const ready = installGcloud("ready")
+    const forged = run(
+      "scripts/staging-deploy-runbook.sh",
+      ["--step", "firestore-rules", "--state", state, "--project", "sikander-legal-os-stg", "--confirm", "sikander-legal-os-stg", "--profile", "staging"],
+      { ...ENV_OK, PATH: `${ready.bin}:${process.env.PATH}` }
+    )
+    expect(forged.status, forged.text).not.toBe(0)
+    expect(forged.text).toContain("marker refused: missing")
+  }, 180_000)
+
+  it("accepts a zero-pending verification and refuses production or an unknown project without writing", () => {
+    const clear = labelMarker("sikander-legal-os-stg", "restricted-row-label-verify", 0)
+    const passed = chain("firestore-rules", ["--confirm", "sikander-legal-os-stg", "--marker", clear])
+    expect(passed.status, passed.text).toBe(0)
+    expect(passed.text).toContain("firestore rules deploy command (not executed)")
+    expect(passed.text).toContain("--only firestore:rules")
+    expect(passed.text.indexOf("restricted-labels-dry-run")).toBeLessThan(passed.text.indexOf("restricted-labels-apply"))
+    expect(passed.text.indexOf("restricted-labels-apply")).toBeLessThan(passed.text.indexOf("firestore rules deploy command"))
+    expect(spawnSync("test", ["-f", passed.called]).status).not.toBe(0)
+
+    const prodEnv = path.join(mkdtempSync(path.join(tmpdir(), "s02-prod-env-")), "prod.env")
+    writeFileSync(
+      prodEnv,
+      [
+        "SIKANDER_DEPLOY_PROFILE=production",
+        "SIKANDER_INGRESS_SETTINGS=ALLOW_INTERNAL_AND_GCLB",
+        "TRUSTED_PROXY_HOPS=1",
+        "SIKANDER_CONSOLE_ALLOWED_ORIGINS=https://console.sikander.law",
+      ].join("\n")
+    )
+    const production = chain(
+      "restricted-labels-dry-run",
+      ["--profile", "production", "--functions-env", prodEnv],
+      "sikander-legal-os-prod"
+    )
+    expect(production.status, production.text).not.toBe(0)
+    expect(production.text).toContain("production project refused")
+
+    const allowed = chain(
+      "restricted-labels-dry-run",
+      ["--profile", "production", "--functions-env", prodEnv, "--allow-production"],
+      "sikander-legal-os-prod"
+    )
+    expect(allowed.status, allowed.text).toBe(0)
+    expect(allowed.text).toContain("--allow-production")
+
+    const unknown = chain(
+      "restricted-labels-dry-run",
+      ["--functions-env", path.join(ROOT, "functions/.env.sikander-legal-os-stg")],
+      "sikander-legal-os-stg-evil"
+    )
+    expect(unknown.status, unknown.text).not.toBe(0)
+    expect(unknown.text).toContain("project-id")
+    expect(unknown.text).not.toContain("restricted-row label dry-run")
   }, 180_000)
 })

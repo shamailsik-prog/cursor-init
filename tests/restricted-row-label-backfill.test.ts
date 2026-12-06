@@ -2,10 +2,16 @@
  * The restricted-row label stamp plans a missing classification from the row's matter
  * and raises a stored label that sits below the matter. The test never opens a Firebase project.
  */
+import { mkdtempSync } from "node:fs"
 import { readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { spawnSync } from "node:child_process"
 import { describe, expect, it } from "vitest"
 import {
   planRestrictedRowLabelBackfill,
+  RESTRICTED_ROW_COLLECTIONS,
+  type RestrictedLabelCollectionCounts,
   type RestrictedLabelInput,
   type RestrictedLabelRow,
   type RestrictedLabelStamp,
@@ -14,8 +20,17 @@ import {
   assertRestrictedLabelEmulator,
   readRestrictedLabelRows,
   stampRestrictedRowLabel,
+  stampRestrictedRowLabelBatch,
 } from "../scripts/lib/restrictedRowLabelBackfillAdmin"
 import { runRestrictedRowLabelBackfill } from "../scripts/lib/restrictedRowLabelBackfillCli"
+import {
+  assessRestrictedLabelMarker,
+  loadRestrictedLabelProjects,
+  resolveRestrictedLabelTarget,
+  writeRestrictedLabelMarker,
+  type RestrictedLabelMarker,
+  type RestrictedLabelTarget,
+} from "../scripts/lib/restrictedRowLabelBackfillTarget"
 
 const PROVIDER_KEYS = [
   "AI_GATEWAY_API_KEY",
@@ -148,35 +163,35 @@ describe("planRestrictedRowLabelBackfill", () => {
   })
 })
 
-describe("runRestrictedRowLabelBackfill", () => {
-  function harness(loaded: RestrictedLabelInput) {
-    const writes: RestrictedLabelStamp[] = []
-    const lines: string[] = []
-    const state = structuredClone(loaded)
-    return {
-      writes,
-      lines,
-      state,
-      deps: {
-        load: async () => state,
-        stamp: async (planned: RestrictedLabelStamp) => {
-          writes.push(planned)
-          const group =
-            planned.collection === "matter_members"
-              ? state.matterMembers
-              : planned.collection === "follow_ups"
-                ? state.followUps
-                : state.intimations
-          const target = group.find((item) => item.id === planned.id)
-          if (!target || typeof target.data.classification === "string" && target.data.classification !== "") return "skipped" as const
-          target.data = { ...target.data, classification: planned.classification }
-          return "written" as const
-        },
-        log: (line: string) => lines.push(line),
+function harness(loaded: RestrictedLabelInput) {
+  const writes: RestrictedLabelStamp[] = []
+  const lines: string[] = []
+  const state = structuredClone(loaded)
+  return {
+    writes,
+    lines,
+    state,
+    deps: {
+      load: async () => state,
+      stamp: async (planned: RestrictedLabelStamp) => {
+        writes.push(planned)
+        const group =
+          planned.collection === "matter_members"
+            ? state.matterMembers
+            : planned.collection === "follow_ups"
+              ? state.followUps
+              : state.intimations
+        const target = group.find((item) => item.id === planned.id)
+        if (!target || (typeof target.data.classification === "string" && target.data.classification !== "")) return "skipped" as const
+        target.data = { ...target.data, classification: planned.classification }
+        return "written" as const
       },
-    }
+      log: (line: string) => lines.push(line),
+    },
   }
+}
 
+describe("runRestrictedRowLabelBackfill", () => {
   it("dry-run does not write", async () => {
     const run = harness(input({ followUps: [row("fu-1", { firmId: "firm-a", matterId: "m-priv" })] }))
     expect(await runRestrictedRowLabelBackfill([], run.deps)).toBe(0)
@@ -324,13 +339,17 @@ describe("restricted-row label reader", () => {
     expect(routing.data().classification).toBe("internal")
   })
 
-  it("B08 the script refuses a project that is not the emulator, before it initializes", () => {
+  it("B08 the script resolves the target before it initializes", () => {
     const src = readFileSync(new URL("../scripts/backfill-restricted-row-labels.ts", import.meta.url), "utf8")
-    const guard = src.indexOf("assertRestrictedLabelEmulator(")
+    const resolver = readFileSync(new URL("../scripts/lib/restrictedRowLabelBackfillTarget.ts", import.meta.url), "utf8")
+    const resolveAt = src.indexOf("resolveRestrictedLabelTarget(")
+    const confirmAt = src.indexOf("assertRestrictedLabelApplyConfirmed(")
     const init = src.indexOf("initializeApp(")
-    expect(guard).toBeGreaterThan(-1)
-    expect(init).toBeGreaterThan(-1)
-    expect(guard).toBeLessThan(init)
+    expect(resolveAt).toBeGreaterThan(-1)
+    expect(confirmAt).toBeGreaterThan(resolveAt)
+    expect(init).toBeGreaterThan(confirmAt)
+    expect(resolver.indexOf("assertRestrictedLabelEmulator(")).toBeGreaterThan(-1)
+    expect(resolver.indexOf("assertRestrictedLabelEmulator(")).toBeLessThan(resolver.indexOf('return { mode: "emulator" }'))
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "" })).toThrow(/FIRESTORE_EMULATOR_HOST/)
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" })).not.toThrow()
     for (const host of ["   ", "firestore.googleapis.com", "10.0.0.5:8080", "0.0.0.0:8080", "127.0.0.1.evil.com", "example.com:8080"]) {
@@ -339,5 +358,287 @@ describe("restricted-row label reader", () => {
     for (const host of ["localhost:8080", "[::1]:8080", "127.0.0.2:8080"]) {
       expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).not.toThrow()
     }
+  })
+
+  it("U17: a dotted host is loopback only when it has four octets", () => {
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" })).not.toThrow()
+    for (const host of ["127.0.0:8080", "127.1:8080", "127.0.0.1.1:8080", "127.0.0.1.8:8080"]) {
+      expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).toThrow(/loopback/)
+    }
+  })
+
+  it("U20: an octet above 255 or a non-decimal octet is not loopback", () => {
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.255.255.255:8080" })).not.toThrow()
+    for (const host of [
+      "127.0.0.256:8080",
+      "127.0.0.999:8080",
+      "127.0.0.1e2:8080",
+      "127.0..1:8080",
+      "127.0.0.0255:8080",
+      "127.0.0.1:8080abc",
+      "127.0.0.1:",
+    ]) {
+      expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).toThrow(/loopback/)
+    }
+  })
+
+  it("U21: localhost and ::1 match the whole host, not a prefix or suffix", () => {
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "LOCALHOST:8080" })).not.toThrow()
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "::1:8080" })).not.toThrow()
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "  127.0.0.1:8080" })).not.toThrow()
+    for (const host of [
+      "localhost.evil.com:8080",
+      "evil.localhost:8080",
+      "notlocalhost:8080",
+      "localhost.:8080",
+      "[2001:db8::1]:8080",
+      "[::1%lo0]:8080",
+      "[::ffff:127.0.0.1]:8080",
+    ]) {
+      expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).toThrow(/loopback/)
+    }
+  })
+})
+
+function zeroCounts(): RestrictedLabelCollectionCounts {
+  return Object.fromEntries(
+    RESTRICTED_ROW_COLLECTIONS.map((name) => [name, { change: 0, alreadyLabeled: 0, skipped: 0 }])
+  ) as RestrictedLabelCollectionCounts
+}
+
+function markerFor(
+  projectId: string,
+  kind: RestrictedLabelMarker["kind"],
+  pending: number,
+  mode: RestrictedLabelMarker["mode"] = "project"
+): RestrictedLabelMarker {
+  const byCollection = zeroCounts()
+  if (pending > 0) byCollection.matter_members.change = pending
+  return {
+    kind,
+    mode,
+    projectId,
+    pending,
+    written: kind === "restricted-row-label-apply" ? pending : 0,
+    skipped: 0,
+    batches: kind === "restricted-row-label-apply" && pending > 0 ? 1 : 0,
+    byCollection,
+  }
+}
+
+describe("real-project restricted-row label gate", () => {
+  const projects = loadRestrictedLabelProjects()
+  const stagingId = "sikander-legal-os-stg"
+  const productionId = "sikander-legal-os-prod"
+
+  it("allowlist is the manifest staging id, and production is a separate id", () => {
+    expect(projects.staging).toEqual([stagingId])
+    expect(projects.production).toEqual([productionId])
+  })
+
+  it("dry-run reports a count per collection and writes nothing", async () => {
+    const run = harness(
+      input({
+        matterMembers: [row("m-priv_a", { firmId: "firm-a", matterId: "m-priv" })],
+        followUps: [row("fu-1", { firmId: "firm-a", matterId: "m-priv", classification: "privileged" })],
+      })
+    )
+    const recorded: RestrictedLabelMarker[] = []
+    expect(
+      await runRestrictedRowLabelBackfill(["--project", stagingId], {
+        ...run.deps,
+        recordMarker: (marker) => recorded.push(marker),
+      }, { target: { mode: "project", projectId: stagingId, production: false } })
+    ).toBe(0)
+    expect(run.writes).toEqual([])
+    expect(run.lines.join("\n")).toContain("collection matter_members change=1 alreadyLabeled=0 skipped=0")
+    expect(run.lines.join("\n")).toContain("collection follow_ups change=0 alreadyLabeled=1 skipped=0")
+    expect(run.lines.join("\n")).toContain("collection propositions change=0 alreadyLabeled=0 skipped=0")
+    expect(recorded[0]?.kind).toBe("restricted-row-label-verify")
+    expect(recorded[0]?.pending).toBe(1)
+    expect(recorded[0]?.mode).toBe("project")
+  })
+
+  it("refuses a real project that is not staging, and production without its flag", () => {
+    const env = { FIRESTORE_EMULATOR_HOST: "" }
+    expect(() => resolveRestrictedLabelTarget([], env, projects)).toThrow(/--project/)
+    for (const projectId of [`${stagingId}-evil`, stagingId.slice(0, -1), `${stagingId} `, "demo-sikander", productionId]) {
+      expect(() => resolveRestrictedLabelTarget(["--project", projectId], env, projects)).toThrow(/allowlist|production/)
+    }
+    expect(resolveRestrictedLabelTarget(["--project", stagingId], env, projects)).toEqual({
+      mode: "project",
+      projectId: stagingId,
+      production: false,
+    })
+    expect(
+      resolveRestrictedLabelTarget(["--project", productionId, "--allow-production"], env, projects)
+    ).toEqual({ mode: "project", projectId: productionId, production: true })
+  })
+
+  it("a loopback emulator stays emulator mode even when --project names staging", () => {
+    expect(
+      resolveRestrictedLabelTarget(["--project", stagingId, "--apply"], { FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" }, projects)
+    ).toEqual({ mode: "emulator" })
+    expect(() =>
+      resolveRestrictedLabelTarget(["--project", stagingId], { FIRESTORE_EMULATOR_HOST: "10.1.2.3:8080" }, projects)
+    ).toThrow(/loopback/)
+  })
+
+  it("real-project apply refuses a confirmation that is not the project id and does not load or stamp", async () => {
+    let loaded = 0
+    const target: RestrictedLabelTarget = { mode: "project", projectId: stagingId, production: false }
+    const deps = {
+      load: async () => {
+        loaded += 1
+        return input()
+      },
+      stamp: async () => "written" as const,
+    }
+    await expect(runRestrictedRowLabelBackfill(["--apply", "--project", stagingId], deps, { target })).rejects.toThrow(/confirm/)
+    await expect(
+      runRestrictedRowLabelBackfill(["--apply", "--project", stagingId, "--confirm", `${stagingId}-x`], deps, { target })
+    ).rejects.toThrow(/confirm/)
+    await expect(
+      runRestrictedRowLabelBackfill(["--apply", "--confirm", stagingId.toUpperCase(), "--project", stagingId], deps, { target })
+    ).rejects.toThrow(/confirm/)
+    expect(loaded).toBe(0)
+  })
+
+  it("real-project apply with the confirmation token batches writes, logs each batch, and records a marker", async () => {
+    const members = ["c", "a", "b"].map((id) => row(id, { firmId: "firm-a", matterId: "m-priv" }))
+    const run = harness(input({ matterMembers: members }))
+    const recorded: RestrictedLabelMarker[] = []
+    const target: RestrictedLabelTarget = { mode: "project", projectId: stagingId, production: false }
+    expect(
+      await runRestrictedRowLabelBackfill(
+        ["--apply", "--project", stagingId, "--confirm", stagingId],
+        { ...run.deps, recordMarker: (marker) => recorded.push(marker) },
+        { target, batchSize: 2 }
+      )
+    ).toBe(0)
+    expect(run.writes.map((item) => item.id)).toEqual(["a", "b", "c"])
+    const audit = run.lines.filter((line) => line.includes("audit batch="))
+    expect(audit).toHaveLength(2)
+    expect(audit[0]).toContain("batch=1 size=2")
+    expect(audit[0]).toContain("resumeAfter=matter_members/b")
+    expect(audit[1]).toContain("resumeAfter=matter_members/c")
+    expect(recorded[0]?.kind).toBe("restricted-row-label-apply")
+    expect(recorded[0]?.mode).toBe("project")
+    expect(recorded[0]?.pending).toBe(0)
+    expect(recorded[0]?.written).toBe(3)
+    expect(assessRestrictedLabelMarker(JSON.stringify(recorded[0]), stagingId).ok).toBe(true)
+  })
+
+  it("resume skips the reported prefix, and a failed batch does not record a marker", async () => {
+    const members = ["a", "b", "c"].map((id) => row(id, { firmId: "firm-a", matterId: "m-priv" }))
+    const resumed = harness(input({ matterMembers: members }))
+    const target: RestrictedLabelTarget = { mode: "project", projectId: stagingId, production: false }
+    await runRestrictedRowLabelBackfill(
+      ["--apply", "--confirm", stagingId, "--resume-after", "matter_members/a"],
+      resumed.deps,
+      { target, batchSize: 10 }
+    )
+    expect(resumed.writes.map((item) => item.id)).toEqual(["b", "c"])
+
+    const failed = harness(input({ matterMembers: members }))
+    const recorded: RestrictedLabelMarker[] = []
+    await expect(
+      runRestrictedRowLabelBackfill(
+        ["--apply", "--confirm", stagingId],
+        {
+          ...failed.deps,
+          recordMarker: (marker) => recorded.push(marker),
+          stampBatch: async (batch) => {
+            if (batch[0]?.id === "b") throw new Error("stopped")
+            return { written: batch.length, skipped: 0 }
+          },
+        },
+        { target, batchSize: 1 }
+      )
+    ).rejects.toThrow(/stopped/)
+    expect(recorded).toEqual([])
+    expect(failed.lines.some((line) => line.includes("resumeAfter=matter_members/a"))).toBe(true)
+  })
+
+  it("a second apply is a no-op batch and an emulator marker does not authorise rules", async () => {
+    const run = harness(input({ matterMembers: [row("m-priv_a", { firmId: "firm-a", matterId: "m-priv" })] }))
+    const target: RestrictedLabelTarget = { mode: "emulator" }
+    const recorded: RestrictedLabelMarker[] = []
+    await runRestrictedRowLabelBackfill(["--apply", "--project", stagingId], { ...run.deps, recordMarker: (marker) => recorded.push(marker) }, { target })
+    expect(await runRestrictedRowLabelBackfill(["--apply"], run.deps, { target })).toBe(0)
+    expect(run.lines.at(-1)).toContain("written=0")
+    expect(run.lines.some((line) => line.includes("audit batch=0"))).toBe(true)
+    expect(assessRestrictedLabelMarker(JSON.stringify(recorded[0]), stagingId)).toEqual({ ok: false, reason: "mode" })
+    const verify = markerFor(stagingId, "restricted-row-label-verify", 2)
+    expect(assessRestrictedLabelMarker(JSON.stringify(verify), stagingId)).toEqual({ ok: false, reason: "pending" })
+    const clear = markerFor(stagingId, "restricted-row-label-verify", 0)
+    expect(assessRestrictedLabelMarker(JSON.stringify(clear), stagingId).ok).toBe(true)
+    expect(assessRestrictedLabelMarker(JSON.stringify({ ...clear, projectId: productionId }), stagingId)).toEqual({
+      ok: false,
+      reason: "project",
+    })
+    expect(assessRestrictedLabelMarker("{", stagingId)).toEqual({ ok: false, reason: "parse" })
+    expect(assessRestrictedLabelMarker(JSON.stringify({ ...clear, pending: "0" }), stagingId)).toEqual({
+      ok: false,
+      reason: "shape",
+    })
+  })
+
+  it("the batch writer raises under-labelled rows and leaves the rest", async () => {
+    const low = { id: "low", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-priv", classification: "internal" }) }
+    const high = { id: "high", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-priv", classification: "privileged" }) }
+    const db = pagedDb({
+      matters: [{ id: "m-priv", exists: true, data: () => ({ firmId: "firm-a", classification: "privileged" }) }],
+      matter_members: [low, high],
+    })
+    const first = await stampRestrictedRowLabelBatch(db as never, [
+      { collection: "matter_members", id: "low", matterId: "m-priv", classification: "privileged" },
+      { collection: "matter_members", id: "high", matterId: "m-priv", classification: "privileged" },
+    ])
+    expect(first).toEqual({ written: 1, skipped: 1 })
+    expect(low.data().classification).toBe("privileged")
+    expect(high.data().classification).toBe("privileged")
+    const second = await stampRestrictedRowLabel(db as never, {
+      collection: "matter_members",
+      id: "low",
+      matterId: "m-priv",
+      classification: "privileged",
+    })
+    expect(second).toBe("skipped")
+  })
+
+  it("the process refuses a bad project and a bad confirmation before it can open a client", () => {
+    const tsx = path.join(process.cwd(), "node_modules/.bin/tsx")
+    const script = path.join(process.cwd(), "scripts/backfill-restricted-row-labels.ts")
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME }
+    const refused = spawnSync(tsx, [script, "--project", "not-a-project"], { cwd: process.cwd(), env, encoding: "utf8", timeout: 20_000 })
+    expect(refused.status).not.toBe(0)
+    expect(`${refused.stdout ?? ""}\n${refused.stderr ?? ""}`).toContain("allowlist")
+    const production = spawnSync(tsx, [script, "--project", productionId, "--apply", "--confirm", productionId], {
+      cwd: process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(production.status).not.toBe(0)
+    expect(`${production.stdout ?? ""}\n${production.stderr ?? ""}`).toContain("production")
+    const confirm = spawnSync(tsx, [script, "--project", stagingId, "--apply", "--confirm", "other"], {
+      cwd: process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(confirm.status).not.toBe(0)
+    expect(`${confirm.stdout ?? ""}\n${confirm.stderr ?? ""}`).toContain("confirm")
+    const dir = mkdtempSync(path.join(tmpdir(), "rlabel-marker-"))
+    const file = path.join(dir, "marker.json")
+    writeRestrictedLabelMarker(file, markerFor(stagingId, "restricted-row-label-apply", 1))
+    const checked = spawnSync(tsx, [path.join(process.cwd(), "scripts/check-restricted-label-marker.ts"), "--project", stagingId, "--marker", file], {
+      cwd: process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(checked.status).toBe(0)
   })
 })

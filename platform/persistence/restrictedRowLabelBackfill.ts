@@ -105,10 +105,44 @@ export function planRestrictedRowLabelBackfill(input: RestrictedLabelInput): Res
   return { stamps, alreadyLabeled, skipped }
 }
 
+export type RestrictedLabelCollectionCounts = Record<
+  RestrictedRowCollection,
+  { change: number; alreadyLabeled: number; skipped: number }
+>
+
+function collectionOf(key: string): RestrictedRowCollection | undefined {
+  const name = key.split("/")[0]
+  return RESTRICTED_ROW_COLLECTIONS.find((collection) => collection === name)
+}
+
+/** Counts the plan would change, leave, or skip, one row per restricted collection. */
+export function restrictedLabelCountsByCollection(plan: RestrictedLabelPlan): RestrictedLabelCollectionCounts {
+  const counts = Object.fromEntries(
+    RESTRICTED_ROW_COLLECTIONS.map((name) => [name, { change: 0, alreadyLabeled: 0, skipped: 0 }])
+  ) as RestrictedLabelCollectionCounts
+  for (const stamp of plan.stamps) counts[stamp.collection].change += 1
+  for (const key of plan.alreadyLabeled) {
+    const collection = collectionOf(key)
+    if (collection) counts[collection].alreadyLabeled += 1
+  }
+  for (const key of plan.skipped) {
+    const collection = collectionOf(key)
+    if (collection) counts[collection].skipped += 1
+  }
+  return counts
+}
+
 export function formatRestrictedRowLabelDryRun(plan: RestrictedLabelPlan): string {
   const lines = [
     `[backfill-restricted-row-labels] dry-run stamps=${plan.stamps.length} alreadyLabeled=${plan.alreadyLabeled.length} skipped=${plan.skipped.length}`,
   ]
+  const counts = restrictedLabelCountsByCollection(plan)
+  for (const collection of RESTRICTED_ROW_COLLECTIONS) {
+    const row = counts[collection]
+    lines.push(
+      `[backfill-restricted-row-labels] collection ${collection} change=${row.change} alreadyLabeled=${row.alreadyLabeled} skipped=${row.skipped}`
+    )
+  }
   for (const stamp of plan.stamps) {
     lines.push(`stamp ${stamp.collection}/${stamp.id} from matter ${stamp.matterId} classification=${stamp.classification}`)
   }
