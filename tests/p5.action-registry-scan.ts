@@ -108,11 +108,11 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
   },
   "functions/src/d4/drafts.ts:196": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
-    note: "loadDraftForCaller forwards `action`. Sources: drafts.ts:555 and :579 draft.edit, :639 and :763 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :982 draft.approve.",
+    note: "loadDraftForCaller forwards `action`. Sources: drafts.ts:555 and :579 draft.edit, :639 and :763 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :985 draft.approve.",
   },
   "functions/src/d4/gateOps.ts:531": {
     actions: ["draft.gate", "draft.approve"],
-    note: "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:744 draft.gate, :1011 draft.approve.",
+    note: "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:744 draft.gate, :1014 draft.approve.",
   },
   "services/d2-1/dispatch.ts:73": {
     actions: ["client.read", "draft", "list_matters", "research"],
