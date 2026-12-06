@@ -34,7 +34,7 @@ export class FeatureDisabledError extends Error {
   readonly flag: string
 
   constructor(step: string, flag: string) {
-    super(`${step}: disabled (${flag} is off)`)
+    super(`${step}: Switched off (${flag} is off)`)
     this.name = "FeatureDisabledError"
     this.flag = flag
   }
@@ -54,12 +54,12 @@ export function apiCallError(step: string, status: number, body: unknown): Error
   return new Error(formatApiErrorMessage(step, status, body))
 }
 
-/** How the /ops console reports a failed step: a frozen layer is a disabled notice, not an error. */
+/** How the /ops console reports a failed step. A frozen layer is switched off, never a success notice. */
 export function stepFailureOutcome(
   step: string,
   err: unknown
-): { kind: "notice" | "error"; message: string } {
-  if (err instanceof FeatureDisabledError) return { kind: "notice", message: err.message }
+): { kind: "switched_off" | "error"; message: string } {
+  if (err instanceof FeatureDisabledError) return { kind: "switched_off", message: err.message }
   return { kind: "error", message: err instanceof Error ? err.message : `${step} failed` }
 }
 

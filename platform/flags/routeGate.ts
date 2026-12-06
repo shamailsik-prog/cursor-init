@@ -83,6 +83,16 @@ async function auditRefusal(request: Request, session: HandlerSession, flag: Fea
   }
 }
 
+/** 404 feature_disabled, audited like a frozen route. No handler and no ticket. */
+export async function respondFeatureDisabled(
+  request: Request,
+  session: HandlerSession | null,
+  flag: FeatureFlag
+): Promise<Response> {
+  if (session) await auditRefusal(request, session, flag)
+  return featureDisabledResponse(flag)
+}
+
 export function gateByFlag(
   flag: FeatureFlag,
   handler: RouteHandler,

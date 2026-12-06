@@ -16,6 +16,9 @@ import {
   stepFailureOutcome,
   type ApiCallResult,
 } from "@/app/ops/api-call-helpers"
+import { outcomeForStep, type OpsStepJudgement } from "@/lib/console/ops-step-judgement"
+import { confirmedCall, judgedConsoleCall, recoverAllowedCall } from "@/lib/console/ops-judged-call"
+import { OpsLogBadge, OpsStepOutcome, type OpsShownOutcome } from "@/lib/console/ops-step-outcome"
 import {
   assertStepStillOwnsSession,
   beginStepOwner,
@@ -82,39 +85,39 @@ export function OperatorAuditConsole() {
   const [rebaselineTargetHours, setRebaselineTargetHours] = useState("4")
   const [fileText, setFileText] = useState(DEFAULT_FILE_TEXT)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [stepOutcome, setStepOutcome] = useState<OpsShownOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [logs, setLogs] = useState<ApiLog[]>([])
   const stepOwner = useRef<StepOwner>({ generation: 0, uid: "", runId: 0 })
+  const stepItems = useRef<OpsStepJudgement[]>([])
 
   function appendLog(log: ApiLog) {
     setLogs((prev) => [log, ...prev])
   }
 
-  async function runApiCallWithStatus(options: ApiCallOptions): Promise<ApiCallResult> {
-    const body = await bindSecondActorApproval(options.body, undefined, options.step)
+  function sendGuarded(options: ApiCallOptions, body: unknown) {
     const owner = stepOwner.current
     return guardedConsoleCall(owner, { ...options, body }, (log) => appendLog({ ...log, runId: owner.runId, uid: owner.uid, generation: owner.generation }))
   }
 
+  function runApiCallWithStatus(options: ApiCallOptions, mark?: { settled: boolean }): Promise<ApiCallResult> {
+    return judgedConsoleCall(options, mark, stepOwner.current, stepItems, () => bindSecondActorApproval(options.body, undefined, options.step), (body) => sendGuarded(options, body), appendLog)
+  }
+
   async function runApiCall(options: ApiCallOptions): Promise<unknown> {
     const result = await runApiCallWithStatus(options)
-    if (!result.ok) {
-      throw apiCallError(options.step, result.status, result.body)
-    }
+    if (!confirmedCall(options.step, result)) throw apiCallError(options.step, result.status, result.body)
     return result.body
   }
 
-  async function runApiCallAllowingStatuses(
-    options: ApiCallOptions,
-    allowedStatuses: readonly number[]
-  ): Promise<ApiCallResult> {
+  async function runApiCallAllowingStatuses(options: ApiCallOptions, allowedStatuses: readonly number[]): Promise<ApiCallResult> {
     const idempotentAction: IdempotentUserAction = {}
-    return runApiCallAllowingStatusesImpl({
-      step: options.step,
-      allowedStatuses,
-      execute: () => runApiCallWithStatus({ ...options, idempotentAction }),
-    })
+    const mark = { settled: false }
+    try {
+      return await runApiCallAllowingStatusesImpl({ step: options.step, allowedStatuses, execute: () => runApiCallWithStatus({ ...options, idempotentAction }, mark) })
+    } catch (err) {
+      return recoverAllowedCall(err, options.step, mark, stepItems)
+    }
   }
 
   function firstItemIdFromBody(body: unknown): string {
@@ -168,23 +171,23 @@ export function OperatorAuditConsole() {
   async function runStep(name: string, fn: () => Promise<void>) {
     const runId = beginStepOwner(stepOwner)
     const flowToken = consoleAuth.acquireFlow()
+    stepItems.current = []
     setBusy(true)
     setError(null)
-    setNotice(null)
+    setStepOutcome(null)
     try {
       await fn()
       assertStepStillOwnsSession(stepOwner.current)
-      setNotice(name)
+      setStepOutcome(outcomeForStep(name, stepItems.current))
     } catch (err) {
       if (isSessionSuperseded(err)) {
         noteCancelledStep(stepOwner.current.uid, stepOwner.current.generation, runId, [])
         setLogs((prev) => logsAfterCancel(prev, { uid: stepOwner.current.uid, generation: stepOwner.current.generation, runId }))
         return
       }
-      // A frozen layer (Erratum E-24) is a disabled state, not a failure.
+      if (stepItems.current.some((item) => !item.success)) return setStepOutcome(outcomeForStep(name, stepItems.current))
       const outcome = stepFailureOutcome(name, err)
-      if (outcome.kind === "notice") setNotice(outcome.message)
-      else setError(outcome.message)
+      setStepOutcome({ state: outcome.kind === "switched_off" ? "switched_off" : "client_error", message: outcome.message, summary: "", items: [] })
     } finally {
       forgetStepCalls(stepOwner.current)
       setBusy(false)
@@ -7098,7 +7101,8 @@ export function OperatorAuditConsole() {
               <Input className="h-11 rounded-none md:h-8" value={rebaselineTargetHours} onChange={(e) => setRebaselineTargetHours(e.target.value)} />
             </label>
           </div>
-          {(cancellationNoticeFor(sessionUserId) || notice) ? <p className="text-sm text-emerald-700">{cancellationNoticeFor(sessionUserId) || notice}</p> : null}
+          {cancellationNoticeFor(sessionUserId) ? <p className="text-sm text-emerald-700">{cancellationNoticeFor(sessionUserId)}</p> : null}
+          <OpsStepOutcome outcome={stepOutcome} />
           {error ? <p className="text-destructive text-sm">{error}</p> : null}
         </CardContent>
       </Card>
@@ -7292,9 +7296,7 @@ export function OperatorAuditConsole() {
                   logs.map((log) => (
                     <div key={log.id} className="space-y-2 border border-border p-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge className="rounded-none" variant={log.ok ? "default" : "destructive"}>
-                          {log.status}
-                        </Badge>
+                        <OpsLogBadge log={log} />
                         <p className="text-sm font-medium">{log.step}</p>
                         <p className="text-muted-foreground text-xs">{log.atIso}</p>
                       </div>

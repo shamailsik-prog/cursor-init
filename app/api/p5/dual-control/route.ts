@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server"
 import { mintSecondActorApproval } from "@/platform/auth/secondActorApproval"
+import { switchedOffFlagForAction } from "@/platform/auth/switchedOffAction"
 import { isMintedDualControlStep, namedSecondUid } from "@/platform/auth/secondActorBinding"
+import { respondFeatureDisabled } from "@/platform/flags/routeGate"
 import { enterSecondActorAudit } from "@/platform/audit/requestAudit"
 import { IdempotencyError, requireIdempotencyKey } from "@/platform/http/idempotency"
 import { withSession, type HandlerSession } from "@/platform/http/withSession"
@@ -59,6 +61,11 @@ async function handlePost(request: Request, session: HandlerSession | null) {
   if (headerFirm !== session.firmId) {
     return NextResponse.json({ error: "firm scope mismatch", code: "FIRM_MISMATCH" }, { status: 403 })
   }
+  // A switched-off action is refused here, before a ticket is minted. The
+  // preflight uses the same refusal so the console can stop before the prompt.
+  const frozen = switchedOffFlagForAction(step, session.firmId)
+  if (frozen) return respondFeatureDisabled(request, session, frozen)
+  if (record.preflight === true) return NextResponse.json({ live: true })
   const claimed = isMintedDualControlStep(step) ? namedSecondUid(step, filings, session.userId) ?? "" : ""
   const result = await mintSecondActorApproval({
     firstUid: session.userId,

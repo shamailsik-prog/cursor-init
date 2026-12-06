@@ -1,3 +1,4 @@
+import { FeatureDisabledError } from "@/app/ops/api-call-helpers"
 import { readLiveSession, refreshLiveBearerIfStale } from "@/lib/console/live-session"
 import { discardSecondActorAuth } from "@/lib/console/second-actor-auth"
 import { ensureSecondActor } from "@/lib/console/second-actor-prompt"
@@ -57,6 +58,32 @@ export async function requestSecondActorTicket(
   }
 }
 
+/** Ask the server whether this action is live. A switched-off action throws before any prompt or ticket. */
+export async function assertDualControlLive(
+  input: { sessionToken: string; firmId: string; step: string; label?: string },
+  fetchImpl: TicketFetch = fetch
+): Promise<void> {
+  const response = await fetchImpl("/api/p5/dual-control", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${input.sessionToken}`,
+      "X-Firm-Id": input.firmId,
+      "Content-Type": "application/json",
+      "Idempotency-Key": crypto.randomUUID(),
+    },
+    body: JSON.stringify({ preflight: true, step: input.step }),
+  })
+  const payload = (await response.json().catch(() => null)) as { error?: unknown; flag?: unknown; live?: unknown } | null
+  if (response.status === 404 && payload && payload.error === "feature_disabled") {
+    const flag = typeof payload.flag === "string" && payload.flag.trim() !== "" ? payload.flag : "feature flag"
+    throw new FeatureDisabledError(input.label || input.step, flag)
+  }
+  if (!response.ok || !payload || payload.live !== true) {
+    const message = payload && typeof payload.error === "string" ? payload.error : "Second actor approval was refused"
+    throw new Error(message)
+  }
+}
+
 /** Attach a second-actor ticket when this body is a dual-control step still naming the session. */
 export function bindSecondActorApproval(body: unknown, fetchImpl?: TicketFetch, stepLabel?: string): Promise<unknown> {
   const before = readLiveSession()
@@ -88,6 +115,10 @@ async function bindSecondActorApprovalOnce(body: unknown, fetchImpl?: TicketFetc
   const action = record.action
   if (typeof action !== "string" || !isMintedDualControlStep(action)) throw new Error("dual-control step is missing an action")
   const target = dualControlTargetId(action, record)
+  await assertDualControlLive(
+    { sessionToken: current.idToken, firmId: current.firmId, step: action, label: stepLabel },
+    fetchImpl
+  )
   try {
     const cred = await ensureSecondActor({ step: stepLabel || action, target })
     const after = readLiveSession()

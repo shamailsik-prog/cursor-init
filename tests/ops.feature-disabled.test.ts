@@ -14,7 +14,7 @@ describe("/ops console: calls into a frozen layer", () => {
     expect(err).toBeInstanceOf(FeatureDisabledError)
     expect((err as FeatureDisabledError).flag).toBe("LEGACY_GOVERNANCE_CHAINS")
     expect(err.message).toBe(
-      "Read ops activity reporting index: disabled (LEGACY_GOVERNANCE_CHAINS is off)"
+      "Read ops activity reporting index: Switched off (LEGACY_GOVERNANCE_CHAINS is off)"
     )
   })
 
@@ -34,10 +34,10 @@ describe("/ops console: calls into a frozen layer", () => {
     ).rejects.toBeInstanceOf(FeatureDisabledError)
   })
 
-  it("maps a failed console step: frozen layer -> notice, anything else -> error", () => {
+  it("maps a failed console step: frozen layer -> switched off, anything else -> error", () => {
     expect(
       stepFailureOutcome("Read ops", apiCallError("Read ops", 404, DISABLED_BODY))
-    ).toEqual({ kind: "notice", message: "Read ops: disabled (LEGACY_GOVERNANCE_CHAINS is off)" })
+    ).toEqual({ kind: "switched_off", message: "Read ops: Switched off (LEGACY_GOVERNANCE_CHAINS is off)" })
     expect(stepFailureOutcome("Seed matter", new Error("unknown actor"))).toEqual({
       kind: "error",
       message: "unknown actor",
