@@ -72,7 +72,7 @@ See also `functions/src/p1/README.md` and `functions/src/p2/README.md` for opera
 
 ## Security headers (S-03)
 
-`next.config.ts` sets these response headers on every path: `Content-Security-Policy` (including `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`.
+`next.config.ts` sets these response headers on every path: `Content-Security-Policy` (including `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`. `connect-src` allows https and the local Auth and Functions emulator on `127.0.0.1` and `localhost`.
 
 ## Required environment names (S-06)
 
