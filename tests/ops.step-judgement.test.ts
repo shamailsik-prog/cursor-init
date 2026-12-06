@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
-import { judgeOpsCall, outcomeForStep, summariseOpsItems } from "@/app/ops/step-judgement"
+import { judgeOpsCall, outcomeForStep, summariseOpsItems } from "@/lib/console/ops-step-judgement"
 
 const savedKeys: Record<string, string | undefined> = {}
 

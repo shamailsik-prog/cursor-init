@@ -12,17 +12,13 @@ import { useConsoleAuth } from "@/app/console-auth-provider"
 import { SessionActorPanel } from "@/app/session-actor-panel"
 import {
   apiCallError,
-  FeatureDisabledError,
   runApiCallAllowingStatuses as runApiCallAllowingStatusesImpl,
   stepFailureOutcome,
   type ApiCallResult,
 } from "@/app/ops/api-call-helpers"
-import {
-  judgeOpsLog,
-  outcomeForStep,
-  type OpsBatchState,
-  type OpsStepJudgement,
-} from "@/app/ops/step-judgement"
+import { outcomeForStep, type OpsStepJudgement } from "@/lib/console/ops-step-judgement"
+import { confirmedCall, judgedConsoleCall, recoverAllowedCall } from "@/lib/console/ops-judged-call"
+import { OpsLogBadge, OpsStepOutcome, type OpsShownOutcome } from "@/lib/console/ops-step-outcome"
 import {
   assertStepStillOwnsSession,
   beginStepOwner,
@@ -65,26 +61,6 @@ type ApiCallOptions = {
 const DEFAULT_FILE_TEXT =
   "%PDF-ops-audit% this payload proves ingest + workflow + court-ops + filing governance wiring."
 
-type StepOutcome = {
-  state: OpsBatchState
-  message: string
-  summary: string
-  items: OpsStepJudgement[]
-}
-
-function outcomeClass(state: OpsBatchState): string {
-  if (state === "success") return "text-sm text-emerald-700"
-  if (state === "switched_off") return "text-sm text-amber-900"
-  if (state === "not_found") return "text-sm text-orange-800"
-  if (state === "network_error") return "text-sm text-sky-900"
-  if (state === "server_error") return "text-sm font-medium text-destructive"
-  return "text-sm text-destructive"
-}
-
-function callTimedOut(err: unknown): boolean {
-  return err instanceof Error && err.message.startsWith("Console call timed out")
-}
-
 export function OperatorAuditConsole() {
   const consoleAuth = useConsoleAuth()
   const sessionUserId = consoleAuth.user?.uid ?? ""
@@ -109,7 +85,7 @@ export function OperatorAuditConsole() {
   const [rebaselineTargetHours, setRebaselineTargetHours] = useState("4")
   const [fileText, setFileText] = useState(DEFAULT_FILE_TEXT)
   const [busy, setBusy] = useState(false)
-  const [stepOutcome, setStepOutcome] = useState<StepOutcome | null>(null)
+  const [stepOutcome, setStepOutcome] = useState<OpsShownOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [logs, setLogs] = useState<ApiLog[]>([])
   const stepOwner = useRef<StepOwner>({ generation: 0, uid: "", runId: 0 })
@@ -119,91 +95,28 @@ export function OperatorAuditConsole() {
     setLogs((prev) => [log, ...prev])
   }
 
-  function remember(step: string, status: number, body: unknown) {
-    stepItems.current.push(judgeOpsLog({ step, status, responseBody: body }))
-  }
-
   function sendGuarded(options: ApiCallOptions, body: unknown) {
     const owner = stepOwner.current
     return guardedConsoleCall(owner, { ...options, body }, (log) => appendLog({ ...log, runId: owner.runId, uid: owner.uid, generation: owner.generation }))
   }
 
-  async function runApiCallWithStatus(options: ApiCallOptions, mark?: { settled: boolean }): Promise<ApiCallResult> {
-    const owner = stepOwner.current
-    try {
-      const body = await bindSecondActorApproval(options.body, undefined, options.step)
-      const result = await sendGuarded(options, body)
-      remember(options.step, result.status, result.body)
-      if (mark) mark.settled = true
-      return result
-    } catch (err) {
-      if (isSessionSuperseded(err) || callTimedOut(err)) throw err
-      if (err instanceof FeatureDisabledError) {
-        const body = { error: "feature_disabled", flag: err.flag }
-        appendLog({
-          id: crypto.randomUUID(),
-          step: options.step,
-          method: "POST",
-          url: "/api/p5/dual-control",
-          requestBody: { preflight: true },
-          status: 404,
-          ok: false,
-          responseBody: body,
-          atIso: new Date().toISOString(),
-          runId: owner.runId,
-          uid: owner.uid,
-          generation: owner.generation,
-        })
-        remember(options.step, 404, body)
-        if (mark) mark.settled = true
-        throw err
-      }
-      appendLog({
-        id: crypto.randomUUID(),
-        step: options.step,
-        method: options.method,
-        url: options.path,
-        requestBody: options.body ?? null,
-        status: 0,
-        ok: false,
-        responseBody: { error: { code: "request_failed" } },
-        atIso: new Date().toISOString(),
-        runId: owner.runId,
-        uid: owner.uid,
-        generation: owner.generation,
-      })
-      remember(options.step, 0, { error: { code: "request_failed" } })
-      if (mark) mark.settled = true
-      throw err
-    }
+  function runApiCallWithStatus(options: ApiCallOptions, mark?: { settled: boolean }): Promise<ApiCallResult> {
+    return judgedConsoleCall(options, mark, stepOwner.current, stepItems, () => bindSecondActorApproval(options.body, undefined, options.step), (body) => sendGuarded(options, body), appendLog)
   }
 
   async function runApiCall(options: ApiCallOptions): Promise<unknown> {
     const result = await runApiCallWithStatus(options)
-    const judged = judgeOpsLog({ step: options.step, status: result.status, responseBody: result.body })
-    if (!judged.success) throw apiCallError(options.step, result.status, result.body)
+    if (!confirmedCall(options.step, result)) throw apiCallError(options.step, result.status, result.body)
     return result.body
   }
 
-  async function runApiCallAllowingStatuses(
-    options: ApiCallOptions,
-    allowedStatuses: readonly number[]
-  ): Promise<ApiCallResult> {
+  async function runApiCallAllowingStatuses(options: ApiCallOptions, allowedStatuses: readonly number[]): Promise<ApiCallResult> {
     const idempotentAction: IdempotentUserAction = {}
     const mark = { settled: false }
     try {
-      return await runApiCallAllowingStatusesImpl({
-        step: options.step,
-        allowedStatuses,
-        execute: () => runApiCallWithStatus({ ...options, idempotentAction }, mark),
-      })
+      return await runApiCallAllowingStatusesImpl({ step: options.step, allowedStatuses, execute: () => runApiCallWithStatus({ ...options, idempotentAction }, mark) })
     } catch (err) {
-      if (isSessionSuperseded(err) || callTimedOut(err)) throw err
-      if (!mark.settled) remember(options.step, 0, { error: { code: "request_failed" } })
-      if (err instanceof FeatureDisabledError) {
-        return { ok: false, status: 404, body: { error: "feature_disabled", flag: err.flag } }
-      }
-      return { ok: false, status: 0, body: { error: err instanceof Error ? err.message : "request_failed" } }
+      return recoverAllowedCall(err, options.step, mark, stepItems)
     }
   }
 
@@ -255,13 +168,6 @@ export function OperatorAuditConsole() {
     return entity.id
   }
 
-  function showOutcome(name: string) {
-    const items = stepItems.current
-    const outcome = outcomeForStep(name, items)
-    setStepOutcome({ ...outcome, items })
-    setError(null)
-  }
-
   async function runStep(name: string, fn: () => Promise<void>) {
     const runId = beginStepOwner(stepOwner)
     const flowToken = consoleAuth.acquireFlow()
@@ -272,24 +178,16 @@ export function OperatorAuditConsole() {
     try {
       await fn()
       assertStepStillOwnsSession(stepOwner.current)
-      showOutcome(name)
+      setStepOutcome(outcomeForStep(name, stepItems.current))
     } catch (err) {
       if (isSessionSuperseded(err)) {
         noteCancelledStep(stepOwner.current.uid, stepOwner.current.generation, runId, [])
         setLogs((prev) => logsAfterCancel(prev, { uid: stepOwner.current.uid, generation: stepOwner.current.generation, runId }))
         return
       }
-      if (stepItems.current.some((item) => !item.success)) {
-        showOutcome(name)
-        return
-      }
+      if (stepItems.current.some((item) => !item.success)) return setStepOutcome(outcomeForStep(name, stepItems.current))
       const outcome = stepFailureOutcome(name, err)
-      setStepOutcome({
-        state: outcome.kind === "switched_off" ? "switched_off" : "client_error",
-        message: outcome.message,
-        summary: "",
-        items: [],
-      })
+      setStepOutcome({ state: outcome.kind === "switched_off" ? "switched_off" : "client_error", message: outcome.message, summary: "", items: [] })
     } finally {
       forgetStepCalls(stepOwner.current)
       setBusy(false)
@@ -7204,23 +7102,7 @@ export function OperatorAuditConsole() {
             </label>
           </div>
           {cancellationNoticeFor(sessionUserId) ? <p className="text-sm text-emerald-700">{cancellationNoticeFor(sessionUserId)}</p> : null}
-          {stepOutcome ? (
-            <div data-testid="ops-step-outcome" data-outcome={stepOutcome.state} className={outcomeClass(stepOutcome.state)}>
-              <p>{stepOutcome.message}</p>
-              {stepOutcome.items.length > 1 ? (
-                <>
-                  <ul className="mt-2 space-y-1">
-                    {stepOutcome.items.map((item, index) => (
-                      <li key={`${item.step}-${index}`} data-testid="ops-batch-item" data-outcome={item.state}>
-                        {item.message}
-                      </li>
-                    ))}
-                  </ul>
-                  <p data-testid="ops-batch-summary" className="mt-2">{stepOutcome.summary}</p>
-                </>
-              ) : null}
-            </div>
-          ) : null}
+          <OpsStepOutcome outcome={stepOutcome} />
           {error ? <p className="text-destructive text-sm">{error}</p> : null}
         </CardContent>
       </Card>
@@ -7411,20 +7293,10 @@ export function OperatorAuditConsole() {
                 {logs.length === 0 ? (
                   <p className="text-muted-foreground text-sm">No calls yet.</p>
                 ) : (
-                  logs.map((log) => {
-                    const judged = judgeOpsLog(log)
-                    return (
+                  logs.map((log) => (
                     <div key={log.id} className="space-y-2 border border-border p-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge
-                          className="rounded-none"
-                          variant={judged.success ? "default" : "destructive"}
-                          data-testid="ops-log-outcome"
-                          data-outcome={judged.state}
-                          data-http-status={String(log.status)}
-                        >
-                          {judged.success ? "Recorded" : judged.state} {log.status}
-                        </Badge>
+                        <OpsLogBadge log={log} />
                         <p className="text-sm font-medium">{log.step}</p>
                         <p className="text-muted-foreground text-xs">{log.atIso}</p>
                       </div>
@@ -7439,8 +7311,7 @@ export function OperatorAuditConsole() {
                         {JSON.stringify(log.responseBody, null, 2)}
                       </pre>
                     </div>
-                    )
-                  })
+                  ))
                 )}
               </div>
             </ScrollArea>
