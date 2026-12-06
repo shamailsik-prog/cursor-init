@@ -18,6 +18,7 @@ import { setFirmNumberingOp } from "../d1/client/numberingOp"
 import { getClientOp, listClientsOp, registerClientOp } from "../d1/client/ops"
 import { getConflictResultOp, getConflictTrailOp, recordPartnerWaiverOp, resolveReviewItemOp, runConflictCheckOp } from "../d1/conflict/ops"
 import { advanceStageOp, closeMatterOp, getMatterOp, listMattersOp, openMatterOp } from "../d1/matter/ops"
+import { generateExportOp } from "../d3/vault/generateExport"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
 import { unmergeEntityOp } from "../d1/entity/unmerge"
@@ -57,6 +58,8 @@ const D4_DRAFTING = "/api/d4/drafting"
 const D4_INTELLIGENCE = "/api/d4/intelligence"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
+/** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
+const D3_VAULT = "/api/d3/vault"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (path: string, handler: Operation, extra: Pick<Route, "redactReplay" | "idempotency"> = {}): Route => ({
@@ -107,6 +110,7 @@ export const ROUTES: readonly Route[] = [
   get(`${D1_MATTER}/listMatters`, listMattersOp),
   post(`${D1_MATTER}/advanceStage`, advanceStageOp),
   post(`${D1_MATTER}/closeMatter`, closeMatterOp),
+  post(`${D3_VAULT}/generateExport`, generateExportOp),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),
