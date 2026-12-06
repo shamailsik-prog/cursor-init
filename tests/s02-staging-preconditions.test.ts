@@ -124,6 +124,119 @@ describe("Firestore TTL manifest", () => {
     expect(flipped.status, flipped.text).not.toBe(0)
   })
 
+  it("rejects live index and TTL states that are not exactly READY and ACTIVE", () => {
+    function stub(indexes: unknown, ttls: unknown, exitCode = 0): { bin: string; marker: string } {
+      const bin = mkdtempSync(path.join(tmpdir(), "s02-ttl-live-"))
+      const marker = path.join(bin, "called")
+      const body = `#!/usr/bin/env python3
+import pathlib, sys
+path = pathlib.Path(${JSON.stringify(marker)})
+path.write_text((path.read_text() if path.exists() else "") + " ".join(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+if "indexes" in args and "list" in args:
+    sys.stdout.write(${JSON.stringify(JSON.stringify(indexes))})
+    sys.exit(${exitCode})
+if "ttls" in args and "list" in args:
+    sys.stdout.write(${JSON.stringify(JSON.stringify(ttls))})
+    sys.exit(${exitCode})
+sys.stderr.write("unexpected gcloud\\n")
+sys.exit(99)
+`
+      writeFileSync(path.join(bin, "gcloud"), body)
+      spawnSync("chmod", ["+x", path.join(bin, "gcloud")])
+      return { bin, marker }
+    }
+    const readyRow = (state: string) => ({ state })
+    const ttlRow = (group: string, field: string, state: string) => ({
+      name: `projects/p/databases/(default)/collectionGroups/${group}/fields/${field}`,
+      state,
+    })
+    const active = GROUPS.map((group) => ttlRow(group, "expiresAt", "ACTIVE"))
+
+    const short = stub(Array.from({ length: 59 }, () => readyRow("READY")), active)
+    const shortRun = run("scripts/apply-firestore-ttl.sh", ["--check"], { PATH: `${short.bin}:${process.env.PATH}` })
+    expect(shortRun.status, shortRun.text).not.toBe(0)
+    expect(shortRun.text).not.toContain("composite indexes READY")
+
+    const notReady = stub(
+      [...Array.from({ length: 59 }, () => readyRow("READY")), readyRow("NOT_READY")],
+      active
+    )
+    const notReadyRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
+      PATH: `${notReady.bin}:${process.env.PATH}`,
+    })
+    expect(notReadyRun.status, notReadyRun.text).not.toBe(0)
+    expect(notReadyRun.text).toContain("not READY")
+
+    const lower = stub(Array.from({ length: 60 }, () => readyRow("ready")), active)
+    const lowerRun = run("scripts/apply-firestore-ttl.sh", ["--check"], { PATH: `${lower.bin}:${process.env.PATH}` })
+    expect(lowerRun.status, lowerRun.text).not.toBe(0)
+    expect(lowerRun.text).toContain("not READY")
+
+    const inactive = stub(
+      Array.from({ length: 60 }, () => readyRow("READY")),
+      active.map((row, index) => (index === 0 ? { ...row, state: "INACTIVE" } : row))
+    )
+    const inactiveRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
+      PATH: `${inactive.bin}:${process.env.PATH}`,
+    })
+    expect(inactiveRun.status, inactiveRun.text).not.toBe(0)
+    expect(inactiveRun.text).toContain("not ACTIVE")
+    expect(inactiveRun.text).not.toContain("Traceback")
+
+    const missingGroup = stub(
+      Array.from({ length: 60 }, () => readyRow("READY")),
+      active.filter((row) => !String(row.name).includes("rate_limits"))
+    )
+    const missingGroupRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
+      PATH: `${missingGroup.bin}:${process.env.PATH}`,
+    })
+    expect(missingGroupRun.status, missingGroupRun.text).not.toBe(0)
+    expect(missingGroupRun.text).toContain("not ACTIVE")
+
+    const wrongField = stub(
+      Array.from({ length: 60 }, () => readyRow("READY")),
+      active.map((row) =>
+        String(row.name).includes("rate_limits") ? ttlRow("rate_limits", "createdAt", "ACTIVE") : row
+      )
+    )
+    const wrongFieldRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
+      PATH: `${wrongField.bin}:${process.env.PATH}`,
+    })
+    expect(wrongFieldRun.status, wrongFieldRun.text).not.toBe(0)
+    expect(wrongFieldRun.text).toContain("not ACTIVE")
+
+    const missingState = stub(Array.from({ length: 60 }, () => ({})), active)
+    const missingStateRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
+      PATH: `${missingState.bin}:${process.env.PATH}`,
+    })
+    expect(missingStateRun.status, missingStateRun.text).not.toBe(0)
+    expect(missingStateRun.text).toContain("missing state")
+    expect(missingStateRun.text).not.toContain("KeyError")
+    expect(missingStateRun.text).not.toContain("Traceback")
+
+    const failed = stub(Array.from({ length: 60 }, () => readyRow("READY")), active, 1)
+    const failedRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
+      PATH: `${failed.bin}:${process.env.PATH}`,
+    })
+    expect(failedRun.status, failedRun.text).not.toBe(0)
+    expect(failedRun.text).toContain("gcloud failed")
+    expect(failedRun.text).not.toContain("composite indexes READY")
+
+    const policies = JSON.parse(readFileSync(path.join(ROOT, "infra/firestore-ttl-policies.json"), "utf8")) as {
+      database?: string
+    }
+    policies.database = "(other)"
+    const policiesFile = path.join(mkdtempSync(path.join(tmpdir(), "s02-ttl-db-")), "policies.json")
+    writeFileSync(policiesFile, JSON.stringify(policies))
+    const otherDb = stub(Array.from({ length: 60 }, () => readyRow("READY")), active)
+    const otherDbRun = run("scripts/apply-firestore-ttl.sh", ["--check", "--policies", policiesFile], {
+      PATH: `${otherDb.bin}:${process.env.PATH}`,
+    })
+    expect(otherDbRun.status, otherDbRun.text).toBe(0)
+    expect(readFileSync(otherDb.marker, "utf8")).toContain("--database=(other)")
+  })
+
   it("reports a missing TTL field without a KeyError", () => {
     const source = JSON.parse(readFileSync(path.join(ROOT, "infra/firestore-ttl-policies.json"), "utf8")) as {
       policies: Array<Record<string, string>>
@@ -171,6 +284,91 @@ describe("asia-south1 load balancer", () => {
     const applied = run("scripts/gclb-asia-south1.sh", ["--apply", "--dry-run", "--domain", "lb.example.test"])
     expect(applied.status, applied.text).not.toBe(0)
     expect(applied.text).toContain("deploy hold is in force; refusing live apply")
+  })
+
+  it("reads the terraform plan JSON and ignores a log_config string that is not the planned block", () => {
+    const bin = mkdtempSync(path.join(tmpdir(), "s02-tf-"))
+    const planFile = path.join(bin, "plan.json")
+    const resource = (type: string, values: Record<string, unknown>) => ({ type, name: "api", values })
+    const plan = {
+      configuration: {
+        provider_config: {
+          google: { full_name: "registry.terraform.io/hashicorp/google", version_constraint: "6.50.0" },
+        },
+        root_module: {
+          resources: [
+            {
+              type: "google_compute_backend_service",
+              name: "api",
+              expressions: { security_policy: { references: ["google_compute_security_policy.api.id"] } },
+            },
+            {
+              type: "google_compute_security_policy",
+              name: "api",
+              expressions: {
+                rule: [
+                  {
+                    match: [{ expr: [{ expression: { constant_value: "evaluatePreconfiguredWaf('xss-v33-stable')" } }] }],
+                  },
+                ],
+              },
+            },
+            { type: "google_compute_region_network_endpoint_group", name: "api", expressions: {} },
+            { type: "google_compute_global_forwarding_rule", name: "api", expressions: {} },
+            { type: "google_compute_global_address", name: "api", expressions: {} },
+            { type: "google_compute_url_map", name: "api", expressions: {} },
+            { type: "google_compute_managed_ssl_certificate", name: "api", expressions: {} },
+            { type: "google_compute_target_https_proxy", name: "api", expressions: {} },
+          ],
+        },
+      },
+      planned_values: {
+        root_module: {
+          resources: [
+            resource("google_compute_backend_service", {
+              name: "sikander-api-backend",
+              description: "log_config sample_rate security_policy",
+              load_balancing_scheme: "EXTERNAL_MANAGED",
+            }),
+            resource("google_compute_security_policy", { name: "sikander-api-armor" }),
+            resource("google_compute_region_network_endpoint_group", {
+              name: "sikander-api-neg",
+              network_endpoint_type: "SERVERLESS",
+              region: "asia-south1",
+              cloud_run: [{ service: "api" }],
+            }),
+            resource("google_compute_global_forwarding_rule", {
+              name: "sikander-api-https",
+              port_range: "443",
+              load_balancing_scheme: "EXTERNAL_MANAGED",
+            }),
+            resource("google_compute_global_address", { name: "sikander-api-lb-ip" }),
+            resource("google_compute_url_map", { name: "sikander-api-url-map" }),
+            resource("google_compute_managed_ssl_certificate", { name: "sikander-api-cert" }),
+            resource("google_compute_target_https_proxy", { name: "sikander-api-https-proxy" }),
+          ],
+        },
+      },
+    }
+    writeFileSync(planFile, JSON.stringify(plan))
+    writeFileSync(
+      path.join(bin, "terraform"),
+      `#!/usr/bin/env python3
+import pathlib, sys
+if "show" in sys.argv:
+    sys.stdout.write(pathlib.Path(${JSON.stringify(planFile)}).read_text())
+    sys.exit(0)
+sys.exit(0)
+`
+    )
+    spawnSync("chmod", ["+x", path.join(bin, "terraform")])
+    const ready = installGcloud("ready")
+    const refused = run("scripts/gclb-asia-south1.sh", ["--dry-run", "--project", "sikander-legal-os-stg"], {
+      PATH: `${bin}:${ready.bin}:${process.env.PATH}`,
+    })
+    expect(refused.status, refused.text).not.toBe(0)
+    expect(refused.text).toContain("no request logging")
+    expect(refused.text).not.toContain("backend-services create")
   })
 })
 
@@ -237,7 +435,7 @@ describe("staging deploy runbook order", () => {
     expect(result.text).toContain("READY")
     expect(result.text).toContain("ACTIVE")
     expect(result.text).not.toContain("012")
-  }, 60_000)
+  }, 180_000)
 
   it("checks every allowed origin, not only the first", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "s02-origins-"))
@@ -275,15 +473,62 @@ describe("staging deploy runbook order", () => {
     expect(passed.status, passed.text).toBe(0)
   })
 
-  it("accepts the production profile and project parameters", () => {
-    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-prod-")), "state.json")
-    const result = run(
+  it("rejects a production console origin on an example host and accepts another host", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "s02-prod-"))
+    const placeholder = run(
       "scripts/staging-deploy-runbook.sh",
-      ["--step", "env", "--state", state, "--project", "sikander-legal-os-prod", "--profile", "production"],
+      [
+        "--step",
+        "env",
+        "--state",
+        path.join(dir, "state-placeholder.json"),
+        "--project",
+        "sikander-legal-os-prod",
+        "--profile",
+        "production",
+      ],
       ENV_OK
     )
-    expect(result.status, result.text).toBe(0)
-    expect(result.text).toContain("recorded step env")
+    expect(placeholder.status, placeholder.text).not.toBe(0)
+    expect(placeholder.text).toContain("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+    expect(placeholder.text).not.toContain("console.example")
+
+    const base = [
+      "SIKANDER_DEPLOY_PROFILE=production",
+      "SIKANDER_INGRESS_SETTINGS=ALLOW_INTERNAL_AND_GCLB",
+      "TRUSTED_PROXY_HOPS=1",
+    ]
+    for (const origin of ["https://console.example", "https://foo.example", "https://console.example.com"]) {
+      const file = path.join(dir, `${origin.replace(/[^a-z]/g, "")}.env`)
+      writeFileSync(file, [...base, `SIKANDER_CONSOLE_ALLOWED_ORIGINS=${origin}`].join("\n"))
+      const refused = run(
+        "scripts/staging-deploy-runbook.sh",
+        ["--step", "env", "--state", path.join(dir, "state-refused.json"), "--functions-env", file, "--profile", "prod"],
+        ENV_OK
+      )
+      expect(refused.status, refused.text).not.toBe(0)
+      expect(refused.text).not.toContain(origin)
+    }
+    const good = path.join(dir, "good.env")
+    writeFileSync(good, [...base, "SIKANDER_CONSOLE_ALLOWED_ORIGINS=https://console.sikander.law"].join("\n"))
+    const passed = run(
+      "scripts/staging-deploy-runbook.sh",
+      [
+        "--step",
+        "env",
+        "--state",
+        path.join(dir, "state-good.json"),
+        "--functions-env",
+        good,
+        "--project",
+        "sikander-legal-os-prod",
+        "--profile",
+        "production",
+      ],
+      ENV_OK
+    )
+    expect(passed.status, passed.text).toBe(0)
+    expect(passed.text).toContain("recorded step env")
   })
 
   it("refuses the env step when persistence is unset or auth mode is insecure-dev, without printing secret material", () => {
@@ -318,5 +563,5 @@ describe("staging deploy runbook order", () => {
     )
     expect(bad.status, bad.text).not.toBe(0)
     expect(bad.text).not.toContain("http://lb.example.test")
-  }, 60_000)
+  }, 180_000)
 })

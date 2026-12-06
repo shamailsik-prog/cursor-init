@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
+import { securityHeaders } from "./lib/console/content-security-policy";
 import { enforceFirebaseWebConfigAtBuild } from "./lib/console/firebase-web-config";
 import { enforceFunctionsApiBaseUrlAtBuild } from "./lib/console/functions-api-base-url-build";
 
@@ -22,42 +23,25 @@ enforceFirebaseWebConfigAtBuild();
 // A deployed build must inline an https load balancer origin for the
 // Functions `api` on both the public and the server variable. That includes
 // SIKANDER_DEPLOY_PROFILE staging/stage/prod/production (any case), an
-// unknown profile, VERCEL=1 with no VERCEL_ENV, VERCEL_ENV=production, and
+// unknown profile, a local profile when VERCEL is set or VERCEL_ENV is
+// exactly production or preview, VERCEL set with no VERCEL_ENV, any
+// VERCEL_ENV other than exactly preview (PREVIEW fails closed), and
 // NODE_ENV=production with no profile and no VERCEL_ENV. http is allowed
-// only for a local dev profile. A pull-request preview may omit the URL.
+// only for a local dev build, including CI when NODE_ENV=production, the
+// profile is local, and VERCEL is unset. A pull-request preview
+// (VERCEL_ENV exactly preview) with no profile may omit the URL.
 // The client reads process.env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL
 // directly so Next inlines whatever this check accepted.
 enforceFunctionsApiBaseUrlAtBuild();
-
-const SECURITY_HEADERS = [
-  {
-    key: "Content-Security-Policy",
-    value: [
-      "default-src 'self'",
-      "base-uri 'self'",
-      "object-src 'none'",
-      "frame-ancestors 'none'",
-      "form-action 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https:",
-      "font-src 'self' data:",
-      "connect-src 'self' https: wss: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*",
-      "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://*.google.com",
-    ].join("; "),
-  },
-  { key: "X-Frame-Options", value: "DENY" },
-  { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-];
 
 const nextConfig: NextConfig = {
   // Two local Next processes (E2E-API-002) set this so they do not share .next.
   // Unset, the directory is the Next default.
   distDir: configuredDistDir(),
   async headers() {
-    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+    // Evaluated for this build's environment. Loopback sources are not
+    // written into a staging or production routes manifest.
+    return [{ source: "/:path*", headers: securityHeaders(process.env) }];
   },
   // Next.js 16 blocks HMR from 127.0.0.1 unless listed; Preview and the
   // inspector must work on the IP URL as well as localhost.

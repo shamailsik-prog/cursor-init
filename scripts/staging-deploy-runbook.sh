@@ -165,6 +165,14 @@ for item in parts:
         refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
     if parsed.path not in ("", "/"):
         refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+    if profile in ("production", "prod"):
+        host = parsed.hostname.lower().rstrip(".")
+        labels = [label for label in host.split(".") if label]
+        if not labels or labels[-1] == "example":
+            refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
+        for reserved in ("example.com", "example.net", "example.org"):
+            if host == reserved or host.endswith("." + reserved):
+                refuse("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
 
 missing = []
 if os.environ.get("SIKANDER_PERSISTENCE_MODE", "").strip() != "firestore":

@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import { connectSrc, scriptSrc, securityHeaders } from "@/lib/console/content-security-policy"
 import {
   FUNCTIONS_API_BASE_URL_BUILD_REFUSAL,
   enforceFunctionsApiBaseUrlAtBuild,
@@ -132,6 +133,15 @@ describe("enforceFunctionsApiBaseUrlAtBuild", () => {
       "https://172.16.0.1",
       "https://172.31.255.1",
       "https://192.168.1.1",
+      "https://169.254.1.1",
+      "https://169.254.0.0",
+      "https://100.64.0.1",
+      "https://100.127.255.255",
+      "https://[::1]",
+      "https://[0:0:0:0:0:0:0:1]",
+      "https://[::ffff:8.8.8.8]",
+      "https://[::ffff:127.0.0.1]",
+      "https://foo.localhost",
       "https://lb.example.test.vercel.app",
       "https://vercel.app",
     ]) {
@@ -145,9 +155,44 @@ describe("enforceFunctionsApiBaseUrlAtBuild", () => {
       "https://172.15.0.1",
       "https://172.32.0.1",
       "https://192.169.0.1",
+      "https://169.255.1.1",
+      "https://100.63.0.1",
+      "https://100.128.0.1",
+      "https://8.8.8.8",
+      "https://notlocalhost.example.test",
     ]) {
       allows(both(value), value)
     }
+  })
+
+  it("ignores a local profile when VERCEL is set or VERCEL_ENV is production or preview, and keeps the CI path", () => {
+    const local = "http://127.0.0.1:15001/demo/asia-south1/api"
+    for (const profile of ["local", "dev", "development", "test"]) {
+      refuses({ VERCEL: "1", SIKANDER_DEPLOY_PROFILE: profile }, `${profile} with VERCEL set`)
+      refuses({ VERCEL_ENV: "production", SIKANDER_DEPLOY_PROFILE: profile }, `${profile} on production`)
+      refuses({ VERCEL_ENV: "preview", SIKANDER_DEPLOY_PROFILE: profile }, `${profile} on preview`)
+      allows(
+        {
+          NODE_ENV: "production",
+          SIKANDER_DEPLOY_PROFILE: profile,
+          NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: local,
+          SIKANDER_FUNCTIONS_API_BASE_URL: local,
+        },
+        `${profile} CI path`
+      )
+    }
+  })
+
+  it("fails closed when VERCEL_ENV is PREVIEW or any unknown value", () => {
+    refuses({ VERCEL: "1", VERCEL_ENV: "PREVIEW" }, "PREVIEW")
+    refuses({ VERCEL: "1", VERCEL_ENV: "Preview" }, "Preview")
+    refuses({ VERCEL: "1", VERCEL_ENV: "staging" }, "unknown VERCEL_ENV")
+    refuses({ VERCEL_ENV: "PRODUCTION" }, "PRODUCTION")
+    allows({ VERCEL: "1", VERCEL_ENV: "preview" }, "exact preview")
+    allows(
+      { NODE_ENV: "development", VERCEL: "1", VERCEL_ENV: "development" },
+      "exact vercel development"
+    )
   })
 
   it("allows http only for a local dev profile, including a path", () => {
@@ -193,13 +238,96 @@ describe("S-02 client inlining and next config", () => {
     expect(helper).toContain("process.env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL")
   })
 
-  it("runs the fail-closed check when the Next config loads and sets the security headers", () => {
+  it("runs the fail-closed check when the Next config loads and builds headers from the environment", () => {
     expect(nextConfig).toContain("enforceFunctionsApiBaseUrlAtBuild(")
-    expect(nextConfig).toContain("Content-Security-Policy")
-    expect(nextConfig).toContain("X-Frame-Options")
-    expect(nextConfig).toContain("X-Content-Type-Options")
-    expect(nextConfig).toContain("Referrer-Policy")
-    expect(nextConfig).toContain("Permissions-Policy")
+    expect(nextConfig).toContain("securityHeaders(process.env)")
+    expect(nextConfig).not.toContain("http://127.0.0.1:*")
+    expect(nextConfig).not.toContain("connect-src")
+    expect(nextConfig).not.toContain("unsafe-eval")
+    expect(nextConfig).not.toContain("https: wss:")
+    const headers = securityHeaders({
+      NODE_ENV: "production",
+      NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+      SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+    })
+    expect(headers.map((header) => header.key)).toEqual([
+      "Content-Security-Policy",
+      "X-Frame-Options",
+      "X-Content-Type-Options",
+      "Referrer-Policy",
+      "Permissions-Policy",
+    ])
+  })
+})
+
+const FIREBASE_CONNECT = [
+  "https://identitytoolkit.googleapis.com",
+  "https://securetoken.googleapis.com",
+  "https://firebaseinstallations.googleapis.com",
+  "https://firestore.googleapis.com",
+  "https://firebase.googleapis.com",
+  "https://www.googleapis.com",
+  "https://accounts.google.com",
+  "https://apis.google.com",
+  "https://*.firebaseapp.com",
+  "wss://*.firebaseio.com",
+].join(" ")
+
+const LOOPBACK_CONNECT = "http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*"
+
+describe("content security policy by build environment", () => {
+  function sources(directive: string): string[] {
+    return directive.split(" ").slice(1)
+  }
+
+  it("sets an exact connect-src for local, CI, preview, Vercel production, staging, and prod", () => {
+    const local = connectSrc({ NODE_ENV: "development" })
+    expect(local).toBe(`connect-src 'self' ${LOOPBACK_CONNECT} ${FIREBASE_CONNECT}`)
+    expect(scriptSrc({ NODE_ENV: "development" })).toBe("script-src 'self' 'unsafe-inline' 'unsafe-eval'")
+
+    const ci = connectSrc({
+      NODE_ENV: "production",
+      SIKANDER_DEPLOY_PROFILE: "local",
+      NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "http://127.0.0.1:15001/demo/asia-south1/api",
+      SIKANDER_FUNCTIONS_API_BASE_URL: "http://127.0.0.1:15001/demo/asia-south1/api",
+    })
+    expect(ci).toBe(`connect-src 'self' ${LOOPBACK_CONNECT} http://127.0.0.1:15001 ${FIREBASE_CONNECT}`)
+    expect(scriptSrc({ NODE_ENV: "production", SIKANDER_DEPLOY_PROFILE: "local" })).toContain("'unsafe-eval'")
+
+    const preview = connectSrc({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "preview" })
+    expect(preview).toBe(`connect-src 'self' ${FIREBASE_CONNECT}`)
+    expect(scriptSrc({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "preview" })).toBe(
+      "script-src 'self' 'unsafe-inline'"
+    )
+
+    const hosted = `connect-src 'self' ${HTTPS} ${FIREBASE_CONNECT}`
+    const vercelProduction = { NODE_ENV: "production" as const, VERCEL: "1", VERCEL_ENV: "production" }
+    expect(connectSrc({ ...vercelProduction, NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS })).toBe(hosted)
+    expect(scriptSrc(vercelProduction)).toBe("script-src 'self' 'unsafe-inline'")
+    expect(
+      connectSrc({
+        NODE_ENV: "production",
+        SIKANDER_DEPLOY_PROFILE: "staging",
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+      })
+    ).toBe(hosted)
+    expect(
+      connectSrc({
+        NODE_ENV: "production",
+        SIKANDER_DEPLOY_PROFILE: "production",
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: HTTPS,
+      })
+    ).toBe(hosted)
+
+    for (const directive of [preview, hosted]) {
+      expect(sources(directive)).not.toContain("https:")
+      expect(sources(directive)).not.toContain("wss:")
+      expect(directive).not.toContain("127.0.0.1")
+      expect(directive).not.toContain("localhost")
+      expect(directive).not.toContain("ws://")
+    }
+    expect(sources(local)).not.toContain("https:")
+    expect(sources(local)).not.toContain("wss:")
   })
 })
 

@@ -11,18 +11,25 @@
  * - SIKANDER_DEPLOY_PROFILE is staging, stage, prod, or production
  *   (trim and lowercase; "Staging" is staging)
  * - the profile is set and is not a local dev profile
- * - VERCEL=1 and VERCEL_ENV is unset
- * - VERCEL_ENV=production
+ * - the profile is local, dev, development, or test, and VERCEL is set
+ *   or VERCEL_ENV is exactly production or preview
+ * - VERCEL is set and VERCEL_ENV is unset
+ * - VERCEL_ENV is production, or any value other than exactly preview
+ *   or exactly development
  * - NODE_ENV=production and neither VERCEL_ENV nor a profile is set
  *
- * Local dev profiles are local, dev, development, and test. Vercel dev
- * (VERCEL_ENV=development) and a development or test NODE_ENV with no
- * profile are local too. http is allowed only there.
+ * Local dev profiles are local, dev, development, and test. They do not
+ * relax a build when VERCEL is set or VERCEL_ENV is exactly production or
+ * preview. VERCEL_ENV is matched exactly after trim: PREVIEW is not preview.
+ * VERCEL_ENV=development with no profile, and a development or test NODE_ENV
+ * with no profile and no VERCEL, are local. A CI build
+ * (NODE_ENV=production, a local profile, no VERCEL) stays local. http is
+ * allowed only on a local build.
  *
- * A pull-request preview (VERCEL_ENV=preview) with no profile may omit the
- * URL. A value it does set must still be https. The Vercel production
- * environment of legal-os-staging is what serves staging, and that
- * environment must set SIKANDER_DEPLOY_PROFILE=staging.
+ * A pull-request preview (VERCEL_ENV exactly preview) with no profile may
+ * omit the URL. A value it does set must still be https. The Vercel
+ * production environment of legal-os-staging is what serves staging, and
+ * that environment must set SIKANDER_DEPLOY_PROFILE=staging.
  * The refusal text is fixed: it names neither the variable nor the value.
  */
 
@@ -45,27 +52,49 @@ export function normalisedDeployProfile(env: NodeJS.ProcessEnv): string {
   return (env.SIKANDER_DEPLOY_PROFILE ?? "").trim().toLowerCase()
 }
 
+function vercelEnvExact(env: NodeJS.ProcessEnv): string {
+  return (env.VERCEL_ENV ?? "").trim()
+}
+
+function vercelIsSet(env: NodeJS.ProcessEnv): boolean {
+  return (env.VERCEL ?? "").trim() !== ""
+}
+
+/**
+ * A local-type profile must not turn the gate off on a hosted build.
+ * VERCEL set, or VERCEL_ENV exactly production or preview, ignores it.
+ */
+export function localProfileIgnoredOnHostedBuild(env: NodeJS.ProcessEnv): boolean {
+  const profile = normalisedDeployProfile(env)
+  if (!LOCAL_PROFILES.has(profile)) return false
+  const vercelEnv = vercelEnvExact(env)
+  if (vercelIsSet(env)) return true
+  return vercelEnv === "production" || vercelEnv === "preview"
+}
+
 export function isLocalDevFunctionsBuild(env: NodeJS.ProcessEnv): boolean {
+  if (localProfileIgnoredOnHostedBuild(env)) return false
   const profile = normalisedDeployProfile(env)
   if (LOCAL_PROFILES.has(profile)) return true
   if (profile !== "") return false
-  const vercelEnv = (env.VERCEL_ENV ?? "").trim().toLowerCase()
+  const vercelEnv = vercelEnvExact(env)
   if (vercelEnv === "development") return true
   if (vercelEnv !== "") return false
-  if ((env.VERCEL ?? "").trim() !== "") return false
+  if (vercelIsSet(env)) return false
   return env.NODE_ENV === "development" || env.NODE_ENV === "test"
 }
 
 /** True when a missing URL must fail the build. */
 export function requiresFunctionsApiBaseUrl(env: NodeJS.ProcessEnv): boolean {
   if (isLocalDevFunctionsBuild(env)) return false
+  if (localProfileIgnoredOnHostedBuild(env)) return true
   const profile = normalisedDeployProfile(env)
   if (profile !== "") return true
-  const vercelEnv = (env.VERCEL_ENV ?? "").trim().toLowerCase()
-  if (vercelEnv === "production") return true
-  if ((env.VERCEL ?? "").trim() !== "" && vercelEnv === "") return true
-  if (env.NODE_ENV === "production" && vercelEnv === "") return true
-  return false
+  const vercelEnv = vercelEnvExact(env)
+  if (vercelEnv === "preview") return false
+  if (vercelEnv !== "") return true
+  if (vercelIsSet(env)) return true
+  return env.NODE_ENV === "production"
 }
 
 function hostLabels(hostname: string): string[] {
@@ -84,9 +113,19 @@ function labelsEndWith(hostname: string, suffix: string): boolean {
   return tail.every((label, index) => host[host.length - tail.length + index] === label)
 }
 
+function bareHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "")
+}
+
+function isIpv4MappedHost(hostname: string): boolean {
+  return bareHost(hostname).startsWith("::ffff:")
+}
+
 function isPrivateOrLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "")
-  if (host === "localhost" || host === "::1" || host === "[::1]") return true
+  const host = bareHost(hostname)
+  if (host === "localhost" || host === "::1") return true
+  if (labelsEndWith(host, "localhost")) return true
+  if (isIpv4MappedHost(host)) return true
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
   if (!match) return false
   const octets = match.slice(1).map((part) => Number(part))
@@ -96,6 +135,8 @@ function isPrivateOrLoopbackHost(hostname: string): boolean {
   if (a === 0 || a === 10 || a === 127) return true
   if (a === 192 && b === 168) return true
   if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 169 && b === 254) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
   return false
 }
 

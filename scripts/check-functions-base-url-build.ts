@@ -88,6 +88,11 @@ function main(): void {
   assertThrows(env({ SIKANDER_DEPLOY_PROFILE: "PROD" }))
   assertThrows(env({ SIKANDER_DEPLOY_PROFILE: "not-a-profile" }))
   assertThrows(env({ VERCEL: "1" }))
+  assertThrows(env({ VERCEL: "1", SIKANDER_DEPLOY_PROFILE: "local" }))
+  assertThrows(env({ VERCEL: "1", VERCEL_ENV: "preview", SIKANDER_DEPLOY_PROFILE: "dev" }))
+  assertThrows(env({ VERCEL_ENV: "production", SIKANDER_DEPLOY_PROFILE: "test" }))
+  assertThrows(env({ VERCEL: "1", VERCEL_ENV: "PREVIEW" }))
+  assertThrows(env({ VERCEL: "1", VERCEL_ENV: "nope" }))
   assertThrows(env({ NODE_ENV: "production" }))
   assertThrows(
     env({

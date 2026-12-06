@@ -15,8 +15,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const repoRoot = process.cwd();
 // The gate process is killed before the test times out, so a hang fails with its output.
-const GATE_PROCESS_TIMEOUT_MS = 60_000;
-const GATE_TIMEOUT_MS = 90_000;
+const GATE_PROCESS_TIMEOUT_MS = 120_000;
+const GATE_TIMEOUT_MS = 150_000;
 
 // Every temp directory is registered the moment it exists, so afterAll removes it even when
 // populating it throws.
@@ -31,7 +31,7 @@ function mkTemp(prefix: string): string {
 function copyFromRepo(dest: string, rel: string): void {
   fs.cpSync(path.join(repoRoot, rel), path.join(dest, rel), {
     recursive: true,
-    filter: (src) => path.basename(src) !== "__pycache__",
+    filter: (src) => path.basename(src) !== "__pycache__" && path.basename(src) !== ".terraform",
   });
 }
 

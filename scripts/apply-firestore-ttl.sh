@@ -153,12 +153,20 @@ def record_state(record, label: str) -> str:
     return state.strip()
 
 def collection_group(record) -> str:
-    if isinstance(record, dict) and isinstance(record.get("collectionGroup"), str):
-        return record["collectionGroup"]
+    if isinstance(record, dict) and isinstance(record.get("collectionGroup"), str) and record["collectionGroup"].strip():
+        return record["collectionGroup"].strip()
     name = record.get("name") if isinstance(record, dict) else None
     if not isinstance(name, str) or "collectionGroups/" not in name:
         fail("TTL record is missing collectionGroup")
     return name.split("collectionGroups/", 1)[1].split("/", 1)[0]
+
+def ttl_field(record) -> str:
+    if isinstance(record, dict) and isinstance(record.get("field"), str) and record["field"].strip():
+        return record["field"].strip()
+    name = record.get("name") if isinstance(record, dict) else None
+    if not isinstance(name, str) or "/fields/" not in name:
+        fail("TTL record is missing field")
+    return name.split("/fields/", 1)[1].split("/", 1)[0]
 
 if mode == "check":
     index_raw = run_gcloud([
@@ -180,9 +188,8 @@ if mode == "check":
     for record in ttl_rows_live:
         if record_state(record, "TTL record") != "ACTIVE":
             fail("TTL field is not ACTIVE")
-        seen.add(collection_group(record))
-    missing = sorted(groups - seen)
-    if missing:
+        seen.add((collection_group(record), ttl_field(record)))
+    if not set(declared) <= seen:
         fail("TTL field is not ACTIVE")
     print("composite indexes READY")
     print("ttl policies ACTIVE")
