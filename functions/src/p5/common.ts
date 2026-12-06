@@ -36,6 +36,12 @@ export class CallAudit {
    * state commit together, and a second effect of the same operation cannot commit.
    */
   effects: EffectSink | undefined
+  /** The row's classification. Callers that know the included content set it; otherwise the row stays internal. */
+  classification: Classification = "internal"
+  /** matter.export: how many documents and matters this answer included. */
+  counts?: { documents: number; matters: number }
+  /** matter.export: record or package. */
+  exportKind?: "record" | "package"
   private readonly actorId: string
   private written = false
 
@@ -105,9 +111,11 @@ export class CallAudit {
       actorId: this.actorId,
       action: this.action,
       target: this.target,
-      classification: "internal" as Classification,
+      classification: this.classification,
       decision,
       reason,
+      ...(this.counts !== undefined ? { counts: this.counts } : {}),
+      ...(this.exportKind !== undefined ? { exportKind: this.exportKind } : {}),
     }
   }
 }

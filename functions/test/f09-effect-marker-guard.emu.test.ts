@@ -12,6 +12,7 @@ import * as d1ConflictOps from "../src/d1/conflict/ops"
 import * as d1EntityOps from "../src/d1/entity/ops"
 import * as d1EntityUnmerge from "../src/d1/entity/unmerge"
 import * as d1MatterOps from "../src/d1/matter/ops"
+import * as d3VaultExport from "../src/d3/vault/generateExport"
 import * as d4DoctypeOps from "../src/d4/doctypeOps"
 import * as d4Drafts from "../src/d4/drafts"
 import * as d4GateOps from "../src/d4/gateOps"
@@ -47,6 +48,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d1/entity/ops.ts", d1EntityOps],
   ["d1/entity/unmerge.ts", d1EntityUnmerge],
   ["d1/matter/ops.ts", d1MatterOps],
+  ["d3/vault/generateExport.ts", d3VaultExport],
   ["d4/doctypeOps.ts", d4DoctypeOps],
   ["d4/drafts.ts", d4Drafts],
   ["d4/gateOps.ts", d4GateOps],
@@ -394,6 +396,11 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
         "POST /api/p5/tenancy",
       ].sort(),
     )
+  })
+
+  it("the only rebuild POST is matter export, so a same-key retry runs the handler again", () => {
+    const rebuild = ROUTES.filter((r) => r.method !== "GET" && r.idempotency === "rebuild").map((r) => `${r.method} ${r.path}`)
+    expect(rebuild).toEqual(["POST /api/d3/vault/generateExport"])
   })
 
   it("covers every `once` POST route: each stages its allow row in a transaction, never calls audit.allow(), and writes nothing outside it unless allowlisted", () => {
