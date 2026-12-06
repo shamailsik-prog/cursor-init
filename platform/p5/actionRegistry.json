@@ -2453,7 +2453,7 @@
     },
     {
       "file": "functions/src/d1/matter/ops.ts",
-      "line": 452,
+      "line": 453,
       "via": "checkPermission",
       "binding": "parameter",
       "action": null,
@@ -2462,11 +2462,11 @@
         "matter.advance_stage",
         "matter.close"
       ],
-      "note": "gateMatter's action parameter. Sources: matter/ops.ts:475 matter.read, :574 matter.advance_stage, :621 matter.close."
+      "note": "gateMatter's action parameter. Sources: matter/ops.ts:476 matter.read, :575 matter.advance_stage, :622 matter.close."
     },
     {
       "file": "functions/src/d1/matter/ops.ts",
-      "line": 475,
+      "line": 476,
       "via": "gateMatter",
       "binding": "literal",
       "action": "matter.read",
@@ -2477,7 +2477,7 @@
     },
     {
       "file": "functions/src/d1/matter/ops.ts",
-      "line": 498,
+      "line": 499,
       "via": "decide",
       "binding": "literal",
       "action": "matter.read",
@@ -2488,7 +2488,7 @@
     },
     {
       "file": "functions/src/d1/matter/ops.ts",
-      "line": 536,
+      "line": 537,
       "via": "decide",
       "binding": "literal",
       "action": "matter.read",
@@ -2499,7 +2499,7 @@
     },
     {
       "file": "functions/src/d1/matter/ops.ts",
-      "line": 574,
+      "line": 575,
       "via": "gateMatter",
       "binding": "literal",
       "action": "matter.advance_stage",
@@ -2510,7 +2510,7 @@
     },
     {
       "file": "functions/src/d1/matter/ops.ts",
-      "line": 621,
+      "line": 622,
       "via": "gateMatter",
       "binding": "literal",
       "action": "matter.close",
