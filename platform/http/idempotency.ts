@@ -41,6 +41,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { NextResponse } from "next/server"
+import { brandClientError } from "@/platform/http/clientErrorBrand"
 import { errorResponse } from "@/platform/http/errors"
 import {
   CLAIM_LOST,
@@ -67,6 +68,7 @@ export class IdempotencyError extends Error {
   constructor(message = "Idempotency-Key header required") {
     super(message)
     this.name = "IdempotencyError"
+    brandClientError(this)
   }
 }
 

@@ -4,12 +4,15 @@
  * A code is forwarded only when it matches the allowlist spelling (lowercase
  * snake_case, bounded length). A sentence, an uppercase mask such as
  * REQUEST_FAILED, or an unknown 5xx stays off the wire. Validation keeps 400
- * and a field token in `reason`. A role refusal is 403 role_not_permitted.
- * The document vault is 503 vault_unconfigured. A workflow race loss is 409
- * workflow_conflict. Anything else on 5xx is a generic code plus a fixed
- * server log line that never includes the upstream message, a stack, a secret,
- * or an environment value.
+ * and an allowlisted field token in `reason`. A role refusal is 403
+ * role_not_permitted. A workflow race loss is 409 workflow_conflict. A vault
+ * failure is 503 vault_unconfigured, and the client sentence is chosen from
+ * the vault code. The Error message is never copied. Anything else on 5xx is
+ * a generic code plus a fixed server log line.
  */
+
+import { isBrandedClientError } from "@/platform/http/clientErrorBrand"
+import type { VaultConfigurationCode } from "@/platform/documents/documentObjectStoreTypes"
 
 const SAFE_CODE = /^[a-z][a-z0-9_]{0,63}$/
 const SAFE_FIELD = /^[a-z][a-z0-9_]{0,40}$/
@@ -25,12 +28,35 @@ const MASKS = new Set([
   "error",
 ])
 
+/** The only field tokens a client reason may carry. */
+const REASON_ALLOWLIST = new Set(["classification"])
+
+/**
+ * One fixed sentence per vault code. Unknown codes, and any Error message,
+ * use the generic sentence. Nothing here is read from the thrown text.
+ */
+export const VAULT_CLIENT_SENTENCES: Record<VaultConfigurationCode, string> = {
+  vault_key_missing: "document vault encryption key is not configured",
+  vault_key_malformed: "document vault encryption key is not valid",
+  vault_root_missing: "document vault storage root is not configured",
+  vault_backend_unsupported: "document vault storage backend is not configured",
+  vault_s3_unconfigured: "document vault object storage is not configured",
+  vault_s3_endpoint: "document vault object storage endpoint is not configured",
+  vault_s3_bucket: "document vault object storage bucket is not configured",
+  vault_s3_region: "document vault object storage region is not configured",
+  vault_s3_setting: "document vault object storage setting is not valid",
+}
+
+export const VAULT_GENERIC_SENTENCE = "document vault is not configured"
+
+const VAULT_SENTENCE_SET = new Set<string>([...Object.values(VAULT_CLIENT_SENTENCES), VAULT_GENERIC_SENTENCE])
+
 export type MappedClientError = {
   status: number
   code: string
   error: string
   reason?: string
-  /** Fixed log line. Never the upstream message. */
+  /** Fixed log line. Never the upstream message. Never copied onto the response. */
   logReason?: string
 }
 
@@ -53,6 +79,14 @@ function isSafeField(value: string): boolean {
   return SAFE_FIELD.test(value)
 }
 
+export function isAllowlistedReason(value: string): boolean {
+  return REASON_ALLOWLIST.has(value)
+}
+
+export function isAllowlistedVaultSentence(value: string): boolean {
+  return VAULT_SENTENCE_SET.has(value)
+}
+
 function readCode(body: unknown): string | undefined {
   if (!isObject(body)) return undefined
   if (typeof body.code === "string") return body.code
@@ -71,7 +105,7 @@ function readMessage(body: unknown): string | undefined {
 
 function readField(body: unknown): string | undefined {
   if (!isObject(body)) return undefined
-  return typeof body.reason === "string" && isSafeField(body.reason) ? body.reason : undefined
+  return typeof body.reason === "string" && isSafeField(body.reason) && isAllowlistedReason(body.reason) ? body.reason : undefined
 }
 
 function duckOf(err: unknown): Duck {
@@ -83,6 +117,12 @@ function duckOf(err: unknown): Duck {
     code: typeof record.code === "string" ? record.code : undefined,
     message: typeof record.message === "string" ? record.message : undefined,
   }
+}
+
+/** A status outside 4xx/5xx is not a client status. It never stays 2xx. */
+export function clampClientStatus(status: number): number {
+  if (status >= 400 && status <= 599) return status
+  return 500
 }
 
 function roleRefusal(): MappedClientError {
@@ -98,46 +138,29 @@ function belowMatter(): MappedClientError {
   }
 }
 
-function vault(message?: string): MappedClientError {
+function vaultSentence(selector: string | undefined, message: string | undefined): string {
+  if (selector && Object.prototype.hasOwnProperty.call(VAULT_CLIENT_SENTENCES, selector)) {
+    return VAULT_CLIENT_SENTENCES[selector as VaultConfigurationCode]
+  }
+  if (message && isAllowlistedVaultSentence(message)) return message
+  return VAULT_GENERIC_SENTENCE
+}
+
+function vault(selector?: string, message?: string): MappedClientError {
   return {
     status: 503,
     code: "vault_unconfigured",
-    error: vaultClientText(message),
+    error: vaultSentence(selector, message),
     logReason: "vault_unconfigured: document object store is not configured",
   }
-}
-
-/**
- * The route's own configuration sentence may reach the client. A parenthetical,
- * a `value:` tail, or a long hex run is a secret or a raw setting and is removed.
- * The log line stays the fixed reason and never carries this text.
- */
-function vaultClientText(message: string | undefined): string {
-  const fallback = "document vault is not configured"
-  if (!message) return fallback
-  const cleaned = message.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+value:\s+\S.*$/i, "").trim()
-  if (
-    cleaned.length > 0 &&
-    cleaned.length <= 240 &&
-    !/[\r\n]/.test(cleaned) &&
-    isVaultText(cleaned) &&
-    !/[0-9a-f]{32,}/i.test(cleaned)
-  ) {
-    return cleaned
-  }
-  return fallback
 }
 
 function workflowConflict(): MappedClientError {
   return { status: 409, code: "workflow_conflict", error: "workflow conflict" }
 }
 
-function isVaultText(message: string): boolean {
-  // Configuration sentences only. A path-safety error that mentions a document
-  // object is not one of these. The sentence may be returned; it is never logged.
-  return /encryption[_ ]key|DOCUMENT_OBJECT_ROOT|DOCUMENT_OBJECT_BACKEND|document object store is not configured|document vault is not configured|S3-compatible document object/i.test(
-    message
-  )
+function isVaultSelector(code: string | undefined): boolean {
+  return code === "vault_unconfigured" || (code !== undefined && Object.prototype.hasOwnProperty.call(VAULT_CLIENT_SENTENCES, code))
 }
 
 function known(code: string | undefined, message: string | undefined): MappedClientError | undefined {
@@ -151,7 +174,7 @@ function known(code: string | undefined, message: string | undefined): MappedCli
     return belowMatter()
   }
   if (code === "workflow_conflict" || message === "workflow conflict") return workflowConflict()
-  if (code === "vault_unconfigured" || (message !== undefined && isVaultText(message))) return vault(message)
+  if (isVaultSelector(code)) return vault(code, message)
   return undefined
 }
 
@@ -160,8 +183,14 @@ function generic5xx(status: number): MappedClientError {
   return { status: http, code: "request_failed", error: "request_failed", logReason: `${http} request_failed` }
 }
 
+function upstreamRefusal(): MappedClientError {
+  return { status: 502, code: "request_failed", error: "request_failed", logReason: "502 request_failed" }
+}
+
 export function mappedBody(mapped: MappedClientError): { error: string; code: string; reason?: string } {
-  return { error: mapped.error, code: mapped.code, ...(mapped.reason ? { reason: mapped.reason } : {}) }
+  const body: { error: string; code: string; reason?: string } = { error: mapped.error, code: mapped.code }
+  if (mapped.reason && isAllowlistedReason(mapped.reason)) body.reason = mapped.reason
+  return body
 }
 
 /** A fixed reason line. The upstream message is not included. */
@@ -171,7 +200,9 @@ export function logMappedReason(scope: string, mapped: MappedClientError): void 
 
 /**
  * The Functions mirror's view of a Next core response. Specific allowlisted
- * codes keep their status. A known refusal is recovered from a generic mask.
+ * codes keep their status, clamped to 4xx/5xx. A known refusal is recovered
+ * from a generic mask. A vault sentence is used only when it is one of the
+ * fixed sentences.
  */
 export function mapCoreResponse(body: unknown, status: number): MappedClientError {
   const code = readCode(body)
@@ -179,22 +210,25 @@ export function mapCoreResponse(body: unknown, status: number): MappedClientErro
   const field = readField(body)
   const match = known(code, message)
   if (match) {
+    const mapped = { ...match, status: clampClientStatus(match.status) }
+    // A vault failure always keeps its fixed log line. A specific code that
+    // was already on the wire does not grow an extra log.
+    if (mapped.code === "vault_unconfigured") return mapped
     const masked = code === undefined || !isSafeClientCode(code) || MASKS.has(code)
-    if (!masked) return withoutLog(match)
-    return match
+    if (!masked) return withoutLog(mapped)
+    return mapped
   }
   if (code && isSafeClientCode(code) && !MASKS.has(code)) {
-    const http = status >= 400 && status <= 599 ? status : 400
-    return { status: http, code, error: code, ...(field ? { reason: field } : {}) }
+    return { status: clampClientStatus(status), code, error: code, ...(field ? { reason: field } : {}) }
   }
   if (status === 400) return { status: 400, code: "invalid_request", error: "invalid request", ...(field ? { reason: field } : {}) }
   if (status === 403) return { status: 403, code: "forbidden", error: "forbidden" }
   if (status === 404) return { status: 404, code: "not_found", error: "not found" }
   if (status === 409) return { status: 409, code: "conflict", error: "conflict" }
   if (status === 413) return { status: 413, code: "payload_too_large", error: "payload too large" }
-  if (status >= 500) return generic5xx(status)
-  const http = status >= 400 && status <= 599 ? status : 500
-  return { status: http, code: "request_failed", error: "request_failed" }
+  if (status >= 500 && status <= 599) return generic5xx(status)
+  if (status >= 400 && status <= 599) return { status, code: "request_failed", error: "request_failed" }
+  return { status: 500, code: "request_failed", error: "request_failed", logReason: "500 request_failed" }
 }
 
 function withoutLog(mapped: MappedClientError): MappedClientError {
@@ -206,26 +240,36 @@ function withoutLog(mapped: MappedClientError): MappedClientError {
   }
 }
 
+function vaultCodeOf(err: object): string | undefined {
+  const code = (err as { vaultCode?: unknown }).vaultCode
+  return typeof code === "string" ? code : undefined
+}
+
 /**
- * A thrown refusal from a route or a service. `null` means this is not a
- * client refusal the proxy knows: the caller decides the generic answer.
- * Recognises a PublicError from another module copy by its fields, not only
- * by `instanceof`.
+ * A thrown refusal from our own branded errors. `null` means the caller
+ * decides the generic answer. An upstream error that already carries a status
+ * or a code (for example 401 invalid_grant) is a generic 502. Its message is
+ * not copied.
  */
 export function mapThrown(err: unknown): MappedClientError | null {
+  if (isBrandedClientError(err) && err !== null && typeof err === "object" && (err as { name?: unknown }).name === "DocumentObjectConfigurationError") {
+    return vault(vaultCodeOf(err))
+  }
+  if (!isBrandedClientError(err)) {
+    const duck = duckOf(err)
+    if (typeof duck.status === "number" || (typeof duck.code === "string" && duck.code.length > 0)) return upstreamRefusal()
+    return null
+  }
   const duck = duckOf(err)
-  if (duck.name === "DocumentObjectConfigurationError") return vault(duck.message)
   const match = known(duck.code, duck.message)
-  if (match) return match
+  if (match) return { ...match, status: clampClientStatus(match.status) }
   if (duck.code && isSafeClientCode(duck.code) && !MASKS.has(duck.code) && typeof duck.status === "number") {
-    const http = duck.status >= 400 && duck.status <= 599 ? duck.status : 400
-    return { status: http, code: duck.code, error: duck.code }
+    return { status: clampClientStatus(duck.status), code: duck.code, error: duck.code }
   }
   return null
 }
 
 /** A PublicError-shaped refusal, including one constructed by another module copy. */
 export function isNamedClientError(err: unknown): boolean {
-  const duck = duckOf(err)
-  return duck.name === "PublicError" || duck.name === "IdempotencyError" || duck.name === "CorpusUnavailableError"
+  return isBrandedClientError(err)
 }

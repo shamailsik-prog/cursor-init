@@ -7,8 +7,7 @@ import { actionOf, getQuery, isAction, refuseUndeclaredBody } from "@/platform/h
 import { withSession } from "@/platform/http/withSession"
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_COURT_OPS } from "@/platform/authority/f02Routes"
-import { REQUEST_FAILED_CODE, publicErrorMessage } from "@/platform/http/errors"
-import { isNamedClientError, logMappedReason, mappedBody, mapThrown } from "@/platform/http/clientErrorPassthrough"
+import { logMappedReason, mappedBody, mapThrown } from "@/platform/http/clientErrorPassthrough"
 import {
   beginIdempotentRequest,
   IdempotencyError,
@@ -165,8 +164,13 @@ async function handleGet(request: Request) {
       nextCursor: queue.nextCursor,
     })
   } catch (err) {
-    const message = publicErrorMessage(err, "queue read failed")
-    return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
+    const mapped = mapThrown(err)
+    if (mapped) {
+      logMappedReason("court-ops", mapped)
+      return NextResponse.json(mappedBody(mapped), { status: mapped.status })
+    }
+    console.error("[api] court-ops: internal")
+    return NextResponse.json({ error: "internal", code: "internal" }, { status: 500 })
   }
 }
 
@@ -185,7 +189,9 @@ async function handlePost(request: Request) {
     key = requireIdempotencyKey(request)
   } catch (err) {
     const message =
-      err instanceof IdempotencyError ? err.message : "Idempotency-Key header required"
+      err instanceof IdempotencyError && err.message === "Idempotency-Key must be UUID v4"
+        ? "Idempotency-Key must be UUID v4"
+        : "Idempotency-Key header required"
     return NextResponse.json({ error: message }, { status: 400 })
   }
 
@@ -277,7 +283,7 @@ async function handlePost(request: Request) {
         target = resolveCourtOpsAckItem(store, { actorId: parsed.actorId, queueType: parsed.queueType, id: parsed.id })
       } catch (err) {
         if (err instanceof CourtOpsItemNotFoundError) {
-          return NextResponse.json({ error: err.message, code: err.code }, { status: 404 })
+          return NextResponse.json({ error: "court ops item not found", code: "court_ops_item_not_found" }, { status: 404 })
         }
         throw err
       }
@@ -441,9 +447,8 @@ async function handlePost(request: Request) {
           logMappedReason("court-ops", mapped)
           return NextResponse.json(mappedBody(mapped), { status: mapped.status })
         }
-        if (isNamedClientError(err)) throw err
-        console.error("[api] court-ops: workflow_conflict")
-        return NextResponse.json({ error: "workflow conflict", code: "workflow_conflict" }, { status: 409 })
+        console.error("[api] court-ops: internal")
+        return NextResponse.json({ error: "internal", code: "internal" }, { status: 500 })
       }
       const payload = { action: "resolve_workflow", row }
       claim.complete(payload)
@@ -462,7 +467,7 @@ async function handlePost(request: Request) {
       logMappedReason("court-ops", mapped)
       return NextResponse.json(mappedBody(mapped), { status: mapped.status })
     }
-    const message = publicErrorMessage(err, "court ops write failed")
-    return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
+    console.error("[api] court-ops: internal")
+    return NextResponse.json({ error: "internal", code: "internal" }, { status: 500 })
   }
 }

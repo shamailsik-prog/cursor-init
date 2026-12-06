@@ -5,7 +5,7 @@ import type { Data, FirmOperation } from "../p5/common"
 import { checkPermission } from "../p5/permission"
 import { asOperationId, CommittedEffectError, EFFECT_COMMITTED_HEADER, effectCommittedOperationId, HttpError } from "./errors"
 import { invokeF02Core } from "@/platform/authority/f02Registry"
-import { logMappedReason, mapCoreResponse } from "@/platform/http/clientErrorPassthrough"
+import { isAllowlistedReason, isAllowlistedVaultSentence, logMappedReason, mapCoreResponse } from "@/platform/http/clientErrorPassthrough"
 import type { Classification } from "@/platform/p1/types"
 import {
   F02_COURT_OPS,
@@ -192,7 +192,12 @@ function f02Op(path: string, method: "GET" | "POST"): FirmOperation {
       const mapped = mapCoreResponse(payload, response.status)
       logMappedReason("f02", mapped)
       if (operationId) throw new CommittedEffectError(mapped.status, mapped.code, operationId)
-      const detail = mapped.reason ?? (mapped.code === "vault_unconfigured" && mapped.error !== mapped.code ? mapped.error : undefined)
+      const detail =
+        mapped.reason && isAllowlistedReason(mapped.reason)
+          ? mapped.reason
+          : mapped.code === "vault_unconfigured" && isAllowlistedVaultSentence(mapped.error)
+            ? mapped.error
+            : undefined
       throw new HttpError(mapped.status, mapped.code, detail)
     },
   }

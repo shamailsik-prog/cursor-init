@@ -13,6 +13,7 @@ import {
 import {
   DocumentObjectConfigurationError,
   DocumentObjectStoreError,
+  VAULT_CODE,
 } from "@/platform/documents/documentObjectStoreTypes"
 
 export { DocumentObjectConfigurationError, DocumentObjectStoreError }
@@ -81,7 +82,8 @@ function explicitBackendFromEnv(): DocumentObjectBackendKind | null {
   if (raw === "fs") return "fs"
   if (raw === "memory") return "memory"
   throw new DocumentObjectConfigurationError(
-    `unsupported SIKANDER_DOCUMENT_OBJECT_BACKEND value: ${raw}`
+    `unsupported SIKANDER_DOCUMENT_OBJECT_BACKEND value: ${raw}`,
+    VAULT_CODE.backendUnsupported
   )
 }
 
@@ -94,12 +96,14 @@ export function resolveDocumentObjectBackendKind(): DocumentObjectBackendKind {
   if (documentObjectDeployedProduction()) {
     if (explicit === "fs" || explicit === "memory") {
       throw new DocumentObjectConfigurationError(
-        "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
+        "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden",
+        VAULT_CODE.backendUnsupported
       )
     }
     if (!isDocumentObjectS3Configured()) {
       throw new DocumentObjectConfigurationError(
-        "production requires S3-compatible document object storage (configure Cloudflare R2 / S3 env vars)"
+        "production requires S3-compatible document object storage (configure Cloudflare R2 / S3 env vars)",
+        VAULT_CODE.s3Unconfigured
       )
     }
     return "s3"
@@ -121,17 +125,19 @@ const ENCRYPTION_KEY_HEX = /^[0-9a-fA-F]{64}$/
 function encryptionKey(): Buffer {
   const raw = process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY?.trim()
   if (!raw) {
-    throw new DocumentObjectConfigurationError("SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY is not set")
+    throw new DocumentObjectConfigurationError("SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY is not set", VAULT_CODE.keyMissing)
   }
   if (!ENCRYPTION_KEY_HEX.test(raw)) {
     throw new DocumentObjectConfigurationError(
-      "SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY must be 64 hex characters (32 bytes)"
+      "SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY must be 64 hex characters (32 bytes)",
+      VAULT_CODE.keyMalformed
     )
   }
   const key = Buffer.from(raw, "hex")
   if (key.every((byte) => byte === key[0])) {
     throw new DocumentObjectConfigurationError(
-      "SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY must not be one byte repeated (all-zero, all-ff and the like)"
+      "SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY must not be one byte repeated (all-zero, all-ff and the like)",
+      VAULT_CODE.keyMalformed
     )
   }
   return key
@@ -140,7 +146,8 @@ function encryptionKey(): Buffer {
 export function assertDocumentObjectIngestAllowed(): void {
   if (!process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY?.trim()) {
     throw new DocumentObjectConfigurationError(
-      "document object encryption key is required before ingest is accepted"
+      "document object encryption key is required before ingest is accepted",
+      VAULT_CODE.keyMissing
     )
   }
   // A malformed key refuses the upload here (503), before anything is written.
@@ -148,7 +155,8 @@ export function assertDocumentObjectIngestAllowed(): void {
   const kind = resolveDocumentObjectBackendKind()
   if (kind === "fs" && !process.env.SIKANDER_DOCUMENT_OBJECT_ROOT?.trim()) {
     throw new DocumentObjectConfigurationError(
-      "SIKANDER_DOCUMENT_OBJECT_ROOT is required before ingest is accepted"
+      "SIKANDER_DOCUMENT_OBJECT_ROOT is required before ingest is accepted",
+      VAULT_CODE.rootMissing
     )
   }
   // Every S3 setting, not only their presence: a bad one is a 503 here, before the upload is read.
@@ -227,7 +235,8 @@ function refuseEmptyObjectFile(payload: Buffer): Buffer {
 export function assertDocumentObjectTestHooksAllowed(): void {
   if (process.env.NODE_ENV === "production") {
     throw new DocumentObjectConfigurationError(
-      "document object test hooks are not available when NODE_ENV=production"
+      "document object test hooks are not available when NODE_ENV=production",
+      VAULT_CODE.backendUnsupported
     )
   }
 }
@@ -262,7 +271,7 @@ export function __testHookFailNextDocumentObjectDelete(): void {
 export function objectRoot(): string {
   const root = process.env.SIKANDER_DOCUMENT_OBJECT_ROOT?.trim()
   if (!root) {
-    throw new DocumentObjectConfigurationError("SIKANDER_DOCUMENT_OBJECT_ROOT is not set")
+    throw new DocumentObjectConfigurationError("SIKANDER_DOCUMENT_OBJECT_ROOT is not set", VAULT_CODE.rootMissing)
   }
   return path.resolve(root)
 }
@@ -323,14 +332,16 @@ async function readPayload(storagePath: string): Promise<Buffer> {
   if (storagePath.startsWith(S3_STORAGE_SCHEME)) {
     if (kind !== "s3") {
       throw new DocumentObjectConfigurationError(
-        "document storage path uses s3:// but the active backend is not S3-compatible"
+        "document storage path uses s3:// but the active backend is not S3-compatible",
+        VAULT_CODE.s3Setting
       )
     }
     return refuseEmptyObjectFile(await readS3Payload(storagePath))
   }
   if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
-      "production document object reads require s3:// storage paths"
+      "production document object reads require s3:// storage paths",
+      VAULT_CODE.s3Unconfigured
     )
   }
   if (kind === "memory") {
@@ -349,7 +360,8 @@ async function deleteDocumentObjectStrict(storagePath: string): Promise<void> {
   }
   if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
-      "production document object deletes require s3:// storage paths"
+      "production document object deletes require s3:// storage paths",
+      VAULT_CODE.s3Unconfigured
     )
   }
   if (kind === "memory") {
@@ -371,7 +383,8 @@ export async function deleteDocumentObject(storagePath: string): Promise<void> {
   }
   if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
-      "production document object deletes require s3:// storage paths"
+      "production document object deletes require s3:// storage paths",
+      VAULT_CODE.s3Unconfigured
     )
   }
   if (kind === "memory") {
@@ -444,16 +457,19 @@ export async function restoreDocumentObjectFile(
   if (storagePath.startsWith(S3_STORAGE_SCHEME)) {
     if (kind !== "s3") {
       throw new DocumentObjectConfigurationError(
-        "document storage path uses s3:// but the active backend is not S3-compatible"
+        "document storage path uses s3:// but the active backend is not S3-compatible",
+        VAULT_CODE.s3Setting
       )
     }
   } else if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
-      "production document object restores require s3:// storage paths"
+      "production document object restores require s3:// storage paths",
+      VAULT_CODE.s3Unconfigured
     )
   } else if (kind === "s3") {
     throw new DocumentObjectConfigurationError(
-      "document object restores under the S3 backend require s3:// storage paths"
+      "document object restores under the S3 backend require s3:// storage paths",
+      VAULT_CODE.s3Setting
     )
   }
   const payload = await readFile(path.resolve(backupFilePath))

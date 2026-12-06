@@ -5,6 +5,8 @@
  * server-side and replaced by a generic fallback. Kept free of Next.js imports
  * so services/ and platform/ modules can throw it.
  */
+import { brandClientError } from "@/platform/http/clientErrorBrand"
+
 export class PublicError extends Error {
   readonly code?: string
   readonly status?: number
@@ -13,5 +15,6 @@ export class PublicError extends Error {
     this.name = "PublicError"
     this.code = code
     this.status = status
+    brandClientError(this)
   }
 }

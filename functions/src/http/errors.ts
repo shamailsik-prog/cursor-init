@@ -1,3 +1,6 @@
+import { brandClientError } from "@/platform/http/clientErrorBrand"
+import { isAllowlistedReason, isAllowlistedVaultSentence } from "@/platform/http/clientErrorPassthrough"
+
 /** Safe fields a filing-checklist refusal may show the client. No other error carries them. */
 export type FilingChecklistErrorDetails = {
   reason: string
@@ -17,14 +20,14 @@ export class HttpError extends Error {
     this.status = status
     this.code = code
     if (details !== undefined) this.details = details
+    brandClientError(this)
   }
 
   /**
    * The JSON `error` object. Every code is `{ code }`. A filing-checklist refusal also
-   * carries `reason` and `missingMandatory`. A field token passed as the message
-   * (a lowercase snake token, not the code itself) is copied to `reason`.
-   * A vault configuration sentence is copied to `message`. Any other sentence
-   * stays off the wire.
+   * carries `reason` and `missingMandatory`. A reason is copied only when it is on
+   * the reason allowlist. A vault sentence is copied only when it is one of the
+   * fixed sentences. Any other message stays off the wire.
    */
   toErrorBody(): { code: string; reason?: string; message?: string; missingMandatory?: string[] } {
     if (this.code === "filing_checklist_incomplete" && this.details !== undefined) {
@@ -34,11 +37,11 @@ export class HttpError extends Error {
         missingMandatory: [...this.details.missingMandatory],
       }
     }
-    if (this.message !== this.code && /^[a-z][a-z0-9_]{0,40}$/.test(this.message)) {
-      return { code: this.code, reason: this.message }
-    }
-    if (this.code === "vault_unconfigured" && this.message !== this.code && this.message.length <= 240 && !/[\r\n]/.test(this.message)) {
+    if (this.code === "vault_unconfigured" && isAllowlistedVaultSentence(this.message)) {
       return { code: this.code, message: this.message }
+    }
+    if (this.message !== this.code && isAllowlistedReason(this.message)) {
+      return { code: this.code, reason: this.message }
     }
     return { code: this.code }
   }

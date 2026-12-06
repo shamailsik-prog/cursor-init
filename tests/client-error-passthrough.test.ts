@@ -13,6 +13,7 @@ function clearProviderKeys(): void {
 clearProviderKeys()
 
 const docs = new Map<string, Record<string, unknown>>()
+const matterReads = new Map<string, number>()
 let auto = 0
 
 function snap(path: string) {
@@ -35,7 +36,30 @@ vi.mock("../functions/src/admin", () => ({
           return {
             id: docId,
             path,
-            get: async () => snap(path),
+            get: async () => {
+              if (name === "matters") {
+                const seen = (matterReads.get(docId) ?? 0) + 1
+                matterReads.set(docId, seen)
+                if (docId === "matter-flaky" && seen >= 2) throw new Error("kms.example.internal /var/keys/secret")
+                if (docId === "matter-switch" && seen >= 2) {
+                  return {
+                    exists: true,
+                    data: () => ({ firmId: "firm-2", classification: "privileged" }),
+                    get: (field: string) => (field === "firmId" ? "firm-2" : "privileged"),
+                    id: docId,
+                  }
+                }
+                if (docId === "matter-floor" && seen >= 2) {
+                  return {
+                    exists: true,
+                    data: () => ({ firmId: "firm-1", classification: "not-a-label" }),
+                    get: (field: string) => (field === "firmId" ? "firm-1" : "not-a-label"),
+                    id: docId,
+                  }
+                }
+              }
+              return snap(path)
+            },
             create: async (data: Record<string, unknown>) => {
               docs.set(path, data)
             },
@@ -111,6 +135,16 @@ import { createRouter } from "../functions/src/http/router"
 import { F02_NEXT_AUTHORITY_ROUTES } from "../functions/src/http/f02NextAuthority"
 import { registerF02Core, runWithF02Pending, snapshotF02CoresForTests } from "@/platform/authority/f02Registry"
 import { F02_COURT_OPS, F02_DOCUMENTS, F02_FILINGS, F02_TENANCY } from "@/platform/authority/f02Routes"
+import {
+  VAULT_CLIENT_SENTENCES,
+  VAULT_GENERIC_SENTENCE,
+  mapCoreResponse,
+  mappedBody,
+  mapThrown,
+} from "@/platform/http/clientErrorPassthrough"
+import { PublicError } from "@/platform/http/publicError"
+import { DocumentObjectConfigurationError } from "@/platform/documents/documentObjectStoreTypes"
+import { HttpError } from "../functions/src/http/errors"
 
 const VAULT_KEY = "SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY"
 const savedVaultKey = process.env[VAULT_KEY]
@@ -207,6 +241,7 @@ describe("client error codes pass through", () => {
   beforeEach(() => {
     clearProviderKeys()
     docs.clear()
+    matterReads.clear()
     resetRuntimeStoreForTests()
     logged.length = 0
     errorSpy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
@@ -323,7 +358,7 @@ describe("client error codes pass through", () => {
     const routeBody = await route.json()
     expect(route.status).toBe(503)
     expect(errorCode(routeBody)).toBe("vault_unconfigured")
-    expect(String((routeBody as { error?: string }).error)).toMatch(/encryption key/)
+    expect((routeBody as { error?: string }).error).toBe(VAULT_CLIENT_SENTENCES.vault_key_missing)
     expect(JSON.stringify(routeBody)).not.toContain("SIKANDER_")
     const joined = logged.join("\n")
     expect(joined).toContain("vault_unconfigured: document object store is not configured")
@@ -332,19 +367,25 @@ describe("client error codes pass through", () => {
 
     logged.length = 0
     const secret = "super-secret-backend-value"
+    const leaked = `Invalid encryption key length at /var/keys/secret (${secret}) via kms.example.internal`
     const flattened = await mirror(
       "POST",
       F02_DOCUMENTS,
       {},
       {
         status: 503,
-        payload: { error: `SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY is not set (${secret})`, code: "request_failed" },
+        payload: { error: leaked, code: "vault_unconfigured" },
       }
     )
     expect(flattened.status).toBe(503)
     expect(errorCode(flattened.body)).toBe("vault_unconfigured")
-    expect(JSON.stringify(flattened.body)).toContain("SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY is not set")
-    expect(JSON.stringify(flattened.body)).not.toContain(secret)
+    const flatText = JSON.stringify(flattened.body)
+    expect(flatText).toContain(VAULT_GENERIC_SENTENCE)
+    expect(flatText).not.toContain(secret)
+    expect(flatText).not.toContain("SIKANDER_")
+    expect(flatText).not.toContain("Invalid encryption key")
+    expect(flatText).not.toContain("/var/keys")
+    expect(flatText).not.toContain("kms.example")
     const mirrorLog = logged.join("\n")
     expect(mirrorLog).toContain("vault_unconfigured: document object store is not configured")
     expect(mirrorLog).not.toContain(secret)
@@ -404,12 +445,15 @@ describe("client error codes pass through", () => {
       documentId: "doc-race",
       nextStatus: "processing",
     })
-    expect(raced.status).toBe(409)
-    expect(errorCode(await raced.json())).toBe("workflow_conflict")
+    expect(raced.status).toBe(500)
+    const racedBody = await raced.json()
+    expect(errorCode(racedBody)).toBe("internal")
+    expect(JSON.stringify(racedBody)).not.toContain("wfe_secret")
+    expect(JSON.stringify(racedBody)).not.toContain("already exists")
     expect(logged.join("\n")).not.toContain("wfe_secret")
     expect(logged.join("\n")).not.toContain("already exists")
 
-    const foreign = new Error("workflow conflict")
+    const foreign = new Error("workflow conflict with /secret/path")
     foreign.name = "PublicError"
     Object.assign(foreign, { code: "workflow_conflict", status: 409 })
     vi.mocked(transitionDocumentWorkflow).mockRejectedValueOnce(foreign)
@@ -419,12 +463,13 @@ describe("client error codes pass through", () => {
       documentId: "doc-foreign",
       nextStatus: "processing",
     })
-    expect(foreignRes.status).toBe(409)
-    expect(errorCode(await foreignRes.json())).toBe("workflow_conflict")
+    expect(foreignRes.status).toBe(502)
+    const foreignBody = await foreignRes.json()
+    expect(errorCode(foreignBody)).toBe("request_failed")
+    expect(JSON.stringify(foreignBody)).not.toContain("/secret/path")
+    expect(JSON.stringify(foreignBody)).not.toContain("workflow conflict")
 
-    const invalid = new Error("invalid transition: queued -> queued")
-    invalid.name = "PublicError"
-    Object.assign(invalid, { code: "invalid_transition", status: 400 })
+    const invalid = new PublicError("invalid transition: queued -> queued", "invalid_transition", 400)
     vi.mocked(transitionDocumentWorkflow).mockRejectedValueOnce(invalid)
     const invalidRes = await nextPost(COURT_OPS, "http://127.0.0.1/api/d2/court-ops", {
       action: "resolve_workflow",
@@ -433,7 +478,9 @@ describe("client error codes pass through", () => {
       nextStatus: "processing",
     })
     expect(invalidRes.status).toBe(400)
-    expect(errorCode(await invalidRes.json())).toBe("invalid_transition")
+    const invalidBody = await invalidRes.json()
+    expect(errorCode(invalidBody)).toBe("invalid_transition")
+    expect(JSON.stringify(invalidBody)).not.toContain("queued")
 
     const flattened = await mirror(
       "POST",
@@ -475,5 +522,163 @@ describe("client error codes pass through", () => {
     expect(joined).toContain("503 request_failed")
     expect(joined).not.toContain("exploded")
     expect(joined).not.toContain("/secret/path")
+  })
+
+  it("clamps a non-error status, a masked 403, and the default branch away from 200", () => {
+    const dropped = mapCoreResponse({ error: "Nope!" }, 200)
+    expect(dropped.status).toBe(500)
+    expect(dropped.code).toBe("request_failed")
+    expect(dropped.status).toBeGreaterThanOrEqual(400)
+    expect(dropped.status).toBeLessThanOrEqual(599)
+
+    const masked = mapCoreResponse({ code: "forbidden", error: "secret mask" }, 403)
+    expect(masked.status).toBe(403)
+    expect(masked.code).toBe("forbidden")
+    expect(JSON.stringify(mappedBody(masked))).not.toContain("secret mask")
+
+    const maskedRequest = mapCoreResponse({ code: "invalid_request", error: "hidden" }, 403)
+    expect(maskedRequest.status).toBe(403)
+    expect(maskedRequest.code).toBe("forbidden")
+
+    const other = mapCoreResponse({}, 418)
+    expect(other.status).toBe(418)
+    expect(other.code).toBe("request_failed")
+
+    const thrown = mapThrown(new PublicError("must not leak", "custom_code", 200))
+    expect(thrown?.status).toBe(500)
+    expect(thrown?.code).toBe("custom_code")
+    const wild = mapThrown(new PublicError("must not leak", "custom_code", 700))
+    expect(wild?.status).toBe(500)
+    expect(wild && wild.status >= 400 && wild.status <= 599).toBe(true)
+  })
+
+  it("rejects near-miss codes and reasons", () => {
+    for (const code of ["Request", "1bad", "bad-code", "bad code", "", "a".repeat(65), "ok\n", "ok "]) {
+      const mapped = mapCoreResponse({ code, error: "secret text" }, 400)
+      expect(mapped.code).not.toBe(code)
+      expect(JSON.stringify(mappedBody(mapped))).not.toContain("secret text")
+    }
+    const exact = "a".repeat(64)
+    expect(mapCoreResponse({ code: exact }, 422)).toMatchObject({ status: 422, code: exact })
+    expect(mapCoreResponse({ code: "field_error", reason: "classification" }, 400).reason).toBe("classification")
+    for (const reason of ["Classification", "has-hyphen", "a".repeat(41), " reason", "some_field"]) {
+      expect(mapCoreResponse({ code: "field_error", reason }, 400).reason).toBeUndefined()
+    }
+  })
+
+  it("maps vault codes to fixed sentences and drops every other vault message", () => {
+    const leaked = "Invalid encryption key length at /var/keys/secret via kms.example.internal DOCUMENT_OBJECT_ROOT"
+    const known = mapThrown(new DocumentObjectConfigurationError(leaked, "vault_key_malformed"))
+    expect(known).toMatchObject({ status: 503, code: "vault_unconfigured", error: VAULT_CLIENT_SENTENCES.vault_key_malformed })
+    expect(known?.error).not.toContain("Invalid encryption")
+    expect(known?.error).not.toContain("/var/keys")
+    expect(known?.error).not.toContain("kms.example")
+    expect(known?.error).not.toContain("DOCUMENT_OBJECT_ROOT")
+
+    const unknown = mapThrown(new DocumentObjectConfigurationError(leaked))
+    expect(unknown?.error).toBe(VAULT_GENERIC_SENTENCE)
+    expect(JSON.stringify(unknown)).not.toContain("/var/keys")
+
+    const fromCore = mapCoreResponse({ code: "vault_unconfigured", error: leaked }, 503)
+    expect(fromCore.error).toBe(VAULT_GENERIC_SENTENCE)
+    const kept = mapCoreResponse({ code: "vault_key_missing", error: leaked }, 400)
+    expect(kept.status).toBe(503)
+    expect(kept.error).toBe(VAULT_CLIENT_SENTENCES.vault_key_missing)
+    expect(kept.error).not.toContain("Invalid")
+  })
+
+  it("keeps logReason off the response body", () => {
+    const mapped = mapCoreResponse({ error: "database exploded", code: "request_failed", logReason: "secret log line" }, 503)
+    const body = mappedBody(mapped)
+    expect(body).toEqual({ error: "request_failed", code: "request_failed" })
+    expect(Object.prototype.hasOwnProperty.call(body, "logReason")).toBe(false)
+    expect(JSON.stringify(body)).not.toContain("secret log")
+    expect(JSON.stringify(body)).not.toContain("503 request_failed")
+  })
+
+  it("maps an upstream 401 invalid_grant to a generic 502", () => {
+    const upstream = mapThrown(Object.assign(new Error("token at /secret/grant"), { status: 401, code: "invalid_grant" }))
+    expect(upstream).toMatchObject({ status: 502, code: "request_failed", error: "request_failed" })
+    expect(JSON.stringify(mappedBody(upstream!))).not.toContain("invalid_grant")
+    expect(JSON.stringify(mappedBody(upstream!))).not.toContain("/secret/grant")
+    expect(new HttpError(400, "invalid_request", "not_a_real_field").toErrorBody()).toEqual({ code: "invalid_request" })
+    expect(new HttpError(400, "classification_below_matter", "classification").toErrorBody()).toEqual({
+      code: "classification_below_matter",
+      reason: "classification",
+    })
+    expect(new HttpError(503, "vault_unconfigured", "Invalid encryption key length /var/key").toErrorBody()).toEqual({
+      code: "vault_unconfigured",
+    })
+  })
+
+  it("covers the Functions label boundaries", async () => {
+    const allowed = { status: 200, payload: { sentinel: "label-allowed" } }
+    const cases: Array<{
+      id: string
+      classification?: string
+      channel?: string
+      matterLabel: string
+      status: number
+      code?: string
+      sentinel?: boolean
+    }> = [
+      { id: "matter-omit", matterLabel: "privileged", status: 200, sentinel: true },
+      { id: "matter-equal", classification: "privileged", matterLabel: "privileged", status: 200, sentinel: true },
+      { id: "matter-below", classification: "internal", matterLabel: "privileged", status: 400, code: "classification_below_matter" },
+      { id: "matter-wa", classification: "internal", channel: "whatsapp", matterLabel: "privileged", status: 200, sentinel: true },
+      { id: "matter-wa-high", classification: "internal", channel: "whatsapp", matterLabel: "privileged-restricted", status: 400, code: "classification_below_matter" },
+      { id: "matter-stored-unknown", classification: "privileged", matterLabel: "not-a-label", status: 403, code: "clearance" },
+    ]
+    for (const item of cases) {
+      docs.set(`matters/${item.id}`, { firmId: "firm-1", classification: item.matterLabel })
+      docs.set(`matter_members/${item.id}_uid-1`, { firmId: "firm-1", matterId: item.id, userId: "uid-1" })
+      const body: Record<string, unknown> = { matterId: item.id }
+      if (item.classification) body.classification = item.classification
+      if (item.channel) body.sourceChannel = item.channel
+      const out = await mirror("POST", F02_DOCUMENTS, body, item.sentinel ? allowed : undefined)
+      expect(out.status, item.id).toBe(item.status)
+      if (item.sentinel) expect(JSON.stringify(out.body), item.id).toContain("label-allowed")
+      else expect(errorCode(out.body), item.id).toBe(item.code)
+    }
+
+    docs.set("matters/matter-floor", { firmId: "firm-1", classification: "privileged" })
+    docs.set("matter_members/matter-floor_uid-1", { firmId: "firm-1", matterId: "matter-floor", userId: "uid-1" })
+    const floored = await mirror("POST", F02_DOCUMENTS, { matterId: "matter-floor", classification: "privileged" })
+    expect(floored.status).toBe(400)
+    expect(errorCode(floored.body)).toBe("classification_below_matter")
+    expect(JSON.stringify(floored.body)).not.toContain("not-a-label")
+    matterReads.set("matter-floor", 0)
+    const flooredTop = await mirror(
+      "POST",
+      F02_DOCUMENTS,
+      { matterId: "matter-floor", classification: "privileged-restricted" },
+      allowed
+    )
+    expect(flooredTop.status).toBe(200)
+    expect(JSON.stringify(flooredTop.body)).toContain("label-allowed")
+
+    docs.set("matters/matter-switch", { firmId: "firm-1", classification: "privileged" })
+    docs.set("matter_members/matter-switch_uid-1", { firmId: "firm-1", matterId: "matter-switch", userId: "uid-1" })
+    const switched = await mirror("POST", F02_DOCUMENTS, { matterId: "matter-switch", classification: "internal" })
+    expect(switched.status).toBe(404)
+    expect(errorCode(switched.body)).toBe("not_found")
+    expect(JSON.stringify(switched.body)).not.toContain("cross")
+    expect(JSON.stringify(switched.body)).not.toContain("firm-2")
+
+    docs.set("matters/matter-flaky", { firmId: "firm-1", classification: "privileged" })
+    docs.set("matter_members/matter-flaky_uid-1", { firmId: "firm-1", matterId: "matter-flaky", userId: "uid-1" })
+    logged.length = 0
+    const flaky = await mirror(
+      "POST",
+      F02_DOCUMENTS,
+      { matterId: "matter-flaky", classification: "internal" },
+      { status: 200, payload: { sentinel: "label-allowed" } }
+    )
+    expect(flaky.status).toBe(200)
+    expect(JSON.stringify(flaky.body)).toContain("label-allowed")
+    const flakyLog = logged.join("\n")
+    expect(flakyLog).toContain("f02 document label check failed")
+    expect(flakyLog).not.toContain("kms.example")
+    expect(flakyLog).not.toContain("/var/keys")
   })
 })
