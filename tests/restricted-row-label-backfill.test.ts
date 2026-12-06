@@ -126,6 +126,17 @@ describe("planRestrictedRowLabelBackfill", () => {
     expect(plan.alreadyLabeled).toEqual(["matter_members/eq", "matter_members/high"])
   })
 
+  it("skips an unknown non-empty label on a membership, a proposition and a routing row", () => {
+    const plan = planRestrictedRowLabelBackfill({
+      ...input(),
+      matterMembers: [row("odd", { firmId: "firm-a", matterId: "m-priv", classification: "nope" })],
+      propositions: [row("prop-odd", { firmId: "firm-a", matterId: "m-priv", classification: "nope" })],
+      routingQueue: [row("rq-odd", { firmId: "firm-a", matterId: "m-priv", classification: "nope" })],
+    })
+    expect(plan.stamps).toEqual([])
+    expect(plan.skipped).toEqual(["matter_members/odd", "propositions/prop-odd", "routing_queue/rq-odd"])
+  })
+
   it("a second plan of stamped rows writes nothing", () => {
     const first = planRestrictedRowLabelBackfill(
       input({ matterMembers: [row("m-priv_a", { firmId: "firm-a", matterId: "m-priv" })] })
@@ -286,6 +297,33 @@ describe("restricted-row label reader", () => {
     expect(second).toBe("skipped")
   })
 
+  it("the writer skips an unknown label, a higher label, a missing row and a firm mismatch, and writes propositions and routing rows", async () => {
+    const unknown = { id: "unknown", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-in", classification: "nope" }) }
+    const high = { id: "high", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-in", classification: "privileged" }) }
+    const cross = { id: "cross", exists: true, data: () => ({ firmId: "firm-b", matterId: "m-in", classification: "public" }) }
+    const proposition = { id: "prop-low", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-in", classification: "public" }) }
+    const routing = { id: "rq-low", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-in" }) as Record<string, unknown> }
+    const db = pagedDb({
+      matters: [{ id: "m-in", exists: true, data: () => ({ firmId: "firm-a", classification: "internal" }) }],
+      matter_members: [unknown, high, cross],
+      propositions: [proposition],
+      routing_queue: [routing],
+    })
+    const stamp = (collection: "matter_members" | "propositions" | "routing_queue", id: string) =>
+      stampRestrictedRowLabel(db as never, { collection, id, matterId: "m-in", classification: "internal" })
+    expect(await stamp("matter_members", "unknown")).toBe("skipped")
+    expect(await stamp("matter_members", "high")).toBe("skipped")
+    expect(await stamp("matter_members", "missing")).toBe("skipped")
+    expect(await stamp("matter_members", "cross")).toBe("skipped")
+    expect(unknown.data().classification).toBe("nope")
+    expect(high.data().classification).toBe("privileged")
+    expect(cross.data().classification).toBe("public")
+    expect(await stamp("propositions", "prop-low")).toBe("written")
+    expect(await stamp("routing_queue", "rq-low")).toBe("written")
+    expect(proposition.data().classification).toBe("internal")
+    expect(routing.data().classification).toBe("internal")
+  })
+
   it("B08 the script refuses a project that is not the emulator, before it initializes", () => {
     const src = readFileSync(new URL("../scripts/backfill-restricted-row-labels.ts", import.meta.url), "utf8")
     const guard = src.indexOf("assertRestrictedLabelEmulator(")
@@ -295,5 +333,11 @@ describe("restricted-row label reader", () => {
     expect(guard).toBeLessThan(init)
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "" })).toThrow(/FIRESTORE_EMULATOR_HOST/)
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" })).not.toThrow()
+    for (const host of ["   ", "firestore.googleapis.com", "10.0.0.5:8080", "0.0.0.0:8080", "127.0.0.1.evil.com", "example.com:8080"]) {
+      expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).toThrow(/loopback/)
+    }
+    for (const host of ["localhost:8080", "[::1]:8080", "127.0.0.2:8080"]) {
+      expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).not.toThrow()
+    }
   })
 })

@@ -36,11 +36,31 @@ function absentLabel(value: unknown): boolean {
   return value === undefined || value === null || value === ""
 }
 
-/** Refuses unless the process is pointed at the Firestore emulator. Call this before initializeApp. */
+/** Host with an optional port removed. `[::1]:8080` yields `::1`. */
+function emulatorHostname(host: string): string {
+  const trimmed = host.trim()
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]")
+    return end > 1 ? trimmed.slice(1, end) : trimmed
+  }
+  const colon = trimmed.lastIndexOf(":")
+  if (colon > 0 && /^\d+$/.test(trimmed.slice(colon + 1))) return trimmed.slice(0, colon)
+  return trimmed
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase()
+  if (host === "localhost" || host === "::1") return true
+  const parts = host.split(".")
+  if (parts.length !== 4 || parts[0] !== "127") return false
+  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+}
+
+/** Refuses unless the process is pointed at a loopback Firestore emulator. Call this before initializeApp. */
 export function assertRestrictedLabelEmulator(env: NodeJS.ProcessEnv = process.env): void {
   const host = env.FIRESTORE_EMULATOR_HOST
-  if (typeof host !== "string" || host.trim() === "") {
-    throw new Error("backfill-restricted-row-labels refuses to run unless FIRESTORE_EMULATOR_HOST is set")
+  if (typeof host !== "string" || !isLoopbackHostname(emulatorHostname(host))) {
+    throw new Error("backfill-restricted-row-labels refuses to run unless FIRESTORE_EMULATOR_HOST is a loopback address")
   }
 }
 

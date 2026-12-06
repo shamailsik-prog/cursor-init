@@ -1,3 +1,4 @@
+import { isRetiredDocumentRow } from "@/platform/d1/matterExport"
 import { rankOf, rankOfStoredOrMax, type DocumentRecord, type SpineStore, type User } from "@/platform/spine/store"
 
 /**
@@ -13,7 +14,8 @@ import { rankOf, rankOfStoredOrMax, type DocumentRecord, type SpineStore, type U
  *                    rules' `matterId != null` test (Copilot C2). Rows reach the routes cast, not
  *                    validated, so any other value fails closed: a missing field denies (the rules
  *                    error on it), and "" or any other string names a matter that must exist;
- *   accounts      -> never (L17.6 #41 "no matter documents").
+ *   accounts      -> never (L17.6 #41 "no matter documents");
+ *   intern        -> never (F-D2-01). Export already refuses that role, including a matter member.
  */
 export function canUseLooseVault(user: Pick<User, "role" | "clearanceLevel">): boolean {
   return (
@@ -27,8 +29,8 @@ export function canReadDocument(
   user: User,
   doc: Pick<DocumentRecord, "firmId" | "classification" | "matterId">
 ): boolean {
-  // L17.6 #41 (accounts) and R2 N5 (clients read no matter documents; same as the rules).
-  if (user.role === "accounts" || user.role === "client") return false
+  // L17.6 #41 (accounts), R2 N5 (clients) and F-D2-01 (interns). Same refusal as the documents rule.
+  if (user.role === "accounts" || user.role === "client" || user.role === "intern") return false
   if (user.firmId !== doc.firmId) return false
   if (rankOf(user.clearanceLevel) < rankOfStoredOrMax(doc.classification)) return false
   const matterId: unknown = doc.matterId
@@ -39,4 +41,21 @@ export function canReadDocument(
   // An unreadable matter label ranks as the most restrictive (fail closed).
   if (rankOf(user.clearanceLevel) < rankOfStoredOrMax(matter.classification)) return false
   return store.members.has(store.memberKey(matterId, user.id))
+}
+
+/**
+ * The per-document bytes route treats a retired document, a missing matter and a retired matter
+ * as absent. A live matter the caller is not cleared for stays a clearance denial.
+ * A loose-vault row (matterId null) has no matter to lose.
+ */
+export function documentBytesGone(
+  store: SpineStore,
+  doc: { firmId: string; matterId: unknown } & Record<string, unknown>
+): boolean {
+  if (isRetiredDocumentRow(doc)) return true
+  if (doc.matterId === null || typeof doc.matterId !== "string") return false
+  const matter = store.matters.get(doc.matterId)
+  if (!matter) return true
+  if (matter.firmId !== doc.firmId) return false
+  return isRetiredDocumentRow(matter)
 }

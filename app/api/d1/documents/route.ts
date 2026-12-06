@@ -37,7 +37,7 @@ import {
 import type { SpineRepositories } from "@/platform/persistence/spineRepositories"
 import { summarizeOcrJobs, type OcrJobLike } from "@/services/d1-6/ocrStatus"
 import { rollbackDocumentIngest, uploadDocument } from "@/services/d1-6/uploadDocument"
-import { canReadDocument, canUseLooseVault } from "@/platform/p5/documentAccess"
+import { canReadDocument, canUseLooseVault, documentBytesGone } from "@/platform/p5/documentAccess"
 
 /**
  * Audit F03: an upload can wait on the document vault for at most DOCUMENT_OBJECT_S3_WORST_CASE_MS
@@ -153,6 +153,11 @@ async function handleGet(request: Request) {
     }
     const doc = stored ?? store.documents.get(docId) ?? null
     if (!doc || doc.firmId !== user.firmId) {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    // A deleted document, or a document of a deleted or tombstoned matter, is absent.
+    // Checked before clearance so a gone row is not reported as an access denial.
+    if (documentBytesGone(store, doc)) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     if (!canViewDocument(store, userId, doc)) {

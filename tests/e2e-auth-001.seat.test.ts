@@ -67,4 +67,9 @@ describe("E2E-AUTH-001 clearance order and seating", () => {
       "invalid_member"
     )
   })
+
+  it("U05 an inactive assignee is invalid_member", () => {
+    expect(seatMemberRefusal({ ...staff("internal"), active: false }, "firm-a", "internal")).toBe("invalid_member")
+    expect(seatMemberRefusal({ ...staff("internal"), active: "yes" }, "firm-a", "internal")).toBe("invalid_member")
+  })
 })
