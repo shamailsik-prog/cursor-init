@@ -178,9 +178,12 @@ describe("F14 download door: the Next documents routes apply the matter's curren
     const docId = ((await ingested.json()) as { result: { doc: { id: string } } }).result.doc.id
     expect((await bytesOf(await download("partner_a", docId))).equals(PLAINT)).toBe(true)
 
-    // The matter row is gone (memberships remain): fail closed rather than fall back to the document's own label.
+    // The matter row is gone (memberships remain). The bytes route answers 404, the same
+    // body as an unknown document, rather than falling back to the document's own label.
     getRuntimeStore().matters.delete(matterId)
-    expect((await download("partner_a", docId)).status).toBe(403)
+    const gone = await download("partner_a", docId)
+    expect(gone.status).toBe(404)
+    expect(await gone.json()).toEqual({ error: "unknown document" })
     expect(JSON.stringify(await listed("partner_a", matterId))).not.toContain(docId)
   })
 })

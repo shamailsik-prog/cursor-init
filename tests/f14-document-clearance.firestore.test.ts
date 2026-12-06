@@ -312,7 +312,9 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)("F14: Next Firestore-mode 
     expect(getRuntimeStore().matters.has(matterId)).toBe(true)
 
     for (const userId of ["clerk_a", "partner_a"]) {
-      expect((await read(userId)).status).toBe(403)
+      const gone = await read(userId)
+      expect(gone.status).toBe(404)
+      expect(await gone.json()).toEqual({ error: "unknown document" })
       // The list (each row carries its OCR job count) leaves the document out.
       expect(await listed(userId)).not.toContain(docId)
     }
@@ -343,7 +345,9 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)("F14: Next Firestore-mode 
     await db().collection("matters").doc(matterId).update({ firmId: "firmB" })
     expect(getRuntimeStore().matters.get(matterId)?.firmId).toBe("firmA")
 
-    expect((await read("partner_a")).status).toBe(403)
+    const moved = await read("partner_a")
+    expect(moved.status).toBe(404)
+    expect(await moved.json()).toEqual({ error: "unknown document" })
     const list = await documentsGet(new Request(`${B}/api/d1/documents?userId=partner_a&limit=100&cursor=0`))
     expect(await list.text()).not.toContain(docId)
     expect(getRuntimeStore().matters.has(matterId)).toBe(false)

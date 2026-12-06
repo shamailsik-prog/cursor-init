@@ -4,6 +4,31 @@ import { adminDb } from "../src/admin"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 import { apiErrorOf, expectKind, viaApi } from "./api"
 
+const PROVIDER_KEYS = [
+  "AI_GATEWAY_API_KEY",
+  "VERCEL_AI_GATEWAY_API_KEY",
+  "OPENAI_API_KEY",
+  "AZURE_API_KEY",
+  "AZURE_OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "GEMINI_API_KEY",
+  "GROQ_API_KEY",
+  "MISTRAL_API_KEY",
+  "COHERE_API_KEY",
+  "TOGETHER_AI_API_KEY",
+  "TOGETHER_API_KEY",
+  "PERPLEXITY_API_KEY",
+  "XAI_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "FIREWORKS_API_KEY",
+  "OPENROUTER_API_KEY",
+  "REPLICATE_API_TOKEN",
+  "ELEVENLABS_API_KEY",
+  "DEEPL_AUTH_KEY",
+] as const
+for (const name of PROVIDER_KEYS) delete process.env[name]
+
 /**
  * L1-10. openMatter must refuse a listed member whose clearance is below the matter.
  * U02 and U05 are the refusals. U03 is the equal-clearance seat that stays allowed.
@@ -66,6 +91,16 @@ describe.skipIf(!EMULATORS)("openMatter member clearance (L1-10)", () => {
     await adminDb().collection("users").doc(associate.uid).update({ clearanceLevel: FieldValue.delete() })
     const err = await apiErrorOf(open(partner.token, firmId, checkId, { classification: "internal", memberUserIds: [associate.uid] }))
     expectKind(err, "permission-denied", "assignee_clearance")
+    const opened = await adminDb().collection("matters").where("conflictCheckId", "==", checkId).get()
+    expect(opened.size).toBe(0)
+  })
+
+  it("U05 refuses an inactive assignee with invalid_member and writes nothing", async () => {
+    const { firmId, partner, checkId } = await setup()
+    const associate = await mintIdToken(claims(firmId, "associate", "internal"))
+    await adminDb().collection("users").doc(associate.uid).update({ active: false })
+    const err = await apiErrorOf(open(partner.token, firmId, checkId, { classification: "internal", memberUserIds: [associate.uid] }))
+    expectKind(err, "invalid-argument", "invalid_member")
     const opened = await adminDb().collection("matters").where("conflictCheckId", "==", checkId).get()
     expect(opened.size).toBe(0)
   })
