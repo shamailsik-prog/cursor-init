@@ -1,0 +1,20 @@
+"use client"
+
+import Link from "next/link"
+
+export function MatterNav({ matterId, draftId }: { matterId: string; draftId?: string }) {
+  const base = `/practice/matters/${matterId}`
+  return (
+    <nav className="flex flex-wrap gap-3 border-b pb-3 text-sm" aria-label="Matter steps">
+      <Link href={base}>Matter</Link>
+      <Link href={`${base}/documents`}>Documents</Link>
+      <Link href={`${base}/drafts`}>Drafts</Link>
+      {draftId ? <Link href={`${base}/drafts/${draftId}/gate`}>Citation gate</Link> : null}
+      {draftId ? <Link href={`${base}/drafts/${draftId}/approve`}>Partner approval</Link> : null}
+      <Link href={draftId ? `${base}/filing?draftId=${encodeURIComponent(draftId)}` : `${base}/filing`}>
+        Filing package
+      </Link>
+      <Link href={`${base}/export`}>Export matter</Link>
+    </nav>
+  )
+}

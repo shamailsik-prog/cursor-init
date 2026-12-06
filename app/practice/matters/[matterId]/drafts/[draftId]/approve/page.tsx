@@ -1,0 +1,184 @@
+"use client"
+
+import Link from "next/link"
+import { useEffect, useState, type FormEvent } from "react"
+import { useParams } from "next/navigation"
+import { Button } from "@/components/ui/button"
+import { getChecklistForType } from "@/platform/d4/checklist"
+import { getDocumentType, reviewChecklistOf } from "@/platform/d4/doctypes"
+import { ApiOutcome } from "@/app/practice/api-outcome"
+import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
+import { MatterNav } from "@/app/practice/matter-nav"
+import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
+
+type GateView = { status?: string; resultId?: string; version?: number }
+type Report = { gateResult?: GateView | null; override?: unknown }
+type DraftRead = { documentTypeId?: string; draftId?: string }
+
+export default function ApprovePage() {
+  const params = useParams<{ matterId: string; draftId: string }>()
+  const { matterId, draftId } = params
+  const { auth, ready, signedIn } = useLawyerAuth()
+  const [draftCall, setDraftCall] = useState<LawyerCall | null>(null)
+  const [reportCall, setReportCall] = useState<LawyerCall | null>(null)
+  const [documentTypeId, setDocumentTypeId] = useState("")
+  const [gate, setGate] = useState<GateView | null>(null)
+  const [hasOverride, setHasOverride] = useState(false)
+  const [evidence, setEvidence] = useState<string[]>([])
+  const [ticks, setTicks] = useState<boolean[]>([])
+  const [reason, setReason] = useState("")
+  const [overrideCall, setOverrideCall] = useState<LawyerCall | null>(null)
+  const [approveCall, setApproveCall] = useState<LawyerCall | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!signedIn || !draftId) return
+    let cancelled = false
+    void (async () => {
+      const [draftResult, reportResult] = await Promise.all([
+        getFunction(auth, "/api/d4/drafting/getDraft", { draftId }),
+        getFunction(auth, "/api/d4/intelligence/getVerificationReport", { draftId }),
+      ])
+      if (cancelled) return
+      setDraftCall(draftResult)
+      setReportCall(reportResult)
+      const typeId =
+        draftResult.ok && draftResult.body && typeof draftResult.body === "object"
+          ? (draftResult.body as DraftRead).documentTypeId
+          : ""
+      if (typeof typeId === "string") setDocumentTypeId(typeId)
+      const report =
+        reportResult.ok && reportResult.body && typeof reportResult.body === "object" ? (reportResult.body as Report) : null
+      const gateResult = report?.gateResult ?? null
+      setGate(gateResult)
+      setHasOverride(report?.override != null)
+      const type = typeof typeId === "string" ? getDocumentType(typeId) : null
+      const items = type ? reviewChecklistOf(type) : []
+      setEvidence(items.map(() => ""))
+      const checklist = typeof typeId === "string" ? getChecklistForType(typeId) : { known: false as const }
+      const mandatory = checklist.known ? checklist.items.filter((item) => item.mandatory) : []
+      setTicks(mandatory.map(() => false))
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [signedIn, draftId, auth])
+
+  const type = documentTypeId ? getDocumentType(documentTypeId) : null
+  const reviewItems = type ? reviewChecklistOf(type) : []
+  const checklist = documentTypeId ? getChecklistForType(documentTypeId) : { known: false as const }
+  const mandatory = checklist.known ? checklist.items.filter((item) => item.mandatory) : []
+  const needsOverride = gate?.status !== undefined && gate.status !== "OK" && !hasOverride
+  const approvedStatus =
+    approveCall?.ok &&
+    approveCall.body &&
+    typeof approveCall.body === "object" &&
+    typeof (approveCall.body as { draft?: { status?: unknown } }).draft?.status === "string"
+      ? (approveCall.body as { draft: { status: string } }).draft.status
+      : ""
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (!gate || typeof gate.version !== "number" || typeof gate.resultId !== "string") return
+    setBusy(true)
+    setOverrideCall(null)
+    setApproveCall(null)
+    if (needsOverride) {
+      const overridden = await postFunction(auth, "/api/d4/drafting/overrideGate", {
+        draftId,
+        version: gate.version,
+        resultId: gate.resultId,
+        reason: reason.trim(),
+      })
+      setOverrideCall(overridden)
+      if (!overridden.ok) {
+        setBusy(false)
+        return
+      }
+    }
+    const approved = await postFunction(auth, "/api/d4/drafting/approveDraft", {
+      draftId,
+      version: gate.version,
+      resultId: gate.resultId,
+      reviewChecklist: reviewItems.map((item, index) => ({ item, evidence: evidence[index] ?? "" })),
+      filingProduced: {
+        manualTicks: mandatory
+          .filter((_, index) => ticks[index])
+          .map((item) => ({ itemId: item.id, by: auth.uid, at: new Date().toISOString() })),
+      },
+    })
+    setApproveCall(approved)
+    setBusy(false)
+  }
+
+  return (
+    <main className="flex flex-col gap-4">
+      <MatterNav matterId={matterId} />
+      <h1 className="font-heading text-2xl">Partner approval</h1>
+      {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
+      {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
+      {draftCall && !draftCall.ok ? <ApiOutcome step="getDraft" status={draftCall.status} body={draftCall.body} /> : null}
+      {reportCall && !reportCall.ok ? <ApiOutcome step="getVerificationReport" status={reportCall.status} body={reportCall.body} /> : null}
+      {typeof gate?.status === "string" ? (
+        <p className="text-sm">
+          Gate status <span data-testid="gate-status">{gate.status}</span>
+        </p>
+      ) : null}
+      {gate ? (
+        <form className="flex flex-col gap-3" onSubmit={(event) => void onSubmit(event)}>
+          {reviewItems.map((item, index) => (
+            <div key={item} className="flex flex-col gap-1 text-sm">
+              <span>{item}</span>
+              <textarea
+                aria-label="Review evidence"
+                className="min-h-16 border px-2 py-1"
+                value={evidence[index] ?? ""}
+                onChange={(event) => {
+                  const next = evidence.slice()
+                  next[index] = event.target.value
+                  setEvidence(next)
+                }}
+              />
+            </div>
+          ))}
+          {mandatory.map((item, index) => (
+            <div key={item.id} className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                aria-label="Filing item produced"
+                checked={ticks[index] ?? false}
+                onChange={(event) => {
+                  const next = ticks.slice()
+                  next[index] = event.target.checked
+                  setTicks(next)
+                }}
+              />
+              <span>
+                {item.label} ({item.id})
+              </span>
+            </div>
+          ))}
+          {needsOverride ? (
+            <label className="flex flex-col gap-1 text-sm">
+              Override reason
+              <textarea className="min-h-16 border px-2 py-1" value={reason} onChange={(event) => setReason(event.target.value)} required />
+            </label>
+          ) : null}
+          <Button type="submit" disabled={!signedIn || busy}>
+            Approve draft
+          </Button>
+        </form>
+      ) : null}
+      {overrideCall ? <ApiOutcome step="overrideGate" status={overrideCall.status} body={overrideCall.body} /> : null}
+      {approveCall ? <ApiOutcome step="approveDraft" status={approveCall.status} body={approveCall.body} /> : null}
+      {approvedStatus ? (
+        <p className="text-sm">
+          Approval status <span data-testid="approval-status">{approvedStatus}</span>
+        </p>
+      ) : null}
+      {approveCall?.ok ? (
+        <Link href={`/practice/matters/${matterId}/filing?draftId=${encodeURIComponent(draftId)}`}>Create filing package</Link>
+      ) : null}
+    </main>
+  )
+}

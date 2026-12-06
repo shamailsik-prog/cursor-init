@@ -1,0 +1,554 @@
+import { randomUUID } from "node:crypto"
+import { expect, test, type Page } from "@playwright/test"
+
+/**
+ * E2E-UI-R2-04: one screen per lawyer-journey step, plus one chained run.
+ * Asserts the HTTP result, not only that a page painted.
+ * Synthetic emulator data only. No court dispatch.
+ */
+
+const TYPE_ID = "constitutional_petition_199"
+const DRAFT_TITLE = "Synthetic petition for review"
+const DRAFT_BODY =
+  "The petitioner asks the court to set the impugned order aside and to restore the earlier position."
+const REVIEW_EVIDENCE = "Reviewed against the synthetic file by the partner."
+const OVERRIDE_REASON = "The empty authority store left this draft unassessed, so the partner records the review."
+const REVIEW_ITEMS = [
+  "Cause title and court correct",
+  "Vakalatnama",
+  "Affidavit / verification",
+  "Annexures indexed and paginated (odd pagination, legal size)",
+  "Limitation / laches addressed",
+  "Statutory text pleaded as at relevant date (L17.1)",
+  "Citations passed Gate 33",
+  "Maintainability and alternate remedy addressed in grounds",
+  "Urgent application, s.151 CPC exemption, stay application and undertaking (house style)",
+  "Court fee: MANUAL — do not compute",
+]
+const FILING_TICKS = [
+  "pleading",
+  "annexures",
+  "verification",
+  "vakalatnama",
+  "index_docket",
+  "court_fee",
+  "specific:limitation_laches_addressed",
+]
+
+test.describe.configure({ mode: "serial" })
+test.setTimeout(180_000)
+
+function requiredEnv(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new Error(`${name} must be set by scripts/e2e-lawyer-journey.sh`)
+  return value
+}
+
+const email = () => requiredEnv("E2E_LAWYER_EMAIL")
+const password = () => requiredEnv("E2E_LAWYER_PASSWORD")
+const firmId = () => requiredEnv("E2E_LAWYER_FIRM")
+const functionsBase = () => requiredEnv("E2E_FUNCTIONS_BASE")
+
+let sequence = 0
+
+function uniquePhone(): string {
+  sequence += 1
+  const n = (Date.now() + sequence * 97) % 900000000
+  return `03${String(100000000 + n).slice(0, 9)}`
+}
+
+function tokenName(prefix: string): string {
+  return `${prefix}${randomUUID().replaceAll("-", "").slice(0, 10)}`
+}
+
+async function idToken(): Promise<string> {
+  const host = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST ?? "127.0.0.1:19099"
+  const res = await fetch(
+    `http://${host}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-api-key`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email(), password: password(), returnSecureToken: true }),
+    }
+  )
+  if (!res.ok) throw new Error(`auth emulator sign-in failed with ${res.status}`)
+  const json = (await res.json()) as { idToken?: string }
+  if (!json.idToken) throw new Error("auth emulator sign-in returned no token")
+  return json.idToken
+}
+
+async function postFunctions(token: string, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const res = await fetch(`${functionsBase()}${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "X-Firm-Id": firmId(),
+      "Idempotency-Key": randomUUID(),
+    },
+    body: JSON.stringify(body),
+  })
+  const json = (await res.json()) as Record<string, unknown>
+  if (!res.ok) {
+    const code =
+      typeof json.error === "object" && json.error && "code" in json.error
+        ? String((json.error as { code: unknown }).code)
+        : "unspecified"
+    throw new Error(`${path} failed with ${res.status} ${code}`)
+  }
+  return json
+}
+
+async function signIn(page: Page): Promise<void> {
+  await page.goto("/")
+  await page.getByPlaceholder("email").fill(email())
+  await page.getByPlaceholder("password").fill(password())
+  await page.getByRole("button", { name: "Sign in" }).click()
+  await expect(page.getByText("Signed in")).toBeVisible()
+}
+
+async function seedClient(token: string): Promise<{ clientId: string; name: string }> {
+  const name = tokenName("Kestrel")
+  const created = await postFunctions(token, "/api/d1/client/registerClient", {
+    name,
+    type: "individual",
+    primaryMobile: uniquePhone(),
+    classification: "internal",
+  })
+  return { clientId: String(created.clientId), name }
+}
+
+async function seedCheck(token: string, clientId: string): Promise<string> {
+  const check = await postFunctions(token, "/api/d1/conflict/runConflictCheck", {
+    client: { clientId },
+    opposingParties: [{ name: tokenName("Vulture") }],
+  })
+  if (check.result !== "CLEAR") throw new Error(`seeded conflict check was ${String(check.result)}`)
+  return String(check.checkId)
+}
+
+async function seedMatter(token: string, checkId: string): Promise<string> {
+  const matter = await postFunctions(token, "/api/d1/matter/openMatter", {
+    conflictCheckId: checkId,
+    title: `Synthetic matter ${tokenName("M")}`,
+    courtId: "SHC",
+    classification: "internal",
+  })
+  return String(matter.matterId)
+}
+
+async function seedDraft(token: string, matterId: string): Promise<string> {
+  const draft = await postFunctions(token, "/api/d4/drafting/createDraft", {
+    matterId,
+    documentTypeId: TYPE_ID,
+    title: DRAFT_TITLE,
+    body: DRAFT_BODY,
+    classification: "internal",
+  })
+  return String(draft.draftId)
+}
+
+async function seedGatedDraft(token: string, matterId: string): Promise<{ draftId: string; resultId: string; status: string }> {
+  const draftId = await seedDraft(token, matterId)
+  const gated = await postFunctions(token, "/api/d4/intelligence/gateDraft", {
+    draftId,
+    version: 1,
+  })
+  return { draftId, resultId: String(gated.resultId), status: String(gated.status) }
+}
+
+async function seedApprovedDraft(token: string, matterId: string): Promise<string> {
+  const gated = await seedGatedDraft(token, matterId)
+  if (gated.status !== "OK") {
+    await postFunctions(token, "/api/d4/drafting/overrideGate", {
+      draftId: gated.draftId,
+      version: 1,
+      resultId: gated.resultId,
+      reason: OVERRIDE_REASON,
+    })
+  }
+  await postFunctions(token, "/api/d4/drafting/approveDraft", {
+    draftId: gated.draftId,
+    version: 1,
+    resultId: gated.resultId,
+    reviewChecklist: REVIEW_ITEMS.map((item) => ({ item, evidence: REVIEW_EVIDENCE })),
+    filingProduced: {
+      manualTicks: FILING_TICKS.map((itemId) => ({ itemId, by: "partner", at: "2026-12-06T00:00:00.000Z" })),
+    },
+  })
+  return gated.draftId
+}
+
+async function seedOpenedMatter(token: string): Promise<string> {
+  const client = await seedClient(token)
+  const checkId = await seedCheck(token, client.clientId)
+  return seedMatter(token, checkId)
+}
+
+test("lawyer journey: client intake registers a client", async ({ page }) => {
+  await signIn(page)
+  await page.goto("/practice/intake")
+  const name = tokenName("Kestrel")
+  await page.getByLabel("Client name").fill(name)
+  await page.getByLabel("Primary mobile").fill(uniquePhone())
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d1/client/registerClient") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Register client" }).click()
+  const response = await responsePromise
+  expect(response.status()).toBe(200)
+  const json = (await response.json()) as { clientId?: string; clientCode?: string }
+  expect(json.clientId).toBeTruthy()
+  expect(json.clientCode).toBeTruthy()
+  const outcome = page.getByTestId("outcome-registerClient")
+  await expect(outcome).toHaveAttribute("data-outcome", "recorded")
+  await expect(outcome).toHaveAttribute("data-http-status", "200")
+  await expect(page.getByTestId("client-id")).toHaveText(json.clientId!)
+  await expect(page.getByRole("link", { name: "Check this client for conflicts" })).toHaveAttribute(
+    "href",
+    new RegExp(json.clientId!)
+  )
+})
+
+test("lawyer journey: conflict check shows the function result", async ({ page }) => {
+  const token = await idToken()
+  const client = await seedClient(token)
+  await signIn(page)
+  await page.goto(`/practice/conflicts?clientId=${client.clientId}`)
+  await expect(page.getByLabel("Client id")).toHaveValue(client.clientId)
+  await page.getByLabel("Opposing party name").fill(tokenName("Vulture"))
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d1/conflict/runConflictCheck") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Run conflict check" }).click()
+  const response = await responsePromise
+  expect(response.status()).toBe(200)
+  const json = (await response.json()) as { checkId?: string; result?: string; hitCount?: number }
+  expect(json.result).toBe("CLEAR")
+  expect(json.checkId).toBeTruthy()
+  expect(typeof json.hitCount).toBe("number")
+  await expect(page.getByTestId("conflict-result")).toHaveText("CLEAR")
+  await expect(page.getByTestId("conflict-check-id")).toHaveText(json.checkId!)
+  await expect(page.getByTestId("outcome-runConflictCheck")).toHaveAttribute("data-outcome", "recorded")
+  await expect(page.getByRole("link", { name: "Open a matter from this check" })).toBeVisible()
+})
+
+test("lawyer journey: open matter calls openMatter", async ({ page }) => {
+  const token = await idToken()
+  const client = await seedClient(token)
+  const checkId = await seedCheck(token, client.clientId)
+  await signIn(page)
+  await page.goto(`/practice/matters/open?conflictCheckId=${checkId}&clientId=${client.clientId}`)
+  await expect(page.getByLabel("Conflict check id")).toHaveValue(checkId)
+  const title = `Synthetic recovery ${tokenName("M")}`
+  await page.getByLabel("Matter title").fill(title)
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d1/matter/openMatter") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Open matter" }).click()
+  const response = await responsePromise
+  expect(response.status()).toBe(200)
+  const json = (await response.json()) as { matterId?: string; title?: string; conflictCheckId?: string }
+  expect(json.matterId).toBeTruthy()
+  expect(json.conflictCheckId).toBe(checkId)
+  await expect(page.getByTestId("matter-id")).toHaveText(json.matterId!)
+  await expect(page.getByTestId("outcome-openMatter")).toHaveAttribute("data-http-status", "200")
+  await expect(page.getByRole("link", { name: "Open the matter" })).toHaveAttribute("href", `/practice/matters/${json.matterId}`)
+})
+
+test("lawyer journey: document upload ingests the chosen file", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  await page.goto(`/practice/matters/${matterId}/documents`)
+  const payload = `Synthetic exhibit ${randomUUID()}`
+  await page.getByLabel("Document file").setInputFiles({
+    name: "exhibit.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(payload),
+  })
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d1/documents") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Upload document" }).click()
+  const response = await responsePromise
+  expect(response.status()).toBe(200)
+  const json = (await response.json()) as { result?: { doc?: { id?: string } } }
+  const documentId = json.result?.doc?.id
+  expect(documentId).toBeTruthy()
+  await expect(page.getByTestId("document-id")).toHaveText(documentId!)
+  await expect(page.getByTestId("outcome-ingest")).toHaveAttribute("data-outcome", "recorded")
+  await expect(page.getByTestId("outcome-ingest")).toHaveAttribute("data-http-status", "200")
+})
+
+test("lawyer journey: draft editor creates a functions draft", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  await page.goto(`/practice/matters/${matterId}/drafts`)
+  await page.getByLabel("Document type").selectOption(TYPE_ID)
+  await page.getByLabel("Draft title").fill(DRAFT_TITLE)
+  await page.getByLabel("Draft body").fill(DRAFT_BODY)
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/drafting/createDraft") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Save draft" }).click()
+  const response = await responsePromise
+  expect(response.status()).toBe(200)
+  const json = (await response.json()) as { draftId?: string; documentTypeId?: string; currentVersion?: number }
+  expect(json.draftId).toBeTruthy()
+  expect(json.documentTypeId).toBe(TYPE_ID)
+  expect(json.currentVersion).toBe(1)
+  await expect(page.getByTestId("draft-id")).toHaveText(json.draftId!)
+  await expect(page.getByTestId("outcome-createDraft")).toHaveAttribute("data-outcome", "recorded")
+  await expect(page.getByRole("link", { name: "Citation gate" })).toHaveAttribute(
+    "href",
+    `/practice/matters/${matterId}/drafts/${json.draftId}/gate`
+  )
+})
+
+test("lawyer journey: citation gate shows gateDraft and preflight", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  const draftId = await seedDraft(token, matterId)
+  await signIn(page)
+  await page.goto(`/practice/matters/${matterId}/drafts/${draftId}/gate`)
+  await expect(page.getByTestId("draft-body")).toHaveText(DRAFT_BODY)
+  const gatePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/intelligence/gateDraft") && res.request().method() === "POST"
+  )
+  const preflightPromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/drafts") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Run citation gate" }).click()
+  const gateResponse = await gatePromise
+  const preflightResponse = await preflightPromise
+  expect(gateResponse.status()).toBe(200)
+  const gated = (await gateResponse.json()) as { status?: string; resultId?: string; draftId?: string }
+  expect(gated.draftId).toBe(draftId)
+  expect(gated.resultId).toBeTruthy()
+  expect(gated.status).toBeTruthy()
+  await expect(page.getByTestId("gate-status")).toHaveText(gated.status!)
+  await expect(page.getByTestId("gate-result-id")).toHaveText(gated.resultId!)
+  const gateOutcome = page.getByTestId("outcome-gateDraft")
+  await expect(gateOutcome).toHaveAttribute("data-http-status", "200")
+  await expect(gateOutcome).toHaveAttribute("data-outcome", gated.status === "OK" ? "recorded" : "blocked")
+  expect(preflightResponse.status()).toBe(200)
+  const preflight = (await preflightResponse.json()) as {
+    result?: { result?: { citationStatus?: string; ok?: boolean } }
+  }
+  expect(preflight.result?.result?.citationStatus).toBeTruthy()
+  await expect(page.getByTestId("preflight-citation-status")).toHaveText(preflight.result!.result!.citationStatus!)
+  await expect(page.getByTestId("outcome-preflight")).toHaveAttribute("data-http-status", "200")
+  await expect(page.getByRole("link", { name: "Partner approval" })).toBeVisible()
+})
+
+test("lawyer journey: partner approval locks a gated draft", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  const gated = await seedGatedDraft(token, matterId)
+  await signIn(page)
+  await page.goto(`/practice/matters/${matterId}/drafts/${gated.draftId}/approve`)
+  await expect(page.getByTestId("gate-status")).toHaveText(gated.status)
+  const evidences = page.getByLabel("Review evidence")
+  await expect(evidences).toHaveCount(REVIEW_ITEMS.length)
+  for (let i = 0; i < REVIEW_ITEMS.length; i += 1) {
+    await evidences.nth(i).fill(REVIEW_EVIDENCE)
+  }
+  const ticks = page.getByRole("checkbox", { name: "Filing item produced" })
+  await expect(ticks).toHaveCount(FILING_TICKS.length)
+  for (let i = 0; i < FILING_TICKS.length; i += 1) await ticks.nth(i).check()
+  if (gated.status !== "OK") {
+    await page.getByLabel("Override reason").fill(OVERRIDE_REASON)
+  }
+  const approvePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/drafting/approveDraft") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Approve draft" }).click()
+  const approveResponse = await approvePromise
+  expect(approveResponse.status()).toBe(200)
+  const approved = (await approveResponse.json()) as { draft?: { status?: string; locked?: boolean; draftId?: string } }
+  expect(approved.draft?.draftId).toBe(gated.draftId)
+  expect(approved.draft?.status).toBe("approved")
+  expect(approved.draft?.locked).toBe(true)
+  await expect(page.getByTestId("approval-status")).toHaveText("approved")
+  await expect(page.getByTestId("outcome-approveDraft")).toHaveAttribute("data-outcome", "recorded")
+  await expect(page.getByTestId("second-actor-dialog")).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "Create filing package" })).toHaveAttribute(
+    "href",
+    `/practice/matters/${matterId}/filing?draftId=${gated.draftId}`
+  )
+})
+
+test("lawyer journey: filing package is created from the approved draft", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  const draftId = await seedApprovedDraft(token, matterId)
+  await signIn(page)
+  await page.goto(`/practice/matters/${matterId}/filing?draftId=${draftId}`)
+  await expect(page.getByLabel("Draft id")).toHaveValue(draftId)
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/filings") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Create filing package" }).click()
+  const response = await responsePromise
+  expect(response.status()).toBe(200)
+  const json = (await response.json()) as { result?: { filingPackage?: { id?: string; draftId?: string; status?: string } } }
+  const packageId = json.result?.filingPackage?.id
+  expect(packageId).toBeTruthy()
+  expect(json.result?.filingPackage?.draftId).toBe(draftId)
+  await expect(page.getByTestId("package-id")).toHaveText(packageId!)
+  const outcome = page.getByTestId("outcome-create_package")
+  await expect(outcome).toHaveAttribute("data-outcome", "recorded")
+  await expect(outcome).toHaveAttribute("data-http-status", "200")
+  await expect(outcome).not.toHaveAttribute("data-code", "draft_not_canonical")
+  await expect(page.getByTestId("second-actor-dialog")).toHaveCount(0)
+})
+
+test("lawyer journey: matter export downloads the manifest and document bytes", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  const payload = `Synthetic bytes ${randomUUID()}`
+  const ingest = await fetch(`${process.env.PLAYWRIGHT_BASE_URL}/api/d1/documents`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "X-Firm-Id": firmId(),
+      "Idempotency-Key": randomUUID(),
+    },
+    body: JSON.stringify({
+      action: "ingest",
+      actorId: requiredEnv("E2E_LAWYER_UID"),
+      firmId: firmId(),
+      matterId,
+      contentBase64: Buffer.from(payload).toString("base64"),
+      sourceChannel: "web",
+      mimeType: "text/plain",
+      classification: "internal",
+    }),
+  })
+  expect(ingest.status).toBe(200)
+  await signIn(page)
+  await page.goto(`/practice/matters/${matterId}/export`)
+  const exportPromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d3/vault/generateExport") && res.request().method() === "POST"
+  )
+  const downloadPromise = page.waitForEvent("download")
+  await page.getByRole("button", { name: "Export matter record" }).click()
+  const exportResponse = await exportPromise
+  expect(exportResponse.status()).toBe(200)
+  const requestKey = exportResponse.request().headers()["idempotency-key"]
+  expect(requestKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+  await expect(page.getByTestId("export-idempotency-key")).toHaveText(requestKey!)
+  const manifest = (await exportResponse.json()) as {
+    schema?: string
+    contentHash?: string
+    kind?: string
+    matter?: { matterId?: string }
+    documents?: Array<{ documentId?: string }>
+  }
+  expect(manifest.schema).toBe("sikander.matter-export.v1")
+  expect(manifest.kind).toBe("record")
+  expect(manifest.matter?.matterId).toBe(matterId)
+  expect(manifest.contentHash).toMatch(/^[0-9a-f]{64}$/)
+  expect(manifest.documents?.length).toBeGreaterThan(0)
+  await expect(page.getByTestId("export-schema")).toHaveText("sikander.matter-export.v1")
+  await expect(page.getByTestId("export-content-hash")).toHaveText(manifest.contentHash!)
+  await expect(page.getByTestId("outcome-generateExport")).toHaveAttribute("data-outcome", "recorded")
+  const download = await downloadPromise
+  expect(download.suggestedFilename()).toContain(matterId)
+  const bytesResponse = page.waitForResponse(
+    (res) => res.url().includes("/api/d1/documents") && res.url().includes("includeContent=true")
+  )
+  await page.getByRole("button", { name: "Download document bytes" }).first().click()
+  const bytes = await bytesResponse
+  expect(bytes.status()).toBe(200)
+  const bytesJson = (await bytes.json()) as { contentBase64?: string; byteSize?: number }
+  expect(Buffer.from(bytesJson.contentBase64 ?? "", "base64").toString("utf8")).toBe(payload)
+  expect(bytesJson.byteSize).toBe(Buffer.byteLength(payload))
+  await expect(page.getByTestId("outcome-document-bytes").first()).toHaveAttribute("data-outcome", "recorded")
+})
+
+test("lawyer journey: chained intake through export", async ({ page }) => {
+  await signIn(page)
+  await page.goto("/practice")
+  await page.getByRole("link", { name: "Client intake" }).click()
+  const clientName = tokenName("Kestrel")
+  await page.getByLabel("Client name").fill(clientName)
+  await page.getByLabel("Primary mobile").fill(uniquePhone())
+  await page.getByRole("button", { name: "Register client" }).click()
+  await expect(page.getByTestId("outcome-registerClient")).toHaveAttribute("data-http-status", "200")
+  await page.getByRole("link", { name: "Check this client for conflicts" }).click()
+  await page.getByLabel("Opposing party name").fill(tokenName("Vulture"))
+  const checkPromise = page.waitForResponse((res) => res.url().includes("/runConflictCheck"))
+  await page.getByRole("button", { name: "Run conflict check" }).click()
+  const checkResponse = await checkPromise
+  expect(checkResponse.status()).toBe(200)
+  expect(((await checkResponse.json()) as { result?: string }).result).toBe("CLEAR")
+  await page.getByRole("link", { name: "Open a matter from this check" }).click()
+  await page.getByLabel("Matter title").fill(`Chained matter ${tokenName("M")}`)
+  const openPromise = page.waitForResponse((res) => res.url().includes("/openMatter"))
+  await page.getByRole("button", { name: "Open matter" }).click()
+  const openResponse = await openPromise
+  expect(openResponse.status()).toBe(200)
+  const matterId = ((await openResponse.json()) as { matterId?: string }).matterId
+  expect(matterId).toBeTruthy()
+  await page.getByRole("link", { name: "Open the matter" }).click()
+  await expect(page.getByTestId("matter-title")).toBeVisible()
+  await page.getByRole("link", { name: "Documents" }).click()
+  const exhibit = `Chained exhibit ${randomUUID()}`
+  await page.getByLabel("Document file").setInputFiles({
+    name: "chained.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(exhibit),
+  })
+  const ingestPromise = page.waitForResponse(
+    (res) => res.url().includes("/api/d1/documents") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Upload document" }).click()
+  expect((await ingestPromise).status()).toBe(200)
+  await page.getByRole("link", { name: "Drafts" }).click()
+  await page.getByLabel("Document type").selectOption(TYPE_ID)
+  await page.getByLabel("Draft title").fill(DRAFT_TITLE)
+  await page.getByLabel("Draft body").fill(DRAFT_BODY)
+  const draftPromise = page.waitForResponse((res) => res.url().includes("/createDraft"))
+  await page.getByRole("button", { name: "Save draft" }).click()
+  const draftResponse = await draftPromise
+  expect(draftResponse.status()).toBe(200)
+  const draftId = ((await draftResponse.json()) as { draftId?: string }).draftId
+  expect(draftId).toBeTruthy()
+  await page.getByRole("link", { name: "Citation gate" }).click()
+  const gatePromise = page.waitForResponse((res) => res.url().includes("/gateDraft"))
+  await page.getByRole("button", { name: "Run citation gate" }).click()
+  const gateResponse = await gatePromise
+  expect(gateResponse.status()).toBe(200)
+  const gated = (await gateResponse.json()) as { status?: string }
+  expect(gated.status).toBeTruthy()
+  await page.getByRole("link", { name: "Partner approval" }).click()
+  const evidences = page.getByLabel("Review evidence")
+  for (let i = 0; i < REVIEW_ITEMS.length; i += 1) await evidences.nth(i).fill(REVIEW_EVIDENCE)
+  const ticks = page.getByRole("checkbox", { name: "Filing item produced" })
+  for (let i = 0; i < FILING_TICKS.length; i += 1) await ticks.nth(i).check()
+  if (gated.status !== "OK") await page.getByLabel("Override reason").fill(OVERRIDE_REASON)
+  const approvePromise = page.waitForResponse((res) => res.url().includes("/approveDraft"))
+  await page.getByRole("button", { name: "Approve draft" }).click()
+  expect((await approvePromise).status()).toBe(200)
+  await page.getByRole("link", { name: "Create filing package" }).click()
+  const filingPromise = page.waitForResponse((res) => res.url().includes("/api/d4/filings") && res.request().method() === "POST")
+  await page.getByRole("button", { name: "Create filing package" }).click()
+  const filingResponse = await filingPromise
+  expect(filingResponse.status()).toBe(200)
+  const packageId = ((await filingResponse.json()) as { result?: { filingPackage?: { id?: string } } }).result?.filingPackage?.id
+  expect(packageId).toBeTruthy()
+  await page.getByRole("link", { name: "Export matter" }).click()
+  const exportPromise = page.waitForResponse((res) => res.url().includes("/generateExport"))
+  await page.getByRole("button", { name: "Export matter record" }).click()
+  const exportResponse = await exportPromise
+  expect(exportResponse.status()).toBe(200)
+  const manifest = (await exportResponse.json()) as { schema?: string; matter?: { matterId?: string }; documents?: unknown[] }
+  expect(manifest.schema).toBe("sikander.matter-export.v1")
+  expect(manifest.matter?.matterId).toBe(matterId)
+  expect((manifest.documents ?? []).length).toBeGreaterThan(0)
+  await expect(page.getByTestId("export-schema")).toHaveText("sikander.matter-export.v1")
+})
