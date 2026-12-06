@@ -1033,7 +1033,7 @@ describe.skipIf(!EMULATORS)("overrideGate (P4-7)", () => {
     const recorder = await memberPartner(f)
     await override(f, recorder, d.draftId, 1)
     expect((await overrideDoc(d.draftId, 1))?.by).toBe(recorder.uid)
-    const rows = await auditRows("draft.gate_override", `draft_gate_overrides/${d.draftId}_1`)
+    const rows = (await auditRows("draft.gate_override", `draft_gate_overrides/${d.draftId}_1`)).slice().sort((a, b) => (a.occurredAt as Timestamp).toMillis() - (b.occurredAt as Timestamp).toMillis())
     expect(rows).toEqual([expect.objectContaining({ actorId: f.P.uid, decision: "deny" }), expect.objectContaining({ actorId: recorder.uid, decision: "allow" })])
   })
 

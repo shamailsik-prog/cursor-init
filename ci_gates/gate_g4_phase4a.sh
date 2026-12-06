@@ -343,6 +343,7 @@ GATEOPS_TESTS=(
   'approvalPasses and clearedItemsOf (P4-7, P4-8) a cleared UNVERIFIED that is now OVERRULED is not cleared; a cleared TEMPORAL_UNAVAILABLE that is now a mismatch is not cleared'
   'approvalPasses and clearedItemsOf (P4-7, P4-8) a non-OK status with no non-OK item to name cannot be cleared, even by an override with an empty list'
   'approvalPasses and clearedItemsOf (P4-7, P4-8) a cleared item whose kind or status is outside the domain clears nothing (fails closed)'
+  'approvalPasses and clearedItemsOf (P4-7, P4-8) an invalidated override clears nothing'
   # parseTemporalChecks (P4-6): 400 invalid_temporal_checks
   'parseTemporalChecks (P4-6): 400 invalid_temporal_checks absent is no checks; anything but an array is refused'
   'parseTemporalChecks (P4-6): 400 invalid_temporal_checks at most 20 entries; each entry an object with the four fields'
@@ -386,7 +387,7 @@ GATEOPS_TESTS=(
   'gateDraft (P4-6, P4-12) R8: a result over 900,000 bytes is 422 gate_result_too_large; nothing is stored, the in-force text is never truncated'
   # overrideGate (P4-7)
   'overrideGate (P4-7) records every non-OK citation and temporal entry with its status, and nothing that passed'
-  'overrideGate (P4-7) the author-partner may override their own draft; the audit row names them'
+  'overrideGate (P4-7) the author-partner may not override their own draft; an independent partner may, and the audit row names them'
   'overrideGate (P4-7) refusals: draft_changed, not_gated, nothing_to_override, already_overridden; nothing is written'
   'overrideGate (P4-7) a reason must be 20 to 2,000 characters after trimming (400 invalid_reason); the bounds are accepted'
   'overrideGate (P4-7) a malformed version is 400 invalid_version'
