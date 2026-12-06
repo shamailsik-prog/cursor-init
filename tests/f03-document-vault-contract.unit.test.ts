@@ -61,6 +61,9 @@ const VAULT_ENV = [
   "SIKANDER_DOCUMENT_OBJECT_S3_SETTLE_MS",
   "SIKANDER_MAX_UPLOAD_BYTES",
   "FUNCTIONS_EMULATOR",
+  "FIREBASE_CONFIG",
+  "K_SERVICE",
+  "FUNCTION_TARGET",
 ] as const
 const saved = new Map<string, string | undefined>()
 const BUCKET = "sikander-documents-contract"
@@ -99,6 +102,9 @@ function vaultOnS3(extra: Partial<Record<(typeof VAULT_ENV)[number], string | un
 const productionS3 = {
   NODE_ENV: "production",
   FUNCTIONS_EMULATOR: undefined,
+  FIREBASE_CONFIG: undefined,
+  K_SERVICE: undefined,
+  FUNCTION_TARGET: undefined,
   SIKANDER_DOCUMENT_OBJECT_BACKEND: undefined,
   SIKANDER_DOCUMENT_OBJECT_S3_ENDPOINT: "https://account.r2.cloudflarestorage.com",
   SIKANDER_DOCUMENT_OBJECT_S3_BUCKET: BUCKET,
@@ -445,17 +451,75 @@ describe("backend choice", () => {
     )
   })
 
-  it("the functions emulator may use the filesystem vault; a deploy may not", () => {
-    setEnv({ ...productionS3, FUNCTIONS_EMULATOR: "true", SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs", SIKANDER_DOCUMENT_OBJECT_ROOT: root })
+  it("the functions emulator may use the filesystem vault only when both emulator markers are set", () => {
+    const forbidden = new DocumentObjectConfigurationError(
+      "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
+    )
+    setEnv({
+      ...productionS3,
+      FUNCTIONS_EMULATOR: "true",
+      FIREBASE_CONFIG: undefined,
+      SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs",
+      SIKANDER_DOCUMENT_OBJECT_ROOT: root,
+    })
+    expect(documentObjectDeployedProduction()).toBe(true)
+    expect(() => resolveDocumentObjectBackendKind()).toThrow(forbidden)
+    setEnv({ FUNCTIONS_EMULATOR: " true ", FIREBASE_CONFIG: ' {"projectId":"demo-sikander"} ' })
     expect(documentObjectDeployedProduction()).toBe(false)
     expect(resolveDocumentObjectBackendKind()).toBe("fs")
-    setEnv({ FUNCTIONS_EMULATOR: undefined, SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs" })
+    setEnv({ FUNCTIONS_EMULATOR: "yes", FIREBASE_CONFIG: '{"projectId":"demo-sikander"}' })
     expect(documentObjectDeployedProduction()).toBe(true)
-    expect(() => resolveDocumentObjectBackendKind()).toThrow(
-      new DocumentObjectConfigurationError(
-        "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
-      )
+    setEnv({ FUNCTIONS_EMULATOR: undefined, FIREBASE_CONFIG: undefined, SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs" })
+    expect(documentObjectDeployedProduction()).toBe(true)
+    expect(() => resolveDocumentObjectBackendKind()).toThrow(forbidden)
+  })
+
+  it("a deployed runtime with NODE_ENV unset refuses memory and fs reads, deletes and restores", async () => {
+    const forbidden = new DocumentObjectConfigurationError(
+      "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
     )
+    const fsPath = "fs://firmA/documents/doc_deployed/v1"
+    const backup = join(root, "backup.bin")
+    for (const signal of ["K_SERVICE", "FUNCTION_TARGET"] as const) {
+      for (const backend of ["memory", "fs"] as const) {
+        setEnv({
+          NODE_ENV: undefined,
+          FUNCTIONS_EMULATOR: undefined,
+          FIREBASE_CONFIG: undefined,
+          K_SERVICE: undefined,
+          FUNCTION_TARGET: undefined,
+          SIKANDER_DOCUMENT_OBJECT_BACKEND: backend,
+          SIKANDER_DOCUMENT_OBJECT_ROOT: root,
+          [signal]: "api",
+        })
+        expect(documentObjectDeployedProduction(), `${signal} ${backend}`).toBe(true)
+        await expect(getImmutableDocumentObject(newStore(), "firmA", fsPath, "h"), `${signal} ${backend} read`).rejects.toThrow(forbidden)
+        await expect(deleteDocumentObject(fsPath), `${signal} ${backend} delete`).rejects.toThrow(forbidden)
+        await expect(restoreDocumentObjectFile(fsPath, backup), `${signal} ${backend} restore`).rejects.toThrow(forbidden)
+      }
+    }
+  })
+
+  it("FUNCTIONS_EMULATOR without FIREBASE_CONFIG does not unlock memory or fs", async () => {
+    const forbidden = new DocumentObjectConfigurationError(
+      "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
+    )
+    const fsPath = "fs://firmA/documents/doc_emulator_only/v1"
+    const backup = join(root, "backup.bin")
+    for (const backend of ["memory", "fs"] as const) {
+      setEnv({
+        NODE_ENV: undefined,
+        K_SERVICE: "api",
+        FUNCTION_TARGET: undefined,
+        FUNCTIONS_EMULATOR: "true",
+        FIREBASE_CONFIG: undefined,
+        SIKANDER_DOCUMENT_OBJECT_BACKEND: backend,
+        SIKANDER_DOCUMENT_OBJECT_ROOT: root,
+      })
+      await expect(getImmutableDocumentObject(newStore(), "firmA", fsPath, "h"), `${backend} read`).rejects.toThrow(forbidden)
+      await expect(deleteDocumentObject(fsPath), `${backend} delete`).rejects.toThrow(forbidden)
+      await expect(restoreDocumentObjectFile(fsPath, backup), `${backend} restore`).rejects.toThrow(forbidden)
+    }
   })
 
   it("production refuses to read or delete an fs:// object even when a local root is set", async () => {

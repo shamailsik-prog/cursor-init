@@ -42,24 +42,33 @@ export type DocumentObjectPutResult = {
 
 export type DocumentObjectBackendKind = "memory" | "fs" | "s3"
 
-/**
- * A computed env read. The functions bundle replaces the identifier
- * `process.env.NODE_ENV` with the string production, so a direct comparison is
- * true inside the emulator and every non-S3 read throws. A computed read stays
- * live: a deployed function still sees production, and the emulator does not.
- */
-function envValue(name: string): string | undefined {
-  return process.env[name]
+/** A computed env read. esbuild does not fold `process.env[name]`. */
+function runtimeEnv(name: string): string {
+  return (process.env[name] ?? "").trim()
 }
 
 /**
- * True only on a deployed production process. The functions emulator sets
- * FUNCTIONS_EMULATOR and may use the memory or filesystem vault. A deploy
- * does not set that variable, so fs and memory stay forbidden there.
+ * True when this process must refuse memory and filesystem document bytes.
+ *
+ * The emulator check comes first. Dev backends unlock only when both markers
+ * the Firebase debug emulator sets are present (FA-F18-008): `FUNCTIONS_EMULATOR`
+ * trims to the literal `true`, and `FIREBASE_CONFIG` is non-blank. A copied
+ * `FUNCTIONS_EMULATOR` by itself does not unlock.
+ *
+ * After that, production is any of: the foldable `process.env.NODE_ENV === "production"`
+ * (the deployed functions bundle replaces that identifier, so a host that omits
+ * NODE_ENV still fails closed), a set `K_SERVICE`, or a set `FUNCTION_TARGET`.
+ * Deployed Cloud Functions does not reliably set NODE_ENV, and Google documents
+ * it as something not to rely on.
  */
 export function documentObjectDeployedProduction(): boolean {
-  if (envValue("FUNCTIONS_EMULATOR") === "true") return false
-  return envValue("NODE_ENV") === "production"
+  const emulator = runtimeEnv("FUNCTIONS_EMULATOR") === "true"
+  const firebaseConfig = runtimeEnv("FIREBASE_CONFIG") !== ""
+  if (emulator && firebaseConfig) return false
+  if (process.env.NODE_ENV === "production") return true
+  if (runtimeEnv("K_SERVICE") !== "") return true
+  if (runtimeEnv("FUNCTION_TARGET") !== "") return true
+  return false
 }
 
 function explicitBackendFromEnv(): DocumentObjectBackendKind | null {

@@ -40,6 +40,13 @@ export async function acceptLegacyOcrJob(jobId: string, data: DocumentData | und
     // FA-F04-002: only a permanent JobError is recorded and acknowledged. A retryable one
     // (a transient object-store read) is rethrown so the create trigger runs the drain again.
     if (err instanceof JobError && err.permanent) {
+      if (err.code === "vault_misconfigured") {
+        // Leave the row queued. object_unavailable means the bytes are gone; this code
+        // means the vault is misconfigured, so a later drain can run after it is fixed.
+        logFailure("ocr vault misconfigured", err)
+        await recordLegacyOcr(jobId, firmId, { ocrFailureCode: err.code })
+        return
+      }
       if (err.code === "object_unavailable") logFailure("ocr object unavailable", err)
       await recordLegacyOcr(jobId, firmId, { ocrStatus: "failed", ocrFailureCode: err.code })
       return

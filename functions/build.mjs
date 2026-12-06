@@ -42,11 +42,20 @@ await build({
   // Defence in depth: the deployed bundle is production whatever the host's NODE_ENV, so the test seams that
   // check it (p1TestSeam, p1OpsTestSeam; the set*ForTests refusals) stay inert. The route check and the
   // operator CLI are not deployed and keep the runtime value.
-  // Document-object production checks must not use this identifier. A direct comparison is folded
-  // true, and the emulator then refuses every memory and filesystem read. Those checks read
-  // process.env["NODE_ENV"] and FUNCTIONS_EMULATOR at runtime (documentObjectDeployedProduction).
+  // The vault keeps one direct `process.env.NODE_ENV === "production"` comparison so this define folds
+  // it true. documentObjectDeployedProduction checks the emulator pair first, so the fold does not
+  // refuse memory and filesystem bytes inside the functions emulator.
   define: { "process.env.NODE_ENV": '"production"' },
   logLevel: "info",
+})
+
+// Same define as the deployed bundle, so a test can call the vault without loading every function.
+await build({
+  ...shared,
+  entryPoints: [path.join(repoRoot, "platform/documents/documentObjectStore.ts")],
+  outfile: path.join(here, "lib/document-object-store.cjs"),
+  define: { "process.env.NODE_ENV": '"production"' },
+  logLevel: "warning",
 })
 
 // Operator CLIs (not deployed exports): `npm run jobs:backfill`, `npm run p1:decision` (audit F34: the reconstruction of

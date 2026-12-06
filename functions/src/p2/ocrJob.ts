@@ -81,7 +81,8 @@ function objectIsAbsent(err: unknown): boolean {
  * Loads the document the legacy row names, then its bytes.
  * The firm is checked before the matter and before any byte read. A hash that does not match the
  * stored object is `object_tampered`. An object that is genuinely absent is permanent
- * `object_unavailable`. A transient read (timeout, throttling, 5xx) is the same code and is retried.
+ * `object_unavailable`. A vault this process cannot use is permanent `vault_misconfigured`
+ * and stays re-runnable. A transient read (timeout, throttling, 5xx) is `object_unavailable` and is retried.
  */
 export async function loadOcrSubject(
   firmId: string,
@@ -123,10 +124,12 @@ export async function loadOcrSubject(
     const message = err instanceof Error ? err.message : ""
     if (message.includes("integrity") || message.includes("hash mismatch")) throw permanent("object_tampered")
     if (err instanceof DocumentObjectStoreError && err.failure === "integrity") throw permanent("object_tampered")
-    // A missing object, or a store this process cannot use, is permanent. A retryable
-    // throw here is what the functions emulator reports as an unhandled kill, and the
-    // legacy row stays queued. Timeouts and 5xx stay retryable below.
-    if (err instanceof DocumentObjectConfigurationError || objectIsAbsent(err)) throw permanent("object_unavailable")
+    // Absence is permanent. A vault this process cannot configure is a different permanent
+    // code, so a later drain can run once the vault is configured. A retryable throw here
+    // is what the functions emulator reports as an unhandled kill. Timeouts and 5xx stay
+    // retryable below.
+    if (err instanceof DocumentObjectConfigurationError) throw permanent("vault_misconfigured")
+    if (objectIsAbsent(err)) throw permanent("object_unavailable")
     throw new JobError("object_unavailable")
   }
   if (bytes.length === 0) throw permanent("empty_object")
@@ -357,6 +360,7 @@ export const ocrHandler: JobHandler<OcrPayload> = {
     matter_mismatch: "The OCR job's matter does not match the document.",
     invalid_document: "The document for this OCR job is not readable.",
     object_unavailable: "The document's bytes are not available for OCR.",
+    vault_misconfigured: "The document vault is not configured for this runtime.",
     object_tampered: "The document's bytes do not match its stored hash.",
     empty_object: "The document has no bytes to read.",
     ocr_blocked: "OCR was blocked by P1 before any extraction.",
