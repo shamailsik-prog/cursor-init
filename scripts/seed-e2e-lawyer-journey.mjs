@@ -15,22 +15,30 @@ const db = getFirestore(app)
 
 const email = `lawyer-${randomUUID().slice(0, 8)}@example.test`
 const password = `emu-${randomUUID().slice(0, 12)}`
+const email2 = `lawyer2-${randomUUID().slice(0, 8)}@example.test`
+const password2 = `emu-${randomUUID().slice(0, 12)}`
 const firmId = `lj${randomUUID().replaceAll("-", "").slice(0, 12)}`
 
-const user = await auth.createUser({ email, password })
-await auth.setCustomUserClaims(user.uid, {
-  firmId,
-  role: "partner",
-  clearanceLevel: "privileged-restricted",
-})
-await db.collection("users").doc(user.uid).set({
-  firmId,
-  role: "partner",
-  clearanceLevel: "privileged-restricted",
-  mfaEnabled: false,
-  active: true,
-  createdAt: FieldValue.serverTimestamp(),
-})
+async function seedPartner(address, secret) {
+  const user = await auth.createUser({ email: address, password: secret })
+  await auth.setCustomUserClaims(user.uid, {
+    firmId,
+    role: "partner",
+    clearanceLevel: "privileged-restricted",
+  })
+  await db.collection("users").doc(user.uid).set({
+    firmId,
+    role: "partner",
+    clearanceLevel: "privileged-restricted",
+    mfaEnabled: false,
+    active: true,
+    createdAt: FieldValue.serverTimestamp(),
+  })
+  return user.uid
+}
+
+const uid = await seedPartner(email, password)
+const uid2 = await seedPartner(email2, password2)
 await db.collection("firms").doc(firmId).set({
   name: "Synthetic lawyer journey firm",
   plan: "internal",
@@ -44,4 +52,7 @@ await db.collection("firms").doc(firmId).set({
 process.stdout.write(`export E2E_LAWYER_EMAIL='${email}'\n`)
 process.stdout.write(`export E2E_LAWYER_PASSWORD='${password}'\n`)
 process.stdout.write(`export E2E_LAWYER_FIRM='${firmId}'\n`)
-process.stdout.write(`export E2E_LAWYER_UID='${user.uid}'\n`)
+process.stdout.write(`export E2E_LAWYER_UID='${uid}'\n`)
+process.stdout.write(`export E2E_LAWYER_2_EMAIL='${email2}'\n`)
+process.stdout.write(`export E2E_LAWYER_2_PASSWORD='${password2}'\n`)
+process.stdout.write(`export E2E_LAWYER_2_UID='${uid2}'\n`)

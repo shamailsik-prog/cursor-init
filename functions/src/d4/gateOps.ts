@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { Timestamp, type DocumentData, type DocumentReference, type Transaction } from "firebase-admin/firestore"
-import type { Classification } from "@/platform/p1/types"
+import { approverIsIndependent, INDEPENDENT_APPROVER_REQUIRED } from "@/platform/d4/independentApproval"
+import { clearanceCovers, type Classification } from "@/platform/p1/types"
 import type { DraftAction } from "@/platform/p5/permissionDecision"
 import { checkDraftCharset, cleanPasteArtefacts } from "@/services/d4-2/draftCharset"
 import { adminDb } from "../admin"
@@ -493,14 +494,32 @@ async function rereadDraft(tx: Transaction, ref: DocumentReference, caller: Call
  * The stored title and body of `version` and the hash of that body, which must be the draft's current hash (409
  * `draft_changed` otherwise). A version the draft does not have is 404 `version_not_found`.
  */
-async function loadVersionText(caller: Caller, draftId: string, version: number, draft: DocumentData): Promise<{ title: string; body: string; bodySha256: string }> {
+async function loadVersionText(caller: Caller, draftId: string, version: number, draft: DocumentData): Promise<{ title: string; body: string; bodySha256: string; createdBy: string }> {
   const row = (await versions().doc(versionId(draftId, version)).get()).data()
   if (!row || row.firmId !== caller.firmId || row.draftId !== draftId || typeof row.title !== "string" || typeof row.body !== "string") {
     throw new HttpError(404, "version_not_found")
   }
   const bodySha256 = sha256Hex(row.body)
   if (bodySha256 !== draft.currentBodySha256) throw conflict("draft_changed")
-  return { title: row.title, body: row.body, bodySha256 }
+  return { title: row.title, body: row.body, bodySha256, createdBy: typeof row.createdBy === "string" ? row.createdBy : "" }
+}
+
+/**
+ * Re-read the approver's user document inside the approval transaction. The session
+ * was checked when the call started. This catches a deactivation, a role change, or
+ * a clearance drop that lands while the gate is re-running.
+ */
+async function requireApproverStillEligible(tx: Transaction, caller: Caller, matterClassification: unknown): Promise<void> {
+  const user = (await tx.get(adminDb().collection("users").doc(caller.uid))).data() ?? null
+  if (!user || user.firmId !== caller.firmId || user.active !== true) throw new HttpError(403, "inactive_user")
+  if (user.role !== "partner") throw new HttpError(403, "role_not_permitted")
+  if (!clearanceCovers(user.clearanceLevel, matterClassification)) throw new HttpError(403, "clearance")
+}
+
+function requireIndependentApprover(approverUid: string, authorUid: string, editorUid: string): void {
+  if (!approverIsIndependent(approverUid, { authorUid, editorUid }, { editorRequired: true })) {
+    throw new HttpError(403, INDEPENDENT_APPROVER_REQUIRED)
+  }
 }
 
 /** The result document of one gate run (P4-6), with the draft's firm, matter and classification. */
@@ -848,7 +867,10 @@ function recordedChecks(stored: DocumentData): TemporalCheck[] {
  * `gate_result_changed` if the stored result is not the one the partner reviewed (R9: another `resultId`, so a re-gate
  * without a check cannot drop a block the partner was shown), stores the fresh result (with a fresh `resultId`) and
  * summary, then:
- * - on a pass, sets `status: "approved"`, `locked: true`, `approvedBy` (the caller), `approvedAt`, `approvedVersion`
+ * - on a pass, sets `status: "approved"`, `locked: true`, `approvedBy` (the caller), `approvalAuthorId`,
+ *   `approvedBodySha256`, `approvedAt`, `approvedVersion`. The caller must be a different active partner from the
+ *   author and from the last editor of the version (403 `independent_approver_required`), checked before the gate
+ *   re-runs and again in this transaction, so a self-approval stores nothing.
  *   and, when there is one, `reviewChecklist` (the entries in the type's order, with their evidence), writes the
  *   `draft.approved` event `<draftId>_<version>_approved` and the allow row;
  * - otherwise writes the deny row (`gate_blocked`), and the call answers 409 `gate_blocked` once that has committed, so
@@ -889,6 +911,8 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     // F06 ruling C, as gateDraft applies it: a recorded check the version does not plead verifies nothing the draft
     // says. A result stored before the ruling can hold one; it must not make the approval's run OK.
     if (unpleadedChecks(text, temporalChecks).length > 0) throw new HttpError(422, "temporal_check_not_in_draft")
+    const authorUid = typeof draft.createdBy === "string" ? draft.createdBy : ""
+    requireIndependentApprover(caller.uid, authorUid, text.createdBy)
     const fresh = normaliseEvaluation(await runGate({ title: text.title, body: text.body, temporalChecks }, activeAuthorityStore()))
     requireStorable(fresh)
 
@@ -896,6 +920,12 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     const outcome = await inTransaction(async (tx) => {
       const at = Timestamp.now()
       const current = await rereadDraft(tx, ref, caller, "draft.approve", version, text.bodySha256)
+      const matter = (await tx.get(adminDb().collection("matters").doc(current.matterId as string))).data() ?? {}
+      await requireApproverStillEligible(tx, caller, matter.classification)
+      const lockedVersion = (await tx.get(versions().doc(versionId(draftId, version)))).data() ?? {}
+      const lockedEditor = typeof lockedVersion.createdBy === "string" ? lockedVersion.createdBy : ""
+      const lockedAuthor = typeof current.createdBy === "string" ? current.createdBy : ""
+      requireIndependentApprover(caller.uid, lockedAuthor, lockedEditor)
       requireGatedSummary(current, version)
       // A-6: the approving write is unreachable unless this returns. A throw aborts the transaction, so nothing is stored.
       // Re-read the type. A change after the pre-check is this call's input, not the earlier one.
@@ -928,6 +958,8 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
         status: "approved" as const,
         locked: true,
         approvedBy: caller.uid,
+        approvalAuthorId: typeof current.createdBy === "string" ? current.createdBy : "",
+        approvedBodySha256: text.bodySha256,
         approvedAt: at,
         approvedVersion: version,
         // The partner's review of a law-dependent document (F06), with the evidence for each item of its type's checklist.

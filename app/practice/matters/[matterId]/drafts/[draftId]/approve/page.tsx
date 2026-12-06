@@ -14,7 +14,7 @@ import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 type GateView = { status?: string; resultId?: string; version?: number }
 type Report = { gateResult?: GateView | null; override?: unknown }
-type DraftRead = { documentTypeId?: string; draftId?: string }
+type DraftRead = { documentTypeId?: string; draftId?: string; createdBy?: string; contentEditedBy?: string }
 
 function ApproveScreen() {
   const params = useParams<{ matterId: string; draftId: string }>()
@@ -23,6 +23,8 @@ function ApproveScreen() {
   const [draftCall, setDraftCall] = useState<LawyerCall | null>(null)
   const [reportCall, setReportCall] = useState<LawyerCall | null>(null)
   const [documentTypeId, setDocumentTypeId] = useState("")
+  const [createdBy, setCreatedBy] = useState("")
+  const [contentEditedBy, setContentEditedBy] = useState("")
   const [gate, setGate] = useState<GateView | null>(null)
   const [hasOverride, setHasOverride] = useState(false)
   const [evidence, setEvidence] = useState<string[]>([])
@@ -44,11 +46,12 @@ function ApproveScreen() {
       if (cancelled) return
       setDraftCall(draftResult)
       setReportCall(reportResult)
-      const typeId =
-        draftResult.ok && draftResult.body && typeof draftResult.body === "object"
-          ? (draftResult.body as DraftRead).documentTypeId
-          : ""
+      const loaded =
+        draftResult.ok && draftResult.body && typeof draftResult.body === "object" ? (draftResult.body as DraftRead) : null
+      const typeId = loaded?.documentTypeId
       if (typeof typeId === "string") setDocumentTypeId(typeId)
+      setCreatedBy(typeof loaded?.createdBy === "string" ? loaded.createdBy : "")
+      setContentEditedBy(typeof loaded?.contentEditedBy === "string" ? loaded.contentEditedBy : "")
       const report =
         reportResult.ok && reportResult.body && typeof reportResult.body === "object" ? (reportResult.body as Report) : null
       const gateResult = report?.gateResult ?? null
@@ -71,6 +74,10 @@ function ApproveScreen() {
   const checklist = documentTypeId ? getChecklistForType(documentTypeId) : { known: false as const }
   const mandatory = checklist.known ? checklist.items.filter((item) => item.mandatory) : []
   const needsOverride = gate?.status !== undefined && gate.status !== "OK" && !hasOverride
+  const needsSecondPartner =
+    signedIn &&
+    auth.uid !== "" &&
+    (auth.uid === createdBy || (contentEditedBy !== "" && auth.uid === contentEditedBy))
   const approvedId = approveCall ? approvalLockOf(approveCall.body) : null
   const approvedStatus =
     approvedId && approveCall?.body && typeof approveCall.body === "object"
@@ -188,7 +195,12 @@ function ApproveScreen() {
               <textarea className="min-h-16 border px-2 py-1" value={reason} onChange={(event) => setReason(event.target.value)} required />
             </label>
           ) : null}
-          <Button type="submit" disabled={!signedIn || busy}>
+          {needsSecondPartner ? (
+            <p className="text-sm" data-testid="second-partner-required">
+              A second partner&apos;s approval is required.
+            </p>
+          ) : null}
+          <Button type="submit" disabled={!signedIn || busy || needsSecondPartner}>
             Approve draft
           </Button>
         </form>

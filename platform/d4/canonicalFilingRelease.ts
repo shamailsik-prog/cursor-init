@@ -26,6 +26,14 @@ export type CanonicalFilingRelease = {
   currentVersion: number
   approvedVersion: number | null
   approvedBy: string
+  /** Draft author (createdBy). Empty when the stored row names none. */
+  authorId?: string
+  /** Author id recorded on the approval. Falls back to authorId when absent. */
+  recordedAuthorId?: string
+  /** Last editor of the approved version. Absent when the version row names none. */
+  editorId?: string
+  /** Body hash frozen at approval. Checked only when it is a non-empty string. */
+  approvedBodySha256?: string
   currentBodySha256: string
   /** Title the gate read, before the filing route normalises it. */
   title: string

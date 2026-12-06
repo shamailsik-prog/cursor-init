@@ -522,7 +522,7 @@ describe.skipIf(!EMULATORS)("G-1 equivalents (P4-14)", () => {
 
   it("G-1 test 5: a 2015-dated check against a section amended in 2018 is TEMPORAL_MISMATCH with both texts; no history is TEMPORAL_UNAVAILABLE", async () => {
     const f = await newFirm()
-    const d = await create(f, f.P, BODY_PLEADS)
+    const d = await create(f, f.A, BODY_PLEADS)
 
     // A 2015 date, pleaded with the 2018 text: a mismatch that carries the text in force in 2015 beside the text used.
     const mismatch = await gate(f, f.A, d.draftId, 1, [check(TEXT_2018)])
@@ -1290,10 +1290,11 @@ describe.skipIf(!EMULATORS)("approveDraft (P4-8)", () => {
   it("refusals in order: a locked draft is draft_locked, a version that is not current draft_changed, an ungated version not_gated", async () => {
     const f = await newFirm()
     const never = await create(f, f.P, BODY_VERIFIED)
+    const approver = await memberPartner(f)
     expectErr(await apiErrorOf(approve(f, f.P, never.draftId, 1)), 409, "not_gated")
     expectErr(await apiErrorOf(approve(f, f.P, never.draftId, 2)), 409, "draft_changed")
     await gate(f, f.P, never.draftId, 1)
-    await approve(f, f.P, never.draftId, 1)
+    await approve(f, approver, never.draftId, 1)
     expectErr(await apiErrorOf(approve(f, f.P, never.draftId, 1)), 409, "draft_locked")
     expectErr(await apiErrorOf(approve(f, f.P, never.draftId, 2)), 409, "draft_locked")
     expect(await eventsNamed(f.firmId, never.draftId, "draft.approved")).toHaveLength(1)
@@ -1659,7 +1660,7 @@ const raiseMatter = async (f: Firm, classification: string): Promise<void> => {
 describe("the permission is decided again in the write transaction (PR #25 review)", () => {
   it("approveDraft: a partner removed from the matter while the gate re-runs is 403 not_member; nothing is approved", async () => {
     const f = await newFirm()
-    const d = await create(f, f.P, BODY_VERIFIED)
+    const d = await create(f, f.A, BODY_VERIFIED)
     expect((await gate(f, f.P, d.draftId, 1)).status).toBe("OK")
     setAuthorityStoreForTests(storeWithEffect(() => dropMember(f, f.P)))
     expectErr(await apiErrorOf(approve(f, f.P, d.draftId, 1)), 403, "not_member")
