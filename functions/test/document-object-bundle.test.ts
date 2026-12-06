@@ -90,27 +90,62 @@ function runProbe(env: Record<string, string | undefined>, backend: "memory" | "
 }
 
 describe("functions document-object bundle", () => {
-  it("refuses memory and fs in a production-shaped env, including when NODE_ENV is unset", () => {
+  it("refuses memory and fs in a production build even when runtime NODE_ENV is development", () => {
     expect(deployedProduction({})).toBe(true)
+    expect(deployedProduction({ NODE_ENV: "development" })).toBe(true)
     expect(deployedProduction({ K_SERVICE: "api" })).toBe(true)
     expect(deployedProduction({ FUNCTION_TARGET: "api" })).toBe(true)
     expect(deployedProduction({ FUNCTIONS_EMULATOR: "true" })).toBe(true)
-    expect(deployedProduction({ FUNCTIONS_EMULATOR: "true", FIREBASE_CONFIG: '{"projectId":"demo-sikander"}' })).toBe(false)
+    expect(deployedProduction({ NODE_ENV: "development", FUNCTIONS_EMULATOR: "true", FIREBASE_CONFIG: '{"projectId":"demo-sikander"}' })).toBe(true)
 
+    const shapes: Record<string, string | undefined>[] = [
+      {},
+      { NODE_ENV: "development" },
+      { K_SERVICE: "api" },
+      { FUNCTION_TARGET: "api" },
+      { FUNCTIONS_EMULATOR: "true" },
+      { NODE_ENV: "development", FUNCTIONS_EMULATOR: "true", FIREBASE_CONFIG: '{"projectId":"demo-sikander"}' },
+    ]
     for (const backend of ["memory", "fs"] as const) {
-      for (const env of [{}, { K_SERVICE: "api" }, { FUNCTION_TARGET: "api" }, { FUNCTIONS_EMULATOR: "true" }]) {
+      for (const env of shapes) {
         const results = runProbe(env, backend)
         expect(results, `${backend} ${JSON.stringify(env)}`).toHaveLength(3)
         for (const message of results) expect(message, `${backend} ${JSON.stringify(env)}`).toContain(FORBIDDEN)
+        const ingest = runIngest({ ...env, SIKANDER_DOCUMENT_OBJECT_BACKEND: backend })
+        expect(ingest, `${backend} ingest ${JSON.stringify(env)}`).toEqual({ status: 503, code: "vault_misconfigured" })
       }
     }
-
-    const unlocked = runProbe(
-      { FUNCTIONS_EMULATOR: "true", FIREBASE_CONFIG: '{"projectId":"demo-sikander"}' },
-      "memory"
-    )
-    expect(unlocked[0]).toContain("not found")
-    expect(unlocked[1]).toBe("allowed")
-    expect(unlocked[2]).toBe("allowed")
   })
 })
+
+function runIngest(env: Record<string, string | undefined>): { status: number; code?: string } {
+  const forwarded: Record<string, string> = {}
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined) forwarded[name] = value
+  }
+  const key = "ab".repeat(32)
+  const script = `
+    const store = require(${JSON.stringify(PROBE)})
+    try {
+      store.assertDocumentObjectIngestAllowed()
+      process.stdout.write(JSON.stringify({ status: 200 }))
+    } catch (err) {
+      if (err && err.name === "DocumentObjectConfigurationError") {
+        process.stdout.write(JSON.stringify({ status: 503, code: "vault_misconfigured" }))
+      } else {
+        process.stderr.write(err && err.stack ? err.stack : String(err))
+        process.exit(1)
+      }
+    }
+  `
+  const result = spawnSync(process.execPath, ["-e", script], {
+    env: {
+      ...forwarded,
+      SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY: key,
+      SIKANDER_DOCUMENT_OBJECT_ROOT: forwarded.SIKANDER_DOCUMENT_OBJECT_ROOT ?? "/tmp/vault-prod-build",
+    },
+    encoding: "utf8",
+  })
+  if (result.status !== 0) throw new Error(`ingest probe exited ${result.status}: ${result.stderr || result.stdout}`)
+  return JSON.parse(result.stdout) as { status: number; code?: string }
+}

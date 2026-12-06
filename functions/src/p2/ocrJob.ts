@@ -44,7 +44,11 @@ export type LegacyOcrPatch = {
   ocrResultId?: string
   ocrFailureCode?: string | null
   ocrClassification?: Classification
+  ocrRetryCount?: number
 }
+
+/** Transient OCR reads are attempted this many times, then the row is failed. */
+export const OCR_TRANSIENT_RETRY_LIMIT = 3
 
 /**
  * The upload writer's row: no `engine` field, jobType `ocr`, and the identity fields the drain can act on.
@@ -65,9 +69,16 @@ function permanent(code: string): JobError {
   return new JobError(code, { permanent: true })
 }
 
-/** A read that proves the object is not there. Timeouts, throttling and 5xx are not absence. */
+function errorCode(err: unknown): string | undefined {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { code?: unknown }).code
+    if (typeof code === "string" && code.length > 0) return code
+  }
+  return undefined
+}
+
+/** A read that proves the object is not there. ENOENT is classified by the caller. Timeouts, throttling and 5xx are not absence. */
 function objectIsAbsent(err: unknown): boolean {
-  if (typeof err === "object" && err !== null && "code" in err && (err as { code?: unknown }).code === "ENOENT") return true
   if (err instanceof DocumentObjectStoreError) {
     if (err.httpStatus === 404) return true
     const code = (err.s3Code ?? "").toLowerCase()
@@ -77,12 +88,36 @@ function objectIsAbsent(err: unknown): boolean {
   return message.includes("not found")
 }
 
+/** Permanent reason for a byte read, or null when the read should be retried. */
+function permanentReadCode(err: unknown): string | null {
+  const message = err instanceof Error ? err.message : ""
+  if (message.includes("integrity") || message.includes("hash mismatch")) return "object_tampered"
+  if (err instanceof DocumentObjectStoreError && err.failure === "integrity") return "object_tampered"
+  if (err instanceof DocumentObjectConfigurationError) return "vault_misconfigured"
+  const code = errorCode(err)
+  if (code === "ENOENT") return "object_unavailable"
+  if (code === "EACCES" || code === "EPERM") return "object_unreadable"
+  if (code === "EISDIR") return "object_not_a_file"
+  if (code === "OBJECT_EMPTY") return "object_empty"
+  if (
+    message.includes("truncated") ||
+    message.includes("unsupported document object format") ||
+    message.includes("authenticate") ||
+    message.includes("authentication tag")
+  ) {
+    return "object_corrupt"
+  }
+  if (objectIsAbsent(err)) return "object_unavailable"
+  return null
+}
+
 /**
  * Loads the document the legacy row names, then its bytes.
  * The firm is checked before the matter and before any byte read. A hash that does not match the
- * stored object is `object_tampered`. An object that is genuinely absent is permanent
- * `object_unavailable`. A vault this process cannot use is permanent `vault_misconfigured`
- * and stays re-runnable. A transient read (timeout, throttling, 5xx) is `object_unavailable` and is retried.
+ * stored object is `object_tampered`. An absent object, an empty file, corrupt ciphertext,
+ * a directory, or a permission error is a permanent failure with its own code. A vault this
+ * process cannot use is permanent `vault_misconfigured`. A transient read is retryable and
+ * is not thrown out of the trigger.
  */
 export async function loadOcrSubject(
   firmId: string,
@@ -121,15 +156,8 @@ export async function loadOcrSubject(
   try {
     bytes = await getImmutableDocumentObject(newStore(), firmId, storagePath, contentHash)
   } catch (err) {
-    const message = err instanceof Error ? err.message : ""
-    if (message.includes("integrity") || message.includes("hash mismatch")) throw permanent("object_tampered")
-    if (err instanceof DocumentObjectStoreError && err.failure === "integrity") throw permanent("object_tampered")
-    // Absence is permanent. A vault this process cannot configure is a different permanent
-    // code, so a later drain can run once the vault is configured. A retryable throw here
-    // is what the functions emulator reports as an unhandled kill. Timeouts and 5xx stay
-    // retryable below.
-    if (err instanceof DocumentObjectConfigurationError) throw permanent("vault_misconfigured")
-    if (objectIsAbsent(err)) throw permanent("object_unavailable")
+    const code = permanentReadCode(err)
+    if (code) throw permanent(code)
     throw new JobError("object_unavailable")
   }
   if (bytes.length === 0) throw permanent("empty_object")
@@ -165,8 +193,32 @@ export async function recordLegacyOcr(jobId: string, firmId: string, patch: Lega
     if (patch.ocrResultId !== undefined) update.ocrResultId = patch.ocrResultId
     if (patch.ocrFailureCode !== undefined) update.ocrFailureCode = patch.ocrFailureCode
     if (patch.ocrClassification !== undefined) update.ocrClassification = patch.ocrClassification
+    if (patch.ocrRetryCount !== undefined) update.ocrRetryCount = patch.ocrRetryCount
     if (Object.keys(update).length === 0) return
     tx.update(ref, update)
+  })
+}
+
+/**
+ * Counts a transient OCR failure on the legacy row.
+ * The `OCR_TRANSIENT_RETRY_LIMIT`th failure marks the row failed with `retry_exhausted`.
+ * A row that is already failed or finished is left as it is, so a later queued stamp cannot replace it.
+ */
+export async function recordTransientOcrFailure(jobId: string, firmId: string): Promise<void> {
+  const ref = adminDb().collection("jobs").doc(jobId)
+  await adminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return
+    const data = snap.data() ?? {}
+    if (data.firmId !== firmId || data.engine === JOB_ENGINE) return
+    if (data.ocrStatus === "done" || data.ocrStatus === "failed") return
+    const current = typeof data.ocrRetryCount === "number" && Number.isFinite(data.ocrRetryCount) ? data.ocrRetryCount : 0
+    const next = current + 1
+    if (next >= OCR_TRANSIENT_RETRY_LIMIT) {
+      tx.update(ref, { ocrStatus: "failed", ocrFailureCode: "retry_exhausted", ocrRetryCount: next })
+      return
+    }
+    tx.update(ref, { ocrRetryCount: next })
   })
 }
 
@@ -362,6 +414,11 @@ export const ocrHandler: JobHandler<OcrPayload> = {
     object_unavailable: "The document's bytes are not available for OCR.",
     vault_misconfigured: "The document vault is not configured for this runtime.",
     object_tampered: "The document's bytes do not match its stored hash.",
+    object_empty: "The document object file is empty.",
+    object_corrupt: "The document object ciphertext cannot be read.",
+    object_unreadable: "The document object file cannot be read.",
+    object_not_a_file: "The document object path is a directory.",
+    retry_exhausted: "OCR stopped after its retry limit.",
     empty_object: "The document has no bytes to read.",
     ocr_blocked: "OCR was blocked by P1 before any extraction.",
     provider_unsupported: "The configured OCR provider is not available.",

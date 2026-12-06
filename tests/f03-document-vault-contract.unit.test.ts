@@ -464,10 +464,16 @@ describe("backend choice", () => {
     })
     expect(documentObjectDeployedProduction()).toBe(true)
     expect(() => resolveDocumentObjectBackendKind()).toThrow(forbidden)
-    setEnv({ FUNCTIONS_EMULATOR: " true ", FIREBASE_CONFIG: ' {"projectId":"demo-sikander"} ' })
+    setEnv({
+      NODE_ENV: "development",
+      K_SERVICE: undefined,
+      FUNCTION_TARGET: undefined,
+      FUNCTIONS_EMULATOR: " true ",
+      FIREBASE_CONFIG: ' {"projectId":"demo-sikander"} ',
+    })
     expect(documentObjectDeployedProduction()).toBe(false)
     expect(resolveDocumentObjectBackendKind()).toBe("fs")
-    setEnv({ FUNCTIONS_EMULATOR: "yes", FIREBASE_CONFIG: '{"projectId":"demo-sikander"}' })
+    setEnv({ NODE_ENV: "production", FUNCTIONS_EMULATOR: "yes", FIREBASE_CONFIG: '{"projectId":"demo-sikander"}' })
     expect(documentObjectDeployedProduction()).toBe(true)
     setEnv({ FUNCTIONS_EMULATOR: undefined, FIREBASE_CONFIG: undefined, SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs" })
     expect(documentObjectDeployedProduction()).toBe(true)
@@ -498,6 +504,42 @@ describe("backend choice", () => {
         await expect(restoreDocumentObjectFile(fsPath, backup), `${signal} ${backend} restore`).rejects.toThrow(forbidden)
       }
     }
+  })
+
+  it("normalised production spellings and a copied emulator flag on a deploy refuse dev backends", async () => {
+    const forbidden = new DocumentObjectConfigurationError(
+      "production requires S3-compatible document object storage (R2); fs and memory backends are forbidden"
+    )
+    const fsPath = "fs://firmA/documents/doc_spelling/v1"
+    const backup = join(root, "backup.bin")
+    for (const nodeEnv of ["Production", "production "]) {
+      for (const backend of ["memory", "fs"] as const) {
+        setEnv({
+          NODE_ENV: nodeEnv,
+          FUNCTIONS_EMULATOR: "true",
+          FIREBASE_CONFIG: '{"projectId":"demo-sikander"}',
+          K_SERVICE: undefined,
+          FUNCTION_TARGET: undefined,
+          SIKANDER_DOCUMENT_OBJECT_BACKEND: backend,
+          SIKANDER_DOCUMENT_OBJECT_ROOT: root,
+        })
+        expect(documentObjectDeployedProduction(), nodeEnv).toBe(true)
+        await expect(getImmutableDocumentObject(newStore(), "firmA", fsPath, "h")).rejects.toThrow(forbidden)
+        await expect(deleteDocumentObject(fsPath)).rejects.toThrow(forbidden)
+        await expect(restoreDocumentObjectFile(fsPath, backup)).rejects.toThrow(forbidden)
+      }
+    }
+    setEnv({
+      NODE_ENV: "production",
+      FUNCTIONS_EMULATOR: "true",
+      FIREBASE_CONFIG: '{"projectId":"demo-sikander"}',
+      K_SERVICE: "api",
+      FUNCTION_TARGET: undefined,
+      SIKANDER_DOCUMENT_OBJECT_BACKEND: "fs",
+      SIKANDER_DOCUMENT_OBJECT_ROOT: root,
+    })
+    expect(documentObjectDeployedProduction()).toBe(true)
+    expect(() => resolveDocumentObjectBackendKind()).toThrow(forbidden)
   })
 
   it("FUNCTIONS_EMULATOR without FIREBASE_CONFIG does not unlock memory or fs", async () => {

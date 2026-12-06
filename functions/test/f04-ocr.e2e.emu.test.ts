@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
@@ -6,7 +6,10 @@ import { doc as firestoreDoc, getDoc } from "firebase/firestore"
 import { Timestamp } from "firebase-admin/firestore"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import {
+  __testHookClearDocumentObjectReadFailures,
+  __testHookFailDocumentObjectReadsFor,
   __testHookFailNextDocumentObjectRead,
+  filesystemPathForStoragePath,
   putImmutableDocumentObject,
   resetDocumentObjectStoreForTests,
 } from "@/platform/documents/documentObjectStore"
@@ -16,6 +19,7 @@ import { summarizeOcrJobs } from "@/services/d1-6/ocrStatus"
 import { uploadDocument } from "@/services/d1-6/uploadDocument"
 import { adminApp, adminDb } from "../src/admin"
 import { onJobCreatedCore } from "../src/p2/functions"
+import { sweepLegacyOcr } from "../src/p2/ocrSweep"
 import { jobsRef } from "../src/p2/enqueue"
 import { ocrDrainTestSeam } from "../src/p2/ocrDrain"
 import { recordLegacyOcr } from "../src/p2/ocrJob"
@@ -543,10 +547,11 @@ describe.skipIf(!EMULATORS)("F04: a queued OCR job is picked up and completed (e
     await writeLegacy(row)
     ocrDrainTestSeam.failEnqueueOnce = true
 
-    await expect(onJobCreatedCore(jobId, row, deps)).rejects.toThrow(/ocr_drain_unavailable/)
+    await expect(onJobCreatedCore(jobId, row, deps)).resolves.toBeUndefined()
     expect(deps.dispatcher.tasks).toEqual([])
     const stuck = await adminDb().collection("jobs").doc(jobId).get()
-    expect(stuck.get("ocrStatus")).not.toBe("done")
+    expect(stuck.get("ocrStatus")).toBe("queued")
+    expect(stuck.get("ocrRetryCount")).toBe(1)
     expect(stuck.get("ocrStatus")).not.toBe("failed")
 
     await onJobCreatedCore(jobId, stuck.data(), deps)
@@ -559,7 +564,7 @@ describe.skipIf(!EMULATORS)("F04: a queued OCR job is picked up and completed (e
     expect((await adminDb().collection("p1_ocr_operations").doc(engineJobId).get()).get("calls")).toBe(1)
   })
 
-  it("a vault misconfiguration is recorded as vault_misconfigured and the job can run again", async () => {
+  it("a vault misconfiguration is recorded as vault_misconfigured and the trigger returns", async () => {
     const firmId = await firm()
     const doc = await seedDoc({ firmId, matterId: null, classification: "internal" })
     const jobId = uniq("f04-unconfigured")
@@ -574,13 +579,11 @@ describe.skipIf(!EMULATORS)("F04: a queued OCR job is picked up and completed (e
       else process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY = key
     }
     const legacy = await adminDb().collection("jobs").doc(jobId).get()
-    expect(legacy.get("ocrStatus")).toBe("queued")
+    expect(legacy.get("ocrStatus")).toBe("failed")
     expect(legacy.get("ocrFailureCode")).toBe("vault_misconfigured")
     expect(deps.dispatcher.tasks).toEqual([])
-
-    await onJobCreatedCore(jobId, legacy.data(), deps)
-    expect(await deps.dispatcher.drainDue(clock.now())).toEqual(["done"])
-    expect((await adminDb().collection("jobs").doc(jobId).get()).get("ocrStatus")).toBe("done")
+    await expect(onJobCreatedCore(jobId, legacy.data(), deps)).resolves.toBeUndefined()
+    expect((await adminDb().collection("jobs").doc(jobId).get()).get("ocrStatus")).toBe("failed")
   })
 
   it("a missing filesystem object is permanent object_unavailable and the trigger returns", async () => {
@@ -672,6 +675,124 @@ describe.skipIf(!EMULATORS)("F04: a queued OCR job is picked up and completed (e
     expect(row.get("ocrFailureCode")).toBe("object_unavailable")
   })
 
+  it("empty, corrupt, unreadable and directory objects fail with their own codes", async () => {
+    const firmId = await firm()
+    const previousBackend = process.env.SIKANDER_DOCUMENT_OBJECT_BACKEND
+    const previousRoot = process.env.SIKANDER_DOCUMENT_OBJECT_ROOT
+    const root = mkdtempSync(path.join(tmpdir(), "f04-bytes-"))
+    process.env.SIKANDER_DOCUMENT_OBJECT_BACKEND = "fs"
+    process.env.SIKANDER_DOCUMENT_OBJECT_ROOT = root
+    resetDocumentObjectStoreForTests()
+    const cases: Array<{ code: string; prepare: (filePath: string) => void }> = [
+      { code: "object_empty", prepare: (filePath) => writeFileSync(filePath, Buffer.alloc(0)) },
+      { code: "object_corrupt", prepare: (filePath) => writeFileSync(filePath, Buffer.alloc(40, 1)) },
+      { code: "object_not_a_file", prepare: (filePath) => mkdirSync(filePath, { recursive: true }) },
+    ]
+    try {
+      for (const item of cases) {
+        const docId = uniq("f04-bytes")
+        const storagePath = `fs://${firmId}/documents/${docId}/v1`
+        const filePath = filesystemPathForStoragePath(storagePath)
+        mkdirSync(path.dirname(filePath), { recursive: true })
+        item.prepare(filePath)
+        const contentHash = "cd".repeat(32)
+        await adminDb().collection("documents").doc(docId).set({
+          id: docId,
+          firmId,
+          matterId: null,
+          contentHash,
+          sourceChannel: "web",
+          classification: "internal",
+          storagePath,
+          isImmutable: true,
+          byteSize: 4,
+          mimeType: "text/plain",
+          objectVersion: 1,
+          uploadedBy: "system",
+          objectBytesStatus: "available",
+        })
+        const jobId = uniq("f04-bytes-job")
+        const row = legacyRow({ id: jobId, firmId, documentId: docId, matterId: null, classification: "internal" })
+        await writeLegacy(row)
+        await expect(onJobCreatedCore(jobId, row, deps)).resolves.toBeUndefined()
+        const legacy = await adminDb().collection("jobs").doc(jobId).get()
+        expect(legacy.get("ocrStatus"), item.code).toBe("failed")
+        expect(legacy.get("ocrFailureCode"), item.code).toBe(item.code)
+      }
+    } finally {
+      if (previousBackend === undefined) delete process.env.SIKANDER_DOCUMENT_OBJECT_BACKEND
+      else process.env.SIKANDER_DOCUMENT_OBJECT_BACKEND = previousBackend
+      if (previousRoot === undefined) delete process.env.SIKANDER_DOCUMENT_OBJECT_ROOT
+      else process.env.SIKANDER_DOCUMENT_OBJECT_ROOT = previousRoot
+      resetDocumentObjectStoreForTests()
+      rmSync(root, { recursive: true, force: true })
+    }
+
+    const accessFirm = await firm()
+    const accessDoc = await seedDoc({ firmId: accessFirm, matterId: null, classification: "internal" })
+    const accessJob = uniq("f04-eacces")
+    const accessRow = legacyRow({ id: accessJob, firmId: accessFirm, documentId: accessDoc.docId, matterId: null, classification: "internal" })
+    await writeLegacy(accessRow)
+    const denied = new Error("permission denied") as Error & { code: string }
+    denied.code = "EACCES"
+    __testHookFailNextDocumentObjectRead(denied)
+    await expect(onJobCreatedCore(accessJob, accessRow, deps)).resolves.toBeUndefined()
+    const accessLegacy = await adminDb().collection("jobs").doc(accessJob).get()
+    expect(accessLegacy.get("ocrStatus")).toBe("failed")
+    expect(accessLegacy.get("ocrFailureCode")).toBe("object_unreadable")
+  })
+
+  it("a transient OCR failure stops at three attempts and a sweep leaves nothing queued", async () => {
+    const firmId = await firm()
+    const doc = await seedDoc({ firmId, matterId: null, classification: "internal" })
+    const jobId = uniq("f04-retry-bound")
+    const row = legacyRow({ id: jobId, firmId, documentId: doc.docId, matterId: null, classification: "internal" })
+    await writeLegacy(row)
+    __testHookFailDocumentObjectReadsFor(doc.storagePath)
+    try {
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        await expect(onJobCreatedCore(jobId, (await adminDb().collection("jobs").doc(jobId).get()).data(), deps)).resolves.toBeUndefined()
+        const mid = await adminDb().collection("jobs").doc(jobId).get()
+        expect(mid.get("ocrRetryCount")).toBe(attempt)
+      }
+      const failed = await adminDb().collection("jobs").doc(jobId).get()
+      expect(failed.get("ocrStatus")).toBe("failed")
+      expect(failed.get("ocrFailureCode")).toBe("retry_exhausted")
+      expect(failed.get("ocrRetryCount")).toBe(3)
+      await expect(onJobCreatedCore(jobId, failed.data(), deps)).resolves.toBeUndefined()
+      expect((await adminDb().collection("jobs").doc(jobId).get()).get("ocrRetryCount")).toBe(3)
+
+      const absentId = uniq("f04-sweep-absent")
+      const absentDoc = uniq("f04-sweep-doc")
+      const storagePath = `memory://${firmId}/sweep-missing`
+      await adminDb().collection("documents").doc(absentDoc).set({
+        id: absentDoc,
+        firmId,
+        matterId: null,
+        contentHash: "ef".repeat(32),
+        sourceChannel: "web",
+        classification: "internal",
+        storagePath,
+        isImmutable: true,
+        byteSize: 4,
+        mimeType: "text/plain",
+        objectVersion: 1,
+        uploadedBy: "system",
+        objectBytesStatus: "available",
+      })
+      const absentRow = legacyRow({ id: absentId, firmId, documentId: absentDoc, matterId: null, classification: "internal" })
+      await writeLegacy(absentRow)
+      await sweepLegacyOcr(deps)
+      const swept = await adminDb().collection("jobs").doc(absentId).get()
+      expect(swept.get("ocrStatus")).toBe("failed")
+      expect(swept.get("ocrFailureCode")).toBe("object_unavailable")
+      expect((await adminDb().collection("jobs").doc(jobId).get()).get("ocrStatus")).not.toBe("queued")
+      expect(swept.get("ocrStatus")).not.toBe("queued")
+    } finally {
+      __testHookClearDocumentObjectReadFailures()
+    }
+  })
+
   it("FA-F04-002: a transient object-store error is retried, and a missing object stays permanent", async () => {
     const firmId = await firm()
     const matterId = await matter(firmId, "internal")
@@ -681,10 +802,11 @@ describe.skipIf(!EMULATORS)("F04: a queued OCR job is picked up and completed (e
     await writeLegacy(row)
     __testHookFailNextDocumentObjectRead()
 
-    await expect(onJobCreatedCore(jobId, row, deps)).rejects.toThrow(/object_unavailable/)
+    await expect(onJobCreatedCore(jobId, row, deps)).resolves.toBeUndefined()
     expect(deps.dispatcher.tasks).toEqual([])
     const mid = await adminDb().collection("jobs").doc(jobId).get()
-    expect(mid.get("ocrStatus")).not.toBe("failed")
+    expect(mid.get("ocrStatus")).toBe("queued")
+    expect(mid.get("ocrRetryCount")).toBe(1)
     expect(mid.get("ocrFailureCode")).not.toBe("object_unavailable")
 
     await onJobCreatedCore(jobId, mid.data(), deps)

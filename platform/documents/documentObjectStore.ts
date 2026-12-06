@@ -48,27 +48,30 @@ function runtimeEnv(name: string): string {
 }
 
 /**
- * True when this process must refuse memory and filesystem document bytes.
+ * True when memory and filesystem document bytes must be refused.
  *
- * The emulator check comes first. Dev backends unlock only when both markers
- * the Firebase debug emulator sets are present (FA-F18-008): `FUNCTIONS_EMULATOR`
- * trims to the literal `true`, and `FIREBASE_CONFIG` is non-blank. A copied
- * `FUNCTIONS_EMULATOR` by itself does not unlock.
+ * Production is any of these:
+ * - the foldable `process.env.NODE_ENV === "production"`. A Next production
+ *   build and the deployed functions bundle replace that identifier, so a
+ *   later runtime value of development still refuses;
+ * - `NODE_ENV` after trim and lowercase equals `production` (`Production`,
+ *   `production `);
+ * - `K_SERVICE` or `FUNCTION_TARGET` is set.
  *
- * After that, production is any of: the foldable `process.env.NODE_ENV === "production"`
- * (the deployed functions bundle replaces that identifier, so a host that omits
- * NODE_ENV still fails closed), a set `K_SERVICE`, or a set `FUNCTION_TARGET`.
- * Deployed Cloud Functions does not reliably set NODE_ENV, and Google documents
- * it as something not to rely on.
+ * Dev backends unlock only when `FUNCTIONS_EMULATOR` trims to the literal
+ * `true`, `FIREBASE_CONFIG` is non-blank, and none of those production
+ * signals hold (FA-F18-008). `FUNCTIONS_EMULATOR` by itself on a production
+ * deploy does not unlock.
  */
 export function documentObjectDeployedProduction(): boolean {
+  const normalizedProduction = runtimeEnv("NODE_ENV").toLowerCase() === "production"
+  const hosted = runtimeEnv("K_SERVICE") !== "" || runtimeEnv("FUNCTION_TARGET") !== ""
+  const buildTimeProduction = process.env.NODE_ENV === "production"
+  const production = buildTimeProduction || normalizedProduction || hosted
   const emulator = runtimeEnv("FUNCTIONS_EMULATOR") === "true"
   const firebaseConfig = runtimeEnv("FIREBASE_CONFIG") !== ""
-  if (emulator && firebaseConfig) return false
-  if (process.env.NODE_ENV === "production") return true
-  if (runtimeEnv("K_SERVICE") !== "") return true
-  if (runtimeEnv("FUNCTION_TARGET") !== "") return true
-  return false
+  if (emulator && firebaseConfig && !production) return false
+  return production
 }
 
 function explicitBackendFromEnv(): DocumentObjectBackendKind | null {
@@ -208,7 +211,18 @@ function assertExpectedHash(
 const memoryObjects = new Map<string, Buffer>()
 
 let testHookFailNextRead = false
+let testHookReadError: Error | null = null
+const testHookTransientPaths = new Set<string>()
 let testHookFailNextDelete = false
+
+function refuseEmptyObjectFile(payload: Buffer): Buffer {
+  if (payload.length === 0) {
+    const err = new Error("document object file is empty") as Error & { code: string }
+    err.code = "OBJECT_EMPTY"
+    throw err
+  }
+  return payload
+}
 
 export function assertDocumentObjectTestHooksAllowed(): void {
   if (process.env.NODE_ENV === "production") {
@@ -219,9 +233,24 @@ export function assertDocumentObjectTestHooksAllowed(): void {
 }
 
 /** Test-only: force the next readPayload call to fail (FA-D16-003 verification). */
-export function __testHookFailNextDocumentObjectRead(): void {
+export function __testHookFailNextDocumentObjectRead(err?: Error): void {
   assertDocumentObjectTestHooksAllowed()
-  testHookFailNextRead = true
+  if (err) testHookReadError = err
+  else testHookFailNextRead = true
+}
+
+/** Test-only: every read of this path throws a transient error until cleared. */
+export function __testHookFailDocumentObjectReadsFor(storagePath: string): void {
+  assertDocumentObjectTestHooksAllowed()
+  testHookTransientPaths.add(storagePath)
+}
+
+/** Test-only: clear forced read failures. */
+export function __testHookClearDocumentObjectReadFailures(): void {
+  assertDocumentObjectTestHooksAllowed()
+  testHookFailNextRead = false
+  testHookReadError = null
+  testHookTransientPaths.clear()
 }
 
 /** Test-only: force the next strict delete to fail (FA-D16-003 rollback logging). */
@@ -278,6 +307,14 @@ async function writePayload(storagePath: string, payload: Buffer): Promise<void>
 }
 
 async function readPayload(storagePath: string): Promise<Buffer> {
+  if (testHookReadError) {
+    const err = testHookReadError
+    testHookReadError = null
+    throw err
+  }
+  if (testHookTransientPaths.has(storagePath)) {
+    throw new Error("forced round-trip failure")
+  }
   if (testHookFailNextRead) {
     testHookFailNextRead = false
     throw new Error("forced round-trip failure")
@@ -289,7 +326,7 @@ async function readPayload(storagePath: string): Promise<Buffer> {
         "document storage path uses s3:// but the active backend is not S3-compatible"
       )
     }
-    return readS3Payload(storagePath)
+    return refuseEmptyObjectFile(await readS3Payload(storagePath))
   }
   if (documentObjectDeployedProduction()) {
     throw new DocumentObjectConfigurationError(
@@ -299,9 +336,9 @@ async function readPayload(storagePath: string): Promise<Buffer> {
   if (kind === "memory") {
     const payload = memoryObjects.get(storagePath)
     if (!payload) throw new Error(`document object not found: ${storagePath}`)
-    return payload
+    return refuseEmptyObjectFile(payload)
   }
-  return readFile(filesystemPathForStoragePath(storagePath))
+  return refuseEmptyObjectFile(await readFile(filesystemPathForStoragePath(storagePath)))
 }
 
 async function deleteDocumentObjectStrict(storagePath: string): Promise<void> {
@@ -439,6 +476,8 @@ export async function restoreDocumentObjectFile(
 export function resetDocumentObjectStoreForTests(): void {
   memoryObjects.clear()
   testHookFailNextRead = false
+  testHookReadError = null
+  testHookTransientPaths.clear()
   testHookFailNextDelete = false
   resetDocumentObjectS3ClientForTests()
 }

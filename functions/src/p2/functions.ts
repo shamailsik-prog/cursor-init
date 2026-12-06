@@ -31,10 +31,9 @@ import { runJobTask } from "./worker"
  * (audit F04: the upload writer, no `engine` field) is drained into a `d3.ocr` engine job. Any other
  * legacy row is ignored, with no store read. A repeated trigger reuses task `${jobId}-0`, which Cloud
  * Tasks dedupes. An engine-row dispatch failure is logged and swallowed: the sweeper re-dispatches a
- * due engine row after `DISPATCH_GRACE_MS`. A legacy OCR drain failure is logged and rethrown
- * (FA-F04-001) so the create trigger, which retries, runs the drain again. Permanent document
- * problems are recorded inside the drain and do not throw. Enqueue is idempotent, so a redelivery
- * reuses the same engine job.
+ * due engine row after `DISPATCH_GRACE_MS`. A legacy OCR drain never rethrows. Permanent document
+ * problems and a bounded transient retry are recorded on the row inside the drain. Enqueue is
+ * idempotent, so a redelivery reuses the same engine job.
  */
 export async function onJobCreatedCore(jobId: string, data: DocumentData | undefined, deps: JobDeps): Promise<void> {
   if (data?.engine === JOB_ENGINE) {
@@ -50,7 +49,6 @@ export async function onJobCreatedCore(jobId: string, data: DocumentData | undef
     await acceptLegacyOcrJob(jobId, data, deps)
   } catch (err) {
     logFailure("ocr drain failed", err)
-    throw err
   }
 }
 

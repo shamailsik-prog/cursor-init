@@ -112,10 +112,18 @@ async function postFunctions(token: string, path: string, body: Record<string, u
  */
 async function waitForDraftEditor(page: Page, navigate: () => Promise<unknown>): Promise<void> {
   const listed = page.waitForResponse(
-    (res) => res.url().includes("/api/d4/drafting/listDrafts") && res.request().method() === "GET" && res.status() === 200
+    (res) => res.url().includes("/api/d4/drafting/listDrafts") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
   )
   await navigate()
-  await listed
+  try {
+    await listed
+  } catch (err) {
+    throw new Error(
+      "listDrafts did not return HTTP 200 within 20s, so the signed-in draft form is not ready",
+      { cause: err }
+    )
+  }
   const title = page.getByLabel("Draft title")
   await expect(title).toBeEnabled()
   await expect(title).toHaveValue("")

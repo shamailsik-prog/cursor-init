@@ -43,8 +43,8 @@ await build({
   // check it (p1TestSeam, p1OpsTestSeam; the set*ForTests refusals) stay inert. The route check and the
   // operator CLI are not deployed and keep the runtime value.
   // The vault keeps one direct `process.env.NODE_ENV === "production"` comparison so this define folds
-  // it true. documentObjectDeployedProduction checks the emulator pair first, so the fold does not
-  // refuse memory and filesystem bytes inside the functions emulator.
+  // it true. That build-time production signal refuses memory and filesystem bytes even when the
+  // host later sets NODE_ENV to development. The emulator pair does not override it.
   define: { "process.env.NODE_ENV": '"production"' },
   logLevel: "info",
 })

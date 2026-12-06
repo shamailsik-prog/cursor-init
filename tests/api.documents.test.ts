@@ -422,6 +422,32 @@ describe("POST/GET /api/d1/documents", () => {
     expect(actions).toContain("document_ingest")
   })
 
+  it("a vault configuration error is 503 vault_misconfigured", async () => {
+    const previous = process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+    delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+    try {
+      const matterId = seedMatter("internal")
+      const res = await post(
+        {
+          action: "ingest",
+          actorId: "partner_a",
+          firmId: "firmA",
+          matterId,
+          contentBase64: b64("%PDF-vault-misconfigured%"),
+          sourceChannel: "web",
+          classification: "internal",
+        },
+        "c2b1a0e4-6d5f-4a18-9c77-0e5d4c3b2a19"
+      )
+      expect(res.status).toBe(503)
+      const body = (await res.json()) as { code?: string }
+      expect(body.code).toBe("vault_misconfigured")
+    } finally {
+      if (previous === undefined) delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+      else process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY = previous
+    }
+  })
+
   it("returns 400 for a path-like document id", async () => {
     for (const docId of ["../secrets", "a/b", "..", "foo\\bar"]) {
       const res = await get(new URLSearchParams({ userId: "partner_a", docId, includeContent: "true" }))
