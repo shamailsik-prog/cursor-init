@@ -63,7 +63,7 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: [],
     note: "Functions entry. evaluate() calls the shared decide(). No second table and no fall-through of its own.",
   },
-  "functions/src/p5/common.ts:192": {
+  "functions/src/p5/common.ts:201": {
     actions: [
       "identity.manage_users",
       "identity.set_claims",

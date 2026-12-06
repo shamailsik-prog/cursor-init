@@ -42,6 +42,11 @@ export class CallAudit {
   counts?: { documents: number; matters: number }
   /** matter.export: record or package. */
   exportKind?: "record" | "package"
+  /** Membership change: role and whether the person was a member, before and after. */
+  fromRole?: string | null
+  toRole?: string | null
+  fromActive?: boolean
+  toActive?: boolean
   private readonly actorId: string
   private written = false
 
@@ -116,6 +121,10 @@ export class CallAudit {
       reason,
       ...(this.counts !== undefined ? { counts: this.counts } : {}),
       ...(this.exportKind !== undefined ? { exportKind: this.exportKind } : {}),
+      ...(this.fromRole !== undefined ? { fromRole: this.fromRole } : {}),
+      ...(this.toRole !== undefined ? { toRole: this.toRole } : {}),
+      ...(this.fromActive !== undefined ? { fromActive: this.fromActive } : {}),
+      ...(this.toActive !== undefined ? { toActive: this.toActive } : {}),
     }
   }
 }

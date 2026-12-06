@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 296,
+  "inventoryCount": 293,
   "uniqueLiveActionCount": 51,
-  "literalCount": 278,
+  "literalCount": 275,
   "parameterCount": 18,
   "genericActions": [
     "research",
@@ -2443,7 +2443,7 @@
     },
     {
       "file": "functions/src/d1/matter/members.ts",
-      "line": 50,
+      "line": 49,
       "via": "decide",
       "binding": "literal",
       "action": "matter.manage_members",
@@ -2454,40 +2454,7 @@
     },
     {
       "file": "functions/src/d1/matter/members.ts",
-      "line": 110,
-      "via": "requirePermission",
-      "binding": "literal",
-      "action": "matter.manage_members",
-      "actions": [
-        "matter.manage_members"
-      ],
-      "note": null
-    },
-    {
-      "file": "functions/src/d1/matter/members.ts",
-      "line": 137,
-      "via": "requirePermission",
-      "binding": "literal",
-      "action": "matter.manage_members",
-      "actions": [
-        "matter.manage_members"
-      ],
-      "note": null
-    },
-    {
-      "file": "functions/src/d1/matter/members.ts",
-      "line": 242,
-      "via": "requirePermission",
-      "binding": "literal",
-      "action": "matter.read",
-      "actions": [
-        "matter.read"
-      ],
-      "note": null
-    },
-    {
-      "file": "functions/src/d1/matter/members.ts",
-      "line": 250,
+      "line": 108,
       "via": "requirePermission",
       "binding": "literal",
       "action": "matter.manage_members",
@@ -2989,7 +2956,7 @@
     },
     {
       "file": "functions/src/p5/common.ts",
-      "line": 192,
+      "line": 201,
       "via": "requirePermission",
       "binding": "parameter",
       "action": null,

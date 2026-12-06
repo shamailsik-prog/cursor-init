@@ -6,34 +6,33 @@ import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombston
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
-import { appendAudit } from "../../p5/audit"
-import { isSafeDocId, parseRole, parseUid, type Data, type FirmOperation } from "../../p5/common"
+import { isSafeDocId, parseRole, parseUid, type CallAudit, type Data, type FirmOperation } from "../../p5/common"
 import { requirePermission } from "../../p5/permission"
 import { seatMemberRefusal } from "./seat"
 
 /**
- * Matter membership (B3-01, R2-06). A matter's partners, and the firm's founding partner, add or
- * remove members and set a member's firm role. The shared table's `matter.manage_members` row is
- * partner-only and matter-level (a member, cleared for the matter's label). The founding partner
- * recorded in `platform_onboarding/{uid}` may manage a matter in that firm without a membership
- * row, still cleared for its label, and still refused on a tombstone. That is the firm administrator
- * the alert ladder already names. It is not a new role.
+ * Matter membership (B3-01, R2-06). Only an active partner who is already a member of the matter
+ * may list, add, remove, or set a role. No role is exempt, including the founding partner: a
+ * non-member cannot manage members, and nobody adds themselves (`self_assignment_forbidden`).
+ * Firm-role changes stay on the identity admin flow. This module never calls setUserClaims.
  *
  * The assignee must be an active staff user of the same firm, cleared for the matter's current label.
- * The membership row carries that label, `matterId`, and the role on this matter. The role is not the
- * person's firm role and this module never calls setUserClaims. Removing or demoting the matter's last
- * partner is refused. A matter holds at most 100 members. Every change is an audit_log row in the
- * write's transaction.
+ * A missing user and a user of another firm get the same `user_not_found`, so the answer does not
+ * say which. The membership row carries the matter's label, `matterId`, and the role on this matter.
+ * The last guarding partner stays: a row with no role counts as partner, and the count includes
+ * only an active user whose firm role is partner. A deactivated partner does not count.
+ * Manage rights follow the caller's own matter row: an active matter partner, not the firm role
+ * alone. A partner demoted on the matter cannot change members. A matter holds at most 100
+ * members. An allow audit row is written inside the write transaction and carries the role and
+ * membership before and after. A refusal writes a deny row and no allow.
  */
 
-const MANAGE = "matter.manage_members"
 const STAFF_ROLES: ReadonlySet<string> = new Set(["partner", "associate", "clerk", "intern"])
 const MEMBER_SCAN_LIMIT = 100
 
 const members = () => adminDb().collection("matter_members")
 const matters = () => adminDb().collection("matters")
 const users = () => adminDb().collection("users")
-const onboarding = () => adminDb().collection("platform_onboarding")
 
 const badQuery = () => new HttpError(400, "invalid_query")
 
@@ -69,69 +68,41 @@ function liveMatter(firmId: string, matterId: string, data: DocumentData | undef
   return matterOf(data, firmId)
 }
 
-async function firmAdmin(caller: Caller, read: (uid: string) => Promise<{ mark: DocumentData | undefined; user: DocumentData | undefined }>): Promise<boolean> {
-  if (caller.role !== "partner") return false
-  const { mark, user } = await read(caller.uid)
-  if (!mark || mark.firmId !== caller.firmId) return false
-  return user?.firmId === caller.firmId && user?.role === "partner" && user?.active === true
+function storedRole(data: DocumentData | undefined): string | null {
+  const role = data?.role
+  return typeof role === "string" ? role : null
 }
 
-async function isFirmAdmin(caller: Caller): Promise<boolean> {
-  return firmAdmin(caller, async (uid) => ({
-    mark: (await onboarding().doc(uid).get()).data(),
-    user: (await users().doc(uid).get()).data(),
-  }))
-}
-
-async function firmAdminTx(tx: Transaction, caller: Caller): Promise<boolean> {
-  return firmAdmin(caller, async (uid) => ({
-    mark: (await tx.get(onboarding().doc(uid))).data(),
-    user: (await tx.get(users().doc(uid))).data(),
-  }))
+/** Before and after for an add, a role change, or a removal. Set before the row is staged. */
+function stampMembership(
+  audit: CallAudit,
+  change: { fromRole: string | null; toRole: string | null; fromActive: boolean; toActive: boolean },
+): void {
+  audit.fromRole = change.fromRole
+  audit.toRole = change.toRole
+  audit.fromActive = change.fromActive
+  audit.toActive = change.toActive
 }
 
 /**
- * Partner member, or the founding partner when the table's only refusal is not-member.
- * A founding partner still needs clearance and a live matter: passing `isMember: true` into the
- * same row checks both, and a tombstone never takes this branch (the table says matter-deleted first).
+ * An active matter partner, cleared for the matter's label. A founding partner who is not a
+ * member is `not_member`. A firm partner whose matter role is not partner is `role_not_permitted`.
+ * An allow is not written here. The write transaction stages it. A refusal writes a deny.
  */
 async function authorise(caller: Caller, matterId: string): Promise<MatterDocument> {
-  const [matterSnap, tombSnap] = await Promise.all([
+  const [matterSnap, tombSnap, memberSnap, userSnap] = await Promise.all([
     matters().doc(matterId).get(),
     adminDb().collection(MATTER_TOMBSTONES).doc(matterId).get(),
+    members().doc(matterMemberDocId(matterId, caller.uid)).get(),
+    users().doc(caller.uid).get(),
   ])
   const matter = liveMatter(caller.firmId, matterId, matterSnap.data(), tombSnap.data())
-  const memberSnap = await members().doc(matterMemberDocId(matterId, caller.uid)).get()
   const isMember = memberSnap.exists && memberSnap.get("firmId") === caller.firmId
   const view = { firmId: matter.firmId, classification: matter.classification, deleted: false }
   const decision = managementDecision(caller, view, isMember)
-  if (decision.allow) {
-    try {
-      await requirePermission(caller, "matter.manage_members", matterId)
-    } catch (err) {
-      if (err instanceof HttpError && err.code === "cross_firm") throw new HttpError(404, "not_found")
-      throw err
-    }
-    return matter
-  }
-  if (decision.reason === "not-member" && (await isFirmAdmin(caller))) {
-    const asMember = managementDecision(caller, view, true)
-    if (asMember.allow) {
-      try {
-        await appendAudit({
-          firmId: caller.firmId,
-          actorId: caller.uid,
-          action: MANAGE,
-          target: `matters/${matterId}`,
-          classification: matter.classification,
-          decision: "allow",
-          reason: "firm_admin",
-        })
-      } catch {
-        throw new HttpError(503, "audit_unavailable")
-      }
-      return matter
-    }
+  if (decision.allow && activeMatterPartner(memberSnap.data(), userSnap.data(), caller.firmId)) return matter
+  if (isMember && decision.allow) {
+    throw new HttpError(403, storedRoleCountsAsPartner(memberSnap.data()) ? "inactive_user" : "role_not_permitted")
   }
   try {
     await requirePermission(caller, "matter.manage_members", matterId)
@@ -142,31 +113,33 @@ async function authorise(caller: Caller, matterId: string): Promise<MatterDocume
   throw refuseCode(decision.reason)
 }
 
-/** Re-reads the matter and the caller's authority inside the write transaction. */
+/**
+ * Re-reads the matter, the caller's membership, and the caller's user inside the write.
+ * A demotion committed before this read refuses the write. Nothing is committed.
+ */
 async function assertStillManager(tx: Transaction, caller: Caller, matterId: string): Promise<MatterDocument> {
   const matterSnap = await tx.get(matters().doc(matterId))
   const tombSnap = await tx.get(adminDb().collection(MATTER_TOMBSTONES).doc(matterId))
   const matter = liveMatter(caller.firmId, matterId, matterSnap.data(), tombSnap.data())
   const memberSnap = await tx.get(members().doc(matterMemberDocId(matterId, caller.uid)))
+  const userSnap = await tx.get(users().doc(caller.uid))
   const isMember = memberSnap.exists && memberSnap.get("firmId") === caller.firmId
   const view = { firmId: matter.firmId, classification: matter.classification, deleted: false }
   const decision = managementDecision(caller, view, isMember)
-  if (decision.allow) return matter
-  if (decision.reason === "not-member" && (await firmAdminTx(tx, caller))) {
-    const asMember = managementDecision(caller, view, true)
-    if (asMember.allow) return matter
-    throw refuseCode(asMember.reason)
+  if (decision.allow && activeMatterPartner(memberSnap.data(), userSnap.data(), caller.firmId)) return matter
+  if (isMember && decision.allow) {
+    throw new HttpError(403, storedRoleCountsAsPartner(memberSnap.data()) ? "inactive_user" : "role_not_permitted")
   }
   throw refuseCode(decision.reason)
 }
 
 /**
- * Why this user cannot be seated. Cross-firm is its own refusal. Inactive, missing, or a
- * non-staff role is invalid_member. A clearance below the matter's label is assignee_clearance.
+ * Why this user cannot be seated. A missing user and a user of another firm are the same
+ * `user_not_found`. Inactive or a non-staff role is invalid_member. A clearance below the
+ * matter's label is assignee_clearance.
  */
 function refuseAssignee(user: DocumentData | undefined, firmId: string, classification: Classification): void {
-  if (!user) throw new HttpError(400, "invalid_member", "That person is not an active member of this firm.")
-  if (user.firmId !== firmId) throw new HttpError(403, "cross_firm", "That person is not in this firm.")
+  if (!user || user.firmId !== firmId) throw new HttpError(404, "user_not_found")
   const refusal = seatMemberRefusal(user, firmId, classification)
   if (refusal === "invalid_member") {
     throw new HttpError(400, "invalid_member", "That person is not an active member of this firm.")
@@ -189,8 +162,21 @@ function staffRoleOf(user: DocumentData | undefined): string {
   return role
 }
 
-function isMatterPartner(data: DocumentData | undefined): boolean {
-  return data?.role === "partner"
+/** A legacy row with no role counts as partner. An explicit other role does not. */
+function storedRoleCountsAsPartner(data: DocumentData | undefined): boolean {
+  if (!data) return false
+  if (!Object.prototype.hasOwnProperty.call(data, "role") || data.role == null) return true
+  return data.role === "partner"
+}
+
+/** The caller's matter row is an active partner membership. Firm role alone does not grant this. */
+function activeMatterPartner(member: DocumentData | undefined, user: DocumentData | undefined, firmId: string): boolean {
+  return !!member && member.firmId === firmId && storedRoleCountsAsPartner(member) && !!user && user.firmId === firmId && user.active === true
+}
+
+/** Only an active user whose firm role is partner keeps the matter's last-partner seat. */
+function activeFirmPartner(user: DocumentData | undefined, firmId: string): boolean {
+  return !!user && user.firmId === firmId && user.active === true && user.role === "partner"
 }
 
 /** Same-firm membership rows. Over the scan limit, fail closed. Add uses its own cap check. */
@@ -198,6 +184,15 @@ async function roster(tx: Transaction, firmId: string, matterId: string) {
   const snap = await tx.get(members().where("matterId", "==", matterId).limit(MEMBER_SCAN_LIMIT + 1))
   if (snap.size > MEMBER_SCAN_LIMIT) throw new HttpError(409, "matter_members_over_limit")
   return snap.docs.filter((d) => d.get("firmId") === firmId)
+}
+
+/** User ids on this matter who currently count toward the last-partner guard. */
+async function guardingPartnerIds(tx: Transaction, firmId: string, rows: Awaited<ReturnType<typeof roster>>): Promise<Set<string>> {
+  const candidates = rows.filter((d) => storedRoleCountsAsPartner(d.data()))
+  const ids = candidates.map((d) => d.get("userId")).filter((id): id is string => typeof id === "string" && isSafeDocId(id))
+  const found = ids.length > 0 ? await tx.getAll(...ids.map((id) => users().doc(id))) : []
+  const byId = new Map(found.map((d) => [d.id, d.data()]))
+  return new Set(ids.filter((id) => activeFirmPartner(byId.get(id), firmId) && candidates.some((d) => d.get("userId") === id)))
 }
 
 
@@ -219,45 +214,8 @@ type ListedMember = {
 }
 
 /**
- * The same manager gate as add and remove, then a read for a member who is not a partner.
- * A non-member who is not the founding partner is refused here, before any roster read.
- */
-async function listAccess(caller: Caller, matterId: string): Promise<{ matter: MatterDocument; canManage: boolean }> {
-  const [matterSnap, tombSnap] = await Promise.all([
-    matters().doc(matterId).get(),
-    adminDb().collection(MATTER_TOMBSTONES).doc(matterId).get(),
-  ])
-  const matter = liveMatter(caller.firmId, matterId, matterSnap.data(), tombSnap.data())
-  const memberSnap = await members().doc(matterMemberDocId(matterId, caller.uid)).get()
-  const isMember = memberSnap.exists && memberSnap.get("firmId") === caller.firmId
-  const view = { firmId: matter.firmId, classification: matter.classification, deleted: false }
-  const decision = managementDecision(caller, view, isMember)
-  const founder = decision.reason === "not-member" && (await isFirmAdmin(caller)) && managementDecision(caller, view, true).allow
-  if (decision.allow || founder) {
-    await authorise(caller, matterId)
-    return { matter, canManage: true }
-  }
-  if (decision.reason === "role-not-permitted" || decision.reason === "partner-only") {
-    try {
-      await requirePermission(caller, "matter.read", matterId)
-    } catch (err) {
-      if (err instanceof HttpError && err.code === "cross_firm") throw new HttpError(404, "not_found")
-      throw err
-    }
-    return { matter, canManage: false }
-  }
-  try {
-    await requirePermission(caller, "matter.manage_members", matterId)
-  } catch (err) {
-    if (err instanceof HttpError && err.code === "cross_firm") throw new HttpError(404, "not_found")
-    throw err
-  }
-  throw refuseCode(decision.reason)
-}
-
-/**
- * listMatterMembers(?matterId=) → the roster. A partner member, or the founding partner, manages it.
- * Any other cleared member may read it. Every other non-member is refused, same as add and remove.
+ * listMatterMembers(?matterId=) → the roster. The same gate as add and remove: an active partner
+ * member. A founding partner who is not a member is refused, and so is every other non-member.
  */
 export const listMatterMembersOp: FirmOperation<{ matterId: string; canManage: boolean; members: ListedMember[] }> = {
   auth: "firm",
@@ -268,7 +226,8 @@ export const listMatterMembersOp: FirmOperation<{ matterId: string; canManage: b
     audit.firmId = caller.firmId
     const matterId = parseMatterId(data.matterId)
     audit.target = `matters/${matterId}`
-    const { matter, canManage } = await listAccess(caller, matterId)
+    const matter = await authorise(caller, matterId)
+    const canManage = true
     audit.classification = matter.classification
     const snap = await members().where("matterId", "==", matterId).limit(MEMBER_SCAN_LIMIT + 1).get()
     if (snap.size > MEMBER_SCAN_LIMIT) throw new HttpError(409, "matter_members_over_limit")
@@ -291,7 +250,10 @@ export const listMatterMembersOp: FirmOperation<{ matterId: string; canManage: b
       })
       .filter((row): row is ListedMember => row !== null)
       .sort((a, b) => a.userId.localeCompare(b.userId))
-    await audit.allow()
+    await adminDb().runTransaction(async (tx) => {
+      await audit.stage(tx, "allow", "ok")
+    })
+    audit.committed()
     return { matterId, canManage, members: listed }
   },
 }
@@ -308,12 +270,19 @@ export const addMatterMemberOp: FirmOperation<{ matterId: string; userId: string
     const userId = parseUid(data.userId)
     audit.target = `matter_members/${matterId}_${userId}`
     const requestedRole = explicitStaffRole(data.role)
+    stampMembership(audit, { fromRole: null, toRole: requestedRole, fromActive: false, toActive: false })
+    if (userId === caller.uid) {
+      throw new HttpError(403, "self_assignment_forbidden", "A partner cannot add themselves to a matter.")
+    }
     const granted = await authorise(caller, matterId)
     audit.classification = granted.classification
     const result = await adminDb().runTransaction(async (tx) => {
       const matter = await assertStillManager(tx, caller, matterId)
+      if (userId === caller.uid) throw new HttpError(403, "self_assignment_forbidden", "A partner cannot add themselves to a matter.")
       const userSnap = await tx.get(users().doc(userId))
       refuseAssignee(userSnap.data(), caller.firmId, matter.classification)
+      const role = requestedRole ?? staffRoleOf(userSnap.data())
+      stampMembership(audit, { fromRole: null, toRole: role, fromActive: false, toActive: false })
       const seated = await tx.get(members().where("matterId", "==", matterId).limit(MEMBER_SCAN_LIMIT + 1))
       const sameFirm = seated.docs.filter((d) => d.get("firmId") === caller.firmId)
       if (sameFirm.length >= MEMBER_SCAN_LIMIT) {
@@ -321,7 +290,7 @@ export const addMatterMemberOp: FirmOperation<{ matterId: string; userId: string
       }
       const ref = members().doc(matterMemberDocId(matterId, userId))
       if ((await tx.get(ref)).exists) throw new HttpError(409, "already_member")
-      const role = requestedRole ?? staffRoleOf(userSnap.data())
+      stampMembership(audit, { fromRole: null, toRole: role, fromActive: false, toActive: true })
       await audit.stage(tx, "allow", "member_added")
       tx.create(ref, {
         ...canonicalMatterMemberDocument({
@@ -352,6 +321,14 @@ export const removeMatterMemberOp: FirmOperation<{ matterId: string; userId: str
     const matterId = parseMatterId(data.matterId)
     const userId = parseUid(data.userId)
     audit.target = `matter_members/${matterId}_${userId}`
+    const prior = await members().doc(matterMemberDocId(matterId, userId)).get()
+    const priorHere = prior.exists && prior.get("firmId") === caller.firmId
+    stampMembership(audit, {
+      fromRole: priorHere ? storedRole(prior.data()) : null,
+      toRole: null,
+      fromActive: priorHere,
+      toActive: false,
+    })
     const granted = await authorise(caller, matterId)
     audit.classification = granted.classification
     await adminDb().runTransaction(async (tx) => {
@@ -359,10 +336,14 @@ export const removeMatterMemberOp: FirmOperation<{ matterId: string; userId: str
       audit.classification = matter.classification
       const ref = members().doc(matterMemberDocId(matterId, userId))
       const existing = await tx.get(ref)
-      if (!existing.exists || existing.get("firmId") !== caller.firmId) throw new HttpError(404, "member_not_found")
+      if (!existing.exists || existing.get("firmId") !== caller.firmId) {
+        stampMembership(audit, { fromRole: null, toRole: null, fromActive: false, toActive: false })
+        throw new HttpError(404, "member_not_found")
+      }
+      stampMembership(audit, { fromRole: storedRole(existing.data()), toRole: null, fromActive: true, toActive: false })
       const rows = await roster(tx, caller.firmId, matterId)
-      const partners = rows.filter((d) => isMatterPartner(d.data()))
-      if (isMatterPartner(existing.data()) && partners.length <= 1) {
+      const guarding = await guardingPartnerIds(tx, caller.firmId, rows)
+      if (guarding.has(userId) && guarding.size <= 1) {
         throw new HttpError(409, "last_partner", "This matter must keep a partner.")
       }
       await audit.stage(tx, "allow", "member_removed")
@@ -389,6 +370,14 @@ export const setMatterMemberRoleOp: FirmOperation<{ matterId: string; userId: st
     audit.target = `matter_members/${matterId}_${userId}`
     const role = explicitStaffRole(data.role)
     if (role === null) throw new HttpError(400, "invalid_role")
+    const prior = await members().doc(matterMemberDocId(matterId, userId)).get()
+    const priorHere = prior.exists && prior.get("firmId") === caller.firmId
+    stampMembership(audit, {
+      fromRole: priorHere ? storedRole(prior.data()) : null,
+      toRole: role,
+      fromActive: priorHere,
+      toActive: true,
+    })
     const granted = await authorise(caller, matterId)
     audit.classification = granted.classification
     await adminDb().runTransaction(async (tx) => {
@@ -396,10 +385,14 @@ export const setMatterMemberRoleOp: FirmOperation<{ matterId: string; userId: st
       audit.classification = matter.classification
       const ref = members().doc(matterMemberDocId(matterId, userId))
       const existing = await tx.get(ref)
-      if (!existing.exists || existing.get("firmId") !== caller.firmId) throw new HttpError(404, "member_not_found")
+      if (!existing.exists || existing.get("firmId") !== caller.firmId) {
+        stampMembership(audit, { fromRole: null, toRole: role, fromActive: false, toActive: false })
+        throw new HttpError(404, "member_not_found")
+      }
+      stampMembership(audit, { fromRole: storedRole(existing.data()), toRole: role, fromActive: true, toActive: true })
       const rows = await roster(tx, caller.firmId, matterId)
-      const partners = rows.filter((d) => isMatterPartner(d.data()))
-      if (isMatterPartner(existing.data()) && role !== "partner" && partners.length <= 1) {
+      const guarding = await guardingPartnerIds(tx, caller.firmId, rows)
+      if (guarding.has(userId) && role !== "partner" && guarding.size <= 1) {
         throw new HttpError(409, "last_partner", "This matter must keep a partner.")
       }
       await audit.stage(tx, "allow", "member_role_set")

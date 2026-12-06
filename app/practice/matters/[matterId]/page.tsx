@@ -14,14 +14,16 @@ const STAFF_ROLES = ["partner", "associate", "clerk", "intern"] as const
 
 const REFUSAL: Record<string, string> = {
   assignee_clearance: "That person is not cleared for this matter's label.",
-  cross_firm: "That person is not in this firm.",
+  user_not_found: "That person was not found.",
   invalid_member: "That person is not an active member of this firm.",
   last_partner: "This matter must keep a partner.",
-  role_not_permitted: "Only a partner of this matter, or the firm's founding partner, can change members.",
-  not_member: "Only a partner of this matter, or the firm's founding partner, can change members.",
+  role_not_permitted: "Only a partner who is a member of this matter can change members.",
+  not_member: "Only a partner who is a member of this matter can change members.",
   already_member: "That person is already a member of this matter.",
   member_not_found: "That person is not a member of this matter.",
+  self_assignment_forbidden: "You cannot add yourself to a matter.",
   self_change_forbidden: "You cannot change your own role.",
+  matter_members_limit_reached: "This matter already has 100 members.",
   matter_deleted: "This matter has been deleted.",
   invalid_role: "Choose a staff role.",
 }
@@ -57,7 +59,7 @@ export default function MatterPage() {
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [members, setMembers] = useState<MemberRow[]>([])
   const [canManage, setCanManage] = useState(false)
-  const [membersLoaded, setMembersLoaded] = useState(false)
+  const [rosterReady, setRosterReady] = useState(false)
   const [userId, setUserId] = useState("")
   const [role, setRole] = useState<(typeof STAFF_ROLES)[number]>("associate")
   const [memberCall, setMemberCall] = useState<LawyerCall | null>(null)
@@ -69,8 +71,10 @@ export default function MatterPage() {
     if (parsed) {
       setMembers(parsed.members)
       setCanManage(parsed.canManage)
+      setRosterReady(true)
+    } else {
+      setRosterReady(false)
     }
-    setMembersLoaded(true)
   }, [])
 
   useEffect(() => {
@@ -135,7 +139,7 @@ export default function MatterPage() {
       ) : null}
       <section className="flex flex-col gap-3 border p-3" data-testid="matter-members">
         <h2 className="font-heading text-lg">Members</h2>
-        {membersLoaded && members.length === 0 ? <p className="text-sm">No members yet.</p> : null}
+        {rosterReady && members.length === 0 ? <p className="text-sm">No members yet.</p> : null}
         {members.length > 0 ? (
           <ul className="flex flex-col gap-1 text-sm">
             {members.map((member) => (
