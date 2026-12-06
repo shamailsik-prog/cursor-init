@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { canReadDocument } from "@/platform/p5/documentAccess"
+import { canReadDocument, documentBytesGone } from "@/platform/p5/documentAccess"
 import { newStore, type DocumentRecord, type User } from "@/platform/spine/store"
 import { addMember, createMatter } from "@/services/d1-2/matters"
 
@@ -44,5 +44,38 @@ describe("Audit F14 C2: canReadDocument treats only an explicit null matterId as
     expect(canReadDocument(store, associate, rowWith(null))).toBe(false)
     expect(canReadDocument(store, associate, rowWith(matterId))).toBe(true)
     expect(canReadDocument(store, associate, rowWith(""))).toBe(false)
+  })
+
+  it("F-D2-01 an intern member reads neither a matter document nor the loose vault", () => {
+    const { store, matterId } = setup()
+    const intern: User = {
+      id: "intern_x",
+      firmId: "firmA",
+      role: "intern",
+      clearanceLevel: "privileged-restricted",
+      active: true,
+    }
+    store.users.set(intern.id, intern)
+    addMember(store, matterId, intern.id, "firmA")
+    expect(canReadDocument(store, intern, rowWith(matterId))).toBe(false)
+    expect(canReadDocument(store, intern, rowWith(null))).toBe(false)
+  })
+})
+
+describe("document bytes of a retired row or a retired matter are absent", () => {
+  it("a deleted document, a missing matter and a tombstoned matter are gone; a live matter is not", () => {
+    const { store, matterId } = setup()
+    const live = { firmId: "firmA", matterId }
+    expect(documentBytesGone(store, live)).toBe(false)
+    expect(documentBytesGone(store, { firmId: "firmA", matterId: null })).toBe(false)
+    expect(documentBytesGone(store, { ...live, deleted: true })).toBe(true)
+    expect(documentBytesGone(store, { ...live, tombstoned: true })).toBe(true)
+    expect(documentBytesGone(store, { ...live, status: "deleted" })).toBe(true)
+    expect(documentBytesGone(store, { ...live, deletedAt: "2026-01-01T00:00:00.000Z" })).toBe(true)
+    expect(documentBytesGone(store, { firmId: "firmA", matterId: "missing-matter" })).toBe(true)
+    const matter = store.matters.get(matterId)
+    if (!matter) throw new Error("seeded matter missing")
+    Object.assign(matter, { tombstoned: true })
+    expect(documentBytesGone(store, live)).toBe(true)
   })
 })
