@@ -7,7 +7,13 @@
  * There is one filing path: gateDraft, then approveDraft, then create_package.
  */
 import { createHash } from "node:crypto"
-import { approverIsIndependent, lineageContributors, type LineageVersion } from "@/platform/d4/independentApproval"
+import {
+  approverIsIndependent,
+  INDEPENDENT_APPROVER_REQUIRED,
+  OVERRIDE_ACKNOWLEDGEMENT_REQUIRED,
+  lineageContributors,
+  type LineageVersion,
+} from "@/platform/d4/independentApproval"
 import {
   FilingChecklistIncompleteError,
   requireFilingChecklistForRelease,
@@ -127,17 +133,37 @@ export function assessCanonicalFilingRelease(
   }
   if (gate.bodySha256 !== hash) refuse("draft_content_changed", CONTENT_CHANGED, 409)
 
+  const override = release.override
+  const overrideInForce =
+    override !== null &&
+    override.invalidated !== true &&
+    override.overrideId.trim() !== "" &&
+    override.version === release.currentVersion &&
+    override.bodySha256 === hash
   if (gate.status !== "OK") {
-    const override = release.override
     const covers =
+      overrideInForce &&
       override !== null &&
-      override.version === release.currentVersion &&
-      override.bodySha256 === hash &&
       override.resultId.trim() !== "" &&
       (override.resultId === gate.resultId || gate.overridden === true)
-    if (!covers) {
+    if (!covers || !override) {
       if (override && override.bodySha256 !== hash) refuse("draft_content_changed", CONTENT_CHANGED, 409)
       refuse("citation_gate_required", GATE_REQUIRED, 422)
+    }
+  }
+  if (overrideInForce && override) {
+    if ((release.acknowledgedOverrideId ?? "").trim() !== override.overrideId) {
+      refuse(OVERRIDE_ACKNOWLEDGEMENT_REQUIRED, "approval must name the gate override it relies on", 409)
+    }
+    if (
+      !approverIsIndependent(override.by, {
+        authorUid: authorUid || recordedAuthorUid,
+        recordedAuthorUid,
+        editorUid: release.editorId,
+        contributorUids: [...computedContributors, ...recordedContributors],
+      })
+    ) {
+      refuse(INDEPENDENT_APPROVER_REQUIRED, "override requires a partner who did not write the draft", 403)
     }
   }
 
@@ -160,10 +186,9 @@ export function assessCanonicalFilingRelease(
  * spine, so a missing user document refuses. Membership and the matter label
  * are read the same way.
  */
-export async function assertApproverStillStanding(release: CanonicalFilingRelease, firmId: string, matterId: string): Promise<void> {
-  const approverId = release.approvedBy.trim()
-  if (!approverId) refuse("inactive_user", "approver is not an active partner of the firm", 403)
-  const userDoc = await readRuntimeDocument("users", approverId)
+async function assertPartnerStillStanding(userId: string, firmId: string, matterId: string): Promise<void> {
+  if (!userId) refuse("inactive_user", "approver is not an active partner of the firm", 403)
+  const userDoc = await readRuntimeDocument("users", userId)
   let active = false
   let role = ""
   let clearance: unknown
@@ -172,7 +197,7 @@ export async function assertApproverStillStanding(release: CanonicalFilingReleas
     role = typeof userDoc.role === "string" ? userDoc.role : ""
     clearance = userDoc.clearanceLevel
   } else if (!userDoc) {
-    const spine = getRuntimeStore().users.get(approverId)
+    const spine = getRuntimeStore().users.get(userId)
     if (spine && spine.firmId === firmId) {
       active = spine.active === true
       role = spine.role
@@ -181,16 +206,63 @@ export async function assertApproverStillStanding(release: CanonicalFilingReleas
   }
   if (!active) refuse("inactive_user", "approver is not an active partner of the firm", 403)
   if (role !== "partner") refuse("role_not_permitted", "approver is not a partner", 403)
-  const memberDoc = await readRuntimeDocument("matter_members", `${matterId}_${approverId}`)
-  let member = memberDoc !== null && memberDoc.firmId === firmId && (typeof memberDoc.userId !== "string" || memberDoc.userId === approverId)
+  const memberDoc = await readRuntimeDocument("matter_members", `${matterId}_${userId}`)
+  let member = memberDoc !== null && memberDoc.firmId === firmId && (typeof memberDoc.userId !== "string" || memberDoc.userId === userId)
   if (!member && memberDoc === null) {
     const store = getRuntimeStore()
-    member = store.members.get(store.memberKey(matterId, approverId))?.firmId === firmId
+    member = store.members.get(store.memberKey(matterId, userId))?.firmId === firmId
   }
   if (!member) refuse("not_member", "approver is not a member of the matter", 403)
   const matter = await readRuntimeDocument("matters", matterId)
   const label = matter && matter.firmId === firmId ? matter.classification : undefined
   if (!clearanceCovers(clearance, label)) refuse("clearance", "approver is not cleared for the matter's label", 403)
+}
+
+export async function assertApproverStillStanding(release: CanonicalFilingRelease, firmId: string, matterId: string): Promise<void> {
+  await assertPartnerStillStanding(release.approvedBy.trim(), firmId, matterId)
+}
+
+/**
+ * decide_package approve. The partner who decides the package must be outside the
+ * draft lineage and must not be the partner who recorded an override still in force.
+ */
+export function assertPackageDeciderIndependent(deciderId: string, release: CanonicalFilingRelease): void {
+  if (release.lineageUnproven === true) {
+    refuse(INDEPENDENT_APPROVER_REQUIRED, "package approval requires a partner who did not write the draft", 403)
+  }
+  const authorUid = (release.authorId ?? "").trim()
+  const recordedAuthorUid = (release.recordedAuthorId ?? authorUid).trim()
+  const computedContributors = Array.isArray(release.contributorIds) ? release.contributorIds : []
+  const recordedContributors = Array.isArray(release.recordedContributorIds) ? release.recordedContributorIds : []
+  if (
+    !approverIsIndependent(deciderId, {
+      authorUid: authorUid || recordedAuthorUid,
+      recordedAuthorUid,
+      editorUid: release.editorId,
+      contributorUids: [...computedContributors, ...recordedContributors],
+    })
+  ) {
+    refuse(INDEPENDENT_APPROVER_REQUIRED, "package approval requires a partner who did not write the draft", 403)
+  }
+  const override = release.override
+  const overrideInForce =
+    override !== null &&
+    override.invalidated !== true &&
+    override.overrideId.trim() !== "" &&
+    override.version === release.currentVersion &&
+    override.bodySha256 === release.currentBodySha256
+  if (overrideInForce && override && override.by.trim() !== "" && override.by.trim() === deciderId.trim()) {
+    refuse(INDEPENDENT_APPROVER_REQUIRED, "package approval requires a partner who did not record the gate override", 403)
+  }
+}
+
+/** create_package re-checks the partner who recorded an override still in force on this version. */
+export async function assertOverrideRecorderStillStanding(release: CanonicalFilingRelease, firmId: string, matterId: string): Promise<void> {
+  const gate = release.gate
+  const override = release.override
+  if (!gate || !override || override.invalidated) return
+  if (override.overrideId.trim() === "" || override.version !== release.currentVersion || override.bodySha256 !== gate.bodySha256) return
+  await assertPartnerStillStanding(override.by.trim(), firmId, matterId)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -221,11 +293,19 @@ function gateOf(raw: Record<string, unknown> | null, version: number, overridden
   }
 }
 
-function overrideOf(raw: Record<string, unknown> | null, version: number): CanonicalFilingOverride | null {
+function overrideOf(raw: Record<string, unknown> | null, version: number, fallbackId: string): CanonicalFilingOverride | null {
   if (!raw) return null
   if (raw.version !== version) return null
   if (typeof raw.bodySha256 !== "string" || typeof raw.resultId !== "string" || raw.resultId.trim() === "") return null
-  return { version, bodySha256: raw.bodySha256, resultId: raw.resultId }
+  const storedId = typeof raw.overrideId === "string" ? raw.overrideId.trim() : ""
+  return {
+    version,
+    bodySha256: raw.bodySha256,
+    resultId: raw.resultId,
+    overrideId: storedId || fallbackId,
+    by: typeof raw.by === "string" ? raw.by.trim() : "",
+    invalidated: raw.invalidatedAt != null,
+  }
 }
 
 function checklistOf(raw: unknown, documentTypeId: string): FilingReleaseRecord | null {
@@ -309,13 +389,14 @@ function projectFunctionsDraft(
     editorId: version && typeof version.createdBy === "string" ? version.createdBy : "",
     ...(contributorIds ? { contributorIds } : {}),
     ...(recordedContributorIds.length > 0 ? { recordedContributorIds } : {}),
+    acknowledgedOverrideId: typeof data.acknowledgedOverrideId === "string" ? data.acknowledgedOverrideId.trim() : "",
     ...(proved && contributorIds ? {} : { lineageUnproven: true }),
     approvedBodySha256: typeof data.approvedBodySha256 === "string" ? data.approvedBodySha256 : "",
     currentBodySha256,
     title: versionTitle || draftTitle,
     documentTypeId,
     gate: gateOf(gate, currentVersion, overridden),
-    override: overrideOf(override, currentVersion),
+    override: overrideOf(override, currentVersion, `${draftId}_${currentVersion}`),
     filingChecklist: checklistOf(data.filingChecklist, documentTypeId),
   }
   return {

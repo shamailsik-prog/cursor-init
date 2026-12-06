@@ -184,18 +184,22 @@ async function seedGatedDraft(token: string, matterId: string): Promise<{ draftI
 
 async function seedApprovedDraft(authorToken: string, approverToken: string, matterId: string): Promise<string> {
   const gated = await seedGatedDraft(authorToken, matterId)
+  let acknowledgedOverrideId: string | undefined
   if (gated.status !== "OK") {
-    await postFunctions(authorToken, "/api/d4/drafting/overrideGate", {
+    const overridden = await postFunctions(approverToken, "/api/d4/drafting/overrideGate", {
       draftId: gated.draftId,
       version: 1,
       resultId: gated.resultId,
       reason: OVERRIDE_REASON,
     })
+    const recorded = overridden.override as { overrideId?: string } | undefined
+    acknowledgedOverrideId = recorded?.overrideId
   }
   await postFunctions(approverToken, "/api/d4/drafting/approveDraft", {
     draftId: gated.draftId,
     version: 1,
     resultId: gated.resultId,
+    ...(acknowledgedOverrideId ? { acknowledgedOverrideId } : {}),
     reviewChecklist: REVIEW_ITEMS.map((item) => ({ item, evidence: REVIEW_EVIDENCE })),
     filingProduced: {
       manualTicks: FILING_TICKS.map((itemId) => ({ itemId, by: "partner", at: "2026-12-06T00:00:00.000Z" })),
@@ -393,6 +397,7 @@ test("lawyer journey: partner approval locks a gated draft", async ({ page }) =>
   for (let i = 0; i < FILING_TICKS.length; i += 1) await ticks.nth(i).check()
   if (gated.status !== "OK") {
     await page.getByLabel("Override reason").fill(OVERRIDE_REASON)
+    await page.getByRole("checkbox", { name: "Acknowledge gate override" }).check()
   }
   const approvePromise = page.waitForResponse(
     (res) => res.url().includes("/api/d4/drafting/approveDraft") && res.request().method() === "POST"
@@ -582,7 +587,10 @@ test("lawyer journey: chained intake through export", async ({ page }) => {
   for (let i = 0; i < REVIEW_ITEMS.length; i += 1) await evidences.nth(i).fill(REVIEW_EVIDENCE)
   const ticks = page.getByRole("checkbox", { name: "Filing item produced" })
   for (let i = 0; i < FILING_TICKS.length; i += 1) await ticks.nth(i).check()
-  if (gated.status !== "OK") await page.getByLabel("Override reason").fill(OVERRIDE_REASON)
+  if (gated.status !== "OK") {
+    await page.getByLabel("Override reason").fill(OVERRIDE_REASON)
+    await page.getByRole("checkbox", { name: "Acknowledge gate override" }).check()
+  }
   const approvePromise = page.waitForResponse((res) => res.url().includes("/approveDraft"))
   await page.getByRole("button", { name: "Approve draft" }).click()
   expect((await approvePromise).status()).toBe(200)
@@ -726,6 +734,8 @@ test.describe("lawyer journey fault responses", () => {
     if (await page.getByLabel("Override reason").isVisible()) {
       await page.getByLabel("Override reason").fill(OVERRIDE_REASON)
     }
+    const acknowledge = page.getByRole("checkbox", { name: "Acknowledge gate override" })
+    if (await acknowledge.isVisible()) await acknowledge.check()
   }
 
   for (const fault of FAULTS) {

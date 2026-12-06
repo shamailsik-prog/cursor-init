@@ -48,7 +48,18 @@ type GateResult = {
   gatedAt: string
   resultId: string
 }
-type OverrideView = { draftId: string; version: number; bodySha256: string; resultId: string; by: string; at: string; reason: string; cleared: Array<Record<string, unknown>> }
+type OverrideView = {
+  draftId: string
+  version: number
+  bodySha256: string
+  resultId: string
+  overrideId: string
+  by: string
+  at: string
+  reason: string
+  cleared: Array<Record<string, unknown>>
+  invalidated: boolean
+}
 type Report = { gateResult: GateResult | null; override: OverrideView | null; current: boolean }
 type Overridden = { override: OverrideView; draft: View }
 type Approved = { draft: View; gateResult: GateResult }
@@ -191,16 +202,24 @@ const override = async (f: Firm, m: Member, draftId: string, version: unknown, r
  */
 const FULL_CHECKLIST = [...new Set(getDocumentType(TYPE)?.checklist ?? [])].map((item, i) => ({ item, evidence: `Checked against the file by the partner, point ${i + 1}.` }))
 /** An approval of the result the partner reviewed, with the type's complete review checklist: the stored result's id unless `extra` names one (R9). */
-const approve = async (f: Firm, m: Member, draftId: string, version: unknown, extra: Record<string, unknown> = {}) =>
-  send(approveApi, f, m, {
+const approve = async (f: Firm, m: Member, draftId: string, version: unknown, extra: Record<string, unknown> = {}) => {
+  const versionNo = typeof version === "number" && Number.isSafeInteger(version) && version >= 1 ? version : null
+  const row = versionNo === null ? undefined : (await adminDb().collection("draft_gate_overrides").doc(`${draftId}_${versionNo}`).get()).data()
+  const ack =
+    row && row.invalidatedAt == null && typeof row.overrideId === "string" && row.overrideId !== ""
+      ? { acknowledgedOverrideId: row.overrideId }
+      : {}
+  return send(approveApi, f, m, {
     draftId,
     version,
     resultId: await currentResultId(draftId, version),
     reviewChecklist: FULL_CHECKLIST,
     // A-6: the petition's filing checklist is mandatory. These tests answer it, then the gate decides.
     filingProduced: completeFilingProduced(TYPE),
+    ...ack,
     ...extra,
   })
+}
 
 function expectAttestedRelease(value: unknown, uid: string): void {
   const produced = completeFilingProduced(TYPE)
@@ -362,6 +381,13 @@ describe("approvalPasses and clearedItemsOf (P4-7, P4-8)", () => {
     expect(approvalPasses(e, { bodySha256: hash, cleared: [{ kind: "citation", ref: "PLD 2099 SC 202", status: "UNVERIFIED" }] }, hash).pass).toBe(false)
   })
 
+  it("an invalidated override clears nothing", () => {
+    const e = evaluation([unknown])
+    const cleared = [{ kind: "citation", ref: "PLD 2099 SC 202", status: "UNVERIFIED" }]
+    expect(approvalPasses(e, { bodySha256: hash, cleared, invalidatedAt: new Date() }, hash)).toEqual({ pass: false, overrideUsed: false })
+    expect(approvalPasses(e, { bodySha256: hash, cleared }, hash)).toEqual({ pass: true, overrideUsed: true })
+  })
+
   it("F06: a cleared scope item clears nothing else: an UNVERIFIED evaluation, or an UNVERIFIED status with no finding, stays blocked", () => {
     const scopeOnly = { bodySha256: hash, cleared: [{ kind: "scope", status: "NOT_ASSESSED" }] }
     expect(approvalPasses(evaluation([unknown]), scopeOnly, hash).pass).toBe(false)
@@ -496,6 +522,7 @@ describe.skipIf(!EMULATORS)("G-1 equivalents (P4-14)", () => {
       bodySha256: sha(BODY_OVERRULED),
       resultId: (await resultDoc(d.draftId, 1))?.resultId,
       classification: "internal",
+      overrideId: expect.stringMatching(UUID),
       by: f.P.uid,
       at: stored?.at,
       reason: REASON,
@@ -974,9 +1001,11 @@ describe.skipIf(!EMULATORS)("overrideGate (P4-7)", () => {
       version: 1,
       bodySha256: sha(body),
       resultId: (await resultDoc(d.draftId, 1))?.resultId,
+      overrideId: expect.stringMatching(UUID),
       by: f.P.uid,
       at: o.override.at,
       reason: REASON,
+      invalidated: false,
       cleared: [
         { kind: "citation", ref: "PLD 2099 SC 101", status: "OVERRULED" },
         { kind: "citation", ref: "PLD 2099 SC 202", status: "UNVERIFIED" },
@@ -995,14 +1024,17 @@ describe.skipIf(!EMULATORS)("overrideGate (P4-7)", () => {
     expect(await draftDoc(d.draftId)).toMatchObject({ status: "draft", locked: false, currentVersion: 1 })
   })
 
-  it("the author-partner may override their own draft; the audit row names them", async () => {
+  it("the author-partner may not override their own draft; an independent partner may, and the audit row names them", async () => {
     const f = await newFirm()
     const d = await create(f, f.P, BODY_UNKNOWN)
     await gate(f, f.P, d.draftId, 1)
-    await override(f, f.P, d.draftId, 1)
-    expect((await overrideDoc(d.draftId, 1))?.by).toBe(f.P.uid)
-    const rows = await auditRows("draft.gate_override", `draft_gate_overrides/${d.draftId}_1`)
-    expect(rows).toEqual([expect.objectContaining({ actorId: f.P.uid, decision: "allow" })])
+    expectErr(await apiErrorOf(override(f, f.P, d.draftId, 1)), 403, "independent_approver_required")
+    expect(await overrideDoc(d.draftId, 1)).toBeUndefined()
+    const recorder = await memberPartner(f)
+    await override(f, recorder, d.draftId, 1)
+    expect((await overrideDoc(d.draftId, 1))?.by).toBe(recorder.uid)
+    const rows = (await auditRows("draft.gate_override", `draft_gate_overrides/${d.draftId}_1`)).slice().sort((a, b) => (a.occurredAt as Timestamp).toMillis() - (b.occurredAt as Timestamp).toMillis())
+    expect(rows).toEqual([expect.objectContaining({ actorId: f.P.uid, decision: "deny" }), expect.objectContaining({ actorId: recorder.uid, decision: "allow" })])
   })
 
   it("refusals: draft_changed, not_gated, nothing_to_override, already_overridden; nothing is written", async () => {
@@ -1023,8 +1055,8 @@ describe.skipIf(!EMULATORS)("overrideGate (P4-7)", () => {
     expectErr(await apiErrorOf(override(f, f.P, moved.draftId, 2)), 409, "not_gated")
     expect(await byFirm("draft_gate_overrides", f.firmId)).toHaveLength(0)
     // already_overridden: a second override of the same version, even by another member partner with another reason.
-    const twice = await create(f, f.P, BODY_UNKNOWN)
-    await gate(f, f.P, twice.draftId, 1)
+    const twice = await create(f, f.A, BODY_UNKNOWN)
+    await gate(f, f.A, twice.draftId, 1)
     await override(f, f.P, twice.draftId, 1)
     const P2 = await memberPartner(f)
     expectErr(await apiErrorOf(override(f, P2, twice.draftId, 1, `${REASON} A second view.`)), 409, "already_overridden")
@@ -1044,11 +1076,12 @@ describe.skipIf(!EMULATORS)("overrideGate (P4-7)", () => {
     expect(await overrideDoc(d.draftId, 1)).toBeUndefined()
     // Validated before the permission: an intern with a short reason is told 400, not 403.
     expectErr(await apiErrorOf(override(f, f.intern, d.draftId, 1, "short")), 400, "invalid_reason")
-    await override(f, f.P, d.draftId, 1, ` ${"x".repeat(20)} `)
+    const recorder = await memberPartner(f)
+    await override(f, recorder, d.draftId, 1, ` ${"x".repeat(20)} `)
     expect((await overrideDoc(d.draftId, 1))?.reason).toBe("x".repeat(20))
     const e = await create(f, f.P, BODY_UNKNOWN)
     await gate(f, f.P, e.draftId, 1)
-    await override(f, f.P, e.draftId, 1, "y".repeat(2000))
+    await override(f, recorder, e.draftId, 1, "y".repeat(2000))
     expect((await overrideDoc(e.draftId, 1))?.reason).toHaveLength(2000)
   })
 
@@ -1117,7 +1150,8 @@ describe.skipIf(!EMULATORS)("overrideGate (P4-7)", () => {
     expect(await overrideDoc(d.draftId, 1)).toBeUndefined()
     // The permission comes first: an intern with a hostile reason is refused 403.
     expectErr(await apiErrorOf(override(f, f.intern, d.draftId, 1, `${REASON} \u202e`)), 403, "intern_channel_denied")
-    await override(f, f.P, d.draftId, 1, `${REASON} Cafe\u0301 rule applies.`)
+    const recorder = await memberPartner(f)
+    await override(f, recorder, d.draftId, 1, `${REASON} Cafe\u0301 rule applies.`)
     expect((await overrideDoc(d.draftId, 1))?.reason).toBe(`${REASON} Caf\u00e9 rule applies.`)
   })
 
@@ -1139,8 +1173,8 @@ describe.skipIf(!EMULATORS)("overrideGate (P4-7)", () => {
   it("two partners overriding at once: exactly one override is written, the other is already_overridden", async () => {
     const f = await newFirm()
     const P2 = await memberPartner(f)
-    const d = await create(f, f.P, BODY_UNKNOWN)
-    await gate(f, f.P, d.draftId, 1)
+    const d = await create(f, f.A, BODY_UNKNOWN)
+    await gate(f, f.A, d.draftId, 1)
     const results = await Promise.allSettled([override(f, f.P, d.draftId, 1), override(f, P2, d.draftId, 1)])
     const ok = results.filter((r) => r.status === "fulfilled")
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected")
@@ -1581,6 +1615,7 @@ describe.skipIf(!EMULATORS)("getVerificationReport (P4-6, P4-7)", () => {
     expect(r.current).toBe(false)
     expect(r.gateResult).toEqual(g1)
     expect(r.override?.version).toBe(1)
+    expect(r.override?.invalidated).toBe(true)
     const g2 = await gate(f, f.A, d.draftId, 2)
     expect(await report(f, f.A, d.draftId)).toEqual({ gateResult: g2, override: null, current: true })
   })

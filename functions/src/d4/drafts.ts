@@ -73,6 +73,8 @@ export type DraftView = {
   approvalAuthorId?: string
   /** Author and editors in the approved version's lineage, recorded with the approval. */
   approvalContributorIds?: string[]
+  /** Override id the approver named, when the approval relied on one that was in force. */
+  acknowledgedOverrideId?: string
   /** Hash of the version body the approval locked. */
   approvedBodySha256?: string
   approvedAt?: string | null
@@ -114,6 +116,7 @@ export function draftView(draftId: string, d: DocumentData): DraftView {
     ...(d.approvedBy !== undefined ? { approvedBy: d.approvedBy } : {}),
     ...(typeof d.approvalAuthorId === "string" ? { approvalAuthorId: d.approvalAuthorId } : {}),
     ...(Array.isArray(d.approvalContributorIds) ? { approvalContributorIds: d.approvalContributorIds.filter((id: unknown) => typeof id === "string") } : {}),
+    ...(typeof d.acknowledgedOverrideId === "string" ? { acknowledgedOverrideId: d.acknowledgedOverrideId } : {}),
     ...(typeof d.approvedBodySha256 === "string" ? { approvedBodySha256: d.approvedBodySha256 } : {}),
     ...(d.approvedAt !== undefined ? { approvedAt: iso(d.approvedAt) } : {}),
     ...(d.approvedVersion !== undefined ? { approvedVersion: d.approvedVersion } : {}),
@@ -480,6 +483,8 @@ export async function storeVersion(
         const matter = await requireStillPermitted(tx, caller, "draft.edit", draft.matterId as string)
         guard?.(draft)
         refuseStaleEdit(draft, baseVersion)
+        const priorOverrideRef = adminDb().collection("draft_gate_overrides").doc(versionId(draftId, baseVersion))
+        const priorOverrideSnap = await tx.get(priorOverrideRef)
         const next = await resolve(tx)
         const bodySha256 = sha256Hex(next.body)
         if (draft.title === next.title && draft.currentBodySha256 === bodySha256) {
@@ -495,6 +500,9 @@ export async function storeVersion(
         const classification = floor === undefined ? raised : strictest([raised, floor])
         if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw new HttpError(403, "clearance")
         await audit.stage(tx, "allow", "ok")
+        if (priorOverrideSnap.exists && priorOverrideSnap.get("invalidatedAt") == null) {
+          tx.update(priorOverrideRef, { invalidatedAt: stamp, invalidatedByVersion: version })
+        }
         tx.create(versions().doc(versionId(draftId, version)), {
           firmId: caller.firmId,
           matterId: draft.matterId,

@@ -28,6 +28,8 @@ import { resolvePersistenceMode } from "@/platform/persistence/runtimeRepositori
 import {
   assessCanonicalFilingRelease,
   assertApproverStillStanding,
+  assertOverrideRecorderStillStanding,
+  assertPackageDeciderIndependent,
   canonicalFilingRefusal,
   FilingPrerequisiteError,
   installFreshFunctionsDraft,
@@ -133,7 +135,10 @@ export async function createFilingPackage(
   if (missing) throw missing
   const release = filingReleaseFor(draft.id)!
   const assessed = assessCanonicalFilingRelease(release, body, title)
-  if (resolvePersistenceMode() === "firestore") await assertApproverStillStanding(release, actor.firmId, input.matterId)
+  if (resolvePersistenceMode() === "firestore") {
+    await assertApproverStillStanding(release, actor.firmId, input.matterId)
+    await assertOverrideRecorderStillStanding(release, actor.firmId, input.matterId)
+  }
   const filingPackage: FilingPackage = {
     id: store.id("pkg"),
     firmId: matter.firmId,
@@ -231,6 +236,8 @@ export function planFilingPackageDecision(
   const auditRows: AuditEntry[] = []
   let release: FilingPackageDecision["release"]
   if (input.decision === "approve") {
+    const functionsRelease = filingReleaseFor(filingPackage.draftId)
+    if (functionsRelease?.origin === "functions") assertPackageDeciderIndependent(actor.id, functionsRelease)
     // E-22: approval is blocked on any non-VERIFIED result, re-checked now (treatments can
     // change between package creation and approval). Fails closed without the draft text.
     const draftBody = input.draftBody ?? store.drafts.get(filingPackage.draftId)?.body

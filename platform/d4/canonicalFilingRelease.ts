@@ -18,6 +18,12 @@ export type CanonicalFilingOverride = {
   version: number
   bodySha256: string
   resultId: string
+  /** Id the approval must name. Falls back to the override document id when a stored row has none. */
+  overrideId: string
+  /** Partner who recorded the override. Empty when the row names none. */
+  by: string
+  /** A later edit marked this override dead. */
+  invalidated: boolean
 }
 
 export type CanonicalFilingRelease = {
@@ -36,6 +42,8 @@ export type CanonicalFilingRelease = {
   contributorIds?: string[]
   /** Contributor ids stored on the approval. Unioned with the recomputed lineage. */
   recordedContributorIds?: string[]
+  /** Override id the approval named. Empty when the approval named none. */
+  acknowledgedOverrideId?: string
   /** The version lineage could not be proved from the stored rows. */
   lineageUnproven?: boolean
   /** Body hash frozen at approval. Checked only when it is a non-empty string. */
