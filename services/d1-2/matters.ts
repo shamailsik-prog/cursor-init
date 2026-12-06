@@ -1,5 +1,6 @@
 import { isClassification, type Classification } from "@/platform/p1/types"
 import { PublicError } from "@/platform/http/publicError"
+import { decideRestrictedRow } from "@/platform/p5/restrictedRowAccess"
 import type { Matter, SpineStore } from "@/platform/spine/store"
 import { notifyAccounts } from "@/platform/p4/intimation"
 
@@ -57,7 +58,12 @@ export function addMember(
 /** Refused membership assignment (review R1 #6); carries a stable code and HTTP status. */
 export class MembershipAssignmentError extends PublicError {
   constructor(
-    readonly code: "self_assignment_forbidden" | "partner_required" | "not_member" | "assignee_role_forbidden",
+    readonly code:
+      | "self_assignment_forbidden"
+      | "partner_required"
+      | "not_member"
+      | "assignee_role_forbidden"
+      | "clearance",
     message: string
   ) {
     super(message)
@@ -97,6 +103,19 @@ export function validateMatterAssignment(
   }
   if (!store.members.has(store.memberKey(input.matterId, actor.id))) {
     throw new MembershipAssignmentError("not_member", "only a member of the matter assigns its members")
+  }
+  // E2E-AUTH-001: the membership row stores the matter's label. A partner below that label
+  // cannot seat anyone, including on a privileged-restricted matter.
+  const clearance = decideRestrictedRow({
+    collection: "matter_members",
+    op: "create",
+    role: actor.role,
+    clearanceLevel: actor.clearanceLevel,
+    member: true,
+    classification: matter.classification,
+  })
+  if (!clearance.allow) {
+    throw new MembershipAssignmentError("clearance", "actor clearance is below the matter classification")
   }
   validateMatterAssignee(store, matter.firmId, input.userId)
   return { matter, member: { matterId: input.matterId, userId: input.userId, firmId: matter.firmId } }

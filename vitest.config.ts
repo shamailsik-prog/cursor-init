@@ -111,6 +111,7 @@ export default defineConfig({
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",
             "tests/e2e-api-001-filing-gate.e2e.firestore.test.ts",
             "tests/second-actor-tickets.firestore.test.ts",
+            "tests/e2e-auth-001.rules.test.ts",
           ]),
       // E2E-UI-001 builds a production client bundle (`next build`) and drives
       // a browser against `next start`. It is not part of `npm run test:unit`.

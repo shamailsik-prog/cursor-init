@@ -698,7 +698,7 @@ describe("Review round 1 — update/read paths, proposals, members", () => {
       await setDoc(doc(db, "entities", "e1"), { firmId: "firmA", canonicalName: "Acme", cnic: "1", classification: "internal" })
       await setDoc(doc(db, "entity_aliases", "a1"), { firmId: "firmA", alias: "ACME", classification: "internal" })
       await setDoc(doc(db, "merge_events", "x1"), { firmId: "firmA", classification: "internal" })
-      await setDoc(doc(db, "follow_ups", "f1"), { firmId: "firmA", matterId: "r1" })
+      await setDoc(doc(db, "follow_ups", "f1"), { firmId: "firmA", matterId: "r1", classification: "internal" })
     })
   })
 
@@ -1317,7 +1317,7 @@ describe("R-2 gaps — matter-derived collections require membership (L17 §1.5 
       await setDoc(doc(db, "document_versions", "r2dvPriv"), { ...version, classification: "privileged" })
       await setDoc(doc(db, "document_versions", "r2dvLoose"), { ...version, matterId: null, classification: "confidential" })
       await setDoc(doc(db, "draft_versions", "r2drv"), { ...version, classification: "internal" })
-      await setDoc(doc(db, "follow_ups", "r2fu"), { firmId: "firmA", matterId: "r2m", courtId: "SHC", raw: "CP 1" })
+      await setDoc(doc(db, "follow_ups", "r2fu"), { firmId: "firmA", matterId: "r2m", courtId: "SHC", raw: "CP 1", classification: "internal" })
       // Exactly the writer shape (services/d1-6/uploadDocument.ts -> repos.jobs.create).
       const job = { firmId: "firmA", jobType: "ocr", documentId: "d", idempotencyKey: "k", matterId: "r2m" }
       await setDoc(doc(db, "jobs", "r2job"), { ...job, id: "r2job", classification: "internal" })
@@ -1536,7 +1536,7 @@ describe("L17.6 #41 — accounts reads the intimation register only", () => {
       await setDoc(doc(db, "master_versions", "accMv"), { firmId: "firmA" })
       await setDoc(doc(db, "follow_ups", "accFu"), { firmId: "firmA" })
       await setDoc(doc(db, "follow_ups", "accFuM"), { firmId: "firmA", matterId: "accM" })
-      await setDoc(doc(db, "intimation_register", "accIr"), { firmId: "firmA", matterId: "accM", status: "asked" })
+      await setDoc(doc(db, "intimation_register", "accIr"), { firmId: "firmA", matterId: "accM", status: "asked", classification: "internal" })
     })
   })
 
@@ -1636,7 +1636,7 @@ describe("Review R1 #6 — every matter-bound collection requires membership (R-
         await setDoc(doc(db, coll, "row"), { id: "row", firmId: "firmA", matterId: "sgM", classification: "internal" })
         await setDoc(doc(db, coll, "rowNoMatter"), { id: "rowNoMatter", firmId: "firmA", classification: "internal" })
       }
-      await setDoc(doc(db, "intimation_register", "sgIr"), { firmId: "firmA", matterId: "sgM", status: "asked" })
+      await setDoc(doc(db, "intimation_register", "sgIr"), { firmId: "firmA", matterId: "sgM", status: "asked", classification: "internal" })
       await setDoc(doc(db, "matter_client_search_index", "sgIdxM"), { firmId: "firmA", rowType: "matter", referenceId: "sgM", linkedMatterId: null, classification: "internal", label: "Secret v Co" })
       await setDoc(doc(db, "matter_client_search_index", "sgIdxC"), { firmId: "firmA", rowType: "client", referenceId: "c1", linkedMatterId: "sgM", classification: "internal", label: "Client" })
       await setDoc(doc(db, "matter_client_search_index", "sgIdxFree"), { firmId: "firmA", rowType: "client", referenceId: "c2", linkedMatterId: null, classification: "internal", label: "Prospect" })

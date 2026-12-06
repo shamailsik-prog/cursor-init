@@ -206,7 +206,10 @@ service cloud.firestore {
           && (!('classification' in d) || d.classification in ['public', 'internal', 'confidential', 'privileged', 'privileged-restricted']);
       }
       // R-2: no role is exempt, including the founding partner — only members see a matter's membership.
-      allow read: if sameFirm() && memberReader(resource.data.matterId);
+      // E2E-AUTH-001: a stored label needs the caller's clearance. A legacy row with no label stays
+      // readable (FA-F13-016 / FA-DATA-002). A missing label on a new create is already refused below.
+      allow read: if sameFirm() && memberReader(resource.data.matterId)
+        && (!('classification' in resource.data) || cleared(resource.data.classification));
       // isMember() keys on the doc id, so the id must be bound to the (immutable) matterId/userId fields.
       // R1 #6 (R-2, no role exempt): only a partner who is already a member assigns, and never
       // themselves — a non-member partner cannot self-assign into a matter. Initial membership of
@@ -214,6 +217,7 @@ service cloud.firestore {
       allow create: if sameFirmNew() && isPartner() && memberRowTyped(request.resource.data)
         && request.resource.data.get('addedBy', null) == request.auth.uid
         && 'classification' in request.resource.data
+        && cleared(request.resource.data.classification)
         && id == request.resource.data.matterId + '_' + request.resource.data.userId
         && isMember(request.resource.data.matterId) && request.resource.data.userId != request.auth.uid
         // Phase 2a: listMatters orders memberships by createdAt, so a client-SDK create must stamp it
@@ -409,10 +413,16 @@ service cloud.firestore {
       allow read: if sameFirm() && memberReader(copiedDocumentMatterId()) && notDeleted(copiedDocumentMatterId()) && cleared(resource.data.classification);
       allow create, update, delete: if false;
     }
+    // E2E-AUTH-001: a proposition's own label binds the read, the create and the patch.
+    // A missing label fails closed (rank() of an absent field denies). A list has to constrain
+    // classification. Interns may read a row they are cleared for; they may not create one.
     match /propositions/{id} {
-      allow read: if sameFirm() && memberReader(resource.data.matterId);
-      allow create: if sameFirmNew() && isMember(request.resource.data.matterId) && role() in ['partner', 'associate'];
+      allow read: if sameFirm() && memberReader(resource.data.matterId) && cleared(resource.data.classification);
+      allow create: if sameFirmNew() && isMember(request.resource.data.matterId) && role() in ['partner', 'associate']
+        && request.resource.data.classification in ['public', 'internal', 'confidential', 'privileged', 'privileged-restricted']
+        && cleared(request.resource.data.classification);
       allow update: if sameFirm() && isMember(resource.data.matterId) && firmIdUnchanged()
+        && cleared(resource.data.classification)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['supersededBy', 'type', 'supports', 'confidence']);  // promote / supersede only
       allow delete: if false;
     }
@@ -459,23 +469,32 @@ service cloud.firestore {
       allow read: if sameFirm() && isStaff() && cleared(resource.data.classification);
       allow write: if false; // P6 / Postgres is the system of record; the mirror is read-only
     }
-    // Audit F42 (spec R23): staff read the routing queue without membership, so a tombstoned matter's rows are refused.
+    // E2E-AUTH-001: a routing row is readable by a clerk, partner or associate who is a member of
+    // its matter, cleared for its label, and whose matter is not tombstoned. A missing label fails
+    // closed. Interns, clients and non-members are refused. Client writes stay closed. A list has
+    // to constrain matterId and classification.
     match /routing_queue/{id}  {
-      allow get: if sameFirm() && role() in ['clerk', 'partner', 'associate'] && matterLive(resource.data.get('matterId', null));
-      allow list: if sameFirm() && role() in ['clerk', 'partner', 'associate'] && matterLive(resource.data.matterId);
+      allow get, list: if sameFirm() && role() in ['clerk', 'partner', 'associate']
+        && resource.data.matterId is string
+        && isMember(resource.data.matterId)
+        && notDeleted(resource.data.matterId)
+        && cleared(resource.data.classification);
       allow write: if false;
     }
     // R-2: a follow-up is visible to members of its matter only (FollowUp.matterId is required;
-    // a row without it is denied).
+    // a row without it is denied). E2E-AUTH-001: the row's own label binds the read. A missing
+    // label fails closed. A list has to constrain classification.
     match /follow_ups/{id}     { allow read: if sameFirm() && isStaff()
-      && isMember(resource.data.matterId); allow write: if false; }
+      && isMember(resource.data.matterId) && cleared(resource.data.classification); allow write: if false; }
     // L17.6 #41: accounts reads the register firm-wide (register-only role); partners and associates
     // read a matter's intimation row only as members (R-2).
     // Audit F42 (spec R23): the accounts branch needs no membership, so it refuses a tombstoned matter's rows.
+    // E2E-AUTH-001: both branches also need clearance for the row. A missing label fails closed.
+    // A list has to constrain classification.
     match /intimation_register/{id} {
-      allow get: if sameFirm() && ((isRegisterOnly() && matterLive(resource.data.get('matterId', null)))
+      allow get: if sameFirm() && cleared(resource.data.classification) && ((isRegisterOnly() && matterLive(resource.data.get('matterId', null)))
         || (role() in ['partner', 'associate'] && isMember(resource.data.matterId)));
-      allow list: if sameFirm() && ((isRegisterOnly() && matterLive(resource.data.matterId))
+      allow list: if sameFirm() && cleared(resource.data.classification) && ((isRegisterOnly() && matterLive(resource.data.matterId))
         || (role() in ['partner', 'associate'] && isMember(resource.data.matterId)));
       allow write: if false;
     }

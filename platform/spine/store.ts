@@ -128,6 +128,11 @@ export interface FollowUp {
   status?: "open" | "resolved"
   resolvedBy?: string | null
   resolvedAt?: number | null
+  /**
+   * Row label. Absent on a legacy follow-up: the court-ops queue still shows it after the matter
+   * gate. A stored label is hidden from a caller who is not cleared for it (E2E-AUTH-001).
+   */
+  classification?: Classification
 }
 
 export type Intimation = {
@@ -136,6 +141,8 @@ export type Intimation = {
   matterId: string
   notifiedAt: number
   confirmedAt: number | null
+  /** Row label, stamped from the matter when the intimation is written. Absent on a legacy row. */
+  classification?: Classification
 }
 export type AuditEntry = {
   id?: string

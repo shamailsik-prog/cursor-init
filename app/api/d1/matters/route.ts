@@ -301,6 +301,7 @@ async function handlePost(request: Request) {
         matterId: parsed.matterId,
         notifiedAt: parsed.atMs ?? Date.now(),
         confirmedAt: null,
+        classification: matter.classification,
       }
       const confirmation = await repo.matters.confirmEngagement(parsed.matterId, actor.firmId, intimation)
       if (!confirmation) throw new PublicError("unknown matter")

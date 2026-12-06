@@ -121,7 +121,7 @@ describe("FA-F42-R1-003: the rules refuse a tombstoned matter wherever they do n
     const assoc = await authed("f42r-assoc", as("associate"))
     await assertSucceeds(getDocs(query(collection(assoc, "notifications"), where("firmId", "==", FIRM), where("userId", "==", "f42r-assoc"), where("matterId", "==", LIVE))))
     const accounts = await authed("f42r-accounts", { firmId: FIRM, role: "accounts", clearanceLevel: "internal" })
-    await assertSucceeds(getDocs(query(collection(accounts, "intimation_register"), where("firmId", "==", FIRM), where("matterId", "==", LIVE))))
+    await assertSucceeds(getDocs(query(collection(accounts, "intimation_register"), where("firmId", "==", FIRM), where("matterId", "==", LIVE), where("classification", "==", "internal"))))
   })
 })
 
@@ -142,11 +142,11 @@ describe("FA-F42-R1-003: list queries cannot reach a tombstoned matter's rows th
     const accounts = await authed("f42r-accounts", { firmId: FIRM, role: "accounts", clearanceLevel: "internal" })
     await assertFails(listOf(accounts, "intimation_register"))
     await assertFails(listOf(accounts, "intimation_register", ["matterId", DEL]))
-    await assertSucceeds(listOf(accounts, "intimation_register", ["matterId", LIVE]))
+    await assertSucceeds(listOf(accounts, "intimation_register", ["matterId", LIVE], ["classification", "internal"]))
     const clerk = await authed("f42r-clerk", as("clerk"))
     await assertFails(listOf(clerk, "routing_queue"))
     await assertFails(listOf(clerk, "routing_queue", ["matterId", DEL]))
-    await assertSucceeds(listOf(clerk, "routing_queue", ["matterId", LIVE]))
+    await assertSucceeds(listOf(clerk, "routing_queue", ["matterId", LIVE], ["classification", "internal"]))
     // These two also read the row's label, so a list must constrain classification as well (as before this change).
     const partner = await authed("f42r-outsider", as("partner"))
     const internal: [string, unknown] = ["classification", "internal"]
