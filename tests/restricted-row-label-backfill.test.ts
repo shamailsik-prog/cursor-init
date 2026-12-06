@@ -9,6 +9,7 @@ import path from "node:path"
 import { spawnSync } from "node:child_process"
 import { describe, expect, it } from "vitest"
 import {
+  formatRestrictedRowLabelDryRun,
   planRestrictedRowLabelBackfill,
   RESTRICTED_ROW_COLLECTIONS,
   type RestrictedLabelCollectionCounts,
@@ -160,6 +161,70 @@ describe("planRestrictedRowLabelBackfill", () => {
       matterMembers: [row("m-priv_a", { firmId: "firm-a", matterId: "m-priv", classification: first.stamps[0]?.classification })],
     })
     expect(planRestrictedRowLabelBackfill(stamped).stamps).toEqual([])
+  })
+})
+
+describe("clients, jobs, and observed label collections", () => {
+  it("stamps an unlabeled client from its entity and raises it to the strictest matter", () => {
+    const plan = planRestrictedRowLabelBackfill(
+      input({
+        matters: [matter("m-priv", "privileged"), { id: "m-low", data: { firmId: "firm-a", classification: "internal", clientId: "c-1" } }, { id: "m-top", data: { firmId: "firm-a", classification: "privileged", clientId: "c-1" } }],
+        clients: [
+          row("c-1", { firmId: "firm-a", entityId: "e-1" }),
+          row("c-known", { firmId: "firm-a", classification: "privileged" }),
+          row("c-orphan", { firmId: "firm-a" }),
+        ],
+        entities: [row("e-1", { firmId: "firm-a", classification: "internal" })],
+      })
+    )
+    expect(plan.stamps.filter((stamp) => stamp.collection === "clients")).toEqual([
+      expect.objectContaining({ id: "c-1", classification: "privileged", entityId: "e-1" }),
+    ])
+    expect(plan.unlabeled).toEqual(expect.arrayContaining(["clients/c-1", "clients/c-orphan"]))
+    expect(plan.alreadyLabeled).toContain("clients/c-known")
+    expect(plan.skipped).toContain("clients/c-orphan")
+    const stamped = input({
+      clients: [row("c-1", { firmId: "firm-a", entityId: "e-1", classification: "privileged" })],
+      entities: [row("e-1", { firmId: "firm-a", classification: "internal" })],
+      matters: [{ id: "m-top", data: { firmId: "firm-a", classification: "privileged", clientId: "c-1" } }],
+    })
+    expect(planRestrictedRowLabelBackfill(stamped).stamps).toEqual([])
+  })
+
+  it("fills a job matterId from the document and leaves document_versions and committee_outputs unwritten", () => {
+    const plan = planRestrictedRowLabelBackfill(
+      input({
+        documents: [row("d-1", { firmId: "firm-a", matterId: "m-priv", classification: "internal" })],
+        jobs: [
+          row("j-legacy", { firmId: "firm-a", documentId: "d-1", classification: "internal" }),
+          row("j-set", { firmId: "firm-a", documentId: "d-1", matterId: "m-priv", classification: "privileged" }),
+        ],
+        documentVersions: [
+          row("v-ok", { firmId: "firm-a", documentId: "d-1", matterId: "m-priv", classification: "privileged" }),
+          row("v-open", { firmId: "firm-a", documentId: "d-1", matterId: "m-priv" }),
+        ],
+        committeeOutputs: [row("co-ok", { firmId: "firm-a", matterId: "m-priv", classification: "internal" })],
+      })
+    )
+    expect(plan.stamps.filter((stamp) => stamp.collection === "jobs")).toEqual([
+      expect.objectContaining({ id: "j-legacy", classification: "privileged", setMatterId: "m-priv" }),
+    ])
+    expect(plan.stamps.some((stamp) => stamp.id === "v-open" || stamp.id === "co-ok")).toBe(false)
+    expect(plan.observed.document_versions).toEqual({ unlabeled: 1, labeled: 1 })
+    expect(plan.observed.committee_outputs).toEqual({ unlabeled: 0, labeled: 1 })
+    const text = formatRestrictedRowLabelDryRun(plan)
+    expect(text).toContain("unlabeled document_versions=1 labeled=1")
+    expect(text).toContain("unlabeled committee_outputs=0 labeled=1")
+    expect(text).toContain("unlabeled jobs=0")
+    const lines = plan.stamps
+    const again = planRestrictedRowLabelBackfill(
+      input({
+        documents: [row("d-1", { firmId: "firm-a", matterId: "m-priv", classification: "internal" })],
+        jobs: [row("j-legacy", { firmId: "firm-a", documentId: "d-1", matterId: "m-priv", classification: "privileged" })],
+      })
+    )
+    expect(again.stamps).toEqual([])
+    expect(lines[0]?.setMatterId).toBe("m-priv")
   })
 })
 
@@ -605,6 +670,29 @@ describe("real-project restricted-row label gate", () => {
       classification: "privileged",
     })
     expect(second).toBe("skipped")
+  })
+
+  it("the batch writer fills a job matterId from the document and does not invent a version label", async () => {
+    const job = { id: "j-legacy", exists: true, data: () => ({ firmId: "firm-a", documentId: "d-1", classification: "internal" }) }
+    const version = { id: "v-open", exists: true, data: () => ({ firmId: "firm-a", documentId: "d-1" }) }
+    const db = pagedDb({
+      matters: [{ id: "m-priv", exists: true, data: () => ({ firmId: "firm-a", classification: "privileged" }) }],
+      documents: [{ id: "d-1", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-priv", classification: "internal" }) }],
+      jobs: [job],
+      document_versions: [version],
+    })
+    const planned = {
+      collection: "jobs" as const,
+      id: "j-legacy",
+      matterId: "m-priv",
+      classification: "privileged" as const,
+      documentId: "d-1",
+      setMatterId: "m-priv" as const,
+    }
+    expect(await stampRestrictedRowLabelBatch(db as never, [planned])).toEqual({ written: 1, skipped: 0 })
+    expect(job.data()).toMatchObject({ classification: "privileged", matterId: "m-priv" })
+    expect(version.data()).toEqual({ firmId: "firm-a", documentId: "d-1" })
+    expect(await stampRestrictedRowLabelBatch(db as never, [planned])).toEqual({ written: 0, skipped: 1 })
   })
 
   it("the process refuses a bad project and a bad confirmation before it can open a client", () => {

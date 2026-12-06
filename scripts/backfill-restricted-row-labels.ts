@@ -1,7 +1,10 @@
 /**
  * Stamp classification onto legacy matter_members, follow_ups, intimation_register,
- * propositions and routing_queue rows from their matter
+ * propositions and routing_queue rows from their matter, onto clients from the
+ * same-firm entity and the strictest matter that names the client, and onto jobs
+ * from the same-firm document
  * (platform/persistence/restrictedRowLabelBackfill.ts).
+ * document_versions and committee_outputs are counted in the dry-run and not written.
  * A missing label is filled. A stored label below the matter is raised. A label at or
  * above the matter is left.
  *

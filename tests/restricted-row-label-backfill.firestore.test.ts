@@ -78,6 +78,41 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("restricted-row label backfill on t
     expect(again.text).toContain("audit batch=0")
   }, 40_000)
 
+  it("stamps a legacy client and job, and only counts an unlabeled version", async () => {
+    const { projectId, db } = isolated()
+    await db.collection("entities").doc("e-1").set({ firmId: "firm-a", classification: "internal" })
+    await db.collection("clients").doc("c-1").set({ firmId: "firm-a", entityId: "e-1" })
+    await db.collection("matters").doc("m-job").set({ firmId: "firm-a", classification: "privileged", clientId: "c-1" })
+    await db.collection("documents").doc("d-1").set({ firmId: "firm-a", matterId: "m-job", classification: "internal" })
+    await db.collection("jobs").doc("j-legacy").set({ firmId: "firm-a", documentId: "d-1", classification: "internal" })
+    await db.collection("document_versions").doc("v-ok").set({ firmId: "firm-a", documentId: "d-1", classification: "privileged" })
+    await db.collection("document_versions").doc("v-open").set({ firmId: "firm-a", documentId: "d-1" })
+    await db.collection("committee_outputs").doc("co-ok").set({ firmId: "firm-a", matterId: "m-job", classification: "internal" })
+
+    const dry = cli(["--project", projectId], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(dry.status, dry.text).toBe(0)
+    expect(dry.text).toContain("unlabeled clients=1")
+    expect(dry.text).toContain("unlabeled jobs=0")
+    expect(dry.text).toContain("unlabeled document_versions=1 labeled=1")
+    expect(dry.text).toContain("unlabeled committee_outputs=0 labeled=1")
+    expect(dry.text).toContain("setMatterId=m-job")
+    expect((await db.collection("clients").doc("c-1").get()).data()?.classification).toBeUndefined()
+    expect((await db.collection("jobs").doc("j-legacy").get()).data()?.matterId).toBeUndefined()
+
+    const applied = cli(["--project", projectId, "--apply"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(applied.status, applied.text).toBe(0)
+    expect((await db.collection("clients").doc("c-1").get()).data()?.classification).toBe("privileged")
+    expect((await db.collection("jobs").doc("j-legacy").get()).data()).toMatchObject({
+      classification: "privileged",
+      matterId: "m-job",
+    })
+    expect((await db.collection("document_versions").doc("v-open").get()).data()?.classification).toBeUndefined()
+
+    const again = cli(["--project", projectId, "--apply"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(again.status, again.text).toBe(0)
+    expect(again.text).toContain("written=0")
+  }, 40_000)
+
   it("refuses a non-loopback host and an unknown project without credentials", () => {
     const hostile = cli(["--project", "sikander-legal-os-stg", "--apply", "--confirm", "sikander-legal-os-stg"], childEnv("203.0.113.9:8080"))
     expect(hostile.status, hostile.text).not.toBe(0)
