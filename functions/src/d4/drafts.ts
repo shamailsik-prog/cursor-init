@@ -8,6 +8,7 @@ import {
   type Query,
   type Transaction,
 } from "firebase-admin/firestore"
+import { lineageContributors, type LineageVersion } from "@/platform/d4/independentApproval"
 import type { Classification } from "@/platform/p1/types"
 import { decide, type DraftAction } from "@/platform/p5/permissionDecision"
 import { DraftCharsetError, requireSupportedDraftBody, requireSupportedDraftTitle } from "@/services/d4-2/draftCharset"
@@ -70,6 +71,8 @@ export type DraftView = {
   approvedBy?: string
   /** The draft author recorded when the approval was stored. */
   approvalAuthorId?: string
+  /** Author and editors in the approved version's lineage, recorded with the approval. */
+  approvalContributorIds?: string[]
   /** Hash of the version body the approval locked. */
   approvedBodySha256?: string
   approvedAt?: string | null
@@ -110,6 +113,7 @@ export function draftView(draftId: string, d: DocumentData): DraftView {
     gateResult: gateSummary(d.gateResult),
     ...(d.approvedBy !== undefined ? { approvedBy: d.approvedBy } : {}),
     ...(typeof d.approvalAuthorId === "string" ? { approvalAuthorId: d.approvalAuthorId } : {}),
+    ...(Array.isArray(d.approvalContributorIds) ? { approvalContributorIds: d.approvalContributorIds.filter((id: unknown) => typeof id === "string") } : {}),
     ...(typeof d.approvedBodySha256 === "string" ? { approvedBodySha256: d.approvedBodySha256 } : {}),
     ...(d.approvedAt !== undefined ? { approvedAt: iso(d.approvedAt) } : {}),
     ...(d.approvedVersion !== undefined ? { approvedVersion: d.approvedVersion } : {}),
@@ -576,6 +580,23 @@ export const restoreDraftVersionOp: FirmOperation<SavedDraft> = {
   },
 }
 
+async function contentContributors(firmId: string, draftId: string, version: number, authorUid: string): Promise<string[]> {
+  if (!Number.isSafeInteger(version) || version < 1) return authorUid ? [authorUid] : []
+  const rows: LineageVersion[] = []
+  for (let n = 1; n <= version; n += 1) {
+    const row = (await versions().doc(versionId(draftId, n)).get()).data()
+    if (!row || row.firmId !== firmId || row.draftId !== draftId) break
+    const restoredFrom = typeof row.restoredFrom === "number" ? row.restoredFrom : undefined
+    rows.push({
+      version: n,
+      createdBy: typeof row.createdBy === "string" ? row.createdBy : "",
+      ...(typeof row.kind === "string" ? { kind: row.kind } : {}),
+      ...(restoredFrom !== undefined ? { restoredFrom } : {}),
+    })
+  }
+  return lineageContributors(authorUid, rows, version) ?? [authorUid, rows.at(-1)?.createdBy ?? ""].filter((id) => id !== "")
+}
+
 // ---------------------------------------------------------------------------
 // getDraft
 // ---------------------------------------------------------------------------
@@ -586,6 +607,8 @@ export type DraftRead = DraftView & {
   reviewChecklist?: ReviewChecklistEntry[]
   /** User id stored on the version row. Empty when that row names no editor. */
   contentEditedBy: string
+  /** Author and editors in this version's lineage. The signed-in partner is one of them when a second partner must approve. */
+  contentContributorIds: string[]
 }
 
 /**
@@ -612,12 +635,15 @@ export const getDraftOp: FirmOperation<DraftRead> = {
     await audit.allow()
     const reviewChecklist = reviewChecklistView(draft.reviewChecklist)
     const contentEditedBy = typeof row.createdBy === "string" ? row.createdBy : ""
+    const authorUid = typeof draft.createdBy === "string" ? draft.createdBy : ""
+    const contentContributorIds = await contentContributors(caller.firmId, draftId, typeof version === "number" ? version : 0, authorUid)
     return {
       ...draftView(draftId, draft),
       version: row.version,
       title: row.title,
       body: row.body,
       contentEditedBy,
+      contentContributorIds,
       ...(reviewChecklist ? { reviewChecklist } : {}),
     }
   },

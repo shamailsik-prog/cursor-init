@@ -32,6 +32,12 @@ export type CanonicalFilingRelease = {
   recordedAuthorId?: string
   /** Last editor of the approved version. Absent when the version row names none. */
   editorId?: string
+  /** Editors and the author recomputed from the version lineage at filing. */
+  contributorIds?: string[]
+  /** Contributor ids stored on the approval. Unioned with the recomputed lineage. */
+  recordedContributorIds?: string[]
+  /** The version lineage could not be proved from the stored rows. */
+  lineageUnproven?: boolean
   /** Body hash frozen at approval. Checked only when it is a non-empty string. */
   approvedBodySha256?: string
   currentBodySha256: string

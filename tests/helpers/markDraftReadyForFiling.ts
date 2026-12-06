@@ -32,6 +32,7 @@ export function markDraftReadyForFiling(store: SpineStore, draftId: string): voi
     authorId: draft.createdBy,
     recordedAuthorId: draft.createdBy,
     editorId: draft.createdBy,
+    contributorIds: [draft.createdBy],
     approvedBodySha256: hash,
     currentBodySha256: hash,
     title,

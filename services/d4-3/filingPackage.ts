@@ -27,6 +27,7 @@ import { requireSupportedDraftBody, requireSupportedDraftTitle } from "@/service
 import { resolvePersistenceMode } from "@/platform/persistence/runtimeRepositories"
 import {
   assessCanonicalFilingRelease,
+  assertApproverStillStanding,
   canonicalFilingRefusal,
   FilingPrerequisiteError,
   installFreshFunctionsDraft,
@@ -130,7 +131,9 @@ export async function createFilingPackage(
   // approveDraft, recorded on the draft as filingRelease.
   const missing = canonicalFilingRefusal(draft.id)
   if (missing) throw missing
-  const assessed = assessCanonicalFilingRelease(filingReleaseFor(draft.id)!, body, title)
+  const release = filingReleaseFor(draft.id)!
+  const assessed = assessCanonicalFilingRelease(release, body, title)
+  if (resolvePersistenceMode() === "firestore") await assertApproverStillStanding(release, actor.firmId, input.matterId)
   const filingPackage: FilingPackage = {
     id: store.id("pkg"),
     firmId: matter.firmId,

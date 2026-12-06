@@ -17,8 +17,8 @@ import { completeFilingProduced } from "./filingChecklistFixture"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 
 /**
- * R2-02 / L2-M-02. approveDraft refuses the author and the last editor.
- * create_package re-reads that approval and the body hash from Firestore.
+ * R2-02 / L2-M-02 and F320. approveDraft refuses every editor in the version lineage.
+ * create_package re-reads that lineage and the approver's current standing.
  * Synthetic fixtures only. Auth mode is firebase. Provider keys are cleared.
  */
 
@@ -26,6 +26,7 @@ const TYPE = "constitutional_petition_199"
 const TITLE = "Petition against the impugned order"
 const CITED = "The petitioner relies on 2099 SCMR 7 for the rule that the period runs from knowledge of the order."
 const EXTRA = `${CITED}\nThe petitioner also seeks the costs of the earlier application.`
+const THIRD = `${CITED}\nThe petitioner seeks a declaration in addition to the costs of the application.`
 const CLEARED_KEYS = [
   ...PROVIDER_KEY_ENV_NAMES,
   "SIKANDER_CORPUS_READER_URL",
@@ -37,11 +38,20 @@ type Member = { uid: string; token: string }
 type DraftBody = { draftId: string; currentBodySha256: string }
 type GateBody = { draftId: string; status: string; resultId: string; bodySha256: string }
 type Approved = {
-  draft: { draftId?: string; status?: string; locked?: boolean; approvedBy?: string; approvalAuthorId?: string; approvedBodySha256?: string }
+  draft: {
+    draftId?: string
+    status?: string
+    locked?: boolean
+    approvedBy?: string
+    approvalAuthorId?: string
+    approvalContributorIds?: string[]
+    approvedBodySha256?: string
+  }
 }
 
 const createApi = viaApi<DraftBody>("createDraft")
 const saveApi = viaApi<Record<string, unknown>>("saveDraftVersion")
+const restoreApi = viaApi<{ saved: boolean }>("restoreDraftVersion")
 const gateApi = viaApi<GateBody>("gateDraft")
 const approveApi = viaApi<Approved>("approveDraft")
 
@@ -134,6 +144,27 @@ async function gateDraft(firm: { firmId: string }, actor: Member, draftId: strin
     token: actor.token,
     data: { firmId: firm.firmId, draftId, version },
   } as never)
+}
+
+async function extraPartner(firm: { firmId: string; matterId: string }): Promise<Member> {
+  const minted = await mintIdToken(claims(firm.firmId, "partner"))
+  await addMember(firm.firmId, firm.matterId, minted.uid)
+  return { uid: minted.uid, token: minted.token }
+}
+
+async function saveVersion(firm: { firmId: string }, actor: Member, draftId: string, baseVersion: number, body: string): Promise<void> {
+  await saveApi({
+    token: actor.token,
+    data: { firmId: firm.firmId, draftId, baseVersion, title: TITLE, body },
+  } as never)
+}
+
+async function restoreVersion(firm: { firmId: string }, actor: Member, draftId: string, baseVersion: number, fromVersion: number): Promise<void> {
+  const saved = await restoreApi({
+    token: actor.token,
+    data: { firmId: firm.firmId, draftId, baseVersion, fromVersion },
+  } as never)
+  expect(saved.saved).toBe(true)
 }
 
 async function approveDraft(firm: { firmId: string }, actor: Member, draftId: string, version: number, resultId: string): Promise<Approved> {
@@ -266,12 +297,14 @@ describe.skipIf(!EMULATORS)("approveDraft dual control (R2-02)", () => {
       locked: true,
       approvedBy: firm.approver.uid,
       approvalAuthorId: firm.author.uid,
+      approvalContributorIds: [firm.author.uid],
       approvedBodySha256: sha(CITED),
     })
     const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
     expect(stored).toMatchObject({
       approvedBy: firm.approver.uid,
       approvalAuthorId: firm.author.uid,
+      approvalContributorIds: [firm.author.uid],
       approvedBodySha256: sha(CITED),
     })
   })
@@ -306,6 +339,99 @@ describe.skipIf(!EMULATORS)("approveDraft dual control (R2-02)", () => {
     expect(stored).toMatchObject({ status: "draft", locked: false })
     expect(stored).not.toHaveProperty("approvedBy")
   })
+
+  it("refuses the author when a different partner wrote the last version", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    await saveVersion(firm, firm.editor, draft.draftId, 1, EXTRA)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 2)
+    const err = await apiErrorOf(approveDraft(firm, firm.author, draft.draftId, 2, gated.resultId))
+    expectErr(err, 403, "independent_approver_required")
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).not.toHaveProperty("approvedBy")
+  })
+
+  it("refuses an earlier editor of the lineage, and records every contributor when another partner approves", async () => {
+    const firm = await newFirm()
+    const earlier = await extraPartner(firm)
+    const draft = await createDraft(firm, firm.author)
+    await saveVersion(firm, earlier, draft.draftId, 1, EXTRA)
+    await saveVersion(firm, firm.editor, draft.draftId, 2, THIRD)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 3)
+    expect(gated.status).toBe("OK")
+    const earlierErr = await apiErrorOf(approveDraft(firm, earlier, draft.draftId, 3, gated.resultId))
+    expectErr(earlierErr, 403, "independent_approver_required")
+    const approved = await approveDraft(firm, firm.approver, draft.draftId, 3, gated.resultId)
+    expect(approved.draft.approvalContributorIds).toEqual([firm.author.uid, earlier.uid, firm.editor.uid].sort())
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).toMatchObject({ status: "approved", approvedBy: firm.approver.uid })
+  })
+
+  it("refuses the editor of a restored version", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    await saveVersion(firm, firm.editor, draft.draftId, 1, EXTRA)
+    await saveVersion(firm, firm.author, draft.draftId, 2, THIRD)
+    await restoreVersion(firm, firm.author, draft.draftId, 3, 2)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 4)
+    expect(gated.status).toBe("OK")
+    const err = await apiErrorOf(approveDraft(firm, firm.editor, draft.draftId, 4, gated.resultId))
+    expectErr(err, 403, "independent_approver_required")
+    const approved = await approveDraft(firm, firm.approver, draft.draftId, 4, gated.resultId)
+    expect(approved.draft.approvalContributorIds).toEqual([firm.author.uid, firm.editor.uid].sort())
+  })
+
+  it("re-checks lineage inside the transaction after an earlier version's editor changes", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    await saveVersion(firm, firm.editor, draft.draftId, 1, EXTRA)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 2)
+    filingReleaseSeam.beforeTransaction = async () => {
+      await adminDb().collection("draft_versions").doc(`${draft.draftId}_1`).update({ createdBy: firm.approver.uid })
+    }
+    const err = await apiErrorOf(approveDraft(firm, firm.approver, draft.draftId, 2, gated.resultId))
+    expectErr(err, 403, "independent_approver_required")
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).toMatchObject({ status: "draft", locked: false })
+    expect(stored).not.toHaveProperty("approvedBy")
+  })
+
+  it("re-checks the approver's role inside the transaction", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    filingReleaseSeam.beforeTransaction = async () => {
+      await adminDb().collection("users").doc(firm.approver.uid).update({ role: "associate" })
+    }
+    const err = await apiErrorOf(approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId))
+    expectErr(err, 403, "role_not_permitted")
+    expect((await adminDb().collection("drafts").doc(draft.draftId).get()).data()).not.toHaveProperty("approvedBy")
+  })
+
+  it("re-checks the approver's clearance inside the transaction", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    filingReleaseSeam.beforeTransaction = async () => {
+      await adminDb().collection("users").doc(firm.approver.uid).update({ clearanceLevel: "public" })
+    }
+    const err = await apiErrorOf(approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId))
+    expectErr(err, 403, "clearance")
+    expect((await adminDb().collection("drafts").doc(draft.draftId).get()).data()).not.toHaveProperty("approvedBy")
+  })
+
+  it("re-checks the matter label inside the transaction against the approver's user document", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    await adminDb().collection("users").doc(firm.approver.uid).update({ clearanceLevel: "confidential" })
+    filingReleaseSeam.beforeTransaction = async () => {
+      await adminDb().collection("matters").doc(firm.matterId).update({ classification: "privileged" })
+    }
+    const err = await apiErrorOf(approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId))
+    expectErr(err, 403, "clearance")
+    expect((await adminDb().collection("drafts").doc(draft.draftId).get()).data()).not.toHaveProperty("approvedBy")
+  })
 })
 
 describe.skipIf(!EMULATORS)("filing package dual control (R2-02)", () => {
@@ -335,5 +461,110 @@ describe.skipIf(!EMULATORS)("filing package dual control (R2-02)", () => {
     const res = await createPackage(firm.editor, firm.firmId, firm.matterId, draft.draftId)
     expect(res.status, JSON.stringify(res.body)).toBe(409)
     expect(codeOf(res.body)).toBe("draft_content_changed")
+  })
+
+  it("files when the approver is still an active cleared member", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    const res = await createPackage(firm.editor, firm.firmId, firm.matterId, draft.draftId)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+  })
+
+  it("refuses a package whose approver is an earlier editor, not the last one", async () => {
+    const firm = await newFirm()
+    const earlier = await extraPartner(firm)
+    const draft = await createDraft(firm, firm.author)
+    await saveVersion(firm, earlier, draft.draftId, 1, EXTRA)
+    await saveVersion(firm, firm.editor, draft.draftId, 2, THIRD)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 3)
+    await approveDraft(firm, firm.approver, draft.draftId, 3, gated.resultId)
+    await adminDb().collection("drafts").doc(draft.draftId).update({ approvedBy: earlier.uid })
+    const res = await createPackage(firm.approver, firm.firmId, firm.matterId, draft.draftId)
+    expect(res.status, JSON.stringify(res.body)).toBe(403)
+    expect(codeOf(res.body)).toBe("independent_approver_required")
+  })
+
+  it("refuses a package whose approver wrote the restored version", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    await saveVersion(firm, firm.editor, draft.draftId, 1, EXTRA)
+    await saveVersion(firm, firm.author, draft.draftId, 2, THIRD)
+    await restoreVersion(firm, firm.author, draft.draftId, 3, 2)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 4)
+    await approveDraft(firm, firm.approver, draft.draftId, 4, gated.resultId)
+    await adminDb().collection("drafts").doc(draft.draftId).update({ approvedBy: firm.editor.uid })
+    const res = await createPackage(firm.approver, firm.firmId, firm.matterId, draft.draftId)
+    expect(res.status, JSON.stringify(res.body)).toBe(403)
+    expect(codeOf(res.body)).toBe("independent_approver_required")
+  })
+
+  it("refuses a package when the recomputed lineage names the approver and the stored list does not", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    await adminDb().collection("draft_versions").doc(`${draft.draftId}_1`).update({ createdBy: firm.approver.uid })
+    await adminDb().collection("drafts").doc(draft.draftId).update({ approvalContributorIds: [firm.author.uid] })
+    const res = await createPackage(firm.editor, firm.firmId, firm.matterId, draft.draftId)
+    expect(res.status, JSON.stringify(res.body)).toBe(403)
+    expect(codeOf(res.body)).toBe("independent_approver_required")
+  })
+
+  it("refuses a package when the stored contributor list names the approver and the versions do not", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    await adminDb().collection("drafts").doc(draft.draftId).update({
+      approvalContributorIds: [firm.author.uid, firm.approver.uid],
+    })
+    const res = await createPackage(firm.editor, firm.firmId, firm.matterId, draft.draftId)
+    expect(res.status, JSON.stringify(res.body)).toBe(403)
+    expect(codeOf(res.body)).toBe("independent_approver_required")
+  })
+
+  it("refuses a package when the approver was deactivated, demoted, removed or is no longer cleared", async () => {
+    const cases: Array<{ name: string; code: string; mutate: (firm: Awaited<ReturnType<typeof newFirm>>) => Promise<void> }> = [
+      {
+        name: "deactivated",
+        code: "inactive_user",
+        mutate: async (firm) => {
+          await adminDb().collection("users").doc(firm.approver.uid).update({ active: false })
+        },
+      },
+      {
+        name: "demoted",
+        code: "role_not_permitted",
+        mutate: async (firm) => {
+          await adminDb().collection("users").doc(firm.approver.uid).update({ role: "associate" })
+        },
+      },
+      {
+        name: "removed",
+        code: "not_member",
+        mutate: async (firm) => {
+          await adminDb().collection("matter_members").doc(`${firm.matterId}_${firm.approver.uid}`).delete()
+        },
+      },
+      {
+        name: "uncleared",
+        code: "clearance",
+        mutate: async (firm) => {
+          await adminDb().collection("users").doc(firm.approver.uid).update({ clearanceLevel: "public" })
+        },
+      },
+    ]
+    for (const item of cases) {
+      const firm = await newFirm()
+      const draft = await createDraft(firm, firm.author)
+      const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+      await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+      await item.mutate(firm)
+      const res = await createPackage(firm.editor, firm.firmId, firm.matterId, draft.draftId)
+      expect(res.status, `${item.name} ${JSON.stringify(res.body)}`).toBe(403)
+      expect(codeOf(res.body), item.name).toBe(item.code)
+    }
   })
 })
