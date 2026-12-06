@@ -50,6 +50,13 @@ const nextConfig: NextConfig = {
   // (and firebase-admin) into the route graph. Require them at runtime from
   // node_modules; do not bundle them. CI's Next job does not install functions/.
   serverExternalPackages: ["firebase-functions", "firebase-admin"],
+  // Next 16.5 defaults this to "security". `next dev` then appends an upgrade
+  // block to the tracked AGENTS.md (E2E-001). false leaves that file untouched.
+  // The committed agent-rules block stays; that writer is `agentRules`, which
+  // is a no-op while the block already matches this Next version.
+  experimental: {
+    agentUpgrade: false,
+  },
 };
 
 // Not wrapped with withEve(): Phase 0 keeps `next dev` as the foundation
