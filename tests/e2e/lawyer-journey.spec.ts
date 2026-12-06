@@ -562,6 +562,7 @@ test("lawyer journey: chained intake through export", async ({ page }) => {
   await page.getByRole("link", { name: "Open the matter" }).click()
   await expect(page.getByTestId("matter-title")).toBeVisible()
   await page.getByLabel("Member user id").fill(uid2())
+  await page.getByLabel("Member role").selectOption("partner")
   const addMemberPromise = page.waitForResponse(
     (res) => res.url().includes("/addMatterMember") && res.request().method() === "POST",
   )

@@ -64,16 +64,14 @@ export default function MatterPage() {
   const [memberStep, setMemberStep] = useState("addMatterMember")
   const [busy, setBusy] = useState(false)
 
-  const loadMembers = useCallback(async () => {
-    const result = await getFunction(auth, "/api/d1/matter/listMatterMembers", { matterId })
+  const applyMembers = useCallback((result: LawyerCall) => {
     const parsed = result.ok ? membersOf(result.body) : null
     if (parsed) {
       setMembers(parsed.members)
       setCanManage(parsed.canManage)
     }
     setMembersLoaded(true)
-    return result
-  }, [auth, matterId])
+  }, [])
 
   useEffect(() => {
     if (!signedIn || !matterId) return
@@ -81,11 +79,13 @@ export default function MatterPage() {
     void getFunction(auth, "/api/d1/matter/getMatter", { matterId }).then((result) => {
       if (!cancelled) setCall(result)
     })
-    void loadMembers()
+    void getFunction(auth, "/api/d1/matter/listMatterMembers", { matterId }).then((result) => {
+      if (!cancelled) applyMembers(result)
+    })
     return () => {
       cancelled = true
     }
-  }, [signedIn, matterId, auth, loadMembers])
+  }, [signedIn, matterId, auth, applyMembers])
 
   const title =
     call?.body && typeof call.body === "object" && typeof (call.body as { title?: unknown }).title === "string"
@@ -112,10 +112,10 @@ export default function MatterPage() {
           ? "/api/d1/matter/removeMatterMember"
           : "/api/d1/matter/setMatterMemberRole"
     const body: Record<string, unknown> = { matterId, userId: id }
-    if (step === "setMatterMemberRole") body.role = role
+    if (step === "addMatterMember" || step === "setMatterMemberRole") body.role = role
     const result = await postFunction(auth, path, body)
     setMemberCall(result)
-    if (result.ok) await loadMembers()
+    if (result.ok) applyMembers(await getFunction(auth, "/api/d1/matter/listMatterMembers", { matterId }))
     setBusy(false)
   }
 

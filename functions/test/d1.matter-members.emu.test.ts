@@ -1,8 +1,8 @@
-import { Timestamp } from "firebase-admin/firestore"
+import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { matterMemberDocId } from "@/platform/d1/matterDocument"
-import { adminDb } from "../src/admin"
+import { adminAuth, adminDb } from "../src/admin"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 import { apiErrorOf, expectKind, viaApi } from "./api"
 
@@ -28,7 +28,7 @@ const runCheck = viaApi<Check>("runConflictCheck")
 const openMatter = viaApi<Matter>("openMatter")
 const addMember = viaApi<MemberBody>("addMatterMember")
 const removeMember = viaApi<{ matterId: string; userId: string }>("removeMatterMember")
-const setRole = viaApi<{ matterId: string; uid: string; role: string }>("setMatterMemberRole")
+const setRole = viaApi<{ matterId: string; userId: string; role: string }>("setMatterMemberRole")
 const listMembers = viaApi<Listed>("listMatterMembers")
 
 const claims = (firmId: string, role: string, clearanceLevel = "privileged-restricted") => ({ firmId, role, clearanceLevel })
@@ -78,6 +78,7 @@ describe.skipIf(!EMULATORS)("matter members", () => {
       userId: second.uid,
       addedBy: partner.uid,
       classification: "internal",
+      role: "partner",
     })
     expect(row?.createdAt).toBeInstanceOf(Timestamp)
 
@@ -144,7 +145,16 @@ describe.skipIf(!EMULATORS)("matter members", () => {
     const founder = await mintIdToken(claims(firmId, "partner"))
     await adminDb().collection("platform_onboarding").doc(founder.uid).set({ firmId })
     const stranger = await mintIdToken(claims(firmId, "partner"))
+    const outsider = await mintIdToken(claims(firmId, "associate"))
     const clerk = await mintIdToken(claims(firmId, "clerk"))
+
+    const hidden = await apiErrorOf(listMembers({ token: stranger.token, data: { firmId, matterId } } as never))
+    expectKind(hidden, "permission-denied", "not_member")
+    const outsiderList = await apiErrorOf(listMembers({ token: outsider.token, data: { firmId, matterId } } as never))
+    expectKind(outsiderList, "permission-denied", "not_member")
+    const visible = await listMembers({ token: founder.token, data: { firmId, matterId } } as never)
+    expect(visible.canManage).toBe(true)
+    expect(visible.members.some((member) => member.userId === partner.uid && member.role === "partner")).toBe(true)
 
     const refused = await apiErrorOf(add(stranger.token, firmId, matterId, clerk.uid))
     expectKind(refused, "permission-denied", "not_member")
@@ -162,26 +172,81 @@ describe.skipIf(!EMULATORS)("matter members", () => {
     )
   }, 30_000)
 
-  it("refuses demoting the matter's last partner even when the firm has another partner", async () => {
+  it("keeps a demotion on matter A off the firm claims and off matter B", async () => {
     const { firmId, partner, matterId } = await setup()
     const other = await mintIdToken(claims(firmId, "partner"))
-    const founder = await mintIdToken(claims(firmId, "partner"))
-    await adminDb().collection("platform_onboarding").doc(founder.uid).set({ firmId })
+    const secondClient = await registerClient({
+      token: partner.token,
+      data: { firmId, name: "Second Client", type: "individual", primaryMobile: nextMobile(), classification: "internal" },
+    } as never)
+    const secondCheck = await runCheck({
+      token: partner.token,
+      data: { firmId, client: { clientId: secondClient.clientId }, opposingParties: [{ name: "Other Party" }] },
+    } as never)
+    expect(secondCheck.result).toBe("CLEAR")
+    const matterB = (
+      await openMatter({
+        token: partner.token,
+        data: { firmId, conflictCheckId: secondCheck.checkId, title: "Second suit", classification: "internal" },
+      } as never)
+    ).matterId
 
-    const err = await apiErrorOf(
-      setRole({ token: founder.token, data: { firmId, matterId, userId: partner.uid, role: "associate" } } as never),
+    const only = await apiErrorOf(
+      setRole({ token: partner.token, data: { firmId, matterId, userId: partner.uid, role: "associate" } } as never),
     )
-    expectKind(err, "failed-precondition", "last_partner")
-    expect((await adminDb().collection("users").doc(partner.uid).get()).get("role")).toBe("partner")
+    expectKind(only, "failed-precondition", "last_partner")
+    expect((await adminDb().collection("matter_members").doc(matterMemberDocId(matterId, partner.uid)).get()).get("role")).toBe("partner")
 
     await add(partner.token, firmId, matterId, other.uid)
+    await add(partner.token, firmId, matterB, other.uid)
     const changed = await setRole({
       token: partner.token,
       data: { firmId, matterId, userId: other.uid, role: "associate" },
     } as never)
-    expect(changed).toMatchObject({ matterId, uid: other.uid, role: "associate" })
-    expect((await adminDb().collection("users").doc(other.uid).get()).get("role")).toBe("associate")
-    const allow = await audits(`users/${other.uid}`, "matter.member.set_role")
-    expect(allow.some((row) => row.decision === "allow" && row.reason === "ok")).toBe(true)
-  }, 30_000)
+    expect(changed).toMatchObject({ matterId, userId: other.uid, role: "associate" })
+    expect((await adminDb().collection("users").doc(other.uid).get()).get("role")).toBe("partner")
+    expect((await adminAuth().getUser(other.uid)).customClaims).toMatchObject({ role: "partner", firmId })
+    expect((await adminDb().collection("matter_members").doc(matterMemberDocId(matterId, other.uid)).get()).get("role")).toBe("associate")
+    expect((await adminDb().collection("matter_members").doc(matterMemberDocId(matterB, other.uid)).get()).get("role")).toBe("partner")
+    const allow = await audits(`matter_members/${matterId}_${other.uid}`, "matter.member.set_role")
+    expect(allow).toEqual([expect.objectContaining({ decision: "allow", reason: "member_role_set", firmId })])
+  }, 60_000)
+
+  it("refuses the 101st member and still lists, removes, and sets a role at 100", async () => {
+    const { firmId, partner, matterId } = await setup()
+    const batch = adminDb().batch()
+    const fillers: string[] = []
+    for (let i = 0; i < 99; i++) {
+      const userId = `f${String(i).padStart(2, "0")}${matterId}`
+      fillers.push(userId)
+      batch.set(adminDb().collection("matter_members").doc(matterMemberDocId(matterId, userId)), {
+        firmId,
+        matterId,
+        userId,
+        addedBy: partner.uid,
+        classification: "internal",
+        role: "clerk",
+        createdAt: FieldValue.serverTimestamp(),
+      })
+    }
+    await batch.commit()
+
+    const listed = await listMembers({ token: partner.token, data: { firmId, matterId } } as never)
+    expect(listed.members).toHaveLength(100)
+    expect(listed.canManage).toBe(true)
+
+    const changed = await setRole({
+      token: partner.token,
+      data: { firmId, matterId, userId: fillers[0], role: "associate" },
+    } as never)
+    expect(changed).toMatchObject({ matterId, userId: fillers[0], role: "associate" })
+
+    const extra = await mintIdToken(claims(firmId, "associate"))
+    const refused = await apiErrorOf(add(partner.token, firmId, matterId, extra.uid))
+    expectKind(refused, "failed-precondition", "matter_members_limit_reached")
+    expect((await adminDb().collection("matter_members").doc(matterMemberDocId(matterId, extra.uid)).get()).exists).toBe(false)
+
+    await removeMember({ token: partner.token, data: { firmId, matterId, userId: fillers[1] } } as never)
+    expect((await adminDb().collection("matter_members").doc(matterMemberDocId(matterId, fillers[1]!)).get()).exists).toBe(false)
+  }, 60_000)
 })

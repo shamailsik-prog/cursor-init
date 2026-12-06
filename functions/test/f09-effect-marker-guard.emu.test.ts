@@ -387,7 +387,6 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
         "POST /api/platform/identity/setUserClaims",
         "POST /api/platform/identity/deactivateUser",
         "POST /api/platform/identity/disableMfa",
-        "POST /api/d1/matter/setMatterMemberRole",
         "POST /api/d1/matters",
         "POST /api/d1/documents",
         "POST /api/d1/document-workflow",
