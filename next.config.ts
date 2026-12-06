@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 import { enforceFirebaseWebConfigAtBuild } from "./lib/console/firebase-web-config";
+import { enforceFunctionsApiBaseUrlAtBuild } from "./lib/console/functions-api-base-url-build";
 
 // Next joins distDir onto the project directory and rejects an absolute
 // value by treating it as relative, which nests the build under the repo.
@@ -17,6 +18,12 @@ function configuredDistDir(): string {
 // `next build` does not set VERCEL, so this is a no-op there. A missing or
 // disagreeing value fails the Vercel build before the demo project can be inlined.
 enforceFirebaseWebConfigAtBuild();
+
+// Staging and production must inline an https load balancer URL for the
+// Functions `api`. A missing value or any non-https value fails this build.
+// The client reads process.env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL
+// directly so Next inlines whatever this check accepted.
+enforceFunctionsApiBaseUrlAtBuild();
 
 const nextConfig: NextConfig = {
   // Two local Next processes (E2E-API-002) set this so they do not share .next.

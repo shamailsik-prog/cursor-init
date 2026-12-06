@@ -390,6 +390,8 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
+      - name: Fail-closed Functions base URL on staging and production builds
+        run: npx tsx scripts/check-functions-base-url-build.ts
       - name: next build
         run: npm run build
       - name: production bundle has no e2e session bridge

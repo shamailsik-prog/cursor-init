@@ -103,6 +103,21 @@ echo "[25] node toolchain split guard (audit F48: production Node 22 vs optional
 python3 ci_gates/check_node_toolchains.py || fail=1
 python3 ci_gates/test_check_node_toolchains.py >/dev/null 2>&1 || { echo "FAIL: ci_gates/test_check_node_toolchains.py"; fail=1; }
 
+echo "[26] S-02 TTL manifest, load balancer dry-run, staging precondition order"
+bash scripts/apply-firestore-ttl.sh --check || fail=1
+bash scripts/gclb-asia-south1.sh --dry-run || fail=1
+s02_state="$(mktemp)"
+if bash scripts/staging-deploy-runbook.sh --step ddl --state "$s02_state"; then
+  echo "FAIL: ddl ran before firestore"
+  fail=1
+fi
+bash scripts/staging-deploy-runbook.sh --step firestore --state "$s02_state" || fail=1
+if bash scripts/staging-deploy-runbook.sh --step vercel-build --state "$s02_state"; then
+  echo "FAIL: vercel-build ran before the load balancer"
+  fail=1
+fi
+rm -f "$s02_state"
+
 if [ "${SIKANDER_LIVE:-0}" = "1" ] && [ -x ci_gates/gate_g0_live.sh ]; then ./ci_gates/gate_g0_live.sh || fail=1; fi
 
 if [ $fail -ne 0 ]; then echo "=== Gate G-0 FAILED ==="; exit 1; fi
