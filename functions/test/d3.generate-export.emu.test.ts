@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES, providerKeysPresent } from "@/platform/p1/providerKeyGuard"
 import { adminDb } from "../src/admin"
+import { idempotencyDocId } from "../src/http/idempotency"
 import { ROUTES, createRouter } from "../src/http/router"
 import { ApiError, viaApi } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
@@ -232,10 +233,13 @@ describe.skipIf(!EMULATORS)("POST /api/d3/vault/generateExport", () => {
       firmId,
       actorId: lawyer.uid,
       target: `matters/${prMatter}`,
+      classification: "privileged-restricted",
+      exportKind: "record",
+      counts: { documents: 2, matters: 1 },
     })
   })
 
-  it("replays one idempotency key as the same export and does not write a second allow row", async () => {
+  it("rebuilds a same-key export, writes a second allow row, and stores a digest", async () => {
     const key = "44444444-4444-4444-8444-444444444444"
     const once = () =>
       exportMatter({
@@ -243,11 +247,21 @@ describe.skipIf(!EMULATORS)("POST /api/d3/vault/generateExport", () => {
         data: { firmId, matterId: prMatter, kind: "record" },
         headers: { "idempotency-key": key },
       } as never)
-    const before = (await exportRows(associate.uid)).length
+    const before = (await exportRows(associate.uid)).filter((row) => row.decision === "allow").length
     const first = await once()
     const second = await once()
     expect(second.contentHash).toBe(first.contentHash)
-    expect((await exportRows(associate.uid)).length).toBe(before + 1)
+    expect((await exportRows(associate.uid)).filter((row) => row.decision === "allow").length).toBe(before + 2)
+    const stored = (await adminDb().collection("idempotency_keys").doc(idempotencyDocId(firmId, key)).get()).data()
+    const text = JSON.stringify(stored)
+    expect(text.length).toBeLessThan(4096)
+    expect(text).not.toContain("Recovery suit")
+    expect(text).not.toContain("hash-pr-matter-restricted")
+    expect(stored?.uid).toBe(associate.uid)
+    expect(stored?.route).toContain("generateExport")
+    expect(typeof stored?.requestHash).toBe("string")
+    expect(stored?.response?.body).toMatchObject({ documentCount: 2, contentHash: first.contentHash, kind: "record" })
+    expect(stored?.response?.body?.documents).toBeUndefined()
   })
 
   it("lets an internal partner and a clerk export an internal matter, and omits a privileged-restricted document", async () => {
@@ -269,6 +283,15 @@ describe.skipIf(!EMULATORS)("POST /api/d3/vault/generateExport", () => {
   it("refuses a matter above the caller's clearance with 403 clearance", async () => {
     await expectCode(call(internal, prMatter), 403, "clearance")
     await expectCode(call(privileged, prMatter), 403, "clearance")
+    const denies = (await exportRows(internal.uid)).filter(
+      (row) => row.decision === "deny" && row.reason === "clearance" && row.target === `matters/${prMatter}`
+    )
+    expect(denies.length).toBeGreaterThan(0)
+    expect(denies[0]).toMatchObject({
+      classification: "privileged-restricted",
+      exportKind: "record",
+      counts: { documents: 0, matters: 1 },
+    })
   })
 
   it("refuses an intern, a client and a non-member", async () => {
@@ -322,6 +345,15 @@ describe.skipIf(!EMULATORS)("POST /api/d3/vault/generateExport", () => {
     expect(first.kind).toBe("package")
     expect(first.filingPackage?.packageId).toBe(`${internalMatter}-pkg`)
     expect(first.filingPackage?.citedRefs).toEqual(["a-ref", "z-ref"])
+    const packageRows = (await exportRows(internal.uid)).filter(
+      (row) => row.decision === "allow" && row.exportKind === "package" && row.target === `matters/${internalMatter}`
+    )
+    expect(packageRows.length).toBeGreaterThan(0)
+    expect(packageRows[0]).toMatchObject({
+      classification: "internal",
+      exportKind: "package",
+      counts: { documents: 1, matters: 1 },
+    })
     expect(second.contentHash).toBe(first.contentHash)
     expect(first.contentHash).not.toBe((await call(internal, internalMatter)).contentHash)
     await expectCode(
@@ -353,4 +385,234 @@ describe.skipIf(!EMULATORS)("POST /api/d3/vault/generateExport", () => {
   it("refuses a live malformed document with 409 document_malformed", async () => {
     await expectCode(call(lawyer, brokenMatter), 409, "document_malformed")
   })
+
+  async function postRecord(user: User, matterId: string, key: string) {
+    const router = createRouter(ROUTES)
+    const { res, out } = mockRes()
+    const body = { matterId, kind: "record" }
+    await router(
+      {
+        method: "POST",
+        path: "/api/d3/vault/generateExport",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${user.token}`,
+          "x-firm-id": firmId,
+          "idempotency-key": key,
+          "x-forwarded-for": "198.51.100.41",
+        },
+        body,
+        rawBody: Buffer.from(JSON.stringify(body)),
+        ip: "127.0.0.1",
+      } as never,
+      res as never
+    )
+    return out
+  }
+
+  it("refuses a same-key replay after membership is revoked and writes a deny row", async () => {
+    const user = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const matterId = uniq("matter")
+    await adminDb().collection("matters").doc(matterId).set({
+      firmId,
+      clientId,
+      title: "Privileged filing title",
+      classification: "privileged-restricted",
+      matterNo: "NHS/2026/0002",
+      stage: "pre_filing",
+      status: "live",
+      courtId: "SHC",
+      caseNumber: null,
+      caseNumberStatus: "pending",
+      conflictCheckId: null,
+      createdBy: user.uid,
+    })
+    await adminDb().collection("matter_members").doc(`${matterId}_${user.uid}`).set({
+      firmId,
+      matterId,
+      userId: user.uid,
+      addedBy: user.uid,
+      classification: "privileged-restricted",
+    })
+    await adminDb()
+      .collection("documents")
+      .doc(`${matterId}-restricted`)
+      .set(doc(firmId, matterId, `${matterId}-restricted`, { classification: "privileged-restricted", contentHash: "hash-replay-restricted" }))
+    const key = "a1111111-1111-4111-8111-111111111111"
+    const first = await postRecord(user, matterId, key)
+    expect(first.status).toBe(200)
+    expect(JSON.stringify(first.body)).toContain("Privileged filing title")
+    expect(JSON.stringify(first.body)).toContain("hash-replay-restricted")
+    await adminDb().collection("matter_members").doc(`${matterId}_${user.uid}`).delete()
+    const second = await postRecord(user, matterId, key)
+    expect(second.status).toBe(403)
+    expect(second.body).toEqual({ error: { code: "not_member" } })
+    const leaked = JSON.stringify(second.body)
+    expect(leaked).not.toContain("Privileged filing title")
+    expect(leaked).not.toContain("hash-replay-restricted")
+    const denies = (await exportRows(user.uid)).filter((row) => row.decision === "deny" && row.reason === "not_member")
+    expect(denies.length).toBeGreaterThan(0)
+    expect(denies[0]).toMatchObject({ action: "matter.export", target: `matters/${matterId}`, exportKind: "record" })
+  })
+
+  it("refuses a same-key replay after clearance is downgraded and writes a deny row", async () => {
+    const user = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const matterId = uniq("matter")
+    await adminDb().collection("matters").doc(matterId).set({
+      firmId,
+      clientId,
+      title: "Downgrade filing title",
+      classification: "privileged-restricted",
+      matterNo: "NHS/2026/0003",
+      stage: "pre_filing",
+      status: "live",
+      courtId: "SHC",
+      caseNumber: null,
+      caseNumberStatus: "pending",
+      conflictCheckId: null,
+      createdBy: user.uid,
+    })
+    await adminDb().collection("matter_members").doc(`${matterId}_${user.uid}`).set({
+      firmId,
+      matterId,
+      userId: user.uid,
+      addedBy: user.uid,
+      classification: "privileged-restricted",
+    })
+    const key = "a2222222-2222-4222-8222-222222222222"
+    const first = await postRecord(user, matterId, key)
+    expect(first.status).toBe(200)
+    expect(JSON.stringify(first.body)).toContain("Downgrade filing title")
+    await adminDb().collection("users").doc(user.uid).update({ clearanceLevel: "internal" })
+    const second = await postRecord(user, matterId, key)
+    expect(second.status).toBe(403)
+    expect(second.body).toEqual({ error: { code: "clearance" } })
+    expect(JSON.stringify(second.body)).not.toContain("Downgrade filing title")
+    const denies = (await exportRows(user.uid)).filter((row) => row.decision === "deny" && row.reason === "clearance")
+    expect(denies.length).toBeGreaterThan(0)
+    expect(denies[0]).toMatchObject({
+      classification: "privileged-restricted",
+      exportKind: "record",
+      counts: { documents: 0, matters: 1 },
+    })
+  })
+
+  it("rebuilds a same-key export after a document is deleted and writes a second allow row", async () => {
+    const user = await mintIdToken({ firmId, role: "partner", clearanceLevel: "internal" })
+    const matterId = uniq("matter")
+    await adminDb().collection("matters").doc(matterId).set({
+      firmId,
+      clientId,
+      title: "Deletion filing title",
+      classification: "internal",
+      matterNo: "NHS/2026/0004",
+      stage: "pre_filing",
+      status: "live",
+      courtId: "SHC",
+      caseNumber: null,
+      caseNumberStatus: "pending",
+      conflictCheckId: null,
+      createdBy: user.uid,
+    })
+    await adminDb().collection("matter_members").doc(`${matterId}_${user.uid}`).set({
+      firmId,
+      matterId,
+      userId: user.uid,
+      addedBy: user.uid,
+      classification: "internal",
+    })
+    const docId = `${matterId}-live`
+    await adminDb().collection("documents").doc(docId).set(doc(firmId, matterId, docId, { contentHash: "hash-replay-deleted-later" }))
+    const key = "a3333333-3333-4333-8333-333333333333"
+    const before = (await exportRows(user.uid)).filter((row) => row.decision === "allow").length
+    const first = await postRecord(user, matterId, key)
+    expect(first.status).toBe(200)
+    const firstBody = first.body as { contentHash: string }
+    expect(JSON.stringify(first.body)).toContain("hash-replay-deleted-later")
+    await adminDb().collection("documents").doc(docId).update({ deleted: true })
+    const second = await postRecord(user, matterId, key)
+    expect(second.status).toBe(200)
+    const secondBody = second.body as { contentHash: string; documents: unknown[] }
+    expect(JSON.stringify(second.body)).not.toContain("hash-replay-deleted-later")
+    expect(secondBody.documents).toEqual([])
+    expect(secondBody.contentHash).not.toBe(firstBody.contentHash)
+    expect((await exportRows(user.uid)).filter((row) => row.decision === "allow").length).toBe(before + 2)
+  })
+
+  it("returns every document past the first page, and 409 export_limit above 2000", async () => {
+    const user = await mintIdToken({ firmId, role: "partner", clearanceLevel: "internal" })
+    const pageMatter = uniq("matter")
+    const capMatter = uniq("matter")
+    const seedMatter = async (matterId: string, title: string) => {
+      await adminDb().collection("matters").doc(matterId).set({
+        firmId,
+        clientId,
+        title,
+        classification: "internal",
+        matterNo: "NHS/2026/0005",
+        stage: "pre_filing",
+        status: "live",
+        courtId: "SHC",
+        caseNumber: null,
+        caseNumberStatus: "pending",
+        conflictCheckId: null,
+        createdBy: user.uid,
+      })
+      await adminDb().collection("matter_members").doc(`${matterId}_${user.uid}`).set({
+        firmId,
+        matterId,
+        userId: user.uid,
+        addedBy: user.uid,
+        classification: "internal",
+      })
+    }
+    const seedDocs = async (matterId: string, count: number) => {
+      let batch = adminDb().batch()
+      let pending = 0
+      for (let i = 0; i < count; i++) {
+        const id = `${matterId}-${String(i).padStart(4, "0")}`
+        batch.set(adminDb().collection("documents").doc(id), doc(firmId, matterId, id, { contentHash: `DOCHASH-${id}` }))
+        pending += 1
+        if (pending === 500) {
+          await batch.commit()
+          batch = adminDb().batch()
+          pending = 0
+        }
+      }
+      if (pending > 0) await batch.commit()
+    }
+    await seedMatter(pageMatter, "Page filing title")
+    await seedDocs(pageMatter, 101)
+    const page = await postRecord(user, pageMatter, "a6666666-6666-4666-8666-666666666666")
+    expect(page.status).toBe(200)
+    const pageBody = page.body as { documents: { documentId: string }[] }
+    const ids = pageBody.documents.map((item) => item.documentId)
+    expect(new Set(ids).size).toBe(101)
+    expect(ids).toContain(`${pageMatter}-0100`)
+    expect(ids[0]).toBe(`${pageMatter}-0000`)
+    expect(ids[100]).toBe(`${pageMatter}-0100`)
+
+    await seedMatter(capMatter, "Cap filing title")
+    await seedDocs(capMatter, 2000)
+    const key = "a4444444-4444-4444-8444-444444444444"
+    const capped = await postRecord(user, capMatter, key)
+    expect(capped.status).toBe(200)
+    const cappedBody = capped.body as { documents: unknown[]; contentHash: string }
+    expect(cappedBody.documents).toHaveLength(2000)
+    const stored = (await adminDb().collection("idempotency_keys").doc(idempotencyDocId(firmId, key)).get()).data()
+    const storedText = JSON.stringify(stored)
+    expect(storedText.length).toBeLessThan(4096)
+    expect(storedText).not.toContain("DOCHASH-")
+    expect(storedText).not.toContain("Cap filing title")
+    expect(stored?.response?.body).toMatchObject({ documentCount: 2000, matterCount: 1, contentHash: cappedBody.contentHash })
+    expect(stored?.response?.body?.documents).toBeUndefined()
+
+    await adminDb()
+      .collection("documents")
+      .doc(`${capMatter}-2000`)
+      .set(doc(firmId, capMatter, `${capMatter}-2000`, { contentHash: "DOCHASH-over" }))
+    const over = await postRecord(user, capMatter, "a5555555-5555-4555-8555-555555555555")
+    expect(over.status).toBe(409)
+    expect(over.body).toEqual({ error: { code: "export_limit" } })
+  }, 120_000)
 })

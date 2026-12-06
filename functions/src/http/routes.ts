@@ -79,7 +79,8 @@ const get = (path: string, handler: Operation): Route => ({ method: "GET", path,
  * setUserClaims re-applies the same role and clearance (or reverts), deactivateUser sets `active: false` again, and
  * disableMfa resumes from its approval. The nine F02 Next-authority POSTs are also
  * `rerun` (http/f02NextAuthority.ts): their domain write is fenced by the Next
- * core, not by a Functions effect marker. Every other POST route is `once` (or `resume`).
+ * core, not by a Functions effect marker. Matter export is `rebuild`: the key keeps a digest and the handler runs
+ * again. Every other POST route is `once` (or `resume`).
  */
 const RERUN = { idempotency: "rerun" } as const
 
@@ -110,7 +111,7 @@ export const ROUTES: readonly Route[] = [
   get(`${D1_MATTER}/listMatters`, listMattersOp),
   post(`${D1_MATTER}/advanceStage`, advanceStageOp),
   post(`${D1_MATTER}/closeMatter`, closeMatterOp),
-  post(`${D3_VAULT}/generateExport`, generateExportOp),
+  post(`${D3_VAULT}/generateExport`, generateExportOp, { idempotency: "rebuild" }),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),

@@ -22,7 +22,8 @@ export type Route = {
    * What a same-key request gets once the operation's effect committed without a stored answer (audit F09, spec §2.2):
    * `once` (the default) 409 idempotency_effect_committed; `resume` a takeover that resumes the operation from its
    * marker (committeeBrain); `rerun` no effect marker and a re-run, for an operation idempotent by construction whose
-   * post-commit step a same-key retry is designed to heal (spec §4).
+   * post-commit step a same-key retry is designed to heal (spec §4); `rebuild` stores a digest and runs the handler
+   * again on the same key (matter export re-checks membership and clearance).
    */
   idempotency?: IdempotencyMode
   /**
@@ -167,7 +168,7 @@ async function execute(
 ): Promise<HttpResult> {
   const uid = auth.kind === "firm" ? auth.session.caller.uid : auth.who.uid
   const audit = new CallAudit(op.action, uid, op.target)
-  if (operation !== undefined && operation.mode !== "rerun") audit.effects = operation
+  if (operation !== undefined && operation.mode !== "rerun" && operation.mode !== "rebuild") audit.effects = operation
   const started = startedAtMs === undefined ? {} : { startedAtMs }
   const bound = operation === undefined ? {} : { operation }
   const session = (s: Session): Session =>

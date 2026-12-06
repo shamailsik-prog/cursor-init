@@ -2521,7 +2521,7 @@
     },
     {
       "file": "functions/src/d3/vault/generateExport.ts",
-      "line": 33,
+      "line": 42,
       "via": "checkPermission",
       "binding": "literal",
       "action": "matter.read",
@@ -2933,7 +2933,7 @@
     },
     {
       "file": "functions/src/p5/common.ts",
-      "line": 184,
+      "line": 192,
       "via": "requirePermission",
       "binding": "parameter",
       "action": null,

@@ -398,6 +398,11 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
     )
   })
 
+  it("the only rebuild POST is matter export, so a same-key retry runs the handler again", () => {
+    const rebuild = ROUTES.filter((r) => r.method !== "GET" && r.idempotency === "rebuild").map((r) => `${r.method} ${r.path}`)
+    expect(rebuild).toEqual(["POST /api/d3/vault/generateExport"])
+  })
+
   it("covers every `once` POST route: each stages its allow row in a transaction, never calls audit.allow(), and writes nothing outside it unless allowlisted", () => {
     expect(ONCE_ROUTES.length).toBeGreaterThanOrEqual(25)
     const failures: string[] = []

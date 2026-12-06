@@ -4,7 +4,10 @@ import { exportMatterViaFunctions } from "@/lib/console/functions-client"
 import { readMatterDocument } from "@/platform/d1/matterDocument"
 import {
   exportCanonicalJson,
+  highestIncludedClassification,
+  isExportDocId,
   isRetiredDocumentRow,
+  matterExportReplayDigest,
   matterExportRoleAllowed,
   parseMatterExportRequest,
   projectExportMatter,
@@ -209,6 +212,94 @@ describe("matter export compiler", () => {
       ok: false,
       status: 400,
       code: "invalid_query",
+    })
+    expect(parseMatterExportRequest({ matterId: "matter-a", kind: "record", packageId: "pkg-a" })).toEqual({
+      ok: true,
+      matterId: "matter-a",
+      kind: "record",
+      packageId: null,
+    })
+  })
+
+  it("accepts a 128-character id and refuses 129, a slash, empty, dot and a reserved id", () => {
+    const atLimit = "a".repeat(128)
+    const overLimit = "a".repeat(129)
+    expect(isExportDocId(atLimit)).toBe(true)
+    expect(isExportDocId(overLimit)).toBe(false)
+    expect(isExportDocId("")).toBe(false)
+    expect(isExportDocId("a/b")).toBe(false)
+    expect(isExportDocId(".")).toBe(false)
+    expect(isExportDocId("..")).toBe(false)
+    expect(isExportDocId("__export__")).toBe(false)
+    expect(parseMatterExportRequest({ matterId: atLimit, kind: "record" }).ok).toBe(true)
+    expect(parseMatterExportRequest({ matterId: overLimit, kind: "record" })).toEqual({
+      ok: false,
+      status: 400,
+      code: "invalid_query",
+    })
+  })
+
+  it("retires a deleted, tombstoned, status-retired or deletedAt row, and keeps a live row", () => {
+    expect(isRetiredDocumentRow({ deleted: true })).toBe(true)
+    expect(isRetiredDocumentRow({ deleted: false })).toBe(false)
+    expect(isRetiredDocumentRow({ tombstoned: true })).toBe(true)
+    expect(isRetiredDocumentRow({ tombstoned: false })).toBe(false)
+    expect(isRetiredDocumentRow({ status: "deleted" })).toBe(true)
+    expect(isRetiredDocumentRow({ status: "tombstoned" })).toBe(true)
+    expect(isRetiredDocumentRow({ status: "live" })).toBe(false)
+    expect(isRetiredDocumentRow({ deletedAt: "2026-01-01T00:00:00.000Z" })).toBe(true)
+    expect(isRetiredDocumentRow({ deletedAt: null })).toBe(false)
+    expect(isRetiredDocumentRow({ deletedAt: undefined })).toBe(false)
+    expect(isRetiredDocumentRow(null)).toBe(false)
+    expect(isRetiredDocumentRow([])).toBe(false)
+    expect(isRetiredDocumentRow({ firmId: "firm-a", classification: "internal" })).toBe(false)
+  })
+
+  it("keeps a document at the caller's clearance and omits the rank above", () => {
+    const at = selectExportDocuments([row("doc-eq", { classification: "confidential" })], {
+      firmId: "firm-a",
+      matterId: "matter-a",
+      clearance: "confidential",
+    })
+    expect(at.ok && at.documents.map((item) => item.documentId)).toEqual(["doc-eq"])
+    const above = selectExportDocuments([row("doc-hi", { classification: "privileged" })], {
+      firmId: "firm-a",
+      matterId: "matter-a",
+      clearance: "confidential",
+    })
+    expect(above.ok && above.documents).toEqual([])
+  })
+
+  it("ranks the highest included classification, and the replay digest drops the export body", () => {
+    expect(highestIncludedClassification(["internal", "confidential"])).toBe("confidential")
+    expect(highestIncludedClassification(["privileged-restricted", "public"])).toBe("privileged-restricted")
+    expect(highestIncludedClassification(["public", "internal", "privileged"])).toBe("privileged")
+    const documents = Array.from({ length: 2000 }, (_, index) => ({
+      documentId: `doc-${index}`,
+      contentHash: `DOCHASH-${index}`,
+      title: "Privileged filing title",
+    }))
+    const digest = matterExportReplayDigest({
+      schema: "sikander.matter-export.v1",
+      kind: "record",
+      contentHash: "abc",
+      matter: { title: "Privileged filing title", matterId: "matter-a" },
+      documents,
+      filingPackage: { packageId: "pkg-a", citedRefs: ["z", "a"] },
+    })
+    const text = JSON.stringify(digest)
+    expect(digest).toEqual({
+      schema: "sikander.matter-export.v1",
+      kind: "record",
+      contentHash: "abc",
+      documentCount: 2000,
+      matterCount: 1,
+    })
+    expect(text.length).toBeLessThan(512)
+    expect(text).not.toContain("DOCHASH-")
+    expect(text).not.toContain("Privileged filing title")
+    expect(matterExportReplayDigest({ error: { code: "not_found", matterId: "matter-a" } })).toEqual({
+      error: { code: "not_found" },
     })
   })
 })

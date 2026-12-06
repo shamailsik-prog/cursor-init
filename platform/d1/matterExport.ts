@@ -237,6 +237,33 @@ export function readExportPackage(
   }
 }
 
+/** The highest classification among the matter, the included documents and the package. Rank, not label order. */
+export function highestIncludedClassification(labels: readonly Classification[]): Classification {
+  const first = labels[0]
+  if (first === undefined) throw new Error("export classification needs a label")
+  return labels.reduce((best, label) => (classificationRank(label) > classificationRank(best) ? label : best), first)
+}
+
+/**
+ * What a rebuild idempotency record keeps of an export answer: the fingerprint's sibling fields
+ * (status is stored beside this), never the matter, the documents or the package.
+ */
+export function matterExportReplayDigest(body: Record<string, unknown>): Record<string, unknown> {
+  const error = body.error
+  if (typeof error === "object" && error !== null && !Array.isArray(error)) {
+    const code = (error as { code?: unknown }).code
+    if (typeof code === "string") return { error: { code } }
+  }
+  const digest: Record<string, unknown> = {
+    documentCount: Array.isArray(body.documents) ? body.documents.length : 0,
+    matterCount: body.matter !== null && typeof body.matter === "object" ? 1 : 0,
+  }
+  if (typeof body.schema === "string") digest.schema = body.schema
+  if (body.kind === "record" || body.kind === "package") digest.kind = body.kind
+  if (typeof body.contentHash === "string") digest.contentHash = body.contentHash
+  return digest
+}
+
 /** The export body. `contentHash` is sha256 of the canonical payload with that field omitted. */
 export function renderMatterExport(input: {
   kind: MatterExportKind

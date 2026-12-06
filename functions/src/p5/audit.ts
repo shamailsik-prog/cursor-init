@@ -12,6 +12,10 @@ export type AuditRow = {
   classification: Classification
   decision: "allow" | "deny"
   reason: string
+  /** matter.export: documents included, and matters included (0 or 1). */
+  counts?: { documents: number; matters: number }
+  /** matter.export: `record` or `package`. */
+  exportKind?: "record" | "package"
 }
 
 /**

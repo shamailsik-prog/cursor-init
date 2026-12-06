@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { FieldValue, Timestamp, type DocumentData, type DocumentReference, type DocumentSnapshot, type Transaction } from "firebase-admin/firestore"
+import { matterExportReplayDigest } from "@/platform/d1/matterExport"
 import { matterIdsToCheck, recordedMatterFields, runRecordingMatters } from "@/platform/retention/operationMatters"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
 import { adminDb } from "../admin"
@@ -32,7 +33,8 @@ import { EFFECT_COMMITTED_HEADER, effectCommittedOperationId, HttpError } from "
  * A route's mode says what a same-key request gets once an effect committed and no answer was stored: `once` (the
  * default) answers 409 `idempotency_effect_committed`, stored; `resume` takes the operation over and runs the handler
  * with the marker as `prior` (committeeBrain publishes the recorded answer); `rerun` routes stage no marker and keep the
- * released-claim behaviour, because each is idempotent by construction (spec §4).
+ * released-claim behaviour, because each is idempotent by construction (spec §4). `rebuild` (matter export) stores the
+ * request fingerprint and a short digest, never the answer body, and runs the handler again on the same key.
  */
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000
@@ -136,7 +138,7 @@ function isEffectCommitted(result: HttpResult): boolean {
  * idempotency_effect_committed (the default); `resume` a takeover that runs the handler with the marker as `prior`;
  * `rerun` no marker at all, and the released-claim behaviour of a route that is idempotent by construction.
  */
-export type IdempotencyMode = "once" | "rerun" | "resume"
+export type IdempotencyMode = "once" | "rerun" | "resume" | "rebuild"
 
 export type IdempotencyScope = {
   /** The caller's firm; "" for firmless routes (stored under the `_nofirm` prefix). */
@@ -185,6 +187,11 @@ function storedForm(result: HttpResult, redact: boolean | undefined): HttpResult
   const body = redact && result.status < 300 ? { redacted: true } : result.body
   // JSON round trip: drops undefined values Firestore would reject; the client got the same JSON.
   return { status: result.status, body: JSON.parse(JSON.stringify(body)) as Record<string, unknown> }
+}
+
+/** A rebuild record keeps the status and a short digest. The answer itself is built again on the next call. */
+function rebuildStoredForm(result: HttpResult): HttpResult {
+  return { status: result.status, body: matterExportReplayDigest(result.body) }
 }
 
 /**
@@ -255,7 +262,7 @@ export class IdempotentOperation {
 
   /** Stages the stored answer in `tx` (after `read` in the same transaction): the answer commits with the effect. */
   stageAnswer(tx: Transaction, result: HttpResult): void {
-    const response = storedForm(result, this.scope.redact)
+    const response = this.mode === "rebuild" ? rebuildStoredForm(result) : storedForm(result, this.scope.redact)
     tx.update(this.ref, { status: "done", response, ...recordedMatterFields(this.matters, response.body), answeredAt: FieldValue.serverTimestamp() })
   }
 }
@@ -351,6 +358,31 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
       if (existing && live) {
         if (existing.uid !== scope.uid || existing.route !== scope.route || existing.requestHash !== hash) {
           return { kind: "reused" }
+        }
+        // Matter export: the stored body is a digest, not an answer. Take the claim and run again so membership
+        // and clearance are the current ones. A live in-progress lease still blocks a concurrent duplicate.
+        if (mode === "rebuild") {
+          const leaseHeld =
+            existing.status === "in_progress" &&
+            existing.resumable !== true &&
+            existing.released !== true &&
+            scope.now - claimedAtMs(existing) <= IDEMPOTENCY_LEASE_MS
+          if (leaseHeld) return { kind: "in_progress" }
+          const operationId = nonEmpty(existing.operationId) ? existing.operationId : randomUUID()
+          const claims = (typeof existing.claims === "number" && Number.isSafeInteger(existing.claims) ? existing.claims : 1) + 1
+          const expiresAt = existing.expiresAt instanceof Timestamp ? existing.expiresAt : Timestamp.fromMillis(scope.now + IDEMPOTENCY_TTL_MS)
+          tx.update(ref, {
+            status: "in_progress",
+            operationId,
+            claimId,
+            claimedAt: nowTs,
+            claims,
+            expiresAt,
+            response: FieldValue.delete(),
+            resumable: FieldValue.delete(),
+            released: FieldValue.delete(),
+          })
+          return { kind: "claimed", operationId, prior: null, expiresAt }
         }
         if (existing.status === "done" && isHttpResult(existing.response)) {
           const verdict = await replayVerdict(tx, scope.firmId, existing, existing.response)
@@ -460,7 +492,7 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
   if (!isStorableResult(result)) {
     if ((await settle(op, undefined)) === "terminal") return effectCommittedResult(op.operationId)
   } else {
-    await settle(op, storedForm(result, scope.redact))
+    await settle(op, mode === "rebuild" ? rebuildStoredForm(result) : storedForm(result, scope.redact))
   }
   return result
 }
