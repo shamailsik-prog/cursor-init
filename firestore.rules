@@ -242,6 +242,8 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/users/$(request.resource.data.userId))
         && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.firmId == request.auth.token.firmId
         && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role in ['partner', 'associate', 'clerk', 'intern']
+        // A missing or unknown clearance denies without rank() of an absent field (that errors the whole rule).
+        && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.get('clearanceLevel', '') in ['public', 'internal', 'confidential', 'privileged', 'privileged-restricted']
         && rank(get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.clearanceLevel) >= rank(matterLabel(request.resource.data.matterId));
       allow update: if sameFirm() && isPartner() && isMember(resource.data.matterId) && firmIdUnchanged()
         && memberRowTyped(request.resource.data)

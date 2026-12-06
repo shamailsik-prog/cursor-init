@@ -10611,7 +10611,8 @@ describe("Runtime persistence mode", () => {
             title: "Committee privileged matter",
             courtId: "SHC",
             classification: "privileged",
-            memberUserIds: ["associate_a", "clerk_a"],
+            // clerk_a is confidential, below this matter, so the clerk is not seated here.
+            memberUserIds: ["associate_a"],
           }),
         })
       )
