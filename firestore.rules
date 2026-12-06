@@ -133,20 +133,28 @@ service cloud.firestore {
     // its matter only through documentIds. It is readable only while each of its documents exists, is the row's firm's
     // and its matter is not tombstoned. A document that names a matter also requires membership of that
     // matter, so a converted document cannot keep a legacy output on the loose-vault path. At most three
-    // documents are checked. Three documents on three different matters can exceed the 10-call budget and
+    // documents are checked. Three documents on three different matters exceed the 10-call budget and
     // are denied (fail closed). A row naming more than three is denied.
     // F319-M-01: the document's own label and its matter's current label bind the output as well. A member
     // cleared only for the output row cannot read it over a raised matter or a higher-labelled document.
-    // cleared() reuses the document get. clearedForMatterNow adds one matter get per distinct matter.
+    // L1-04: exists() plus get() of the same document are two access calls, and a second get() of the matter
+    // is another. Two documents on two matters then pass 10 and a cleared member is denied. One get() of the
+    // document (a missing document fails the rule, which denies) and one get() of the matter keep the label,
+    // the tombstone and the membership checks. Two matters use the ten calls a request may make; a third still
+    // fails closed.
     // Defined after clearedForMatterNow so the call resolves.
     function liveDocument(id) {
       let path = /databases/$(database)/documents/documents/$(id);
-      return exists(path)
-        && get(path).data.firmId == resource.data.firmId
-        && cleared(get(path).data.classification)
-        && matterLive(get(path).data.get('matterId', null))
-        && clearedForMatterNow(get(path).data.get('matterId', null), get(path).data.firmId)
-        && (get(path).data.get('matterId', null) == null || memberReader(get(path).data.get('matterId', null)));
+      let data = get(path).data;
+      let matterId = data.get('matterId', null);
+      let matter = matterId == null ? data : get(/databases/$(database)/documents/matters/$(matterId)).data;
+      return data.firmId == resource.data.firmId
+        && cleared(data.classification)
+        && (matterId == null
+          || (notDeleted(matterId)
+            && matter.firmId == data.firmId
+            && cleared(matter.classification)
+            && memberReader(matterId)));
     }
     function legacyOutputLive(ids) {
       return ids is list && ids.size() <= 3
@@ -747,8 +755,33 @@ service cloud.firestore {
           || !activityDocumentExists()
           || get(/databases/$(database)/documents/documents/$(resource.data.documentId)).data.firmId == resource.data.firmId;
       }
+      // F319-L1-01: a list evaluates resource.data.get('matterId', null) as null when the query does not
+      // constrain matterId, so firmId + documentId + classification used to follow that document and return
+      // rows on a restricted, tombstoned or privileged matter that get denies. list reads matterId directly.
+      // A set matterId does not read documentId. A null matterId has to name its documentId.
+      function listedActivityDocumentPresent() {
+        return resource.data.documentId is string
+          && resource.data.documentId.size() > 0
+          && exists(/databases/$(database)/documents/documents/$(resource.data.documentId));
+      }
+      function listedActivityMatterId() {
+        return resource.data.matterId != null
+          ? resource.data.matterId
+          : (listedActivityDocumentPresent()
+              && get(/databases/$(database)/documents/documents/$(resource.data.documentId)).data.firmId == resource.data.firmId)
+            ? get(/databases/$(database)/documents/documents/$(resource.data.documentId)).data.matterId
+            : resource.data.matterId;
+      }
+      function listedUnresolvedNullMatter() {
+        return resource.data.matterId == null && !listedActivityDocumentPresent();
+      }
+      function listedActivityOwnFirmDocument() {
+        return resource.data.matterId != null
+          || !listedActivityDocumentPresent()
+          || get(/databases/$(database)/documents/documents/$(resource.data.documentId)).data.firmId == resource.data.firmId;
+      }
       allow get: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && activityOwnFirmDocument() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId) && courtOpsAckIdOk();
-      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !unresolvedNullMatter() && activityOwnFirmDocument() && matterScoped(activityMatterId()) && clearedForMatterNow(activityMatterId(), resource.data.firmId);
+      allow list: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && !listedUnresolvedNullMatter() && listedActivityOwnFirmDocument() && matterScoped(listedActivityMatterId()) && clearedForMatterNow(listedActivityMatterId(), resource.data.firmId);
       allow write: if false;
     }
     match /workflow_ops_alert_digests/{id} { allow read: if sameFirm() && cleared(resource.data.classification) && role() in ['partner', 'associate', 'clerk'] && matterScoped(resource.data.matterId) && clearedForMatterNow(resource.data.matterId, resource.data.firmId); allow write: if false; }

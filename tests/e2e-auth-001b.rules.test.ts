@@ -4,7 +4,8 @@
  * or document version metadata (F-D2-01, F319-L-02). A legacy committee output follows
  * each document's label and that document's matter (F319-M-01). An explicit jobs.engine
  * null stays denied (F319-L-03). A notification follows its matter's current label
- * (F319-L-04). A row labelled above its matter stays unreadable (Q03-05, Q10, Q14,
+ * (F319-L-04). A workflow activity list reads matterId directly (F319-L1-01). A legacy
+ * output over two matters stays within the access-call budget (L1-04). A row labelled above its matter stays unreadable (Q03-05, Q10, Q14,
  * Q16, Q17, Q19, Q20). A proposition label equals its matter's label (Q26).
  */
 import { readFileSync } from "node:fs"
@@ -52,6 +53,9 @@ const MATTER_ABOVE = "b-above"
 const MATTER_M01 = "b-m01"
 const MATTER_RAISE = "b-raise"
 const MATTER_NOTE = "b-note"
+const MATTER_ONE = "b-one"
+const MATTER_TWO = "b-two"
+const MATTER_LOCK = "b-lock"
 const INTERNAL = "internal"
 const PRIVILEGED = "privileged"
 const PR = "privileged-restricted"
@@ -90,6 +94,9 @@ beforeAll(async () => {
     await matter(MATTER_M01, INTERNAL)
     await matter(MATTER_RAISE, INTERNAL)
     await matter(MATTER_NOTE, INTERNAL)
+    await matter(MATTER_ONE, INTERNAL)
+    await matter(MATTER_TWO, INTERNAL)
+    await matter(MATTER_LOCK, PR)
     await setDoc(doc(db, "matter_tombstones", MATTER_TOMB), { firmId: FIRM, matterId: MATTER_TOMB })
     for (const actor of Object.values(ACTORS)) {
       await setDoc(doc(db, "users", actor.uid), {
@@ -118,6 +125,15 @@ beforeAll(async () => {
     await member(MATTER_RAISE, ACTORS.assocTop.uid)
     await member(MATTER_NOTE, ACTORS.assoc.uid)
     await member(MATTER_NOTE, ACTORS.assocTop.uid)
+    await member(MATTER_ONE, ACTORS.assoc.uid)
+    await member(MATTER_ONE, ACTORS.assocTop.uid)
+    await member(MATTER_ONE, ACTORS.partner.uid, PR)
+    await member(MATTER_TWO, ACTORS.assoc.uid)
+    await member(MATTER_TWO, ACTORS.assocTop.uid)
+    await member(MATTER_TWO, ACTORS.partner.uid, PR)
+    await member(MATTER_LOCK, ACTORS.partner.uid, PR)
+    await member(MATTER_TOMB, ACTORS.assoc.uid)
+    await member(MATTER_PRIV, ACTORS.assoc.uid)
 
     const docRow = (id: string, matterId: string | null, classification: string) =>
       setDoc(doc(db, "documents", id), { firmId: FIRM, matterId, classification })
@@ -129,6 +145,10 @@ beforeAll(async () => {
     await docRow("doc-m01-b", MATTER_M01, INTERNAL)
     await docRow("doc-m01-pr", MATTER_M01, PR)
     await docRow("doc-m01-lift", MATTER_RAISE, INTERNAL)
+    await docRow("doc-two-a", MATTER_ONE, INTERNAL)
+    await docRow("doc-two-b", MATTER_TWO, INTERNAL)
+    await docRow("doc-two-pr", MATTER_TWO, PR)
+    await docRow("doc-act", MATTER_ONE, INTERNAL)
 
     await setDoc(doc(db, "committee_outputs", "co-ok"), {
       firmId: FIRM,
@@ -161,6 +181,22 @@ beforeAll(async () => {
     await legacy("co-m01-mixed", ["doc-m01-a", "doc-m01-pr"])
     await legacy("co-m01-mixed-rev", ["doc-m01-pr", "doc-m01-a"])
     await legacy("co-m01-lift", ["doc-m01-lift"])
+    await legacy("co-two", ["doc-two-a", "doc-two-b"])
+    await legacy("co-two-pr", ["doc-two-a", "doc-two-pr"])
+    await legacy("co-two-tomb", ["doc-two-a", "doc-tomb"])
+
+    const activity = (id: string, matterId: string | null) =>
+      setDoc(doc(db, "workflow_ops_activity", id), {
+        firmId: FIRM,
+        matterId,
+        documentId: "doc-act",
+        classification: INTERNAL,
+      })
+    await activity("act-safe", MATTER_ONE)
+    await activity("act-priv", MATTER_PRIV)
+    await activity("act-tomb", MATTER_TOMB)
+    await activity("act-lock", MATTER_LOCK)
+    await activity("act-null", null)
 
     const job = (id: string, extra: Record<string, unknown>) =>
       setDoc(doc(db, "jobs", id), { firmId: FIRM, classification: CONFIDENTIAL, matterId: null, documentId: "doc-loose", ...extra })
@@ -694,5 +730,62 @@ describe("Q26 a proposition label equals the matter label", () => {
     await assertSucceeds(updateDoc(doc(await client("assocTop"), "propositions", "prop-eq"), { supersededBy: "later" }))
     await denyGet("assoc", "propositions", "prop-high")
     await allowGet("assoc", "propositions", "prop-eq")
+  })
+})
+
+describe("F319-L1-01 an activity list cannot return a row get denies", () => {
+  const leak = { firmId: FIRM, documentId: "doc-act", classification: INTERNAL }
+
+  it("a query that does not constrain matterId is denied, including privileged, tombstoned and restricted rows", async () => {
+    await allowGet("assoc", "workflow_ops_activity", "act-safe")
+    await denyGet("assoc", "workflow_ops_activity", "act-priv")
+    await denyGet("assoc", "workflow_ops_activity", "act-tomb")
+    await denyGet("assoc", "workflow_ops_activity", "act-lock")
+    await allowGet("assoc", "workflow_ops_activity", "act-null")
+    await denyList("assoc", "workflow_ops_activity", leak)
+    expect(await listed("assoc", "workflow_ops_activity", { ...leak, matterId: MATTER_ONE })).toEqual(["act-safe"])
+    expect(await listed("assoc", "workflow_ops_activity", { ...leak, matterId: null })).toEqual(["act-null"])
+    await denyList("assoc", "workflow_ops_activity", { ...leak, matterId: MATTER_PRIV })
+    await denyList("assoc", "workflow_ops_activity", { ...leak, matterId: MATTER_TOMB })
+    await denyList("assoc", "workflow_ops_activity", { ...leak, matterId: MATTER_LOCK })
+    expect(await listed("partner", "workflow_ops_activity", { ...leak, matterId: MATTER_PRIV })).toEqual(["act-priv"])
+    expect(await listed("partner", "workflow_ops_activity", { ...leak, matterId: MATTER_LOCK })).toEqual(["act-lock"])
+  })
+})
+
+describe("L1-04 a two-matter legacy output stays readable for a cleared member", () => {
+  const two = { firmId: FIRM, matterId: null, classification: INTERNAL, documentIds: ["doc-two-a", "doc-two-b"] }
+  const mixed = { firmId: FIRM, matterId: null, classification: INTERNAL, documentIds: ["doc-two-a", "doc-two-pr"] }
+
+  it("a cleared member can read two documents on two matters; an uncleared member cannot", async () => {
+    await allowGet("assoc", "committee_outputs", "co-two")
+    await allowGet("assocTop", "committee_outputs", "co-two")
+    expect(await listed("assoc", "committee_outputs", two)).toEqual(["co-two"])
+    await denyGet("assoc", "committee_outputs", "co-two-pr")
+    await denyList("assoc", "committee_outputs", mixed)
+    await allowGet("assocTop", "committee_outputs", "co-two-pr")
+    expect(await listed("assocTop", "committee_outputs", mixed)).toEqual(["co-two-pr"])
+    await denyGet("clerk", "committee_outputs", "co-two")
+  })
+
+  it("a raise of one matter denies the internal member and still allows the cleared member", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), "matters", MATTER_TWO), { classification: PR })
+    })
+    try {
+      await denyGet("assoc", "committee_outputs", "co-two")
+      await denyList("assoc", "committee_outputs", two)
+      await allowGet("assocTop", "committee_outputs", "co-two")
+      expect(await listed("assocTop", "committee_outputs", two)).toEqual(["co-two"])
+    } finally {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), "matters", MATTER_TWO), { classification: INTERNAL })
+      })
+    }
+  })
+
+  it("a member of a tombstoned matter still cannot read the output", async () => {
+    await denyGet("assoc", "committee_outputs", "co-two-tomb")
+    await denyGet("clerk", "committee_outputs", "co-two-tomb")
   })
 })
