@@ -1,0 +1,339 @@
+import { createHash, randomUUID } from "node:crypto"
+import { Timestamp } from "firebase-admin/firestore"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { POST as FILINGS } from "@/app/api/d4/filings/route"
+import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
+import { resetIdempotencyForTests } from "@/platform/http/idempotency"
+import * as session from "@/platform/p5/session"
+import { resetProductionFirestoreForTests } from "@/platform/persistence/adminFirestore"
+import { setFirestorePersistenceForTests } from "@/platform/persistence/runtimeRepositories"
+import { resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
+import { adminAuth, adminDb } from "../src/admin"
+import { InMemoryAuthorityStore, setAuthorityStoreForTests } from "../src/d4/authority"
+import { getDocumentType, reviewChecklistOf } from "../src/d4/doctypes"
+import { filingReleaseSeam } from "../src/d4/gateOps"
+import { ApiError, apiErrorOf, viaApi } from "./api"
+import { completeFilingProduced } from "./filingChecklistFixture"
+import { EMULATORS, mintIdToken, uniq } from "./emu"
+
+/**
+ * R2-02 / L2-M-02. approveDraft refuses the author and the last editor.
+ * create_package re-reads that approval and the body hash from Firestore.
+ * Synthetic fixtures only. Auth mode is firebase. Provider keys are cleared.
+ */
+
+const TYPE = "constitutional_petition_199"
+const TITLE = "Petition against the impugned order"
+const CITED = "The petitioner relies on 2099 SCMR 7 for the rule that the period runs from knowledge of the order."
+const EXTRA = `${CITED}\nThe petitioner also seeks the costs of the earlier application.`
+const CLEARED_KEYS = [
+  ...PROVIDER_KEY_ENV_NAMES,
+  "SIKANDER_CORPUS_READER_URL",
+  "SIKANDER_CORPUS_READER_CA",
+  "SIKANDER_CORPUS_MAX_STALENESS_HOURS",
+]
+
+type Member = { uid: string; token: string }
+type DraftBody = { draftId: string; currentBodySha256: string }
+type GateBody = { draftId: string; status: string; resultId: string; bodySha256: string }
+type Approved = {
+  draft: { draftId?: string; status?: string; locked?: boolean; approvedBy?: string; approvalAuthorId?: string; approvedBodySha256?: string }
+}
+
+const createApi = viaApi<DraftBody>("createDraft")
+const saveApi = viaApi<Record<string, unknown>>("saveDraftVersion")
+const gateApi = viaApi<GateBody>("gateDraft")
+const approveApi = viaApi<Approved>("approveDraft")
+
+const claims = (firmId: string, role: string, clearanceLevel = "privileged-restricted") => ({ firmId, role, clearanceLevel })
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
+
+function clearProviderKeys(): void {
+  for (const name of CLEARED_KEYS) delete process.env[name]
+}
+
+function reviewChecklist(): { item: string; evidence: string }[] {
+  const type = getDocumentType(TYPE)
+  if (!type) throw new Error("synthetic document type missing")
+  return reviewChecklistOf(type).map((item, index) => ({
+    item,
+    evidence: `Reviewed against the synthetic file by the partner, point ${index + 1}.`,
+  }))
+}
+
+function expectErr(err: ApiError, status: number, code: string): void {
+  expect({ status: err.status, code: err.code }).toEqual({ status, code })
+}
+
+async function addMember(firmId: string, matterId: string, uid: string): Promise<void> {
+  await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({
+    firmId,
+    matterId,
+    userId: uid,
+    addedBy: null,
+    classification: "internal",
+    createdAt: Timestamp.now(),
+  })
+}
+
+async function newFirm(): Promise<{ firmId: string; matterId: string; author: Member; approver: Member; editor: Member }> {
+  const firmId = uniq("firm")
+  await adminDb().collection("firms").doc(firmId).set({
+    name: "Synthetic firm",
+    plan: "internal",
+    dataResidency: "PK",
+    rateLimits: { general: 1000 },
+    mfaEnforcedRoles: [],
+  })
+  const matterId = uniq("matter")
+  await adminDb().collection("matters").doc(matterId).set({
+    firmId,
+    clientId: `synthetic-client-${matterId}`,
+    title: "Synthetic appeal",
+    classification: "internal",
+    matterNo: null,
+    stage: "pre_filing",
+    status: "live",
+    courtId: "SHC",
+    caseNumber: null,
+    caseNumberStatus: "pending",
+    conflictCheckId: null,
+    createdBy: null,
+    createdAt: Timestamp.now(),
+  })
+  const member = async (role: "partner" | "associate", clearanceLevel = "privileged-restricted"): Promise<Member> => {
+    const minted = await mintIdToken(claims(firmId, role, clearanceLevel))
+    await addMember(firmId, matterId, minted.uid)
+    return { uid: minted.uid, token: minted.token }
+  }
+  return {
+    firmId,
+    matterId,
+    author: await member("partner"),
+    approver: await member("partner"),
+    editor: await member("partner"),
+  }
+}
+
+async function createDraft(firm: { firmId: string; matterId: string }, actor: Member, body = CITED): Promise<DraftBody> {
+  return createApi({
+    token: actor.token,
+    data: {
+      firmId: firm.firmId,
+      matterId: firm.matterId,
+      documentTypeId: TYPE,
+      title: TITLE,
+      body,
+      classification: "internal",
+    },
+  } as never)
+}
+
+async function gateDraft(firm: { firmId: string }, actor: Member, draftId: string, version: number): Promise<GateBody> {
+  return gateApi({
+    token: actor.token,
+    data: { firmId: firm.firmId, draftId, version },
+  } as never)
+}
+
+async function approveDraft(firm: { firmId: string }, actor: Member, draftId: string, version: number, resultId: string): Promise<Approved> {
+  return approveApi({
+    token: actor.token,
+    data: {
+      firmId: firm.firmId,
+      draftId,
+      version,
+      resultId,
+      reviewChecklist: reviewChecklist(),
+      filingProduced: completeFilingProduced(TYPE),
+    },
+  } as never)
+}
+
+function restart(): void {
+  resetRuntimeStoreForTests()
+  resetIdempotencyForTests()
+  session.resetSessionStateForTests()
+  resetProductionFirestoreForTests()
+}
+
+function useEmulatorVerifier(on: boolean): void {
+  session.setIdTokenVerifierForTests(
+    on ? async (token) => (await adminAuth().verifyIdToken(token, true)) as { uid: string } : null
+  )
+}
+
+async function createPackage(
+  actor: Member,
+  firmId: string,
+  matterId: string,
+  draftId: string
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await FILINGS(
+    new Request("http://127.0.0.1/api/d4/filings", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${actor.token}`,
+        "X-Firm-Id": firmId,
+        "Idempotency-Key": randomUUID(),
+      },
+      body: JSON.stringify({
+        action: "create_package",
+        actorId: actor.uid,
+        matterId,
+        draftId,
+        classification: "internal",
+        citedJudgmentIds: [],
+        temporalCitations: [],
+        approvedBySomeoneElse: true,
+      }),
+    })
+  )
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+function codeOf(body: Record<string, unknown>): string | undefined {
+  if (typeof body.code === "string") return body.code
+  const error = body.error
+  if (error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string") {
+    return (error as { code: string }).code
+  }
+  return undefined
+}
+
+beforeEach(() => {
+  clearProviderKeys()
+  vi.stubEnv("SIKANDER_AUTH_MODE", "firebase")
+  vi.stubEnv("SIKANDER_PERSISTENCE_MODE", "firestore")
+  vi.stubEnv("FIREBASE_PROJECT_ID", process.env.FIREBASE_PROJECT_ID ?? process.env.GCLOUD_PROJECT ?? "demo-sikander")
+  vi.stubEnv("GCLOUD_PROJECT", process.env.GCLOUD_PROJECT ?? process.env.FIREBASE_PROJECT_ID ?? "demo-sikander")
+  restart()
+  setFirestorePersistenceForTests(adminDb())
+  useEmulatorVerifier(true)
+  const store = new InMemoryAuthorityStore()
+  store.addJudgment("j_2099_scmr_7", "2099 SCMR 7", "full")
+  setAuthorityStoreForTests(store)
+})
+
+afterEach(() => {
+  delete filingReleaseSeam.beforeTransaction
+  setAuthorityStoreForTests(null)
+  useEmulatorVerifier(false)
+  setFirestorePersistenceForTests(null)
+  vi.unstubAllEnvs()
+  clearProviderKeys()
+  restart()
+})
+
+describe.skipIf(!EMULATORS)("approveDraft dual control (R2-02)", () => {
+  it("refuses the author and records nothing", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    expect(gated.status).toBe("OK")
+    const err = await apiErrorOf(approveDraft(firm, firm.author, draft.draftId, 1, gated.resultId))
+    expectErr(err, 403, "independent_approver_required")
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).toMatchObject({ status: "draft", locked: false })
+    expect(stored).not.toHaveProperty("approvedBy")
+    expect(stored).not.toHaveProperty("approvalAuthorId")
+  })
+
+  it("refuses the last editor when that partner is not the author", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    await saveApi({
+      token: firm.editor.token,
+      data: { firmId: firm.firmId, draftId: draft.draftId, baseVersion: 1, title: TITLE, body: EXTRA },
+    } as never)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 2)
+    expect(gated.status).toBe("OK")
+    const err = await apiErrorOf(approveDraft(firm, firm.editor, draft.draftId, 2, gated.resultId))
+    expectErr(err, 403, "independent_approver_required")
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).toMatchObject({ status: "draft", locked: false, currentVersion: 2 })
+    expect(stored).not.toHaveProperty("approvedBy")
+  })
+
+  it("lets a different active partner approve and records both ids", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    const approved = await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    expect(approved.draft).toMatchObject({
+      status: "approved",
+      locked: true,
+      approvedBy: firm.approver.uid,
+      approvalAuthorId: firm.author.uid,
+      approvedBodySha256: sha(CITED),
+    })
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).toMatchObject({
+      approvedBy: firm.approver.uid,
+      approvalAuthorId: firm.author.uid,
+      approvedBodySha256: sha(CITED),
+    })
+  })
+
+  it("refuses a partner who is not cleared for the matter label, and an inactive partner", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    const uncleared = await mintIdToken(claims(firm.firmId, "partner", "public"))
+    await addMember(firm.firmId, firm.matterId, uncleared.uid)
+    const low = await apiErrorOf(approveDraft(firm, uncleared, draft.draftId, 1, gated.resultId))
+    expectErr(low, 403, "clearance")
+
+    await adminDb().collection("users").doc(firm.approver.uid).update({ active: false })
+    const inactive = await apiErrorOf(approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId))
+    expectErr(inactive, 403, "inactive_user")
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).toMatchObject({ status: "draft", locked: false })
+    expect(stored).not.toHaveProperty("approvedBy")
+  })
+
+  it("refuses a partner deactivated after the gate re-run starts", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    filingReleaseSeam.beforeTransaction = async () => {
+      await adminDb().collection("users").doc(firm.approver.uid).update({ active: false })
+    }
+    const err = await apiErrorOf(approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId))
+    expectErr(err, 403, "inactive_user")
+    const stored = (await adminDb().collection("drafts").doc(draft.draftId).get()).data()
+    expect(stored).toMatchObject({ status: "draft", locked: false })
+    expect(stored).not.toHaveProperty("approvedBy")
+  })
+})
+
+describe.skipIf(!EMULATORS)("filing package dual control (R2-02)", () => {
+  it("refuses a package whose stored approval is the author's", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    await adminDb().collection("drafts").doc(draft.draftId).update({
+      approvedBy: firm.author.uid,
+      approvalAuthorId: firm.author.uid,
+    })
+    const res = await createPackage(firm.editor, firm.firmId, firm.matterId, draft.draftId)
+    expect(res.status, JSON.stringify(res.body)).toBe(403)
+    expect(codeOf(res.body)).toBe("independent_approver_required")
+  })
+
+  it("refuses a package when the body hash changes after approval", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    const amendedHash = sha(EXTRA)
+    await adminDb().collection("draft_versions").doc(`${draft.draftId}_1`).update({ body: EXTRA, bodySha256: amendedHash })
+    await adminDb().collection("drafts").doc(draft.draftId).update({ currentBodySha256: amendedHash })
+    await adminDb().collection("draft_gate_results").doc(`${draft.draftId}_1`).update({ bodySha256: amendedHash })
+    const res = await createPackage(firm.editor, firm.firmId, firm.matterId, draft.draftId)
+    expect(res.status, JSON.stringify(res.body)).toBe(409)
+    expect(codeOf(res.body)).toBe("draft_content_changed")
+  })
+})

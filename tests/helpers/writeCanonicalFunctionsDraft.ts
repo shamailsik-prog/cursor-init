@@ -36,6 +36,8 @@ export async function writeCanonicalFunctionsDraft(
     currentVersion: 1,
     approvedVersion: 1,
     approvedBy: "partner_a",
+    approvalAuthorId: draft.createdBy,
+    approvedBodySha256: hash,
     currentBodySha256: hash,
     createdBy: draft.createdBy,
     filingChecklist,
@@ -43,9 +45,11 @@ export async function writeCanonicalFunctionsDraft(
   })
   await db.collection("draft_versions").doc(versionId).set({
     firmId: draft.firmId,
+    draftId: draft.id,
     title: draft.title,
     body: draft.body,
     bodySha256: hash,
+    createdBy: draft.createdBy,
   })
   await db.collection("draft_gate_results").doc(versionId).set({
     firmId: draft.firmId,

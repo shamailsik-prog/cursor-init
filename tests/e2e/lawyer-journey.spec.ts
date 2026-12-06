@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto"
+import { initializeApp, getApps } from "firebase-admin/app"
+import { FieldValue, getFirestore } from "firebase-admin/firestore"
 import { expect, test, type Page } from "@playwright/test"
 
 /**
@@ -46,6 +48,9 @@ function requiredEnv(name: string): string {
 
 const email = () => requiredEnv("E2E_LAWYER_EMAIL")
 const password = () => requiredEnv("E2E_LAWYER_PASSWORD")
+const email2 = () => requiredEnv("E2E_LAWYER_2_EMAIL")
+const password2 = () => requiredEnv("E2E_LAWYER_2_PASSWORD")
+const uid2 = () => requiredEnv("E2E_LAWYER_2_UID")
 const firmId = () => requiredEnv("E2E_LAWYER_FIRM")
 const functionsBase = () => requiredEnv("E2E_FUNCTIONS_BASE")
 
@@ -61,14 +66,14 @@ function tokenName(prefix: string): string {
   return `${prefix}${randomUUID().replaceAll("-", "").slice(0, 10)}`
 }
 
-async function idToken(): Promise<string> {
+async function idToken(address = email(), secret = password()): Promise<string> {
   const host = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST ?? "127.0.0.1:19099"
   const res = await fetch(
     `http://${host}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-api-key`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: email(), password: password(), returnSecureToken: true }),
+      body: JSON.stringify({ email: address, password: secret, returnSecureToken: true }),
     }
   )
   if (!res.ok) throw new Error(`auth emulator sign-in failed with ${res.status}`)
@@ -99,12 +104,31 @@ async function postFunctions(token: string, path: string, body: Record<string, u
   return json
 }
 
-async function signIn(page: Page): Promise<void> {
+async function signIn(page: Page, address = email(), secret = password()): Promise<void> {
   await page.goto("/")
-  await page.getByPlaceholder("email").fill(email())
-  await page.getByPlaceholder("password").fill(password())
+  await page.getByPlaceholder("email").fill(address)
+  await page.getByPlaceholder("password").fill(secret)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByText("Signed in")).toBeVisible()
+}
+
+async function signOut(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Sign out" }).click()
+  await expect(page.getByPlaceholder("email")).toBeVisible()
+}
+
+/** Seats the second partner on a matter the first partner opened from the UI. The Admin SDK writes past the client rules, which only a signed-in partner may use, and which require a server timestamp. */
+async function seatSecondPartner(matterId: string): Promise<void> {
+  const projectId = process.env.GCLOUD_PROJECT ?? process.env.FIREBASE_PROJECT_ID ?? "demo-sikander"
+  const app = getApps()[0] ?? initializeApp({ projectId })
+  await getFirestore(app).collection("matter_members").doc(`${matterId}_${uid2()}`).set({
+    firmId: firmId(),
+    matterId,
+    userId: uid2(),
+    addedBy: null,
+    classification: "internal",
+    createdAt: FieldValue.serverTimestamp(),
+  })
 }
 
 async function seedClient(token: string): Promise<{ clientId: string; name: string }> {
@@ -133,6 +157,7 @@ async function seedMatter(token: string, checkId: string): Promise<string> {
     title: `Synthetic matter ${tokenName("M")}`,
     courtId: "SHC",
     classification: "internal",
+    memberUserIds: [uid2()],
   })
   return String(matter.matterId)
 }
@@ -157,17 +182,17 @@ async function seedGatedDraft(token: string, matterId: string): Promise<{ draftI
   return { draftId, resultId: String(gated.resultId), status: String(gated.status) }
 }
 
-async function seedApprovedDraft(token: string, matterId: string): Promise<string> {
-  const gated = await seedGatedDraft(token, matterId)
+async function seedApprovedDraft(authorToken: string, approverToken: string, matterId: string): Promise<string> {
+  const gated = await seedGatedDraft(authorToken, matterId)
   if (gated.status !== "OK") {
-    await postFunctions(token, "/api/d4/drafting/overrideGate", {
+    await postFunctions(authorToken, "/api/d4/drafting/overrideGate", {
       draftId: gated.draftId,
       version: 1,
       resultId: gated.resultId,
       reason: OVERRIDE_REASON,
     })
   }
-  await postFunctions(token, "/api/d4/drafting/approveDraft", {
+  await postFunctions(approverToken, "/api/d4/drafting/approveDraft", {
     draftId: gated.draftId,
     version: 1,
     resultId: gated.resultId,
@@ -351,6 +376,13 @@ test("lawyer journey: partner approval locks a gated draft", async ({ page }) =>
   await signIn(page)
   await page.goto(`/practice/matters/${matterId}/drafts/${gated.draftId}/approve`)
   await expect(page.getByTestId("gate-status")).toHaveText(gated.status)
+  await expect(page.getByTestId("second-partner-required")).toHaveText("A second partner's approval is required.")
+  await expect(page.getByRole("button", { name: "Approve draft" })).toBeDisabled()
+  await signOut(page)
+  await signIn(page, email2(), password2())
+  await page.goto(`/practice/matters/${matterId}/drafts/${gated.draftId}/approve`)
+  await expect(page.getByTestId("gate-status")).toHaveText(gated.status)
+  await expect(page.getByTestId("second-partner-required")).toHaveCount(0)
   const evidences = page.getByLabel("Review evidence")
   await expect(evidences).toHaveCount(REVIEW_ITEMS.length)
   for (let i = 0; i < REVIEW_ITEMS.length; i += 1) {
@@ -383,8 +415,9 @@ test("lawyer journey: partner approval locks a gated draft", async ({ page }) =>
 
 test("lawyer journey: filing package is created from the approved draft", async ({ page }) => {
   const token = await idToken()
+  const approver = await idToken(email2(), password2())
   const matterId = await seedOpenedMatter(token)
-  const draftId = await seedApprovedDraft(token, matterId)
+  const draftId = await seedApprovedDraft(token, approver, matterId)
   await signIn(page)
   await page.goto(`/practice/matters/${matterId}/filing?draftId=${draftId}`)
   await expect(page.getByLabel("Draft id")).toHaveValue(draftId)
@@ -507,6 +540,7 @@ test("lawyer journey: chained intake through export", async ({ page }) => {
   expect(openResponse.status()).toBe(200)
   const matterId = ((await openResponse.json()) as { matterId?: string }).matterId
   expect(matterId).toBeTruthy()
+  await seatSecondPartner(matterId!)
   await page.getByRole("link", { name: "Open the matter" }).click()
   await expect(page.getByTestId("matter-title")).toBeVisible()
   await page.getByRole("link", { name: "Documents" }).click()
@@ -539,6 +573,11 @@ test("lawyer journey: chained intake through export", async ({ page }) => {
   const gated = (await gateResponse.json()) as { status?: string }
   expect(gated.status).toBeTruthy()
   await page.getByRole("link", { name: "Partner approval" }).click()
+  await expect(page.getByTestId("second-partner-required")).toHaveText("A second partner's approval is required.")
+  await expect(page.getByRole("button", { name: "Approve draft" })).toBeDisabled()
+  await signOut(page)
+  await signIn(page, email2(), password2())
+  await page.goto(`/practice/matters/${matterId}/drafts/${draftId}/approve`)
   const evidences = page.getByLabel("Review evidence")
   for (let i = 0; i < REVIEW_ITEMS.length; i += 1) await evidences.nth(i).fill(REVIEW_EVIDENCE)
   const ticks = page.getByRole("checkbox", { name: "Filing item produced" })
@@ -675,7 +714,7 @@ test.describe("lawyer journey fault responses", () => {
   })
 
   async function prepareApproval(page: Page): Promise<void> {
-    await signIn(page)
+    await signIn(page, email2(), password2())
     await page.goto(`/practice/matters/${matterId}/drafts/${draftId}/approve`)
     await expect(page.getByTestId("gate-status")).toBeVisible()
     const evidences = page.getByLabel("Review evidence")

@@ -68,6 +68,10 @@ export type DraftView = {
   masterVersion: null
   gateResult: GateSummary | null
   approvedBy?: string
+  /** The draft author recorded when the approval was stored. */
+  approvalAuthorId?: string
+  /** Hash of the version body the approval locked. */
+  approvedBodySha256?: string
   approvedAt?: string | null
   approvedVersion?: number
   createdBy: string
@@ -105,6 +109,8 @@ export function draftView(draftId: string, d: DocumentData): DraftView {
     masterVersion: null,
     gateResult: gateSummary(d.gateResult),
     ...(d.approvedBy !== undefined ? { approvedBy: d.approvedBy } : {}),
+    ...(typeof d.approvalAuthorId === "string" ? { approvalAuthorId: d.approvalAuthorId } : {}),
+    ...(typeof d.approvedBodySha256 === "string" ? { approvedBodySha256: d.approvedBodySha256 } : {}),
     ...(d.approvedAt !== undefined ? { approvedAt: iso(d.approvedAt) } : {}),
     ...(d.approvedVersion !== undefined ? { approvedVersion: d.approvedVersion } : {}),
     createdBy: d.createdBy,
@@ -574,7 +580,13 @@ export const restoreDraftVersionOp: FirmOperation<SavedDraft> = {
 // getDraft
 // ---------------------------------------------------------------------------
 
-export type DraftRead = DraftView & { version: number; body: string; reviewChecklist?: ReviewChecklistEntry[] }
+export type DraftRead = DraftView & {
+  version: number
+  body: string
+  reviewChecklist?: ReviewChecklistEntry[]
+  /** User id stored on the version row. Empty when that row names no editor. */
+  contentEditedBy: string
+}
 
 /**
  * getDraft(?draftId=&version=) → the DraftView with the title and body of the requested version (default: the current
@@ -599,7 +611,15 @@ export const getDraftOp: FirmOperation<DraftRead> = {
     if (!row || row.firmId !== caller.firmId || row.draftId !== draftId) throw new HttpError(404, "version_not_found")
     await audit.allow()
     const reviewChecklist = reviewChecklistView(draft.reviewChecklist)
-    return { ...draftView(draftId, draft), version: row.version, title: row.title, body: row.body, ...(reviewChecklist ? { reviewChecklist } : {}) }
+    const contentEditedBy = typeof row.createdBy === "string" ? row.createdBy : ""
+    return {
+      ...draftView(draftId, draft),
+      version: row.version,
+      title: row.title,
+      body: row.body,
+      contentEditedBy,
+      ...(reviewChecklist ? { reviewChecklist } : {}),
+    }
   },
 }
 
