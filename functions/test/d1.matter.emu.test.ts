@@ -584,7 +584,15 @@ describe.skipIf(!EMULATORS)("getMatter and listMatters", () => {
   it("a member below the matter's classification → 403 clearance", async () => {
     const { firmId, partner, checkId } = await setup()
     const low = await mintIdToken(claims(firmId, "associate", "internal"))
-    const { matterId } = await open(partner.token, firmId, checkId, { memberUserIds: [low.uid] })
+    const { matterId } = await open(partner.token, firmId, checkId)
+    // openMatter now refuses this seat. The read gate still applies to a membership that is already stored.
+    await adminDb().collection("matter_members").doc(`${matterId}_${low.uid}`).set({
+      firmId,
+      matterId,
+      userId: low.uid,
+      addedBy: partner.uid,
+      classification: "confidential",
+    })
     expectKind(await apiErrorOf(getMatter({ token: low.token, data: { firmId, matterId } } as never)), "permission-denied", "clearance")
   })
 

@@ -25,6 +25,7 @@ import { nameForms } from "../conflict/normalise"
 import { reliedOnLinkIds, type Hit, type Subject } from "../conflict/match"
 import { isUnmergeInProgress } from "../entity/linkState"
 import { allocateNumber, formatMatterNo, karachiYear, readPrefixes } from "../numbering"
+import { seatMemberRefusal } from "./seat"
 import { decodeCursor, encodeCursor, parsePage, type Page } from "../pagination"
 import { bumpRegistryVersion, readRegistryStateTx } from "../registryVersion"
 import { parseKeys, type Keys } from "../validate"
@@ -70,8 +71,6 @@ export const openMatterTestSeam: { afterPreScreen?: (round: number) => Promise<v
 
 /** A round's transaction saw a registry version other than its pre-screen's: nothing written, redo. */
 const REGISTRY_MOVED = Symbol("registry_moved")
-
-const STAFF_ROLES: ReadonlySet<string> = new Set(["partner", "associate", "clerk", "intern"])
 
 const badQuery = () => new HttpError(400, "invalid_query")
 const mismatch = () => new HttpError(409, "subjects_mismatch")
@@ -222,7 +221,8 @@ function clientOf(caller: Caller, client: DocumentData | undefined): { entityId:
  * createdAt 409 check_expired; a client subject that is not an existing client of the firm 409
  * subjects_mismatch; a hit that relied on an entity link being un-merged 409 unmerge_in_progress
  * (P3-40, nothing written; a check already marked stale answers check_stale first); a listed member
- * who is not an active same-firm staff user 400 invalid_member.
+ * who is not an active same-firm staff user 400 invalid_member; a listed member whose clearance is
+ * below the matter, or whose stored clearance is missing or unknown, 403 assignee_clearance.
  * Before the transaction the stored subjects are re-screened against the current registry (the
  * runConflictCheck engine and its F37 candidate loader, which reads only the rows that can hit; no
  * daily-limit spend, no check written); a non-NONE hit the check does not already hold (or hold resolved)
@@ -315,8 +315,9 @@ export const openMatterOp: FirmOperation<Record<string, unknown>> = {
 
           const users = memberIds.length > 0 ? await tx.getAll(...memberIds.map((uid) => db.collection("users").doc(uid))) : []
           for (const u of users) {
-            const d = u.data()
-            if (!d || d.firmId !== caller.firmId || d.active !== true || !STAFF_ROLES.has(d.role)) throw new HttpError(400, "invalid_member")
+            const refusal = seatMemberRefusal(u.data(), caller.firmId, classification)
+            if (refusal === "invalid_member") throw new HttpError(400, "invalid_member")
+            if (refusal === "assignee_clearance") throw new HttpError(403, "assignee_clearance")
           }
 
           const { matterPrefix } = await readPrefixes(tx, caller.firmId)

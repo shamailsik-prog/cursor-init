@@ -1,22 +1,30 @@
 /**
- * Stamp a missing classification onto legacy matter_members, follow_ups and intimation_register
- * rows from their matter (platform/persistence/restrictedRowLabelBackfill.ts).
- * A stored label is never replaced.
+ * Stamp classification onto legacy matter_members, follow_ups, intimation_register,
+ * propositions and routing_queue rows from their matter
+ * (platform/persistence/restrictedRowLabelBackfill.ts).
+ * A missing label is filled. A stored label below the matter is raised. A label at or
+ * above the matter is left.
  *
- * Dry-run by default; pass --apply to write. Idempotent. Credentials come from the environment
- * (GOOGLE_APPLICATION_CREDENTIALS or FIRESTORE_EMULATOR_HOST), never from this file.
+ * Dry-run by default; pass --apply to write. Idempotent. Refuses unless
+ * FIRESTORE_EMULATOR_HOST is set, before any app is initialized, so this command
+ * never writes a real project.
  *
- *   npm run backfill:restricted-row-labels -- [--apply] [--project <id>]
+ *   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run backfill:restricted-row-labels -- [--apply]
  *
  * NOT run as part of this change. Run the stamp before deploying the firestore.rules that
  * require a label on matter_members lists.
  */
 import { applicationDefault, initializeApp } from "firebase-admin/app"
 import { getFirestore } from "firebase-admin/firestore"
-import { readRestrictedLabelRows, stampRestrictedRowLabel } from "./lib/restrictedRowLabelBackfillAdmin"
+import {
+  assertRestrictedLabelEmulator,
+  readRestrictedLabelRows,
+  stampRestrictedRowLabel,
+} from "./lib/restrictedRowLabelBackfillAdmin"
 import { runRestrictedRowLabelBackfill } from "./lib/restrictedRowLabelBackfillCli"
 
 async function main(argv: string[]): Promise<void> {
+  assertRestrictedLabelEmulator()
   const projectFlag = argv.indexOf("--project")
   const projectId = projectFlag >= 0 ? argv[projectFlag + 1] : undefined
   const app = initializeApp({

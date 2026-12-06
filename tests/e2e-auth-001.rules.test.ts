@@ -59,6 +59,7 @@ const MATTER = "auth001m"
 const MATTER_IN = "auth001i"
 const MATTER_PRIV = "auth001p"
 const MATTER_DEAD = "auth001d"
+const MATTER_RAISE = "auth001r"
 const PR = "privileged-restricted"
 const INTERNAL = "internal"
 const PRIVILEGED = "privileged"
@@ -190,6 +191,58 @@ beforeAll(async () => {
       })
     )
     writes.push(setDoc(doc(db, "matter_tombstones", MATTER_DEAD), { firmId: FIRM, matterId: MATTER_DEAD }))
+    writes.push(setDoc(doc(db, "follow_ups", "fu-dead"), { firmId: FIRM, matterId: MATTER_DEAD, classification: INTERNAL }))
+    writes.push(setDoc(doc(db, "intimation_register", "ir-dead"), { firmId: FIRM, matterId: MATTER_DEAD, classification: INTERNAL, status: "asked" }))
+    writes.push(setDoc(doc(db, "routing_queue", "rq-dead"), { firmId: FIRM, matterId: MATTER_DEAD, classification: INTERNAL }))
+    writes.push(setDoc(doc(db, "propositions", "prop-dead"), { firmId: FIRM, matterId: MATTER_DEAD, classification: INTERNAL }))
+    writes.push(
+      setDoc(doc(db, "matter_members", `${MATTER_DEAD}_${ACTORS.topPartner.uid}`), {
+        firmId: FIRM,
+        matterId: MATTER_DEAD,
+        userId: ACTORS.topPartner.uid,
+        classification: INTERNAL,
+      })
+    )
+    writes.push(
+      setDoc(doc(db, "matters", MATTER_RAISE), {
+        firmId: FIRM,
+        title: "label will rise",
+        classification: INTERNAL,
+        clientId: "c",
+      })
+    )
+    for (const uid of [ACTORS.internalAssoc.uid, ACTORS.topAssoc.uid]) {
+      writes.push(
+        setDoc(doc(db, "matter_members", `${MATTER_RAISE}_${uid}`), {
+          firmId: FIRM,
+          matterId: MATTER_RAISE,
+          userId: uid,
+          classification: INTERNAL,
+        })
+      )
+    }
+    writes.push(setDoc(doc(db, "follow_ups", "fu-raise"), { firmId: FIRM, matterId: MATTER_RAISE, classification: INTERNAL }))
+    writes.push(setDoc(doc(db, "intimation_register", "ir-raise"), { firmId: FIRM, matterId: MATTER_RAISE, classification: INTERNAL, status: "asked" }))
+    writes.push(setDoc(doc(db, "routing_queue", "rq-raise"), { firmId: FIRM, matterId: MATTER_RAISE, classification: INTERNAL }))
+    writes.push(
+      setDoc(doc(db, "users", "seat-tomb"), {
+        active: true,
+        firmId: FIRM,
+        role: "associate",
+        clearanceLevel: PR,
+      })
+    )
+    writes.push(
+      setDoc(doc(db, "users", "seat-live"), {
+        active: true,
+        firmId: FIRM,
+        role: "associate",
+        clearanceLevel: PR,
+      })
+    )
+    writes.push(setDoc(doc(db, "clients", "cl-open"), { firmId: FIRM, name: "Unlabeled client" }))
+    writes.push(setDoc(doc(db, "clients", "cl-pr"), { firmId: FIRM, name: "Restricted client", classification: PR }))
+    writes.push(setDoc(doc(db, "clients", "cl-in"), { firmId: FIRM, name: "Internal client", classification: INTERNAL }))
     writes.push(
       setDoc(doc(db, "users", "seat-low"), {
         active: true,
@@ -282,6 +335,20 @@ function createServerOnly(key: ActorKey, collectionName: string) {
   )
 }
 
+function seatOn(key: ActorKey, assignee: string, matterId: string) {
+  const actor = ACTORS[key]
+  return client(key).then((db) =>
+    setDoc(doc(db, "matter_members", `${matterId}_${assignee}`), {
+      firmId: FIRM,
+      matterId,
+      userId: assignee,
+      addedBy: actor.uid,
+      classification: INTERNAL,
+      createdAt: serverTimestamp(),
+    })
+  )
+}
+
 function createMembership(key: ActorKey, classification: string, matterId = MATTER) {
   const assignee = `seat-${seat}`
   seat += 1
@@ -317,7 +384,8 @@ describe("E2E-AUTH-001 privileged-restricted reads", () => {
     ["follow_ups", "fu-pr", "topClerk", "allow"],
     ["follow_ups", "fu-pr", "clientTop", "deny"],
     ["follow_ups", "fu-pr", "outsider", "deny"],
-    ["follow_ups", "fu-in", "internalAssoc", "allow"],
+    ["follow_ups", "fu-in", "internalAssoc", "deny"],
+    ["follow_ups", "fu-in", "topAssoc", "allow"],
     ["intimation_register", "ir-pr", "internalAssoc", "deny"],
     ["intimation_register", "ir-pr", "privPartner", "deny"],
     ["intimation_register", "ir-pr", "accountsInternal", "deny"],
@@ -328,8 +396,10 @@ describe("E2E-AUTH-001 privileged-restricted reads", () => {
     ["intimation_register", "ir-pr", "internTop", "deny"],
     ["intimation_register", "ir-pr", "clientTop", "deny"],
     ["intimation_register", "ir-pr", "outsider", "deny"],
-    ["intimation_register", "ir-in", "accountsInternal", "allow"],
-    ["intimation_register", "ir-in", "internalPartner", "allow"],
+    ["intimation_register", "ir-in", "accountsInternal", "deny"],
+    ["intimation_register", "ir-in", "internalPartner", "deny"],
+    ["intimation_register", "ir-in", "accountsTop", "allow"],
+    ["intimation_register", "ir-in", "topPartner", "allow"],
     ["matter_members", `${MATTER}_seat-pr`, "internalAssoc", "deny"],
     ["matter_members", `${MATTER}_seat-pr`, "privAssoc", "deny"],
     ["matter_members", `${MATTER}_seat-pr`, "topAssoc", "allow"],
@@ -338,7 +408,8 @@ describe("E2E-AUTH-001 privileged-restricted reads", () => {
     ["matter_members", `${MATTER}_seat-pr`, "clientTop", "deny"],
     ["matter_members", `${MATTER}_seat-pr`, "outsider", "deny"],
     ["matter_members", `${MATTER}_seat-pr`, "accountsTop", "deny"],
-    ["matter_members", `${MATTER}_legacy-note`, "internalAssoc", "allow"],
+    ["matter_members", `${MATTER}_legacy-note`, "internalAssoc", "deny"],
+    ["matter_members", `${MATTER}_legacy-note`, "topAssoc", "allow"],
     ["routing_queue", "rq-pr", "outsider", "deny"],
     ["routing_queue", "rq-pr", "internalClerk", "deny"],
     ["routing_queue", "rq-pr", "privAssoc", "deny"],
@@ -346,7 +417,8 @@ describe("E2E-AUTH-001 privileged-restricted reads", () => {
     ["routing_queue", "rq-pr", "topAssoc", "allow"],
     ["routing_queue", "rq-pr", "internTop", "deny"],
     ["routing_queue", "rq-pr", "clientTop", "deny"],
-    ["routing_queue", "rq-in", "internalClerk", "allow"],
+    ["routing_queue", "rq-in", "internalClerk", "deny"],
+    ["routing_queue", "rq-in", "topClerk", "allow"],
     ["routing_queue", "rq-in", "outsider", "deny"],
   ]
 
@@ -557,6 +629,76 @@ describe("E2E-AUTH-001 L2 list, label equality, routing without a matter", () =>
         getDocs(query(collection(db, "routing_queue"), where("firmId", "==", FIRM), where("matterId", "==", null)))
       )
     )
+  })
+})
+
+describe("E2E-AUTH-001 L1-11 label cascade", () => {
+  const rows: Array<[string, string]> = [
+    ["matter_members", `${MATTER_RAISE}_${ACTORS.internalAssoc.uid}`],
+    ["follow_ups", "fu-raise"],
+    ["intimation_register", "ir-raise"],
+    ["routing_queue", "rq-raise"],
+  ]
+
+  it("L1-11 raising the matter label denies an under-cleared member each child collection, get and list", async () => {
+    for (const [collectionName, id] of rows) {
+      await assertSucceeds(read("internalAssoc", collectionName, id))
+      await assertSucceeds(listWhere("internalAssoc", collectionName, INTERNAL, MATTER_RAISE))
+    }
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), "matters", MATTER_RAISE), { classification: "privileged" })
+    })
+    for (const [collectionName, id] of rows) {
+      await assertFails(read("internalAssoc", collectionName, id))
+      await assertFails(listWhere("internalAssoc", collectionName, INTERNAL, MATTER_RAISE))
+      await assertSucceeds(read("topAssoc", collectionName, id))
+      await assertSucceeds(listWhere("topAssoc", collectionName, INTERNAL, MATTER_RAISE))
+    }
+  })
+})
+
+describe("E2E-AUTH-001 L2-06 clients list", () => {
+  function listClients(key: ActorKey, classification?: string) {
+    return client(key).then((db) => {
+      const filters = [where("firmId", "==", FIRM)]
+      if (classification !== undefined) filters.push(where("classification", "==", classification))
+      return getDocs(query(collection(db, "clients"), ...filters))
+    })
+  }
+
+  it("L2-06 a clients list has no unlabeled escape", async () => {
+    await assertSucceeds(read("internalAssoc", "clients", "cl-open"))
+    await assertFails(read("internalAssoc", "clients", "cl-pr"))
+    await assertSucceeds(read("topAssoc", "clients", "cl-pr"))
+    await assertFails(listClients("topAssoc"))
+    await assertFails(listClients("internalAssoc"))
+    await assertFails(listClients("internalAssoc", PR))
+    await assertSucceeds(listClients("topAssoc", PR))
+    await assertSucceeds(listClients("internalAssoc", INTERNAL))
+  })
+})
+
+describe("E2E-AUTH-001 tombstoned matter children", () => {
+  const rows: Array<[string, string]> = [
+    ["matter_members", `${MATTER_DEAD}_${ACTORS.internalAssoc.uid}`],
+    ["follow_ups", "fu-dead"],
+    ["intimation_register", "ir-dead"],
+    ["routing_queue", "rq-dead"],
+    ["propositions", "prop-dead"],
+  ]
+
+  it("denies membership create on a tombstoned matter and denies reads of its child rows", async () => {
+    for (const [collectionName, id] of rows) {
+      await assertFails(read("internalAssoc", collectionName, id))
+    }
+    await assertFails(listWhere("internalAssoc", "follow_ups", INTERNAL, MATTER_DEAD))
+    await assertFails(listWhere("internalAssoc", "intimation_register", INTERNAL, MATTER_DEAD))
+    await assertFails(listWhere("internalAssoc", "routing_queue", INTERNAL, MATTER_DEAD))
+    await assertFails(listWhere("internalAssoc", "matter_members", INTERNAL, MATTER_DEAD))
+    await assertFails(listWhere("internalAssoc", "propositions", INTERNAL, MATTER_DEAD))
+    await assertFails(seatOn("topPartner", "seat-tomb", MATTER_DEAD))
+    await assertSucceeds(seatOn("internalPartner", "seat-live", MATTER_IN))
+    await assertSucceeds(read("internalAssoc", "propositions", "prop-floor"))
   })
 })
 

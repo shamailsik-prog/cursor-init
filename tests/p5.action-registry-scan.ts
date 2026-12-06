@@ -74,9 +74,9 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     ],
     note: "requirePartner(caller, action: FirmAdminAction). Sources: functions/src/p5/identity.ts:322, :391, :570, :643 and functions/src/p5/mfa.ts:108, :179.",
   },
-  "functions/src/d1/matter/ops.ts:452": {
+  "functions/src/d1/matter/ops.ts:453": {
     actions: ["matter.read", "matter.advance_stage", "matter.close"],
-    note: "gateMatter's action parameter. Sources: matter/ops.ts:475 matter.read, :574 matter.advance_stage, :621 matter.close.",
+    note: "gateMatter's action parameter. Sources: matter/ops.ts:476 matter.read, :575 matter.advance_stage, :622 matter.close.",
   },
   "functions/src/d1/entity/read.ts:73": {
     actions: ["entity.review", "entity.confirm", "entity.dispute", "entity.reject", "entity.unmerge"],

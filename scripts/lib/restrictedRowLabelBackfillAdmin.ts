@@ -1,15 +1,23 @@
 /**
  * Admin SDK side of the restricted-row label stamp. Lives with the operator scripts:
- * the Next server never imports it.
+ * the Next server never imports it. Pages each collection. Refuses a project that is
+ * not the Firestore emulator.
  */
-import { isClassification, type Classification } from "@/platform/p1/types"
+import { FieldPath } from "firebase-admin/firestore"
+import { clearanceCovers, isClassification, type Classification } from "@/platform/p1/types"
 import type { RestrictedLabelInput, RestrictedLabelRow, RestrictedLabelStamp } from "@/platform/persistence/restrictedRowLabelBackfill"
 
 type DocSnap = { exists: boolean; id: string; data(): unknown }
 
+type PageQuery = {
+  orderBy(field: unknown): PageQuery
+  limit(n: number): PageQuery
+  startAfter(cursor: DocSnap): PageQuery
+  get(): Promise<{ docs: DocSnap[]; size?: number }>
+}
+
 export type LabelAdminLike = {
-  collection(name: string): {
-    get(): Promise<{ docs: DocSnap[] }>
+  collection(name: string): PageQuery & {
     doc(id: string): unknown
   }
   runTransaction<T>(fn: (tx: {
@@ -18,22 +26,59 @@ export type LabelAdminLike = {
   }) => Promise<T>): Promise<T>
 }
 
+export const RESTRICTED_LABEL_PAGE_SIZE = 200
+
 function rowsOf(docs: DocSnap[]): RestrictedLabelRow[] {
   return docs.map((docSnap) => ({ id: docSnap.id, data: (docSnap.data() ?? {}) as Record<string, unknown> }))
 }
 
-export async function readRestrictedLabelRows(db: LabelAdminLike): Promise<RestrictedLabelInput> {
-  const load = async (name: string) => rowsOf((await db.collection(name).get()).docs)
-  const [matters, matterMembers, followUps, intimations] = await Promise.all([
-    load("matters"),
-    load("matter_members"),
-    load("follow_ups"),
-    load("intimation_register"),
-  ])
-  return { matters, matterMembers, followUps, intimations }
+function absentLabel(value: unknown): boolean {
+  return value === undefined || value === null || value === ""
 }
 
-/** Writes the matter's current label only while the row still has none. A stored label is not replaced. */
+/** Refuses unless the process is pointed at the Firestore emulator. Call this before initializeApp. */
+export function assertRestrictedLabelEmulator(env: NodeJS.ProcessEnv = process.env): void {
+  const host = env.FIRESTORE_EMULATOR_HOST
+  if (typeof host !== "string" || host.trim() === "") {
+    throw new Error("backfill-restricted-row-labels refuses to run unless FIRESTORE_EMULATOR_HOST is set")
+  }
+}
+
+async function readCollection(db: LabelAdminLike, name: string, pageSize: number): Promise<RestrictedLabelRow[]> {
+  const rows: RestrictedLabelRow[] = []
+  let cursor: DocSnap | undefined
+  for (;;) {
+    let query = db.collection(name).orderBy(FieldPath.documentId()).limit(pageSize)
+    if (cursor) query = query.startAfter(cursor)
+    const snap = await query.get()
+    const docs = snap.docs
+    rows.push(...rowsOf(docs))
+    if (docs.length < pageSize) return rows
+    const next = docs[docs.length - 1]
+    if (!next || next.id === cursor?.id) return rows
+    cursor = next
+  }
+}
+
+export async function readRestrictedLabelRows(
+  db: LabelAdminLike,
+  pageSize = RESTRICTED_LABEL_PAGE_SIZE
+): Promise<RestrictedLabelInput> {
+  const [matters, matterMembers, followUps, intimations, propositions, routingQueue] = await Promise.all([
+    readCollection(db, "matters", pageSize),
+    readCollection(db, "matter_members", pageSize),
+    readCollection(db, "follow_ups", pageSize),
+    readCollection(db, "intimation_register", pageSize),
+    readCollection(db, "propositions", pageSize),
+    readCollection(db, "routing_queue", pageSize),
+  ])
+  return { matters, matterMembers, followUps, intimations, propositions, routingQueue }
+}
+
+/**
+ * Writes the matter's current label when the row has none, or when its stored label is below
+ * the matter. A label at or above the matter is left. An unknown non-empty label is left.
+ */
 export async function stampRestrictedRowLabel(
   db: LabelAdminLike,
   planned: RestrictedLabelStamp
@@ -46,9 +91,14 @@ export async function stampRestrictedRowLabel(
     if (!rowSnap.exists || !matterSnap.exists) return "skipped"
     const row = (rowSnap.data() ?? {}) as Record<string, unknown>
     const matter = (matterSnap.data() ?? {}) as Record<string, unknown>
-    if (isClassification(row.classification)) return "skipped"
     if (!isClassification(matter.classification)) return "skipped"
     if (typeof matter.firmId !== "string" || matter.firmId.length === 0 || matter.firmId !== row.firmId) return "skipped"
+    const stored = row.classification
+    if (isClassification(stored)) {
+      if (clearanceCovers(stored, matter.classification)) return "skipped"
+    } else if (!absentLabel(stored)) {
+      return "skipped"
+    }
     const classification: Classification = matter.classification
     tx.update(rowRef, { classification })
     return "written"
