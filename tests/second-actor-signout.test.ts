@@ -40,7 +40,10 @@ describe("second actor sign-out after the exchange", () => {
     secondActorAuth()
     registerSecondActorPrompt(async () => ({ idToken: "second-token", uid: "uid-c" }))
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-      const sent = JSON.parse(String(init?.body)) as { opId: string }
+      const sent = JSON.parse(String(init?.body)) as { opId?: string; preflight?: boolean }
+      if (sent.preflight === true) {
+        return new Response(JSON.stringify({ live: true }), { status: 200 })
+      }
       return new Response(JSON.stringify({ approvalId: "ap-1", nonce: "n-1", opId: sent.opId, secondUid: "uid-c" }), {
         status: 200,
       })
@@ -56,7 +59,10 @@ describe("second actor sign-out after the exchange", () => {
     secondActorAuth()
     registerSecondActorPrompt(async () => ({ idToken: "session-token", uid: "uid-a" }))
     await expect(
-      bindSecondActorApproval({ action: "extend_breach_waiver", secondApproverId: "uid-a" }, vi.fn())
+      bindSecondActorApproval(
+        { action: "extend_breach_waiver", secondApproverId: "uid-a" },
+        vi.fn(async () => new Response(JSON.stringify({ live: true }), { status: 200 }))
+      )
     ).rejects.toThrow(/different person/)
     expect(signOut).toHaveBeenCalledTimes(1)
   })

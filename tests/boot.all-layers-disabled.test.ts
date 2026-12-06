@@ -413,9 +413,19 @@ describe("boot with every non-core layer disabled", () => {
     const ctx = await seedMatterAndDraft()
     for (const c of CORE_CALLS) {
       const init = c.init(ctx)
+      const ticketCount = () => getRuntimeStore().audit.filter((entry) => entry.action === "second_actor_ticket").length
+      const ticketsBefore = c.route === "p5/dual-control" ? ticketCount() : 0
       const res = await call(c.route, c.method, init)
       const label = `${c.method} /api/${c.route} ${JSON.stringify(init.query ?? init.body ?? {})}`
       expect(res.status, `${label} -> ${JSON.stringify(res.body)}`).toBeLessThan(500)
+      if (c.route === "p5/dual-control") {
+        // The route itself still boots. Minting a ticket for a frozen governance
+        // action is refused before any approval is issued.
+        expect(res.status, label).toBe(404)
+        expect(res.body, label).toEqual(disabled())
+        expect(ticketCount(), label).toBe(ticketsBefore)
+        continue
+      }
       expect(res.body, label).not.toMatchObject({ error: "feature_disabled" })
       if (c.expect !== undefined) expect(res.status, `${label} -> ${JSON.stringify(res.body)}`).toBe(c.expect)
     }

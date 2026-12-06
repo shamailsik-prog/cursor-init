@@ -1,7 +1,35 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { publishLiveSession } from "@/lib/console/live-session"
 import { bindSecondActorApproval } from "@/lib/console/second-actor-client"
 import { registerSecondActorPrompt } from "@/lib/console/second-actor-prompt"
+
+for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
+
+function ticketFetch() {
+  return vi.fn(async (_url: string, init?: RequestInit) => {
+    const sent = JSON.parse(String(init?.body)) as { opId?: string; preflight?: boolean }
+    if (sent.preflight === true) {
+      return new Response(JSON.stringify({ live: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }
+    return new Response(
+      JSON.stringify({ approvalId: "ap-1", nonce: "n-1", opId: sent.opId, secondUid: "uid-c" }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    )
+  })
+}
+
+function mintInit(fetchImpl: ReturnType<typeof ticketFetch>): RequestInit {
+  const call = fetchImpl.mock.calls.find((entry) => {
+    const sent = JSON.parse(String((entry[1] as RequestInit | undefined)?.body)) as { preflight?: boolean }
+    return sent.preflight !== true
+  })
+  if (!call?.[1]) throw new Error("mint call missing")
+  return call[1] as RequestInit
+}
 
 afterEach(() => {
   registerSecondActorPrompt(null)
@@ -17,13 +45,7 @@ describe("ops second-actor bind", () => {
       consistent: true,
     })
     registerSecondActorPrompt(async () => ({ idToken: "second-token", uid: "uid-c" }))
-    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-      const sent = JSON.parse(String(init?.body)) as { opId: string }
-      return new Response(
-        JSON.stringify({ approvalId: "ap-1", nonce: "n-1", opId: sent.opId, secondUid: "uid-c" }),
-        { status: 200, headers: { "content-type": "application/json" } }
-      )
-    })
+    const fetchImpl = ticketFetch()
     const body = await bindSecondActorApproval(
       { action: "record_closure_attestation", actorId: "uid-a", secondReviewerId: "uid-a" },
       fetchImpl
@@ -33,7 +55,7 @@ describe("ops second-actor bind", () => {
       secondReviewerId: "uid-c",
       secondActorApproval: { approvalId: "ap-1", nonce: "n-1" },
     })
-    const init = fetchImpl.mock.calls[0]?.[1] as RequestInit
+    const init = mintInit(fetchImpl)
     const sent = JSON.parse(String(init.body)) as { idToken: string; step: string; opId: string }
     expect(new Headers(init.headers).get("authorization")).toBe("Bearer session-token")
     expect(new Headers(init.headers).get("x-firm-id")).toBe("firm-1")
@@ -52,12 +74,7 @@ describe("ops second-actor bind", () => {
       consistent: true,
     })
     registerSecondActorPrompt(async () => ({ idToken: "second-token", uid: "uid-c" }))
-    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => {
-      return new Response(JSON.stringify({ approvalId: "ap-1", nonce: "n-1", opId: "op-1", secondUid: "uid-c" }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
-    })
+    const fetchImpl = ticketFetch()
     await bindSecondActorApproval(
       {
         action: "set_backup_owner",
@@ -68,7 +85,7 @@ describe("ops second-actor bind", () => {
       },
       fetchImpl
     )
-    const init = fetchImpl.mock.calls[0]?.[1] as RequestInit
+    const init = mintInit(fetchImpl)
     expect(new Headers(init.headers).get("x-firm-id")).toBe("firm-1")
   })
 
@@ -100,8 +117,14 @@ describe("ops second-actor bind", () => {
       release = resolve
     })
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      const sent = JSON.parse(String(init?.body)) as { opId?: string; preflight?: boolean }
+      if (sent.preflight === true) {
+        return new Response(JSON.stringify({ live: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }
       await gate
-      const sent = JSON.parse(String(init?.body)) as { opId: string }
       return new Response(JSON.stringify({ approvalId: "ap-1", nonce: "n-1", opId: sent.opId, secondUid: "uid-c" }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -112,10 +135,10 @@ describe("ops second-actor bind", () => {
     const second = bindSecondActorApproval({ ...body }, fetchImpl)
     release()
     const [left, right] = await Promise.all([first, second])
-    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
     expect(left).toEqual(right)
     const third = await bindSecondActorApproval({ ...body }, fetchImpl)
-    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(fetchImpl).toHaveBeenCalledTimes(4)
     expect(third).toMatchObject({ secondActorApproval: { approvalId: "ap-1" } })
   })
 
@@ -131,7 +154,7 @@ describe("ops second-actor bind", () => {
     await expect(
       bindSecondActorApproval(
         { action: "extend_breach_waiver", secondApproverId: "uid-a" },
-        vi.fn()
+        vi.fn(async () => new Response(JSON.stringify({ live: true }), { status: 200, headers: { "content-type": "application/json" } }))
       )
     ).rejects.toThrow("different person")
   })

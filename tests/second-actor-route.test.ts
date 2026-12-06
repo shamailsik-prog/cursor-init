@@ -72,6 +72,7 @@ afterEach(() => {
 
 describe("second actor ticket route", () => {
   it("verifies the second token with revocation checking and ignores a body firm", async () => {
+    vi.stubEnv("SIKANDER_FLAG_LEGACY_GOVERNANCE_CHAINS", "true")
     const filings = {
       action: "set_backup_owner",
       packageId: "pkg-1",
@@ -108,6 +109,7 @@ describe("second actor ticket route", () => {
   })
 
   it("rejects an unverified second token and records the denial without the token", async () => {
+    vi.stubEnv("SIKANDER_FLAG_LEGACY_GOVERNANCE_CHAINS", "true")
     const response = await post(dualControlPost, "http://127.0.0.1/api/p5/dual-control", {
       idToken: "second-token",
       opId: "op-bad",
@@ -283,6 +285,7 @@ describe("second actor ticket route", () => {
   })
 
   it("records the attempted second actor uid on a denial", async () => {
+    vi.stubEnv("SIKANDER_FLAG_LEGACY_GOVERNANCE_CHAINS", "true")
     const user = getRuntimeStore().users.get("partner_c")
     if (!user) throw new Error("partner_c missing")
     getRuntimeStore().users.set("partner_c", { ...user, role: "clerk" })
