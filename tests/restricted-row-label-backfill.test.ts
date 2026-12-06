@@ -277,6 +277,19 @@ describe("runRestrictedRowLabelBackfill", () => {
     expect(run.writes).toHaveLength(2)
     expect(run.lines.at(-1)).toContain("written=0")
   })
+
+  it("exits 1 when a row cannot be labelled, and --expect-zero exits 1 while a stamp remains", async () => {
+    const unknown = harness(input({ followUps: [row("fu-x", { firmId: "firm-a", matterId: "m-priv", classification: "not-a-label" })] }))
+    expect(await runRestrictedRowLabelBackfill([], unknown.deps)).toBe(1)
+    expect(unknown.writes).toEqual([])
+    expect(unknown.lines.at(-1)).toContain("summary")
+    expect(unknown.lines.at(-1)).toContain("skipped=1")
+
+    const pending = harness(input({ followUps: [row("fu-1", { firmId: "firm-a", matterId: "m-priv" })] }))
+    expect(await runRestrictedRowLabelBackfill([], pending.deps)).toBe(0)
+    expect(await runRestrictedRowLabelBackfill(["--expect-zero"], pending.deps)).toBe(1)
+    expect(pending.lines.at(-1)).toContain("stamps=1")
+  })
 })
 
 type PageSnap = { id: string; exists: boolean; data(): unknown }
@@ -486,6 +499,7 @@ function markerFor(
     pending,
     written: kind === "restricted-row-label-apply" ? pending : 0,
     skipped: 0,
+    unlabeled: 0,
     batches: kind === "restricted-row-label-apply" && pending > 0 ? 1 : 0,
     byCollection,
   }
@@ -591,7 +605,7 @@ describe("real-project restricted-row label gate", () => {
     expect(recorded[0]?.mode).toBe("project")
     expect(recorded[0]?.pending).toBe(0)
     expect(recorded[0]?.written).toBe(3)
-    expect(assessRestrictedLabelMarker(JSON.stringify(recorded[0]), stagingId).ok).toBe(true)
+    expect(assessRestrictedLabelMarker(JSON.stringify(recorded[0]), stagingId)).toEqual({ ok: false, reason: "kind" })
   })
 
   it("resume skips the reported prefix, and a failed batch does not record a marker", async () => {
@@ -720,8 +734,18 @@ describe("real-project restricted-row label gate", () => {
     expect(`${confirm.stdout ?? ""}\n${confirm.stderr ?? ""}`).toContain("confirm")
     const dir = mkdtempSync(path.join(tmpdir(), "rlabel-marker-"))
     const file = path.join(dir, "marker.json")
-    writeRestrictedLabelMarker(file, markerFor(stagingId, "restricted-row-label-apply", 1))
-    const checked = spawnSync(tsx, [path.join(process.cwd(), "scripts/check-restricted-label-marker.ts"), "--project", stagingId, "--marker", file], {
+    const checker = path.join(process.cwd(), "scripts/check-restricted-label-marker.ts")
+    writeRestrictedLabelMarker(file, markerFor(stagingId, "restricted-row-label-apply", 0))
+    const applyMarker = spawnSync(tsx, [checker, "--project", stagingId, "--marker", file], {
+      cwd: process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(applyMarker.status).not.toBe(0)
+    expect(`${applyMarker.stdout ?? ""}\n${applyMarker.stderr ?? ""}`).toContain("kind")
+    writeRestrictedLabelMarker(file, markerFor(stagingId, "restricted-row-label-verify", 0))
+    const checked = spawnSync(tsx, [checker, "--project", stagingId, "--marker", file], {
       cwd: process.cwd(),
       env,
       encoding: "utf8",

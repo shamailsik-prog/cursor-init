@@ -9,6 +9,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { RESTRICTED_ROW_COLLECTIONS } from "@/platform/persistence/restrictedRowLabelBackfill"
+import { writeConvertCopyMarker, type ConvertCopyMarker } from "../scripts/lib/convertCopyBackfillMarker"
 import { writeRestrictedLabelMarker, type RestrictedLabelMarker } from "../scripts/lib/restrictedRowLabelBackfillTarget"
 
 const ROOT = path.resolve(__dirname, "..")
@@ -88,10 +89,32 @@ function labelMarker(projectId: string, kind: RestrictedLabelMarker["kind"], pen
     pending,
     written: 0,
     skipped: 0,
+    unlabeled: 0,
     batches: kind === "restricted-row-label-apply" ? 1 : 0,
     byCollection,
   }
   writeRestrictedLabelMarker(file, marker)
+  return file
+}
+
+function convertMarker(
+  projectId: string,
+  pending = 0,
+  blocked = 0,
+  mode: ConvertCopyMarker["mode"] = "project"
+): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "s02-convert-marker-"))
+  const file = path.join(dir, "convert.json")
+  writeConvertCopyMarker(file, {
+    kind: "convert-copy-verify",
+    mode,
+    projectId,
+    pending,
+    written: 0,
+    blocked,
+    left: 0,
+    batches: 0,
+  })
   return file
 }
 
@@ -429,7 +452,8 @@ describe("staging deploy runbook order", () => {
   it("runs terraform stage 1, pg roles, env, preflight, firestore, the label stamp, rules, functions, then the load balancer", () => {
     const ready = installGcloud("ready")
     const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-order-")), "state.json")
-    const marker = labelMarker("sikander-legal-os-stg", "restricted-row-label-apply", 0)
+    const marker = labelMarker("sikander-legal-os-stg", "restricted-row-label-verify", 0)
+    const convert = convertMarker("sikander-legal-os-stg")
     const result = run(
       "scripts/staging-deploy-runbook.sh",
       [
@@ -445,6 +469,8 @@ describe("staging deploy runbook order", () => {
         "sikander-legal-os-stg",
         "--marker",
         marker,
+        "--convert-marker",
+        convert,
       ],
       { ...ENV_OK, PATH: `${ready.bin}:${process.env.PATH}` }
     )
@@ -457,6 +483,10 @@ describe("staging deploy runbook order", () => {
       "firestore",
       "restricted-labels-dry-run",
       "restricted-labels-apply",
+      "restricted-labels-verify",
+      "convert-copies-dry-run",
+      "convert-copies-apply",
+      "convert-copies-verify",
       "firestore-rules",
       "functions",
       "load-balancer",
@@ -590,7 +620,8 @@ describe("staging deploy runbook order", () => {
   it("refuses the Vercel build step when the public URL is not https", () => {
     const ready = installGcloud("ready")
     const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-web-")), "state.json")
-    const marker = labelMarker("sikander-legal-os-stg", "restricted-row-label-apply", 0)
+    const marker = labelMarker("sikander-legal-os-stg", "restricted-row-label-verify", 0)
+    const convert = convertMarker("sikander-legal-os-stg")
     const bad = run(
       "scripts/staging-deploy-runbook.sh",
       [
@@ -606,6 +637,8 @@ describe("staging deploy runbook order", () => {
         "sikander-legal-os-stg",
         "--marker",
         marker,
+        "--convert-marker",
+        convert,
       ],
       {
         ...ENV_OK,
@@ -681,12 +714,29 @@ describe("restricted-row label steps before rules deploy", () => {
 
   it("accepts a zero-pending verification and refuses production or an unknown project without writing", () => {
     const clear = labelMarker("sikander-legal-os-stg", "restricted-row-label-verify", 0)
-    const passed = chain("firestore-rules", ["--confirm", "sikander-legal-os-stg", "--marker", clear])
+    const convert = convertMarker("sikander-legal-os-stg")
+    const passed = chain("firestore-rules", ["--confirm", "sikander-legal-os-stg", "--marker", clear, "--convert-marker", convert])
     expect(passed.status, passed.text).toBe(0)
     expect(passed.text).toContain("firestore rules deploy command (not executed)")
     expect(passed.text).toContain("--only firestore:rules")
+    expect(passed.text).toContain("restricted-row label re-dry-run is 0")
+    expect(passed.text).toContain("convert backfill re-dry-run is 0")
     expect(passed.text.indexOf("restricted-labels-dry-run")).toBeLessThan(passed.text.indexOf("restricted-labels-apply"))
-    expect(passed.text.indexOf("restricted-labels-apply")).toBeLessThan(passed.text.indexOf("firestore rules deploy command"))
+    expect(passed.text.indexOf("restricted-labels-apply")).toBeLessThan(passed.text.indexOf("convert backfill dry-run"))
+    expect(passed.text.indexOf("convert backfill re-dry-run is 0")).toBeLessThan(passed.text.indexOf("firestore rules deploy command"))
+
+    const convertPending = convertMarker("sikander-legal-os-stg", 2)
+    const convertPendingRun = chain("firestore-rules", [
+      "--confirm",
+      "sikander-legal-os-stg",
+      "--marker",
+      clear,
+      "--convert-marker",
+      convertPending,
+    ])
+    expect(convertPendingRun.status, convertPendingRun.text).not.toBe(0)
+    expect(convertPendingRun.text).toContain("convert backfill marker refused: pending")
+    expect(convertPendingRun.text).not.toContain("firestore:rules")
     expect(spawnSync("test", ["-f", passed.called]).status).not.toBe(0)
 
     const prodEnv = path.join(mkdtempSync(path.join(tmpdir(), "s02-prod-env-")), "prod.env")

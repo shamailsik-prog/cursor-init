@@ -17,11 +17,20 @@ import { HAS_AUTH_FIRESTORE_EMULATORS } from "./helpers/emulator-require"
 const ROOT = path.resolve(__dirname, "..")
 
 function cli(args: string[], env: NodeJS.ProcessEnv) {
-  const result = spawnSync(
-    path.join(ROOT, "node_modules/.bin/tsx"),
-    [path.join(ROOT, "scripts/backfill-restricted-row-labels.ts"), ...args],
-    { cwd: ROOT, env, encoding: "utf8", timeout: 30_000 }
-  )
+  return spawnScript("scripts/backfill-restricted-row-labels.ts", args, env)
+}
+
+function convertCli(args: string[], env: NodeJS.ProcessEnv) {
+  return spawnScript("scripts/backfill-convert-document-copies.ts", args, env)
+}
+
+function spawnScript(script: string, args: string[], env: NodeJS.ProcessEnv) {
+  const result = spawnSync(path.join(ROOT, "node_modules/.bin/tsx"), [path.join(ROOT, script), ...args], {
+    cwd: ROOT,
+    env,
+    encoding: "utf8",
+    timeout: 30_000,
+  })
   return { status: result.status, text: `${result.stdout ?? ""}\n${result.stderr ?? ""}` }
 }
 
@@ -90,7 +99,8 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("restricted-row label backfill on t
     await db.collection("committee_outputs").doc("co-ok").set({ firmId: "firm-a", matterId: "m-job", classification: "internal" })
 
     const dry = cli(["--project", projectId], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
-    expect(dry.status, dry.text).toBe(0)
+    expect(dry.status, dry.text).toBe(1)
+    expect(dry.text).toContain("summary")
     expect(dry.text).toContain("unlabeled clients=1")
     expect(dry.text).toContain("unlabeled jobs=0")
     expect(dry.text).toContain("unlabeled document_versions=1 labeled=1")
@@ -100,7 +110,8 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("restricted-row label backfill on t
     expect((await db.collection("jobs").doc("j-legacy").get()).data()?.matterId).toBeUndefined()
 
     const applied = cli(["--project", projectId, "--apply"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
-    expect(applied.status, applied.text).toBe(0)
+    expect(applied.status, applied.text).toBe(1)
+    expect(applied.text).toContain("summary")
     expect((await db.collection("clients").doc("c-1").get()).data()?.classification).toBe("privileged")
     expect((await db.collection("jobs").doc("j-legacy").get()).data()).toMatchObject({
       classification: "privileged",
@@ -109,8 +120,40 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("restricted-row label backfill on t
     expect((await db.collection("document_versions").doc("v-open").get()).data()?.classification).toBeUndefined()
 
     const again = cli(["--project", projectId, "--apply"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
-    expect(again.status, again.text).toBe(0)
+    expect(again.status, again.text).toBe(1)
     expect(again.text).toContain("written=0")
+    expect(again.text).toContain("summary stamps=0 alreadyLabeled=2 skipped=0 unlabeled=1 written=0")
+  }, 40_000)
+
+  it("convert backfill writes a stale workflow matterId and a second dry-run reports 0", async () => {
+    const { projectId, db } = isolated()
+    await db.collection("documents").doc("d-bound").set({ firmId: "firm-a", matterId: "m-1", classification: "internal" })
+    await db.collection("documents").doc("d-loose").set({ firmId: "firm-a", matterId: null, classification: "confidential" })
+    await db.collection("document_workflow").doc("d-bound").set({ firmId: "firm-a", documentId: "d-bound", matterId: null })
+    await db.collection("document_workflow").doc("d-loose").set({ firmId: "firm-a", documentId: "d-loose", matterId: null })
+    await db.collection("document_versions").doc("v-stale").set({
+      firmId: "firm-a",
+      documentId: "d-bound",
+      matterId: null,
+      classification: "internal",
+    })
+
+    const dry = convertCli(["--project", projectId], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(dry.status, dry.text).toBe(0)
+    expect(dry.text).toContain("dry-run pending=2")
+    expect(dry.text).toContain("summary pending=2")
+    expect((await db.collection("document_workflow").doc("d-bound").get()).data()?.matterId).toBeNull()
+
+    const applied = convertCli(["--project", projectId, "--apply"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(applied.status, applied.text).toBe(0)
+    expect((await db.collection("document_workflow").doc("d-bound").get()).data()?.matterId).toBe("m-1")
+    expect((await db.collection("document_versions").doc("v-stale").get()).data()?.matterId).toBe("m-1")
+    expect((await db.collection("document_workflow").doc("d-loose").get()).data()?.matterId).toBeNull()
+
+    const again = convertCli(["--project", projectId, "--expect-zero"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(again.status, again.text).toBe(0)
+    expect(again.text).toContain("summary pending=0")
+    expect(again.text).toContain("blocked=0")
   }, 40_000)
 
   it("refuses a non-loopback host and an unknown project without credentials", () => {

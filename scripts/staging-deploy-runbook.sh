@@ -2,14 +2,16 @@
 # Staging precondition order from E2E R2. Each step re-runs every earlier
 # check. A state file is a log only: a pre-seeded "passed" status is ignored.
 #   terraform-stage-1 -> pg-roles -> env -> preflight -> firestore ->
-#   restricted-labels-dry-run -> restricted-labels-apply -> firestore-rules ->
-#   functions -> load-balancer -> vercel-build
+#   restricted-labels-dry-run -> restricted-labels-apply -> restricted-labels-verify ->
+#   convert-copies-dry-run -> convert-copies-apply -> convert-copies-verify ->
+#   firestore-rules -> functions -> load-balancer -> vercel-build
 # --project and --profile select the Firebase project and the deploy profile.
-# --apply is refused wherever it appears. The restricted-row label apply step
-# is not that flag: it needs --confirm set to the same project id.
-# firestore-rules refuses unless --marker is an apply marker for that project
-# or a verification whose pending count is 0. This script does not call
-# terraform apply, psql, firebase deploy, the label stamp, or next build.
+# --apply is refused wherever it appears. Each backfill apply step is not that
+# flag: it needs --confirm set to the same project id.
+# firestore-rules refuses unless both re-dry-run markers are real-project
+# verifications with a zero count. --marker is the label re-dry-run.
+# --convert-marker is the convert backfill re-dry-run. This script does not call
+# terraform apply, psql, firebase deploy, either backfill, or next build.
 # Firestore READY and TTL ACTIVE are live gcloud reads. The load balancer
 # describes the api function before it prints a backend command.
 set -euo pipefail
@@ -27,6 +29,7 @@ PROFILE="${SIKANDER_DEPLOY_PROFILE:-staging}"
 FUNCTIONS_ENV=""
 CONFIRM=""
 MARKER=""
+CONVERT_MARKER=""
 ALLOW_PRODUCTION=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -37,6 +40,7 @@ while [ $# -gt 0 ]; do
     --functions-env) FUNCTIONS_ENV="$2"; shift 2 ;;
     --confirm) CONFIRM="$2"; shift 2 ;;
     --marker) MARKER="$2"; shift 2 ;;
+    --convert-marker) CONVERT_MARKER="$2"; shift 2 ;;
     --allow-production) ALLOW_PRODUCTION=1; shift ;;
     --dry-run) shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -288,13 +292,62 @@ PY
       fi
       echo "restricted-row label apply (not executed): npm run backfill:restricted-row-labels -- --project ${PROJECT} --apply --confirm ${PROJECT}${production_flag}${marker_flag}"
       ;;
-    firestore-rules)
+    restricted-labels-verify)
       require_restricted_label_project
       if [ -z "$MARKER" ]; then
         echo "restricted-row label marker refused: missing" >&2
         exit 1
       fi
       "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-restricted-label-marker.ts" --project "$PROJECT" --marker "$MARKER"
+      echo "restricted-row label re-dry-run is 0"
+      echo "restricted-row label re-dry-run (not executed): npm run backfill:restricted-row-labels -- --project ${PROJECT} --expect-zero --marker ${MARKER}"
+      ;;
+    convert-copies-dry-run)
+      require_restricted_label_project
+      if [ "$ALLOW_PRODUCTION" = "1" ]; then
+        echo "convert backfill dry-run (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT} --allow-production"
+      else
+        echo "convert backfill dry-run (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT}"
+      fi
+      ;;
+    convert-copies-apply)
+      require_restricted_label_project
+      if [ "$CONFIRM" != "$PROJECT" ]; then
+        echo "convert backfill apply needs the operator confirmation" >&2
+        exit 1
+      fi
+      production_flag=""
+      if [ "$ALLOW_PRODUCTION" = "1" ]; then
+        production_flag=" --allow-production"
+      fi
+      marker_flag=""
+      if [ -n "$CONVERT_MARKER" ]; then
+        marker_flag=" --marker ${CONVERT_MARKER}"
+      fi
+      echo "convert backfill apply (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT} --apply --confirm ${PROJECT}${production_flag}${marker_flag}"
+      ;;
+    convert-copies-verify)
+      require_restricted_label_project
+      if [ -z "$CONVERT_MARKER" ]; then
+        echo "convert backfill marker refused: missing" >&2
+        exit 1
+      fi
+      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-convert-copy-marker.ts" --project "$PROJECT" --marker "$CONVERT_MARKER"
+      echo "convert backfill re-dry-run is 0"
+      echo "convert backfill re-dry-run (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT} --expect-zero --marker ${CONVERT_MARKER}"
+      ;;
+    firestore-rules)
+      require_restricted_label_project
+      if [ -z "$MARKER" ]; then
+        echo "restricted-row label marker refused: missing" >&2
+        exit 1
+      fi
+      if [ -z "$CONVERT_MARKER" ]; then
+        echo "convert backfill marker refused: missing" >&2
+        exit 1
+      fi
+      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-restricted-label-marker.ts" --project "$PROJECT" --marker "$MARKER"
+      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-convert-copy-marker.ts" --project "$PROJECT" --marker "$CONVERT_MARKER"
       echo "firestore rules deploy command (not executed): npx firebase-tools@15.36.0 deploy --only firestore:rules --project ${PROJECT}"
       ;;
     functions)
@@ -340,7 +393,7 @@ PY
 
 known=0
 priors=()
-for name in terraform-stage-1 pg-roles env preflight firestore restricted-labels-dry-run restricted-labels-apply firestore-rules functions load-balancer vercel-build; do
+for name in terraform-stage-1 pg-roles env preflight firestore restricted-labels-dry-run restricted-labels-apply restricted-labels-verify convert-copies-dry-run convert-copies-apply convert-copies-verify firestore-rules functions load-balancer vercel-build; do
   if [ "$name" = "$STEP" ]; then
     known=1
     break

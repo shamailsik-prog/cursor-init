@@ -4,7 +4,7 @@
  * in infra/deploy-manifest.json, or the production id with --allow-production.
  * --apply on a real project also needs --confirm equal to that project id.
  * The rules deploy accepts a marker only when this module recorded a real-project
- * apply, or a real-project verification whose pending count is 0.
+ * re-dry-run whose pending, skipped, and unlabeled counts are all 0.
  */
 import { readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs"
 import { dirname, resolve } from "node:path"
@@ -31,13 +31,15 @@ export type RestrictedLabelMarker = {
   pending: number
   written: number
   skipped: number
+  /** Rows whose stored classification is missing or not a known label. */
+  unlabeled: number
   batches: number
   byCollection: RestrictedLabelCollectionCounts
 }
 
 export type RestrictedLabelMarkerDecision =
   | { ok: true }
-  | { ok: false; reason: "missing" | "parse" | "kind" | "project" | "mode" | "pending" | "shape" }
+  | { ok: false; reason: "missing" | "parse" | "kind" | "project" | "mode" | "pending" | "skipped" | "unlabeled" | "shape" }
 
 const MARKER_KINDS = new Set(["restricted-row-label-apply", "restricted-row-label-verify"])
 
@@ -82,7 +84,8 @@ export function loadRestrictedLabelProjects(manifest?: unknown): RestrictedLabel
 export function resolveRestrictedLabelTarget(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
-  projects?: RestrictedLabelProjects
+  projects?: RestrictedLabelProjects,
+  scriptName = "backfill-restricted-row-labels"
 ): RestrictedLabelTarget {
   const known = projects ?? loadRestrictedLabelProjects()
   const host = env.FIRESTORE_EMULATOR_HOST
@@ -92,25 +95,29 @@ export function resolveRestrictedLabelTarget(
   }
   const projectId = restrictedLabelFlag(argv, "--project")
   if (!projectId) {
-    throw new Error("backfill-restricted-row-labels requires --project when FIRESTORE_EMULATOR_HOST is unset")
+    throw new Error(`${scriptName} requires --project when FIRESTORE_EMULATOR_HOST is unset`)
   }
   if (known.staging.includes(projectId)) return { mode: "project", projectId, production: false }
   if (known.production.includes(projectId)) {
     if (!argv.includes("--allow-production")) {
-      throw new Error("backfill-restricted-row-labels refuses a production project without --allow-production")
+      throw new Error(`${scriptName} refuses a production project without --allow-production`)
     }
     return { mode: "project", projectId, production: true }
   }
-  throw new Error("backfill-restricted-row-labels refuses a project that is not on the staging allowlist")
+  throw new Error(`${scriptName} refuses a project that is not on the staging allowlist`)
 }
 
 /** Real-project --apply writes nothing unless --confirm is exactly the project id. */
-export function assertRestrictedLabelApplyConfirmed(argv: readonly string[], target: RestrictedLabelTarget): void {
+export function assertRestrictedLabelApplyConfirmed(
+  argv: readonly string[],
+  target: RestrictedLabelTarget,
+  scriptName = "backfill-restricted-row-labels"
+): void {
   if (!argv.includes("--apply")) return
   if (target.mode === "emulator") return
   const confirm = restrictedLabelFlag(argv, "--confirm")
   if (confirm !== target.projectId) {
-    throw new Error("backfill-restricted-row-labels refuses --apply unless --confirm equals the project id")
+    throw new Error(`${scriptName} refuses --apply unless --confirm equals the project id`)
   }
 }
 
@@ -144,11 +151,20 @@ export function assessRestrictedLabelMarker(raw: string, projectId: string): Res
   if (typeof marker.kind !== "string" || !MARKER_KINDS.has(marker.kind)) return { ok: false, reason: "kind" }
   if (marker.projectId !== projectId) return { ok: false, reason: "project" }
   if (marker.mode !== "project") return { ok: false, reason: "mode" }
-  if (!isCount(marker.pending) || !isCount(marker.written) || !isCount(marker.skipped) || !isCount(marker.batches)) {
+  if (
+    !isCount(marker.pending) ||
+    !isCount(marker.written) ||
+    !isCount(marker.skipped) ||
+    !isCount(marker.unlabeled) ||
+    !isCount(marker.batches)
+  ) {
     return { ok: false, reason: "shape" }
   }
   if (!isCollectionCounts(marker.byCollection)) return { ok: false, reason: "shape" }
-  if (marker.kind === "restricted-row-label-verify" && marker.pending !== 0) return { ok: false, reason: "pending" }
+  if (marker.kind !== "restricted-row-label-verify") return { ok: false, reason: "kind" }
+  if (marker.pending !== 0) return { ok: false, reason: "pending" }
+  if (marker.skipped !== 0) return { ok: false, reason: "skipped" }
+  if (marker.unlabeled !== 0) return { ok: false, reason: "unlabeled" }
   return { ok: true }
 }
 

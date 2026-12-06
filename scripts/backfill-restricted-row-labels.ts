@@ -9,6 +9,8 @@
  * above the matter is left.
  *
  * Dry-run by default. It reports the count it would change in each collection and writes nothing.
+ * The process exits 1 when any row is skipped or cannot be labelled, and prints a summary line.
+ * --expect-zero is the re-dry-run: it also exits 1 while any stamp remains.
  * Pass --apply to write. On a real project, --apply also needs --confirm set to the same
  * project id. Writes are batched. Each batch logs one audit line and a resume cursor.
  *
