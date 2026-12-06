@@ -10,6 +10,7 @@
  * plus the document's label, as the floor. document_versions and committee_outputs are not stamped:
  * every writer sets classification. The dry-run still counts rows whose label is missing or unknown.
  */
+import { createHash } from "node:crypto"
 import { clearanceCovers, higherClassification, isClassification, type Classification } from "@/platform/p1/types"
 
 export const RESTRICTED_ROW_COLLECTIONS = [
@@ -22,7 +23,7 @@ export const RESTRICTED_ROW_COLLECTIONS = [
   "jobs",
 ] as const
 
-/** Writers always set classification. The dry-run counts a missing or unknown label and writes nothing. */
+/** Writers always set classification. The dry-run counts a missing or unknown label and writes nothing unless --repair-observed is set. */
 export const OBSERVED_LABEL_COLLECTIONS = ["document_versions", "committee_outputs"] as const
 
 export type ObservedLabelCollection = (typeof OBSERVED_LABEL_COLLECTIONS)[number]
@@ -51,6 +52,15 @@ export type DerivedLabelPatch = {
   setMatterId?: string | null
 }
 
+export type ObservedRepairStamp = {
+  collection: ObservedLabelCollection
+  id: string
+  classification: Classification
+  documentId?: string
+  matterId?: string
+  documentIds?: readonly string[]
+}
+
 export type RestrictedLabelPlan = {
   stamps: RestrictedLabelStamp[]
   alreadyLabeled: string[]
@@ -58,6 +68,8 @@ export type RestrictedLabelPlan = {
   /** Rows whose stored classification is missing or not a known label, before any write. */
   unlabeled: string[]
   observed: Record<ObservedLabelCollection, { unlabeled: number; labeled: number }>
+  /** Unlabeled document_versions and committee_outputs that --repair-observed can fill. */
+  repairStamps: ObservedRepairStamp[]
 }
 
 export type RestrictedLabelInput = {
@@ -212,6 +224,61 @@ export function jobLabelPatch(
   return patch
 }
 
+/**
+ * A version's repair label is the same-firm document's label, raised to that document's matter.
+ * Null when neither source has a known label.
+ */
+export function documentVersionRepairLabel(
+  row: RestrictedLabelRow,
+  document: Record<string, unknown> | undefined,
+  matters: ReadonlyMap<string, Record<string, unknown>>
+): Classification | null {
+  const firmId = firmIdOf(row.data)
+  if (!firmId || !document || firmIdOf(document) !== firmId) return null
+  const labels: Classification[] = []
+  const docLabel = knownLabel(document.classification)
+  if (docLabel) labels.push(docLabel)
+  const matter = matterIdState(document)
+  if (matter?.value) {
+    const stored = matters.get(matter.value)
+    if (stored && firmIdOf(stored) === firmId) {
+      const label = knownLabel(stored.classification)
+      if (label) labels.push(label)
+    }
+  }
+  return strictest(labels) ?? null
+}
+
+/**
+ * A committee row's repair label is its matter, or the strictest same-firm document it names.
+ * Null when neither source has a known label.
+ */
+export function committeeOutputRepairLabel(
+  row: RestrictedLabelRow,
+  documents: ReadonlyMap<string, Record<string, unknown>>,
+  matters: ReadonlyMap<string, Record<string, unknown>>
+): Classification | null {
+  const firmId = firmIdOf(row.data)
+  if (!firmId) return null
+  const labels: Classification[] = []
+  if (typeof row.data.matterId === "string" && row.data.matterId.length > 0) {
+    const matter = matters.get(row.data.matterId)
+    if (matter && firmIdOf(matter) === firmId) {
+      const label = knownLabel(matter.classification)
+      if (label) labels.push(label)
+    }
+  }
+  const ids = Array.isArray(row.data.documentIds) ? row.data.documentIds : []
+  for (const id of ids) {
+    if (typeof id !== "string") continue
+    const document = documents.get(id)
+    if (!document || firmIdOf(document) !== firmId) continue
+    const label = knownLabel(document.classification)
+    if (label) labels.push(label)
+  }
+  return strictest(labels) ?? null
+}
+
 function emptyObserved(): RestrictedLabelPlan["observed"] {
   return {
     document_versions: { unlabeled: 0, labeled: 0 },
@@ -219,7 +286,10 @@ function emptyObserved(): RestrictedLabelPlan["observed"] {
   }
 }
 
-export function planRestrictedRowLabelBackfill(input: RestrictedLabelInput): RestrictedLabelPlan {
+export function planRestrictedRowLabelBackfill(
+  input: RestrictedLabelInput,
+  options: { repairObserved?: boolean } = {}
+): RestrictedLabelPlan {
   const matters = new Map(input.matters.map((row) => [row.id, row.data]))
   const documents = new Map((input.documents ?? []).map((row) => [row.id, row.data]))
   const entities = new Map((input.entities ?? []).map((row) => [row.id, row.data]))
@@ -227,6 +297,7 @@ export function planRestrictedRowLabelBackfill(input: RestrictedLabelInput): Res
   const alreadyLabeled: string[] = []
   const skipped: string[] = []
   const unlabeled: string[] = []
+  const repairStamps: ObservedRepairStamp[] = []
   const groups: Array<[RestrictedRowCollection, readonly RestrictedLabelRow[]]> = [
     ["matter_members", input.matterMembers],
     ["follow_ups", input.followUps],
@@ -313,14 +384,35 @@ export function planRestrictedRowLabelBackfill(input: RestrictedLabelInput): Res
     ["committee_outputs", input.committeeOutputs ?? []],
   ] as const) {
     for (const row of rows) {
-      if (isClassification(row.data.classification)) observed[name].labeled += 1
-      else {
-        observed[name].unlabeled += 1
-        unlabeled.push(rowKey(name, row.id))
+      if (isClassification(row.data.classification)) {
+        observed[name].labeled += 1
+        continue
       }
+      const documentId = typeof row.data.documentId === "string" && row.data.documentId.length > 0 ? row.data.documentId : undefined
+      const classification =
+        name === "document_versions"
+          ? documentVersionRepairLabel(row, documentId ? documents.get(documentId) : undefined, matters)
+          : committeeOutputRepairLabel(row, documents, matters)
+      if (options.repairObserved && classification) {
+        const documentIds = Array.isArray(row.data.documentIds)
+          ? row.data.documentIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+          : undefined
+        repairStamps.push({
+          collection: name,
+          id: row.id,
+          classification,
+          ...(documentId ? { documentId } : {}),
+          ...(typeof row.data.matterId === "string" && row.data.matterId.length > 0 ? { matterId: row.data.matterId } : {}),
+          ...(documentIds && documentIds.length > 0 ? { documentIds } : {}),
+        })
+        observed[name].labeled += 1
+        continue
+      }
+      observed[name].unlabeled += 1
+      unlabeled.push(rowKey(name, row.id))
     }
   }
-  return { stamps, alreadyLabeled, skipped, unlabeled, observed }
+  return { stamps, alreadyLabeled, skipped, unlabeled, observed, repairStamps }
 }
 
 export type RestrictedLabelCollectionCounts = Record<
@@ -371,6 +463,12 @@ export function formatRestrictedRowLabelDryRun(plan: RestrictedLabelPlan): strin
       `[backfill-restricted-row-labels] unlabeled ${collection}=${row.unlabeled} labeled=${row.labeled}`
     )
   }
+  if (plan.repairStamps.length > 0) {
+    lines.push(`[backfill-restricted-row-labels] repair=${plan.repairStamps.length}`)
+    for (const stamp of plan.repairStamps) {
+      lines.push(`repair ${stamp.collection}/${stamp.id} classification=${stamp.classification}`)
+    }
+  }
   for (const stamp of plan.stamps) {
     const matter = stamp.matterId.length > 0 ? stamp.matterId : "-"
     const matterWrite = stamp.setMatterId === undefined ? "" : ` setMatterId=${stamp.setMatterId === null ? "null" : stamp.setMatterId}`
@@ -380,4 +478,27 @@ export function formatRestrictedRowLabelDryRun(plan: RestrictedLabelPlan): strin
   }
   for (const key of plan.skipped) lines.push(`skip ${key}`)
   return lines.join("\n")
+}
+
+/** Digest of the collections and counts a verify marker must match on the live re-run. */
+export function restrictedLabelPlanDigest(plan: RestrictedLabelPlan): string {
+  const counts = restrictedLabelCountsByCollection(plan)
+  const payload = {
+    pending: plan.stamps.length,
+    skipped: plan.skipped.length,
+    unlabeled: plan.unlabeled.length,
+    repair: plan.repairStamps.length,
+    byCollection: RESTRICTED_ROW_COLLECTIONS.map((name) => ({
+      name,
+      change: counts[name].change,
+      alreadyLabeled: counts[name].alreadyLabeled,
+      skipped: counts[name].skipped,
+    })),
+    observed: OBSERVED_LABEL_COLLECTIONS.map((name) => ({
+      name,
+      unlabeled: plan.observed[name].unlabeled,
+      labeled: plan.observed[name].labeled,
+    })),
+  }
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex")
 }

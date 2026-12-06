@@ -1,13 +1,19 @@
 /**
  * Admin SDK side of the restricted-row label stamp. Lives with the operator scripts:
- * the Next server never imports it. Pages each collection. Refuses a project that is
- * not the Firestore emulator.
+ * the Next server never imports it. Pages each collection.
+ * Emulator mode accepts only 127.0.0.1, localhost, or ::1, and refuses when a real
+ * credential variable is set. A real project is opened by the operator script only
+ * after an explicit credential is present, so this module does not call the metadata server.
  */
 import { FieldPath } from "firebase-admin/firestore"
 import { clearanceCovers, isClassification, type Classification } from "@/platform/p1/types"
+import { REAL_CREDENTIAL_ENV_NAMES } from "./deployMarkerBinding"
 import {
   clientLabelPatch,
+  committeeOutputRepairLabel,
+  documentVersionRepairLabel,
   jobLabelPatch,
+  type ObservedRepairStamp,
   type RestrictedLabelInput,
   type RestrictedLabelRow,
   type RestrictedLabelStamp,
@@ -56,17 +62,33 @@ function emulatorHostname(host: string): string {
 
 function isLoopbackHostname(hostname: string): boolean {
   const host = hostname.trim().toLowerCase()
-  if (host === "localhost" || host === "::1") return true
-  const parts = host.split(".")
-  if (parts.length !== 4 || parts[0] !== "127") return false
-  return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+  return host === "127.0.0.1" || host === "localhost" || host === "::1"
 }
 
-/** Refuses unless the process is pointed at a loopback Firestore emulator. Call this before initializeApp. */
+export function explicitCredentialSet(env: NodeJS.ProcessEnv = process.env): boolean {
+  return REAL_CREDENTIAL_ENV_NAMES.some((name) => {
+    const value = env[name]
+    return typeof value === "string" && value.trim().length > 0
+  })
+}
+
+/** Refuses unless the process is pointed at 127.0.0.1, localhost, or ::1, with no real credential set. Call this before initializeApp. */
 export function assertRestrictedLabelEmulator(env: NodeJS.ProcessEnv = process.env): void {
+  if (explicitCredentialSet(env)) {
+    throw new Error("backfill-restricted-row-labels refuses FIRESTORE_EMULATOR_HOST when a real credential is set")
+  }
   const host = env.FIRESTORE_EMULATOR_HOST
   if (typeof host !== "string" || !isLoopbackHostname(emulatorHostname(host))) {
-    throw new Error("backfill-restricted-row-labels refuses to run unless FIRESTORE_EMULATOR_HOST is a loopback address")
+    throw new Error("backfill-restricted-row-labels refuses to run unless FIRESTORE_EMULATOR_HOST is a loopback address (127.0.0.1, localhost, or ::1)")
+  }
+}
+
+/** A real project needs an explicit credential. Application default and the metadata server are not used. Call this before initializeApp. */
+export function assertRealProjectCredential(env: NodeJS.ProcessEnv = process.env): void {
+  const host = env.FIRESTORE_EMULATOR_HOST
+  if (typeof host === "string" && host.length > 0) return
+  if (!explicitCredentialSet(env)) {
+    throw new Error("backfill-restricted-row-labels refuses a real project with no explicit credential")
   }
 }
 
@@ -270,6 +292,73 @@ export async function stampRestrictedRowLabelBatch(
         continue
       }
       tx.update(entry.rowRef, update)
+      written += 1
+    }
+    return { written, skipped }
+  })
+}
+
+/**
+ * Fills a missing label on document_versions and committee_outputs from the same-firm
+ * document or matter. Re-reads inside the transaction. Writes classification only.
+ */
+export async function stampObservedRepairBatch(
+  db: LabelAdminLike,
+  planned: readonly ObservedRepairStamp[]
+): Promise<{ written: number; skipped: number }> {
+  if (planned.length === 0) return { written: 0, skipped: 0 }
+  return db.runTransaction(async (tx) => {
+    const loaded = []
+    for (const item of planned) {
+      const rowRef = db.collection(item.collection).doc(item.id)
+      const rowSnap = await tx.get(rowRef)
+      const documentIds = item.collection === "document_versions" ? (item.documentId ? [item.documentId] : []) : [...(item.documentIds ?? [])]
+      const documentSnaps = []
+      for (const documentId of documentIds) {
+        documentSnaps.push(await tx.get(db.collection("documents").doc(documentId)))
+      }
+      const matterIds = new Set<string>()
+      if (item.matterId) matterIds.add(item.matterId)
+      for (const snap of documentSnaps) {
+        const data = dataOf(snap)
+        if (data && typeof data.matterId === "string" && data.matterId.length > 0) matterIds.add(data.matterId)
+      }
+      const matterSnaps = new Map<string, TxSnap>()
+      for (const matterId of matterIds) matterSnaps.set(matterId, await tx.get(db.collection("matters").doc(matterId)))
+      loaded.push({ item, rowRef, rowSnap, documentSnaps, matterSnaps })
+    }
+    let written = 0
+    let skipped = 0
+    for (const entry of loaded) {
+      const row = dataOf(entry.rowSnap)
+      if (!row) {
+        skipped += 1
+        continue
+      }
+      const documents = new Map<string, Record<string, unknown>>()
+      entry.documentSnaps.forEach((snap, index) => {
+        const data = dataOf(snap)
+        const id = entry.item.collection === "document_versions" ? entry.item.documentId : entry.item.documentIds?.[index]
+        if (data && id) documents.set(id, data)
+      })
+      const matters = new Map<string, Record<string, unknown>>()
+      for (const [matterId, snap] of entry.matterSnaps) {
+        const data = dataOf(snap)
+        if (data) matters.set(matterId, data)
+      }
+      const classification =
+        entry.item.collection === "document_versions"
+          ? documentVersionRepairLabel(
+              { id: entry.item.id, data: row },
+              entry.item.documentId ? documents.get(entry.item.documentId) : undefined,
+              matters
+            )
+          : committeeOutputRepairLabel({ id: entry.item.id, data: row }, documents, matters)
+      if (!classification || classification !== entry.item.classification) {
+        skipped += 1
+        continue
+      }
+      tx.update(entry.rowRef, { classification })
       written += 1
     }
     return { written, skipped }

@@ -7,11 +7,15 @@
 #   firestore-rules -> functions -> load-balancer -> vercel-build
 # --project and --profile select the Firebase project and the deploy profile.
 # --apply is refused wherever it appears. Each backfill apply step is not that
-# flag: it needs --confirm set to the same project id.
-# firestore-rules refuses unless both re-dry-run markers are real-project
-# verifications with a zero count. --marker is the label re-dry-run.
-# --convert-marker is the convert backfill re-dry-run. This script does not call
-# terraform apply, psql, firebase deploy, either backfill, or next build.
+# flag: executing it needs --confirm set to the same project id. A later step
+# can print the apply command without that confirmation.
+# firestore-rules re-runs both dry-runs. It prints the deploy command only when
+# both live re-runs report pending 0. --marker is the label re-dry-run.
+# --convert-marker is the convert backfill re-dry-run. Printing the rules
+# command does not need --confirm. This script does not call terraform apply,
+# psql, firebase deploy, or next build. A resume immediately after SIGKILL
+# can hit a Firestore transaction lock timeout. Wait about 20 seconds and
+# retry the same cursor.
 # Firestore READY and TTL ACTIVE are live gcloud reads. The load balancer
 # describes the api function before it prints a backend command.
 set -euo pipefail
@@ -271,17 +275,13 @@ PY
     restricted-labels-dry-run)
       require_restricted_label_project
       if [ "$ALLOW_PRODUCTION" = "1" ]; then
-        echo "restricted-row label dry-run (not executed): npm run backfill:restricted-row-labels -- --project ${PROJECT} --allow-production"
+        echo "restricted-row label dry-run (not executed): npm run backfill:restricted-row-labels -- --project ${PROJECT} --allow-production --confirm ${PROJECT}"
       else
         echo "restricted-row label dry-run (not executed): npm run backfill:restricted-row-labels -- --project ${PROJECT}"
       fi
       ;;
     restricted-labels-apply)
       require_restricted_label_project
-      if [ "$CONFIRM" != "$PROJECT" ]; then
-        echo "restricted-row label apply needs the operator confirmation" >&2
-        exit 1
-      fi
       production_flag=""
       if [ "$ALLOW_PRODUCTION" = "1" ]; then
         production_flag=" --allow-production"
@@ -289,6 +289,12 @@ PY
       marker_flag=""
       if [ -n "$MARKER" ]; then
         marker_flag=" --marker ${MARKER}"
+      fi
+      if [ "$CONFIRM" != "$PROJECT" ]; then
+        if [ "$name" = "$STEP" ]; then
+          echo "restricted-row label apply needs the operator confirmation" >&2
+          exit 1
+        fi
       fi
       echo "restricted-row label apply (not executed): npm run backfill:restricted-row-labels -- --project ${PROJECT} --apply --confirm ${PROJECT}${production_flag}${marker_flag}"
       ;;
@@ -298,24 +304,18 @@ PY
         echo "restricted-row label marker refused: missing" >&2
         exit 1
       fi
-      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-restricted-label-marker.ts" --project "$PROJECT" --marker "$MARKER"
-      echo "restricted-row label re-dry-run is 0"
-      echo "restricted-row label re-dry-run (not executed): npm run backfill:restricted-row-labels -- --project ${PROJECT} --expect-zero --marker ${MARKER}"
+      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-restricted-label-marker.ts" --project "$PROJECT" --marker "$MARKER" --static
       ;;
     convert-copies-dry-run)
       require_restricted_label_project
       if [ "$ALLOW_PRODUCTION" = "1" ]; then
-        echo "convert backfill dry-run (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT} --allow-production"
+        echo "convert backfill dry-run (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT} --allow-production --confirm ${PROJECT}"
       else
         echo "convert backfill dry-run (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT}"
       fi
       ;;
     convert-copies-apply)
       require_restricted_label_project
-      if [ "$CONFIRM" != "$PROJECT" ]; then
-        echo "convert backfill apply needs the operator confirmation" >&2
-        exit 1
-      fi
       production_flag=""
       if [ "$ALLOW_PRODUCTION" = "1" ]; then
         production_flag=" --allow-production"
@@ -323,6 +323,12 @@ PY
       marker_flag=""
       if [ -n "$CONVERT_MARKER" ]; then
         marker_flag=" --marker ${CONVERT_MARKER}"
+      fi
+      if [ "$CONFIRM" != "$PROJECT" ]; then
+        if [ "$name" = "$STEP" ]; then
+          echo "convert backfill apply needs the operator confirmation" >&2
+          exit 1
+        fi
       fi
       echo "convert backfill apply (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT} --apply --confirm ${PROJECT}${production_flag}${marker_flag}"
       ;;
@@ -332,9 +338,7 @@ PY
         echo "convert backfill marker refused: missing" >&2
         exit 1
       fi
-      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-convert-copy-marker.ts" --project "$PROJECT" --marker "$CONVERT_MARKER"
-      echo "convert backfill re-dry-run is 0"
-      echo "convert backfill re-dry-run (not executed): npm run backfill:convert-document-copies -- --project ${PROJECT} --expect-zero --marker ${CONVERT_MARKER}"
+      "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-convert-copy-marker.ts" --project "$PROJECT" --marker "$CONVERT_MARKER" --static
       ;;
     firestore-rules)
       require_restricted_label_project
@@ -348,6 +352,8 @@ PY
       fi
       "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-restricted-label-marker.ts" --project "$PROJECT" --marker "$MARKER"
       "$ROOT/node_modules/.bin/tsx" "$ROOT/scripts/check-convert-copy-marker.ts" --project "$PROJECT" --marker "$CONVERT_MARKER"
+      echo "restricted-row label re-dry-run is 0"
+      echo "convert backfill re-dry-run is 0"
       echo "firestore rules deploy command (not executed): npx firebase-tools@15.36.0 deploy --only firestore:rules --project ${PROJECT}"
       ;;
     functions)

@@ -8,8 +8,10 @@ import {
   planConvertCopyBackfill,
   type ConvertCopyInput,
 } from "@/platform/persistence/convertCopyBackfill"
+import { convertCopyPlanDigest } from "@/platform/persistence/convertCopyBackfill"
 import { convertCopyExitCode, runConvertCopyBackfill } from "../scripts/lib/convertCopyBackfillCli"
 import { assessConvertCopyMarker } from "../scripts/lib/convertCopyBackfillMarker"
+import { currentMarkerBinding, currentMarkerContext } from "../scripts/lib/deployMarkerBinding"
 import { stampConvertCopyBatch } from "../scripts/lib/convertCopyBackfillAdmin"
 
 const row = (id: string, data: Record<string, unknown>) => ({ id, data })
@@ -147,6 +149,7 @@ describe("stampConvertCopyBatch", () => {
 })
 
 describe("assessConvertCopyMarker", () => {
+  const digest = convertCopyPlanDigest({ stamps: [], alreadySet: [], left: ["document_workflow/d-loose"], blocked: [] })
   const clear = {
     kind: "convert-copy-verify" as const,
     mode: "project" as const,
@@ -156,10 +159,18 @@ describe("assessConvertCopyMarker", () => {
     blocked: 0,
     left: 1,
     batches: 0,
+    ...currentMarkerBinding(digest),
   }
+  const live = { pending: 0, blocked: 0, left: 1, planDigest: digest }
 
-  it("accepts only a real-project re-dry-run whose pending and blocked counts are 0", () => {
-    expect(assessConvertCopyMarker(JSON.stringify(clear), "sikander-legal-os-stg").ok).toBe(true)
+  it("accepts a real-project re-dry-run only when pending, blocked, and left match the live plan", () => {
+    expect(
+      assessConvertCopyMarker(JSON.stringify(clear), { ...currentMarkerContext(), projectId: clear.projectId, live }).ok
+    ).toBe(true)
+    expect(assessConvertCopyMarker(JSON.stringify(clear), "sikander-legal-os-stg")).toEqual({ ok: false, reason: "commit" })
+    expect(
+      assessConvertCopyMarker(JSON.stringify(clear), { ...currentMarkerContext(), projectId: clear.projectId })
+    ).toEqual({ ok: false, reason: "live" })
     expect(assessConvertCopyMarker(JSON.stringify({ ...clear, pending: 1 }), "sikander-legal-os-stg")).toEqual({
       ok: false,
       reason: "pending",
@@ -172,5 +183,38 @@ describe("assessConvertCopyMarker", () => {
       ok: false,
       reason: "mode",
     })
+    expect(
+      assessConvertCopyMarker(JSON.stringify(clear), {
+        ...currentMarkerContext(),
+        projectId: clear.projectId,
+        live: { ...live, left: 0 },
+      })
+    ).toEqual({ ok: false, reason: "left" })
+  })
+
+  it("an apply marker records the full pending count when a resume cursor skips rows", async () => {
+    const loaded = input({
+      documents: [
+        row("d-a", { firmId: "firm-a", matterId: "m-1" }),
+        row("d-b", { firmId: "firm-a", matterId: "m-1" }),
+      ],
+      documentWorkflow: [
+        row("d-a", { firmId: "firm-a", documentId: "d-a", matterId: null }),
+        row("d-b", { firmId: "firm-a", documentId: "d-b", matterId: null }),
+      ],
+    })
+    const recorded: Array<{ pending: number; kind: string; left: number }> = []
+    await runConvertCopyBackfill(
+      ["--apply", "--resume-after", "document_workflow/d-b"],
+      {
+        load: async () => loaded,
+        stampBatch: async () => ({ written: 0, blocked: 0 }),
+        recordMarker: (marker) => recorded.push(marker),
+      },
+      { target: { mode: "project", projectId: "sikander-legal-os-stg", production: false } }
+    )
+    expect(recorded[0]?.kind).toBe("convert-copy-apply")
+    expect(recorded[0]?.pending).toBe(2)
+    expect(recorded[0]?.left).toBeGreaterThanOrEqual(0)
   })
 })

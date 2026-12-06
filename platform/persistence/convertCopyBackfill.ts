@@ -7,6 +7,7 @@
  * A document that is still loose is left. A missing document is left. Conflicting
  * or unreadable matter ids are blocked and nothing is written for that row.
  */
+import { createHash } from "node:crypto"
 import type { RestrictedLabelRow } from "@/platform/persistence/restrictedRowLabelBackfill"
 
 export const CONVERT_COPY_COLLECTIONS = [
@@ -216,4 +217,21 @@ export function formatConvertCopyDryRun(plan: ConvertCopyPlan): string {
     `[backfill-convert-document-copies] summary pending=${plan.stamps.length} alreadySet=${plan.alreadySet.length} left=${plan.left.length} blocked=${plan.blocked.length}`
   )
   return lines.join("\n")
+}
+
+/** Digest of the collections and counts, including rows that stay left. */
+export function convertCopyPlanDigest(plan: ConvertCopyPlan): string {
+  const payload = {
+    pending: plan.stamps.length,
+    blocked: plan.blocked.length,
+    left: plan.left.length,
+    alreadySet: plan.alreadySet.length,
+    byCollection: CONVERT_COPY_COLLECTIONS.map((name) => ({
+      name,
+      pending: plan.stamps.filter((stamp) => stamp.collection === name).length,
+      left: plan.left.filter((key) => key.startsWith(`${name}/`)).length,
+      blocked: plan.blocked.filter((key) => key.startsWith(`${name}/`)).length,
+    })),
+  }
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex")
 }

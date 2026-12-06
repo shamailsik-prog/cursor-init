@@ -8,12 +8,15 @@ import {
   formatRestrictedRowLabelDryRun,
   planRestrictedRowLabelBackfill,
   restrictedLabelCountsByCollection,
+  restrictedLabelPlanDigest,
   RESTRICTED_ROW_COLLECTIONS,
   type RestrictedLabelInput,
+  type ObservedRepairStamp,
   type RestrictedLabelPlan,
   type RestrictedLabelStamp,
   type RestrictedRowCollection,
 } from "@/platform/persistence/restrictedRowLabelBackfill"
+import { currentMarkerBinding } from "./deployMarkerBinding"
 import {
   assertRestrictedLabelApplyConfirmed,
   restrictedLabelFlag,
@@ -27,6 +30,7 @@ export type RestrictedLabelCliDeps = {
   load: () => Promise<RestrictedLabelInput>
   stamp: (planned: RestrictedLabelStamp) => Promise<"written" | "skipped">
   stampBatch?: (planned: readonly RestrictedLabelStamp[]) => Promise<{ written: number; skipped: number }>
+  stampRepair?: (planned: readonly ObservedRepairStamp[]) => Promise<{ written: number; skipped: number }>
   log?: (line: string) => void
   recordMarker?: (marker: RestrictedLabelMarker) => void
 }
@@ -34,6 +38,7 @@ export type RestrictedLabelCliDeps = {
 export type RestrictedLabelCliOptions = {
   target?: RestrictedLabelTarget
   batchSize?: number
+  now?: Date
 }
 
 function collectionIndex(collection: string): number {
@@ -87,18 +92,20 @@ function markerFor(
   view: RestrictedLabelPlan,
   written: number,
   skipped: number,
-  batches: number
+  batches: number,
+  now: Date
 ): RestrictedLabelMarker {
   return {
     kind,
     mode: target.mode,
     projectId: markerProjectId(target, argv),
-    pending: kind === "restricted-row-label-verify" ? view.stamps.length : 0,
+    pending: view.stamps.length,
     written,
     skipped,
     unlabeled: view.unlabeled.length,
     batches,
     byCollection: restrictedLabelCountsByCollection(view),
+    ...currentMarkerBinding(restrictedLabelPlanDigest(view), now),
   }
 }
 
@@ -130,7 +137,10 @@ export async function runRestrictedRowLabelBackfill(
   selectRestrictedLabelStamps([], resume)
   const log = deps.log ?? ((line: string) => console.log(line))
   const batchSize = options.batchSize ?? RESTRICTED_LABEL_WRITE_BATCH
-  const plan = planRestrictedRowLabelBackfill(await deps.load())
+  const now = options.now ?? new Date()
+  const plan = planRestrictedRowLabelBackfill(await deps.load(), {
+    repairObserved: argv.includes("--repair-observed"),
+  })
   const selected = selectRestrictedLabelStamps(plan.stamps, resume)
   const view: RestrictedLabelPlan = { ...plan, stamps: selected }
   const expectZero = argv.includes("--expect-zero")
@@ -139,7 +149,7 @@ export async function runRestrictedRowLabelBackfill(
     log(
       `[backfill-restricted-row-labels] summary stamps=${plan.stamps.length} alreadyLabeled=${plan.alreadyLabeled.length} skipped=${plan.skipped.length} unlabeled=${plan.unlabeled.length}`
     )
-    deps.recordMarker?.(markerFor(target, argv, "restricted-row-label-verify", plan, 0, plan.skipped.length, 0))
+    deps.recordMarker?.(markerFor(target, argv, "restricted-row-label-verify", plan, 0, plan.skipped.length, 0, now))
     return restrictedLabelExitCode(plan, 0, expectZero)
   }
   const batches = chunk(selected, batchSize)
@@ -171,13 +181,28 @@ export async function runRestrictedRowLabelBackfill(
       `[backfill-restricted-row-labels] audit batch=${index + 1} size=${batch.length} written=${batchWritten} skipped=${batchSkipped} resumeAfter=${cursor}`
     )
   }
+  if (plan.repairStamps.length > 0) {
+    if (!deps.stampRepair) {
+      skipped += plan.repairStamps.length
+      log(
+        `[backfill-restricted-row-labels] audit batch=repair size=${plan.repairStamps.length} written=0 skipped=${plan.repairStamps.length} resumeAfter=-`
+      )
+    } else {
+      const repaired = await deps.stampRepair(plan.repairStamps)
+      written += repaired.written
+      skipped += repaired.skipped
+      log(
+        `[backfill-restricted-row-labels] audit batch=repair size=${plan.repairStamps.length} written=${repaired.written} skipped=${repaired.skipped} resumeAfter=-`
+      )
+    }
+  }
   log(`[backfill-restricted-row-labels] apply written=${written} skipped=${skipped}`)
   const skippedTotal = plan.skipped.length + skipped
   log(
     `[backfill-restricted-row-labels] summary stamps=${plan.stamps.length} alreadyLabeled=${plan.alreadyLabeled.length} skipped=${skippedTotal} unlabeled=${plan.unlabeled.length} written=${written}`
   )
   deps.recordMarker?.(
-    markerFor(target, argv, "restricted-row-label-apply", plan, written, skippedTotal, batches.length)
+    markerFor(target, argv, "restricted-row-label-apply", plan, written, skippedTotal, batches.length, now)
   )
   return restrictedLabelExitCode(plan, skipped, expectZero)
 }

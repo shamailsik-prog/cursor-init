@@ -5,7 +5,7 @@
  */
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -154,6 +154,49 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("restricted-row label backfill on t
     expect(again.status, again.text).toBe(0)
     expect(again.text).toContain("summary pending=0")
     expect(again.text).toContain("blocked=0")
+  }, 40_000)
+
+  it("A8 re-runs the dry-run and refuses six unlabeled rows that landed after the marker", async () => {
+    const { projectId, db } = isolated()
+    await db.collection("matters").doc("m-priv").set({ firmId: "firm-a", classification: "privileged" })
+    const marker = path.join(mkdtempSync(path.join(tmpdir(), "rlabel-a8-")), "marker.json")
+    const clean = cli(["--project", projectId, "--marker", marker], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(clean.status, clean.text).toBe(0)
+    const produced = JSON.parse(readFileSync(marker, "utf8")) as { mode: string; projectId: string }
+    produced.mode = "project"
+    produced.projectId = projectId
+    writeFileSync(marker, JSON.stringify(produced))
+    const checker = spawnScript("scripts/check-restricted-label-marker.ts", ["--project", projectId, "--marker", marker], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(checker.status, checker.text).toBe(0)
+    expect(checker.text).not.toContain("re-dry-run is 0")
+    for (let index = 0; index < 6; index += 1) {
+      await db.collection("matter_members").doc(`new-${index}`).set({ firmId: "firm-a", matterId: "m-priv" })
+    }
+    const again = spawnScript("scripts/check-restricted-label-marker.ts", ["--project", projectId, "--marker", marker], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(again.status, again.text).not.toBe(0)
+    expect(again.text).toContain("marker refused: live")
+    expect(again.text).not.toContain("re-dry-run is 0")
+  }, 40_000)
+
+  it("repair-observed writes a label from the document and matter and leaves a row with no source", async () => {
+    const { projectId, db } = isolated()
+    await db.collection("matters").doc("m-priv").set({ firmId: "firm-a", classification: "privileged" })
+    await db.collection("documents").doc("d-1").set({ firmId: "firm-a", matterId: "m-priv", classification: "internal" })
+    await db.collection("document_versions").doc("v-open").set({ firmId: "firm-a", documentId: "d-1" })
+    await db.collection("document_versions").doc("v-orphan").set({ firmId: "firm-a" })
+    await db.collection("committee_outputs").doc("co-open").set({ firmId: "firm-a", matterId: "m-priv" })
+    const dry = cli(["--project", projectId, "--repair-observed"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    expect(dry.status, dry.text).toBe(1)
+    expect(dry.text).toContain("repair document_versions/v-open classification=privileged")
+    expect((await db.collection("document_versions").doc("v-open").get()).data()?.classification).toBeUndefined()
+    const applied = cli(
+      ["--project", projectId, "--repair-observed", "--apply"],
+      childEnv(process.env.FIRESTORE_EMULATOR_HOST)
+    )
+    expect(applied.status, applied.text).toBe(1)
+    expect((await db.collection("document_versions").doc("v-open").get()).data()?.classification).toBe("privileged")
+    expect((await db.collection("committee_outputs").doc("co-open").get()).data()?.classification).toBe("privileged")
+    expect((await db.collection("document_versions").doc("v-orphan").get()).data()?.classification).toBeUndefined()
   }, 40_000)
 
   it("refuses a non-loopback host and an unknown project without credentials", () => {

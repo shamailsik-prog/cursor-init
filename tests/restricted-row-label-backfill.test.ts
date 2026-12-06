@@ -11,13 +11,16 @@ import { describe, expect, it } from "vitest"
 import {
   formatRestrictedRowLabelDryRun,
   planRestrictedRowLabelBackfill,
+  restrictedLabelPlanDigest,
   RESTRICTED_ROW_COLLECTIONS,
   type RestrictedLabelCollectionCounts,
   type RestrictedLabelInput,
   type RestrictedLabelRow,
   type RestrictedLabelStamp,
 } from "@/platform/persistence/restrictedRowLabelBackfill"
+import { currentMarkerBinding, currentMarkerContext, MARKER_MAX_AGE_MS } from "../scripts/lib/deployMarkerBinding"
 import {
+  assertRealProjectCredential,
   assertRestrictedLabelEmulator,
   readRestrictedLabelRows,
   stampRestrictedRowLabel,
@@ -449,14 +452,30 @@ describe("restricted-row label reader", () => {
     expect(init).toBeGreaterThan(confirmAt)
     expect(resolver.indexOf("assertRestrictedLabelEmulator(")).toBeGreaterThan(-1)
     expect(resolver.indexOf("assertRestrictedLabelEmulator(")).toBeLessThan(resolver.indexOf('return { mode: "emulator" }'))
+    expect(src.indexOf("assertRealProjectCredential(")).toBeGreaterThan(confirmAt)
+    expect(src.indexOf("assertRealProjectCredential(")).toBeLessThan(init)
+    const runbook = readFileSync(new URL("../scripts/staging-deploy-runbook.sh", import.meta.url), "utf8")
+    const rules = runbook.slice(runbook.indexOf("firestore-rules)"))
+    const checkerAt = rules.indexOf("check-restricted-label-marker.ts")
+    const echoAt = rules.indexOf("re-dry-run is 0")
+    expect(checkerAt).toBeGreaterThan(-1)
+    expect(echoAt).toBeGreaterThan(checkerAt)
+    expect(rules.slice(checkerAt, echoAt)).not.toContain("--static")
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "" })).toThrow(/FIRESTORE_EMULATOR_HOST/)
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" })).not.toThrow()
     for (const host of ["   ", "firestore.googleapis.com", "10.0.0.5:8080", "0.0.0.0:8080", "127.0.0.1.evil.com", "example.com:8080"]) {
       expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).toThrow(/loopback/)
     }
-    for (const host of ["localhost:8080", "[::1]:8080", "127.0.0.2:8080"]) {
+    for (const host of ["localhost:8080", "[::1]:8080"]) {
       expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: host })).not.toThrow()
     }
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.2:8080" })).toThrow(/loopback/)
+    expect(() =>
+      assertRestrictedLabelEmulator({
+        FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+        GOOGLE_APPLICATION_CREDENTIALS: "/tmp/not-read.json",
+      })
+    ).toThrow(/credential/)
   })
 
   it("U17: a dotted host is loopback only when it has four octets", () => {
@@ -467,7 +486,8 @@ describe("restricted-row label reader", () => {
   })
 
   it("U20: an octet above 255 or a non-decimal octet is not loopback", () => {
-    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.255.255.255:8080" })).not.toThrow()
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.255.255.255:8080" })).toThrow(/loopback/)
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" })).not.toThrow()
     for (const host of [
       "127.0.0.256:8080",
       "127.0.0.999:8080",
@@ -485,6 +505,15 @@ describe("restricted-row label reader", () => {
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "LOCALHOST:8080" })).not.toThrow()
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "::1:8080" })).not.toThrow()
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "  127.0.0.1:8080" })).not.toThrow()
+    expect(() =>
+      assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080", FIREBASE_SERVICE_ACCOUNT_JSON: "{}" })
+    ).toThrow(/credential/)
+    expect(() =>
+      assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080", FIREBASE_TOKEN: "tok" })
+    ).toThrow(/credential/)
+    expect(() =>
+      assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080", GOOGLE_APPLICATION_CREDENTIALS: "   " })
+    ).not.toThrow()
     for (const host of [
       "localhost.evil.com:8080",
       "evil.localhost:8080",
@@ -513,6 +542,12 @@ function markerFor(
 ): RestrictedLabelMarker {
   const byCollection = zeroCounts()
   if (pending > 0) byCollection.matter_members.change = pending
+  const empty = planRestrictedRowLabelBackfill({
+    matters: [],
+    matterMembers: [],
+    followUps: [],
+    intimations: [],
+  })
   return {
     kind,
     mode,
@@ -523,6 +558,7 @@ function markerFor(
     unlabeled: 0,
     batches: kind === "restricted-row-label-apply" && pending > 0 ? 1 : 0,
     byCollection,
+    ...currentMarkerBinding(restrictedLabelPlanDigest(empty)),
   }
 }
 
@@ -624,7 +660,7 @@ describe("real-project restricted-row label gate", () => {
     expect(audit[1]).toContain("resumeAfter=matter_members/c")
     expect(recorded[0]?.kind).toBe("restricted-row-label-apply")
     expect(recorded[0]?.mode).toBe("project")
-    expect(recorded[0]?.pending).toBe(0)
+    expect(recorded[0]?.pending).toBe(3)
     expect(recorded[0]?.written).toBe(3)
     expect(assessRestrictedLabelMarker(JSON.stringify(recorded[0]), stagingId)).toEqual({ ok: false, reason: "kind" })
   })
@@ -633,12 +669,14 @@ describe("real-project restricted-row label gate", () => {
     const members = ["a", "b", "c"].map((id) => row(id, { firmId: "firm-a", matterId: "m-priv" }))
     const resumed = harness(input({ matterMembers: members }))
     const target: RestrictedLabelTarget = { mode: "project", projectId: stagingId, production: false }
+    const resumeMarkers: RestrictedLabelMarker[] = []
     await runRestrictedRowLabelBackfill(
       ["--apply", "--confirm", stagingId, "--resume-after", "matter_members/a"],
-      resumed.deps,
+      { ...resumed.deps, recordMarker: (marker) => resumeMarkers.push(marker) },
       { target, batchSize: 10 }
     )
     expect(resumed.writes.map((item) => item.id)).toEqual(["b", "c"])
+    expect(resumeMarkers[0]?.pending).toBe(3)
 
     const failed = harness(input({ matterMembers: members }))
     const recorded: RestrictedLabelMarker[] = []
@@ -672,7 +710,17 @@ describe("real-project restricted-row label gate", () => {
     const verify = markerFor(stagingId, "restricted-row-label-verify", 2)
     expect(assessRestrictedLabelMarker(JSON.stringify(verify), stagingId)).toEqual({ ok: false, reason: "pending" })
     const clear = markerFor(stagingId, "restricted-row-label-verify", 0)
-    expect(assessRestrictedLabelMarker(JSON.stringify(clear), stagingId).ok).toBe(true)
+    expect(
+      assessRestrictedLabelMarker(JSON.stringify(clear), {
+        ...currentMarkerContext(),
+        projectId: stagingId,
+        live: { pending: 0, skipped: 0, unlabeled: 0, planDigest: clear.planDigest },
+      }).ok
+    ).toBe(true)
+    expect(assessRestrictedLabelMarker(JSON.stringify(clear), stagingId)).toEqual({ ok: false, reason: "commit" })
+    expect(
+      assessRestrictedLabelMarker(JSON.stringify(clear), { ...currentMarkerContext(), projectId: stagingId })
+    ).toEqual({ ok: false, reason: "live" })
     expect(assessRestrictedLabelMarker(JSON.stringify({ ...clear, projectId: productionId }), stagingId)).toEqual({
       ok: false,
       reason: "project",
@@ -772,6 +820,125 @@ describe("real-project restricted-row label gate", () => {
       encoding: "utf8",
       timeout: 20_000,
     })
-    expect(checked.status).toBe(0)
+    expect(checked.status).not.toBe(0)
+    const checkedText = `${checked.stdout ?? ""}\n${checked.stderr ?? ""}`
+    expect(checkedText).toContain("credential")
+    expect(checkedText).not.toMatch(/metadata\.google|169\.254\.169\.254/)
+    expect(() => assertRealProjectCredential(env)).toThrow(/explicit credential/)
+
+    const productionDry = spawnSync(tsx, [script, "--project", productionId, "--allow-production"], {
+      cwd: process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(productionDry.status).not.toBe(0)
+    expect(`${productionDry.stdout ?? ""}\n${productionDry.stderr ?? ""}`).toContain("confirm")
+    expect(`${productionDry.stdout ?? ""}\n${productionDry.stderr ?? ""}`).not.toMatch(/metadata\.google|169\.254\.169\.254/)
+  })
+})
+
+describe("verify marker attacks", () => {
+  const projectId = "sikander-legal-os-stg"
+  const nowMs = Date.parse("2026-06-01T00:00:00.000Z")
+
+  function bound(overrides: Partial<RestrictedLabelMarker> = {}): RestrictedLabelMarker {
+    const marker = markerFor(projectId, "restricted-row-label-verify", 0)
+    return { ...marker, recordedAt: new Date(nowMs).toISOString(), ...overrides }
+  }
+
+  function context(marker: RestrictedLabelMarker, live?: { pending: number; skipped: number; unlabeled: number; planDigest: string }) {
+    return {
+      projectId,
+      commitSha: marker.commitSha,
+      rulesSha256: marker.rulesSha256,
+      nowMs,
+      live,
+    }
+  }
+
+  it("P0 a hand-written marker is refused", () => {
+    const handwritten = JSON.stringify({
+      kind: "restricted-row-label-verify",
+      mode: "project",
+      projectId,
+      pending: 0,
+      written: 0,
+      skipped: 0,
+      unlabeled: 0,
+      batches: 0,
+      byCollection: zeroCounts(),
+    })
+    expect(assessRestrictedLabelMarker(handwritten, context(bound()))).toEqual({ ok: false, reason: "shape" })
+  })
+
+  it("A2 a marker dated 2020 is refused", () => {
+    const marker = bound({ recordedAt: "2020-01-01T00:00:00.000Z" })
+    expect(
+      assessRestrictedLabelMarker(JSON.stringify(marker), context(marker, { pending: 0, skipped: 0, unlabeled: 0, planDigest: marker.planDigest }))
+    ).toEqual({ ok: false, reason: "age" })
+  })
+
+  it("refuses a rules-hash mismatch, a commit mismatch, a stale age, and a forged nonce", () => {
+    const marker = bound()
+    const live = { pending: 0, skipped: 0, unlabeled: 0, planDigest: marker.planDigest }
+    expect(assessRestrictedLabelMarker(JSON.stringify({ ...marker, rulesSha256: "b".repeat(64) }), context(marker, live))).toEqual({
+      ok: false,
+      reason: "rules",
+    })
+    expect(assessRestrictedLabelMarker(JSON.stringify({ ...marker, commitSha: "a".repeat(40) }), context(marker, live))).toEqual({
+      ok: false,
+      reason: "commit",
+    })
+    expect(assessRestrictedLabelMarker(JSON.stringify({ ...marker, nonce: "forged" }), context(marker, live))).toEqual({
+      ok: false,
+      reason: "nonce",
+    })
+    const atLimit = bound({ recordedAt: new Date(nowMs - MARKER_MAX_AGE_MS).toISOString() })
+    expect(assessRestrictedLabelMarker(JSON.stringify(atLimit), { ...context(atLimit), live })).toEqual({ ok: true })
+    const past = bound({ recordedAt: new Date(nowMs - MARKER_MAX_AGE_MS - 1).toISOString() })
+    expect(assessRestrictedLabelMarker(JSON.stringify(past), { ...context(past), live })).toEqual({ ok: false, reason: "age" })
+  })
+
+  it("A8 six new unlabeled rows after a clean marker fail the live re-run", () => {
+    const marker = bound()
+    expect(
+      assessRestrictedLabelMarker(JSON.stringify(marker), context(marker, { pending: 6, skipped: 0, unlabeled: 6, planDigest: "c".repeat(64) }))
+    ).toEqual({ ok: false, reason: "live" })
+    expect(
+      assessRestrictedLabelMarker(JSON.stringify(marker), context(marker, { pending: 0, skipped: 0, unlabeled: 0, planDigest: "c".repeat(64) }))
+    ).toEqual({ ok: false, reason: "digest" })
+  })
+})
+
+describe("repair unlabeled document_versions and committee_outputs", () => {
+  it("dry-run then apply fills a label from the document and matter, and leaves a row with no source", async () => {
+    const loaded = input({
+      documents: [row("d-1", { firmId: "firm-a", matterId: "m-priv", classification: "internal" })],
+      documentVersions: [row("v-open", { firmId: "firm-a", documentId: "d-1" }), row("v-orphan", { firmId: "firm-a" })],
+      committeeOutputs: [row("co-open", { firmId: "firm-a", matterId: "m-priv" })],
+    })
+    const idle = planRestrictedRowLabelBackfill(loaded)
+    expect(idle.repairStamps).toEqual([])
+    expect(idle.observed.document_versions.unlabeled).toBe(2)
+    const plan = planRestrictedRowLabelBackfill(loaded, { repairObserved: true })
+    expect(plan.repairStamps).toEqual([
+      expect.objectContaining({ collection: "document_versions", id: "v-open", classification: "privileged" }),
+      expect.objectContaining({ collection: "committee_outputs", id: "co-open", classification: "privileged" }),
+    ])
+    expect(plan.observed.document_versions.unlabeled).toBe(1)
+    expect(plan.unlabeled).toContain("document_versions/v-orphan")
+    const run = harness(loaded)
+    const repaired: string[] = []
+    expect(
+      await runRestrictedRowLabelBackfill(["--repair-observed", "--apply"], {
+        ...run.deps,
+        stampRepair: async (stamps) => {
+          repaired.push(...stamps.map((stamp) => stamp.id))
+          return { written: stamps.length, skipped: 0 }
+        },
+      })
+    ).toBe(1)
+    expect(repaired).toEqual(["v-open", "co-open"])
   })
 })

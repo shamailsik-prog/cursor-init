@@ -4,7 +4,9 @@
  * in infra/deploy-manifest.json, or the production id with --allow-production.
  * --apply on a real project also needs --confirm equal to that project id.
  * The rules deploy accepts a marker only when this module recorded a real-project
- * re-dry-run whose pending, skipped, and unlabeled counts are all 0.
+ * re-dry-run whose pending, skipped, and unlabeled counts are all 0, and the
+ * live re-run still reports those zeros. The marker carries the commit, the
+ * firestore.rules hash, the plan digest, the project id, an ISO timestamp, and a nonce.
  */
 import { readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs"
 import { dirname, resolve } from "node:path"
@@ -13,6 +15,7 @@ import {
   RESTRICTED_ROW_COLLECTIONS,
   type RestrictedLabelCollectionCounts,
 } from "@/platform/persistence/restrictedRowLabelBackfill"
+import { assessMarkerBinding, type MarkerBindingContext, type MarkerBindingFields } from "./deployMarkerBinding"
 import { assertRestrictedLabelEmulator } from "./restrictedRowLabelBackfillAdmin"
 
 export type RestrictedLabelProjects = {
@@ -24,7 +27,7 @@ export type RestrictedLabelTarget =
   | { mode: "emulator" }
   | { mode: "project"; projectId: string; production: boolean }
 
-export type RestrictedLabelMarker = {
+export type RestrictedLabelMarker = MarkerBindingFields & {
   kind: "restricted-row-label-apply" | "restricted-row-label-verify"
   mode: "emulator" | "project"
   projectId: string
@@ -37,9 +40,39 @@ export type RestrictedLabelMarker = {
   byCollection: RestrictedLabelCollectionCounts
 }
 
+export type RestrictedLabelLivePlan = {
+  pending: number
+  skipped: number
+  unlabeled: number
+  planDigest: string
+}
+
+export type RestrictedLabelAssessContext = MarkerBindingContext & {
+  projectId: string
+  live?: RestrictedLabelLivePlan
+}
+
 export type RestrictedLabelMarkerDecision =
   | { ok: true }
-  | { ok: false; reason: "missing" | "parse" | "kind" | "project" | "mode" | "pending" | "skipped" | "unlabeled" | "shape" }
+  | {
+      ok: false
+      reason:
+        | "missing"
+        | "parse"
+        | "kind"
+        | "project"
+        | "mode"
+        | "pending"
+        | "skipped"
+        | "unlabeled"
+        | "shape"
+        | "nonce"
+        | "commit"
+        | "rules"
+        | "age"
+        | "digest"
+        | "live"
+    }
 
 const MARKER_KINDS = new Set(["restricted-row-label-apply", "restricted-row-label-verify"])
 
@@ -107,6 +140,19 @@ export function resolveRestrictedLabelTarget(
   throw new Error(`${scriptName} refuses a project that is not on the staging allowlist`)
 }
 
+/** A production dry-run or apply writes nothing unless --confirm is exactly the project id. */
+export function assertRestrictedLabelProductionConfirmed(
+  argv: readonly string[],
+  target: RestrictedLabelTarget,
+  scriptName = "backfill-restricted-row-labels"
+): void {
+  if (target.mode !== "project" || !target.production) return
+  const confirm = restrictedLabelFlag(argv, "--confirm")
+  if (confirm !== target.projectId) {
+    throw new Error(`${scriptName} refuses a production project unless --confirm equals the project id`)
+  }
+}
+
 /** Real-project --apply writes nothing unless --confirm is exactly the project id. */
 export function assertRestrictedLabelApplyConfirmed(
   argv: readonly string[],
@@ -137,8 +183,35 @@ function isCollectionCounts(value: unknown): value is RestrictedLabelCollectionC
   return true
 }
 
-/** Fail closed. An emulator marker never authorises a rules deploy. */
-export function assessRestrictedLabelMarker(raw: string, projectId: string): RestrictedLabelMarkerDecision {
+function assessContext(projectIdOrContext: string | RestrictedLabelAssessContext): RestrictedLabelAssessContext {
+  if (typeof projectIdOrContext === "string") {
+    return { projectId: projectIdOrContext, commitSha: "", rulesSha256: "", nowMs: Date.now() }
+  }
+  return projectIdOrContext
+}
+
+/** Counts, binding, and project. Does not read Firestore. Ok here is not a rules authorisation. */
+export function assessRestrictedLabelMarkerStatic(
+  raw: string,
+  projectIdOrContext: string | RestrictedLabelAssessContext
+): RestrictedLabelMarkerDecision {
+  return assessRestrictedLabelMarkerBody(raw, assessContext(projectIdOrContext), false)
+}
+
+/** Fail closed. An emulator marker never authorises a rules deploy. Authorisation requires the live plan. */
+export function assessRestrictedLabelMarker(
+  raw: string,
+  projectIdOrContext: string | RestrictedLabelAssessContext
+): RestrictedLabelMarkerDecision {
+  return assessRestrictedLabelMarkerBody(raw, assessContext(projectIdOrContext), true)
+}
+
+function assessRestrictedLabelMarkerBody(
+  raw: string,
+  context: RestrictedLabelAssessContext,
+  requireLive: boolean
+): RestrictedLabelMarkerDecision {
+  const projectId = context.projectId
   if (typeof projectId !== "string" || projectId.length === 0) return { ok: false, reason: "project" }
   let parsed: unknown
   try {
@@ -165,6 +238,14 @@ export function assessRestrictedLabelMarker(raw: string, projectId: string): Res
   if (marker.pending !== 0) return { ok: false, reason: "pending" }
   if (marker.skipped !== 0) return { ok: false, reason: "skipped" }
   if (marker.unlabeled !== 0) return { ok: false, reason: "unlabeled" }
+  const binding = assessMarkerBinding(marker, context)
+  if (!binding.ok) return binding
+  if (!requireLive) return { ok: true }
+  if (!context.live) return { ok: false, reason: "live" }
+  if (context.live.pending !== 0 || context.live.skipped !== 0 || context.live.unlabeled !== 0) {
+    return { ok: false, reason: "live" }
+  }
+  if (context.live.planDigest !== marker.planDigest) return { ok: false, reason: "digest" }
   return { ok: true }
 }
 

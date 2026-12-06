@@ -5,6 +5,7 @@
  */
 import {
   CONVERT_COPY_COLLECTIONS,
+  convertCopyPlanDigest,
   formatConvertCopyDryRun,
   planConvertCopyBackfill,
   type ConvertCopyCollection,
@@ -12,6 +13,7 @@ import {
   type ConvertCopyPlan,
   type ConvertCopyStamp,
 } from "@/platform/persistence/convertCopyBackfill"
+import { currentMarkerBinding } from "./deployMarkerBinding"
 import { restrictedLabelFlag, type RestrictedLabelTarget } from "./restrictedRowLabelBackfillTarget"
 import type { ConvertCopyMarker } from "./convertCopyBackfillMarker"
 
@@ -94,6 +96,7 @@ export async function runConvertCopyBackfill(
       blocked: plan.blocked.length,
       left: plan.left.length,
       batches: 0,
+      ...currentMarkerBinding(convertCopyPlanDigest(plan)),
     })
     return convertCopyExitCode(plan, 0, expectZero)
   }
@@ -121,11 +124,12 @@ export async function runConvertCopyBackfill(
     kind: "convert-copy-apply",
     mode: target.mode,
     projectId: markerProjectId(target, argv),
-      pending: 0,
-      written,
-      blocked: plan.blocked.length + blocked,
+    pending: plan.stamps.length,
+    written,
+    blocked: plan.blocked.length + blocked,
     left: plan.left.length,
     batches: batches.length,
+    ...currentMarkerBinding(convertCopyPlanDigest(plan)),
   })
   return convertCopyExitCode(plan, blocked, expectZero)
 }
