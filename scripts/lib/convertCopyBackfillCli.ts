@@ -89,13 +89,13 @@ export async function runConvertCopyBackfill(
       kind: "convert-copy-verify",
       mode: target.mode,
       projectId: markerProjectId(target, argv),
-      pending: view.stamps.length,
+      pending: plan.stamps.length,
       written: 0,
-      blocked: view.blocked.length,
-      left: view.left.length,
+      blocked: plan.blocked.length,
+      left: plan.left.length,
       batches: 0,
     })
-    return convertCopyExitCode(view, 0, expectZero)
+    return convertCopyExitCode(plan, 0, expectZero)
   }
   const batches = chunk(selected, batchSize)
   let written = 0
@@ -115,17 +115,17 @@ export async function runConvertCopyBackfill(
     )
   }
   log(
-    `[backfill-convert-document-copies] summary pending=${view.stamps.length} alreadySet=${view.alreadySet.length} left=${view.left.length} blocked=${view.blocked.length + blocked} written=${written}`
+    `[backfill-convert-document-copies] summary pending=${plan.stamps.length} alreadySet=${plan.alreadySet.length} left=${plan.left.length} blocked=${plan.blocked.length + blocked} written=${written}`
   )
   deps.recordMarker?.({
     kind: "convert-copy-apply",
     mode: target.mode,
     projectId: markerProjectId(target, argv),
-    pending: 0,
-    written,
-    blocked: view.blocked.length + blocked,
-    left: view.left.length,
+      pending: 0,
+      written,
+      blocked: plan.blocked.length + blocked,
+    left: plan.left.length,
     batches: batches.length,
   })
-  return convertCopyExitCode(view, blocked, expectZero)
+  return convertCopyExitCode(plan, blocked, expectZero)
 }

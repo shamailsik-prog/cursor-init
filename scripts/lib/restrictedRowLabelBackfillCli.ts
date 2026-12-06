@@ -137,10 +137,10 @@ export async function runRestrictedRowLabelBackfill(
   if (!argv.includes("--apply")) {
     log(formatRestrictedRowLabelDryRun(view))
     log(
-      `[backfill-restricted-row-labels] summary stamps=${view.stamps.length} alreadyLabeled=${view.alreadyLabeled.length} skipped=${view.skipped.length} unlabeled=${view.unlabeled.length}`
+      `[backfill-restricted-row-labels] summary stamps=${plan.stamps.length} alreadyLabeled=${plan.alreadyLabeled.length} skipped=${plan.skipped.length} unlabeled=${plan.unlabeled.length}`
     )
-    deps.recordMarker?.(markerFor(target, argv, "restricted-row-label-verify", view, 0, view.skipped.length, 0))
-    return restrictedLabelExitCode(view, 0, expectZero)
+    deps.recordMarker?.(markerFor(target, argv, "restricted-row-label-verify", plan, 0, plan.skipped.length, 0))
+    return restrictedLabelExitCode(plan, 0, expectZero)
   }
   const batches = chunk(selected, batchSize)
   let written = 0
@@ -172,12 +172,12 @@ export async function runRestrictedRowLabelBackfill(
     )
   }
   log(`[backfill-restricted-row-labels] apply written=${written} skipped=${skipped}`)
-  const skippedTotal = view.skipped.length + skipped
+  const skippedTotal = plan.skipped.length + skipped
   log(
-    `[backfill-restricted-row-labels] summary stamps=${view.stamps.length} alreadyLabeled=${view.alreadyLabeled.length} skipped=${skippedTotal} unlabeled=${view.unlabeled.length} written=${written}`
+    `[backfill-restricted-row-labels] summary stamps=${plan.stamps.length} alreadyLabeled=${plan.alreadyLabeled.length} skipped=${skippedTotal} unlabeled=${plan.unlabeled.length} written=${written}`
   )
   deps.recordMarker?.(
-    markerFor(target, argv, "restricted-row-label-apply", view, written, skippedTotal, batches.length)
+    markerFor(target, argv, "restricted-row-label-apply", plan, written, skippedTotal, batches.length)
   )
-  return restrictedLabelExitCode(view, skipped, expectZero)
+  return restrictedLabelExitCode(plan, skipped, expectZero)
 }

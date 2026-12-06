@@ -78,6 +78,35 @@ describe("planConvertCopyBackfill", () => {
     expect(await runConvertCopyBackfill(["--expect-zero"], deps)).toBe(1)
     expect(lines.at(-1)).toContain("summary pending=1")
   })
+
+  it("a resume cursor does not certify the copies it skipped", async () => {
+    const loaded = input({
+      documents: [
+        row("d-a", { firmId: "firm-a", matterId: "m-1" }),
+        row("d-b", { firmId: "firm-a", matterId: "m-1" }),
+      ],
+      documentWorkflow: [
+        row("d-a", { firmId: "firm-a", documentId: "d-a", matterId: null }),
+        row("d-b", { firmId: "firm-a", documentId: "d-b", matterId: null }),
+      ],
+    })
+    const recorded: Array<{ pending: number; kind: string; mode: string; projectId: string }> = []
+    const code = await runConvertCopyBackfill(
+      ["--project", "sikander-legal-os-stg", "--resume-after", "document_workflow/d-a"],
+      {
+        load: async () => loaded,
+        stampBatch: async () => ({ written: 0, blocked: 0 }),
+        recordMarker: (marker) => recorded.push(marker),
+      },
+      { target: { mode: "project", projectId: "sikander-legal-os-stg", production: false } }
+    )
+    expect(code).toBe(0)
+    expect(recorded[0]?.pending).toBe(2)
+    expect(assessConvertCopyMarker(JSON.stringify(recorded[0]), "sikander-legal-os-stg")).toEqual({
+      ok: false,
+      reason: "pending",
+    })
+  })
 })
 
 describe("stampConvertCopyBatch", () => {

@@ -290,6 +290,27 @@ describe("runRestrictedRowLabelBackfill", () => {
     expect(await runRestrictedRowLabelBackfill(["--expect-zero"], pending.deps)).toBe(1)
     expect(pending.lines.at(-1)).toContain("stamps=1")
   })
+
+  it("a resume cursor does not certify the rows it skipped", async () => {
+    const members = ["a", "b"].map((id) => row(id, { firmId: "firm-a", matterId: "m-priv", classification: "internal" }))
+    const run = harness(input({ matterMembers: members }))
+    const recorded: RestrictedLabelMarker[] = []
+    const code = await runRestrictedRowLabelBackfill(
+      ["--project", "sikander-legal-os-stg", "--resume-after", "matter_members/a"],
+      { ...run.deps, recordMarker: (marker) => recorded.push(marker) },
+      { target: { mode: "project", projectId: "sikander-legal-os-stg", production: false } }
+    )
+    expect(code).toBe(0)
+    expect(run.lines.at(-1)).toContain("stamps=2")
+    expect(recorded[0]?.pending).toBe(2)
+    expect(assessRestrictedLabelMarker(JSON.stringify(recorded[0]), "sikander-legal-os-stg")).toEqual({
+      ok: false,
+      reason: "pending",
+    })
+    expect(
+      await runRestrictedRowLabelBackfill(["--resume-after", "matter_members/a", "--expect-zero"], run.deps)
+    ).toBe(1)
+  })
 })
 
 type PageSnap = { id: string; exists: boolean; data(): unknown }
