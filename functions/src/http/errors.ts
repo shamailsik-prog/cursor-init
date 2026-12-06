@@ -21,15 +21,22 @@ export class HttpError extends Error {
 
   /**
    * The JSON `error` object. Every code is `{ code }`. A filing-checklist refusal also
-   * carries `reason` and `missingMandatory`, which are the only extra fields a client sees.
+   * carries `reason` and `missingMandatory`. A field token passed as the message
+   * (a lowercase snake token, not the code itself) is copied to `reason`. A sentence
+   * is not: it stays off the wire.
    */
   toErrorBody(): { code: string; reason?: string; missingMandatory?: string[] } {
-    if (this.code !== "filing_checklist_incomplete" || this.details === undefined) return { code: this.code }
-    return {
-      code: this.code,
-      reason: this.details.reason,
-      missingMandatory: [...this.details.missingMandatory],
+    if (this.code === "filing_checklist_incomplete" && this.details !== undefined) {
+      return {
+        code: this.code,
+        reason: this.details.reason,
+        missingMandatory: [...this.details.missingMandatory],
+      }
     }
+    if (this.message !== this.code && /^[a-z][a-z0-9_]{0,40}$/.test(this.message)) {
+      return { code: this.code, reason: this.message }
+    }
+    return { code: this.code }
   }
 }
 

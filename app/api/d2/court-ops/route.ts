@@ -8,6 +8,7 @@ import { withSession } from "@/platform/http/withSession"
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_COURT_OPS } from "@/platform/authority/f02Routes"
 import { REQUEST_FAILED_CODE, publicErrorMessage } from "@/platform/http/errors"
+import { isNamedClientError, logMappedReason, mappedBody, mapThrown } from "@/platform/http/clientErrorPassthrough"
 import {
   beginIdempotentRequest,
   IdempotencyError,
@@ -435,13 +436,14 @@ async function handlePost(request: Request) {
           reason: parsed.reason ?? "court-ops-resolve",
         })
       } catch (err) {
-        if (err instanceof PublicError && typeof err.status === "number" && err.status !== 400) {
-          return NextResponse.json(
-            { error: err.message, code: err.code ?? REQUEST_FAILED_CODE },
-            { status: err.status }
-          )
+        const mapped = mapThrown(err)
+        if (mapped) {
+          logMappedReason("court-ops", mapped)
+          return NextResponse.json(mappedBody(mapped), { status: mapped.status })
         }
-        throw err
+        if (isNamedClientError(err)) throw err
+        console.error("[api] court-ops: workflow_conflict")
+        return NextResponse.json({ error: "workflow conflict", code: "workflow_conflict" }, { status: 409 })
       }
       const payload = { action: "resolve_workflow", row }
       claim.complete(payload)
@@ -454,6 +456,11 @@ async function handlePost(request: Request) {
     // The idempotency claim is not completed, so the same key may retry once the corpus is back.
     if (err instanceof CorpusUnavailableError) {
       return NextResponse.json({ error: CORPUS_UNAVAILABLE_MESSAGE, code: CORPUS_UNAVAILABLE_CODE }, { status: 503 })
+    }
+    const mapped = mapThrown(err)
+    if (mapped) {
+      logMappedReason("court-ops", mapped)
+      return NextResponse.json(mappedBody(mapped), { status: mapped.status })
     }
     const message = publicErrorMessage(err, "court ops write failed")
     return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })

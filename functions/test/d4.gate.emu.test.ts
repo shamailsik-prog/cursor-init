@@ -1444,7 +1444,7 @@ describe.skipIf(!EMULATORS)("approveDraft (P4-8)", () => {
     await gate(f, f.A, d.draftId, 1)
     expectErr(await apiErrorOf(send(approveApi, f, f.P, { draftId: d.draftId, version: 1 })), 400, "invalid_result_id")
     for (const bad of [null, 42, ["x"], { id: "x" }]) expectErr(await apiErrorOf(approve(f, f.P, d.draftId, 1, { resultId: bad })), 400, "invalid_result_id")
-    expectErr(await apiErrorOf(approve(f, f.A, d.draftId, 1, { resultId: 7 })), 400, "invalid_result_id")
+    expectErr(await apiErrorOf(approve(f, f.A, d.draftId, 1, { resultId: 7 })), 403, "role_not_permitted")
     expect(await draftDoc(d.draftId)).toMatchObject({ status: "draft", locked: false })
     expect(await eventsNamed(f.firmId, d.draftId, "draft.approved")).toHaveLength(0)
   })

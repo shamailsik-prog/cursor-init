@@ -8,6 +8,7 @@ import { withSession } from "@/platform/http/withSession"
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_TENANCY } from "@/platform/authority/f02Routes"
 import { REQUEST_FAILED_CODE, errorResponse, publicErrorMessage } from "@/platform/http/errors"
+import { logMappedReason, mappedBody, mapThrown } from "@/platform/http/clientErrorPassthrough"
 import {
   beginIdempotentRequest,
   IdempotencyError,
@@ -1272,6 +1273,11 @@ async function handleGet(request: Request) {
 
     return NextResponse.json({ error: "unknown view" }, { status: 400 })
   } catch (err) {
+    const mapped = mapThrown(err)
+    if (mapped) {
+      logMappedReason("tenancy", mapped)
+      return NextResponse.json(mappedBody(mapped), { status: mapped.status })
+    }
     const message = publicErrorMessage(err, "tenancy read failed")
     return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
   }
@@ -2782,6 +2788,11 @@ async function handlePost(request: Request) {
     // Every declared write action returned above; update_role was refused before any effect.
     throw new PublicError("unknown action")
   } catch (err) {
+    const mapped = mapThrown(err)
+    if (mapped) {
+      logMappedReason("tenancy", mapped)
+      return NextResponse.json(mappedBody(mapped), { status: mapped.status })
+    }
     const message = publicErrorMessage(err, "tenancy write failed")
     return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
   }

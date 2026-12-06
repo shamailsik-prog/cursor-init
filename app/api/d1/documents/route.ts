@@ -8,6 +8,7 @@ import { withSession, type SessionRouteOptions } from "@/platform/http/withSessi
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_DOCUMENTS } from "@/platform/authority/f02Routes"
 import { REQUEST_FAILED_CODE, publicErrorMessage } from "@/platform/http/errors"
+import { logMappedReason, mappedBody, mapThrown, type MappedClientError } from "@/platform/http/clientErrorPassthrough"
 import { DocumentMalformedError } from "@/platform/d1/documentRecord"
 import {
   beginIdempotentRequest,
@@ -30,7 +31,6 @@ import { getRuntimeRepositories, resolvePersistenceMode } from "@/platform/persi
 import { syncFirmMatters, syncFirmMembers } from "@/platform/persistence/memberSync"
 import {
   assertDocumentObjectIngestAllowed,
-  DocumentObjectConfigurationError,
   getImmutableDocumentObject,
   isSafeDocumentObjectId,
 } from "@/platform/documents/documentObjectStore"
@@ -61,6 +61,11 @@ function requireActor(actorId: string, firmId?: string) {
 }
 
 const DEFAULT_INGEST_CLASSIFICATION: Classification = "privileged"
+
+function mappedResponse(mapped: MappedClientError): NextResponse {
+  logMappedReason("documents", mapped)
+  return NextResponse.json(mappedBody(mapped), { status: mapped.status })
+}
 
 /**
  * Client-sourced ingest channels (L17.3 "default privileged for client-sourced material").
@@ -326,7 +331,11 @@ async function handlePost(request: Request) {
       }
       if (rankOf(classification) < rankOfStoredOrMax(matter.classification)) {
         return NextResponse.json(
-          { error: "document classification cannot be lower than matter classification" },
+          {
+            error: "document classification cannot be lower than matter classification",
+            code: "classification_below_matter",
+            reason: "classification",
+          },
           { status: 400 }
         )
       }
@@ -339,9 +348,8 @@ async function handlePost(request: Request) {
     try {
       assertDocumentObjectIngestAllowed()
     } catch (err) {
-      if (err instanceof DocumentObjectConfigurationError) {
-        return NextResponse.json({ error: err.message, code: "vault_misconfigured" }, { status: 503 })
-      }
+      const mapped = mapThrown(err)
+      if (mapped) return mappedResponse(mapped)
       throw err
     }
     const write = await uploadDocument(store, {
@@ -436,9 +444,8 @@ async function handlePost(request: Request) {
     claim.complete(payload)
     return NextResponse.json({ result: payload, idempotencyKey: key, reused: write.reused })
   } catch (err) {
-    if (err instanceof DocumentObjectConfigurationError) {
-      return NextResponse.json({ error: err.message, code: "vault_misconfigured" }, { status: 503 })
-    }
+    const mapped = mapThrown(err)
+    if (mapped) return mappedResponse(mapped)
     const message = publicErrorMessage(err, "document ingest failed")
     return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
   }

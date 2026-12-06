@@ -974,10 +974,13 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     audit.target = `firms/${caller.firmId}`
     const draftId = parseDraftId(data.draftId)
     const version = parseVersionNumber(data.version)
-    const resultId = parseResultId(data.resultId)
     const sentChecklist = parseReviewChecklist(data.reviewChecklist)
     const filingProduced = parseFilingProduced(data.filingProduced)
     const acknowledgedOverrideId = parseAcknowledgedOverrideId(data.acknowledgedOverrideId)
+    // Associate and clerk are never approvers. A malformed resultId must not hide that.
+    // Checklist and filing shape stay first, so a bad checklist is still a validation error.
+    if (caller.role === "associate" || caller.role === "clerk") throw new HttpError(403, "role_not_permitted")
+    const resultId = parseResultId(data.resultId)
     audit.target = `drafts/${draftId}`
     const { ref, draft } = await loadDraftForCaller(caller, draftId, "draft.approve")
     refuseStale(draft, version)
