@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useConsoleAuth } from "@/app/console-auth-provider"
@@ -22,6 +23,7 @@ export function ConsoleAuthBanner() {
     return (
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
         <span className="text-muted-foreground">Signed in</span>
+        <Link href="/practice">Practice</Link>
         <span className="font-mono">{auth.user?.email ?? auth.user?.uid}</span>
         <span className="text-muted-foreground">Firm</span>
         <span className="font-mono" data-testid="console-firm">

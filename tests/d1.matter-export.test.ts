@@ -24,9 +24,9 @@ import { PROVIDER_KEY_ENV_NAMES, providerKeysPresent } from "@/platform/p1/provi
  */
 
 const GOLDEN_JSON =
-  '{"documents":[{"byteSize":12,"classification":"confidential","contentHash":"hash-live-a","documentId":"doc-a","isImmutable":true,"mimeType":"application/pdf","objectBytesStatus":"available","objectVersion":1,"sourceChannel":"web","uploadedBy":"user-a"},{"byteSize":12,"classification":"internal","contentHash":"hash-live-b","documentId":"doc-b","isImmutable":true,"mimeType":"application/pdf","objectBytesStatus":"available","objectVersion":1,"sourceChannel":"web","uploadedBy":"user-a"}],"filingPackage":null,"hashAlg":"sha256","kind":"record","matter":{"caseNumber":null,"caseNumberStatus":"pending","classification":"internal","clientId":"client-a","conflictCheckId":null,"courtId":"SHC","createdBy":"user-a","firmId":"firm-a","matterId":"matter-a","matterNo":"NHS/2026/0001","stage":"pre_filing","status":"live","title":"Recovery suit"},"schema":"sikander.matter-export.v1"}'
+  '{"documentContentHashAlg":"sha256-firmId-then-bytes","documents":[{"byteSize":12,"classification":"confidential","contentHash":"hash-live-a","documentId":"doc-a","isImmutable":true,"mimeType":"application/pdf","objectBytesStatus":"available","objectVersion":1,"sourceChannel":"web","uploadedBy":"user-a"},{"byteSize":12,"classification":"internal","contentHash":"hash-live-b","documentId":"doc-b","isImmutable":true,"mimeType":"application/pdf","objectBytesStatus":"available","objectVersion":1,"sourceChannel":"web","uploadedBy":"user-a"}],"filingPackage":null,"hashAlg":"sha256","kind":"record","matter":{"caseNumber":null,"caseNumberStatus":"pending","classification":"internal","clientId":"client-a","conflictCheckId":null,"courtId":"SHC","createdBy":"user-a","firmId":"firm-a","matterId":"matter-a","matterNo":"NHS/2026/0001","stage":"pre_filing","status":"live","title":"Recovery suit"},"schema":"sikander.matter-export.v1"}'
 
-const GOLDEN_HASH = "9eba5aeb3b00b7719cf275e7dc144cb82ef89d2ca50755efd9c1218f35d3c958"
+const GOLDEN_HASH = "7549143d332e1b8100d21302535bd6acc67c9657ecf6236c31ad6e1845ed0231"
 
 const matterRaw = {
   firmId: "firm-a",

@@ -32,6 +32,7 @@ import {
   assertDocumentObjectIngestAllowed,
   DocumentObjectConfigurationError,
   getImmutableDocumentObject,
+  isSafeDocumentObjectId,
 } from "@/platform/documents/documentObjectStore"
 import type { SpineRepositories } from "@/platform/persistence/spineRepositories"
 import { summarizeOcrJobs, type OcrJobLike } from "@/services/d1-6/ocrStatus"
@@ -114,6 +115,12 @@ async function handleGet(request: Request) {
   const includeContent = getQuery(DOCUMENTS_SURFACE, url, "includeContent")
   const limit = parseLimit(getQuery(DOCUMENTS_SURFACE, url, "limit"))
   const cursor = parseCursor(getQuery(DOCUMENTS_SURFACE, url, "cursor"))
+
+  if (docId && !isSafeDocumentObjectId(docId)) {
+    // A slash or ".." is a path, not a document id. Reject it before the repository
+    // builds a Firestore reference, which throws and surfaces as 500.
+    return NextResponse.json({ error: "invalid document id" }, { status: 400 })
+  }
 
   if (!userId) {
     return NextResponse.json({ error: "userId is required" }, { status: 400 })

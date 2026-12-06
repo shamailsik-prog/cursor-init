@@ -123,8 +123,12 @@ export function assertDocumentObjectIngestAllowed(): void {
   if (kind === "s3") assertDocumentObjectS3Configuration()
 }
 
+export function isSafeDocumentObjectId(value: string): boolean {
+  return SAFE_SEGMENT.test(value)
+}
+
 export function validateDocumentObjectIdentity(firmId: string, docId: string): void {
-  if (!SAFE_SEGMENT.test(firmId) || !SAFE_SEGMENT.test(docId)) {
+  if (!isSafeDocumentObjectId(firmId) || !isSafeDocumentObjectId(docId)) {
     throw new Error("document object identity failed path safety validation")
   }
 }
