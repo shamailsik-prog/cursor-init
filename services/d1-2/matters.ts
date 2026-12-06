@@ -1,4 +1,4 @@
-import { classificationRank, isClassification, type Classification } from "@/platform/p1/types"
+import { clearanceCovers, isClassification, type Classification } from "@/platform/p1/types"
 import { PublicError } from "@/platform/http/publicError"
 import { decideRestrictedRow } from "@/platform/p5/restrictedRowAccess"
 import type { Matter, SpineStore } from "@/platform/spine/store"
@@ -150,11 +150,7 @@ export function validateMatterAssignee(
       "client and accounts users are not assigned to matters"
     )
   }
-  if (
-    !isClassification(assignee.clearanceLevel) ||
-    !isClassification(matterClassification) ||
-    classificationRank(assignee.clearanceLevel) < classificationRank(matterClassification)
-  ) {
+  if (!clearanceCovers(assignee.clearanceLevel, matterClassification)) {
     throw new MembershipAssignmentError(
       "assignee_clearance",
       "assignee clearance is below the matter classification"

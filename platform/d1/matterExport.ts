@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { classificationRank, isClassification, type Classification } from "@/platform/p1/types"
+import { clearanceCovers, higherClassification, isClassification, type Classification } from "@/platform/p1/types"
 import { readDocumentRecord } from "@/platform/d1/documentRecord"
 import {
   readMatterDocument,
@@ -174,7 +174,6 @@ export function selectExportDocuments(
   rows: readonly { id: string; data: unknown }[],
   scope: { firmId: string; matterId: string; clearance: Classification }
 ): { ok: true; documents: MatterExportDocument[] } | ExportRefusal {
-  const ceiling = classificationRank(scope.clearance)
   const documents: MatterExportDocument[] = []
   for (const row of rows) {
     if (isRetiredDocumentRow(row.data)) continue
@@ -182,7 +181,7 @@ export function selectExportDocuments(
     if (!record || record.firmId !== scope.firmId || record.matterId !== scope.matterId) {
       return { ok: false, status: 409, code: "document_malformed" }
     }
-    if (classificationRank(record.classification) > ceiling) continue
+    if (!clearanceCovers(scope.clearance, record.classification)) continue
     documents.push(projectDocument(record))
   }
   documents.sort((a, b) => a.documentId.localeCompare(b.documentId))
@@ -205,7 +204,7 @@ export function readExportPackage(
   if (typeof row.matterId === "string" && row.matterId !== scope.matterId) return { ok: false, status: 404, code: "not_found" }
   if (row.firmId !== scope.firmId || row.matterId !== scope.matterId) return { ok: false, status: 409, code: "package_malformed" }
   if (!isClassification(row.classification)) return { ok: false, status: 409, code: "package_malformed" }
-  if (classificationRank(row.classification) > classificationRank(scope.clearance)) {
+  if (!clearanceCovers(scope.clearance, row.classification)) {
     return { ok: false, status: 403, code: "clearance" }
   }
   if (typeof row.draftId !== "string" || row.draftId.trim() === "") return { ok: false, status: 409, code: "package_malformed" }
@@ -241,7 +240,7 @@ export function readExportPackage(
 export function highestIncludedClassification(labels: readonly Classification[]): Classification {
   const first = labels[0]
   if (first === undefined) throw new Error("export classification needs a label")
-  return labels.reduce((best, label) => (classificationRank(label) > classificationRank(best) ? label : best), first)
+  return labels.reduce((best, label) => higherClassification(best, label), first)
 }
 
 /**

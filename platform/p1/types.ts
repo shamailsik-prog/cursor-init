@@ -27,3 +27,14 @@ export function classificationRank(label: Classification): number {
   }
   return CLASSIFICATION_RANKS[label]
 }
+
+/** True when both labels are known and the actor's rank is at least the required rank. */
+export function clearanceCovers(actorClearance: unknown, required: unknown): boolean {
+  if (!isClassification(actorClearance) || !isClassification(required)) return false
+  return classificationRank(actorClearance) >= classificationRank(required)
+}
+
+/** The higher of two known labels. Equal ranks keep the first. */
+export function higherClassification(left: Classification, right: Classification): Classification {
+  return classificationRank(right) > classificationRank(left) ? right : left
+}

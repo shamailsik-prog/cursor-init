@@ -1,11 +1,19 @@
 /**
- * Stamp a missing classification onto matter_members, follow_ups and intimation_register
- * from the row's same-firm matter. A stored label is left as it is. A row with no matter,
- * a missing matter, a matter with no label, or a firm mismatch is skipped.
+ * Stamp classification onto matter_members, follow_ups, intimation_register, propositions
+ * and routing_queue from the row's same-firm matter. A missing label is filled from the matter.
+ * A stored label below the matter is raised to it. A stored label at or above the matter is left.
+ * A row with no matter, a missing matter, a matter with no label, a firm mismatch, or an unknown
+ * non-empty label is skipped. A known label whose matter is missing or incomparable stays alreadyLabeled.
  */
-import { isClassification, type Classification } from "@/platform/p1/types"
+import { clearanceCovers, isClassification, type Classification } from "@/platform/p1/types"
 
-export const RESTRICTED_ROW_COLLECTIONS = ["matter_members", "follow_ups", "intimation_register"] as const
+export const RESTRICTED_ROW_COLLECTIONS = [
+  "matter_members",
+  "follow_ups",
+  "intimation_register",
+  "propositions",
+  "routing_queue",
+] as const
 
 export type RestrictedRowCollection = (typeof RESTRICTED_ROW_COLLECTIONS)[number]
 
@@ -29,6 +37,8 @@ export type RestrictedLabelInput = {
   matterMembers: readonly RestrictedLabelRow[]
   followUps: readonly RestrictedLabelRow[]
   intimations: readonly RestrictedLabelRow[]
+  propositions?: readonly RestrictedLabelRow[]
+  routingQueue?: readonly RestrictedLabelRow[]
 }
 
 function rowKey(collection: RestrictedRowCollection, id: string): string {
@@ -37,6 +47,27 @@ function rowKey(collection: RestrictedRowCollection, id: string): string {
 
 function absentLabel(value: unknown): boolean {
   return value === undefined || value === null || value === ""
+}
+
+function comparableMatter(
+  matters: Map<string, Record<string, unknown>>,
+  matterId: unknown,
+  rowFirm: unknown
+): { matterId: string; classification: Classification } | undefined {
+  if (typeof matterId !== "string" || matterId.length === 0) return undefined
+  const matter = matters.get(matterId)
+  const matterLabel = matter?.classification
+  const matterFirm = matter?.firmId
+  if (
+    !matter ||
+    !isClassification(matterLabel) ||
+    typeof matterFirm !== "string" ||
+    matterFirm.length === 0 ||
+    matterFirm !== rowFirm
+  ) {
+    return undefined
+  }
+  return { matterId, classification: matterLabel }
 }
 
 export function planRestrictedRowLabelBackfill(input: RestrictedLabelInput): RestrictedLabelPlan {
@@ -48,39 +79,27 @@ export function planRestrictedRowLabelBackfill(input: RestrictedLabelInput): Res
     ["matter_members", input.matterMembers],
     ["follow_ups", input.followUps],
     ["intimation_register", input.intimations],
+    ["propositions", input.propositions ?? []],
+    ["routing_queue", input.routingQueue ?? []],
   ]
   for (const [collection, rows] of groups) {
     for (const row of rows) {
       const key = rowKey(collection, row.id)
       const stored = row.data.classification
+      const matter = comparableMatter(matters, row.data.matterId, row.data.firmId)
       if (isClassification(stored)) {
-        alreadyLabeled.push(key)
+        if (matter && !clearanceCovers(stored, matter.classification)) {
+          stamps.push({ collection, id: row.id, matterId: matter.matterId, classification: matter.classification })
+        } else {
+          alreadyLabeled.push(key)
+        }
         continue
       }
-      if (!absentLabel(stored)) {
+      if (!absentLabel(stored) || !matter) {
         skipped.push(key)
         continue
       }
-      const matterId = row.data.matterId
-      if (typeof matterId !== "string" || matterId.length === 0) {
-        skipped.push(key)
-        continue
-      }
-      const matter = matters.get(matterId)
-      const matterLabel = matter?.classification
-      const matterFirm = matter?.firmId
-      const rowFirm = row.data.firmId
-      if (
-        !matter ||
-        !isClassification(matterLabel) ||
-        typeof matterFirm !== "string" ||
-        matterFirm.length === 0 ||
-        matterFirm !== rowFirm
-      ) {
-        skipped.push(key)
-        continue
-      }
-      stamps.push({ collection, id: row.id, matterId, classification: matterLabel })
+      stamps.push({ collection, id: row.id, matterId: matter.matterId, classification: matter.classification })
     }
   }
   return { stamps, alreadyLabeled, skipped }

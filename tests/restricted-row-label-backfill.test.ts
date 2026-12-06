@@ -1,7 +1,8 @@
 /**
  * The restricted-row label stamp plans a missing classification from the row's matter
- * and leaves a stored label alone. The test never opens a Firebase project.
+ * and raises a stored label that sits below the matter. The test never opens a Firebase project.
  */
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import {
   planRestrictedRowLabelBackfill,
@@ -9,6 +10,11 @@ import {
   type RestrictedLabelRow,
   type RestrictedLabelStamp,
 } from "@/platform/persistence/restrictedRowLabelBackfill"
+import {
+  assertRestrictedLabelEmulator,
+  readRestrictedLabelRows,
+  stampRestrictedRowLabel,
+} from "../scripts/lib/restrictedRowLabelBackfillAdmin"
 import { runRestrictedRowLabelBackfill } from "../scripts/lib/restrictedRowLabelBackfillCli"
 
 const PROVIDER_KEYS = [
@@ -55,7 +61,7 @@ function input(extra: Partial<RestrictedLabelInput> = {}): RestrictedLabelInput 
 }
 
 describe("planRestrictedRowLabelBackfill", () => {
-  it("stamps a missing label from the same-firm matter and leaves a stored label", () => {
+  it("stamps a missing label from the same-firm matter and raises one stored below it", () => {
     const plan = planRestrictedRowLabelBackfill(
       input({
         matterMembers: [
@@ -68,10 +74,11 @@ describe("planRestrictedRowLabelBackfill", () => {
     )
     expect(plan.stamps).toEqual([
       { collection: "matter_members", id: "m-priv_a", matterId: "m-priv", classification: "privileged" },
+      { collection: "matter_members", id: "m-priv_b", matterId: "m-priv", classification: "privileged" },
       { collection: "follow_ups", id: "fu-1", matterId: "m-priv", classification: "privileged" },
       { collection: "intimation_register", id: "ir-1", matterId: "m-priv", classification: "privileged" },
     ])
-    expect(plan.alreadyLabeled).toEqual(["matter_members/m-priv_b"])
+    expect(plan.alreadyLabeled).toEqual([])
   })
 
   it("skips a missing matter, a firm mismatch, a missing matter label and a null matterId", () => {
@@ -88,6 +95,35 @@ describe("planRestrictedRowLabelBackfill", () => {
     )
     expect(plan.stamps).toEqual([])
     expect(plan.skipped).toEqual(["matter_members/gone", "matter_members/cross", "matter_members/bare", "matter_members/loose"])
+  })
+
+  it("B05 plans a missing label on propositions and routing_queue from the matter", () => {
+    const plan = planRestrictedRowLabelBackfill({
+      ...input(),
+      propositions: [row("prop-1", { firmId: "firm-a", matterId: "m-priv" })],
+      routingQueue: [row("rq-1", { firmId: "firm-a", matterId: "m-priv", classification: null })],
+    } as RestrictedLabelInput)
+    expect(plan.stamps).toEqual([
+      { collection: "propositions", id: "prop-1", matterId: "m-priv", classification: "privileged" },
+      { collection: "routing_queue", id: "rq-1", matterId: "m-priv", classification: "privileged" },
+    ])
+  })
+
+  it("B06 raises a stored label below the matter and leaves one at or above it", () => {
+    const plan = planRestrictedRowLabelBackfill(
+      input({
+        matters: [matter("m-priv", "privileged"), matter("m-in", "internal")],
+        matterMembers: [
+          row("low", { firmId: "firm-a", matterId: "m-priv", classification: "internal" }),
+          row("eq", { firmId: "firm-a", matterId: "m-priv", classification: "privileged" }),
+          row("high", { firmId: "firm-a", matterId: "m-in", classification: "privileged" }),
+        ],
+      })
+    )
+    expect(plan.stamps).toEqual([
+      { collection: "matter_members", id: "low", matterId: "m-priv", classification: "privileged" },
+    ])
+    expect(plan.alreadyLabeled).toEqual(["matter_members/eq", "matter_members/high"])
   })
 
   it("a second plan of stamped rows writes nothing", () => {
@@ -149,5 +185,115 @@ describe("runRestrictedRowLabelBackfill", () => {
     expect(await runRestrictedRowLabelBackfill(["--apply"], run.deps)).toBe(0)
     expect(run.writes).toHaveLength(2)
     expect(run.lines.at(-1)).toContain("written=0")
+  })
+})
+
+type PageSnap = { id: string; exists: boolean; data(): unknown }
+
+function pagedDb(docsByName: Record<string, PageSnap[]>) {
+  const calls: Array<{ name: string; limit: number | null; after?: string }> = []
+  return {
+    calls,
+    collection(name: string) {
+      let limit: number | null = null
+      let after: string | undefined
+      const query = {
+        doc(id: string) {
+          return { name, id }
+        },
+        orderBy() {
+          return query
+        },
+        limit(n: number) {
+          limit = n
+          return query
+        },
+        startAfter(cursor: { id: string }) {
+          after = cursor.id
+          return query
+        },
+        async get() {
+          calls.push({ name, limit, after })
+          const docs = docsByName[name] ?? []
+          if (limit === null) return { docs, size: docs.length }
+          const start = after === undefined ? 0 : docs.findIndex((doc) => doc.id === after) + 1
+          const page = docs.slice(start, start + limit)
+          return { docs: page, size: page.length }
+        },
+      }
+      return query
+    },
+    async runTransaction<T>(fn: (tx: {
+      get(ref: { name: string; id: string }): Promise<{ exists: boolean; data(): unknown }>
+      update(ref: { name: string; id: string }, data: Record<string, unknown>): unknown
+    }) => Promise<T>): Promise<T> {
+      return fn({
+        async get(ref) {
+          const data = (docsByName[ref.name] ?? []).find((doc) => doc.id === ref.id)?.data()
+          return { exists: data !== undefined, data: () => data }
+        },
+        update(ref, data) {
+          const docs = docsByName[ref.name] ?? []
+          const found = docs.find((doc) => doc.id === ref.id)
+          if (found) {
+            const prev = (found.data() ?? {}) as Record<string, unknown>
+            found.data = () => ({ ...prev, ...data })
+          }
+        },
+      })
+    },
+  }
+}
+
+describe("restricted-row label reader", () => {
+  it("B07 pages each collection instead of one unbounded read", async () => {
+    const propositions = Array.from({ length: 5 }, (_, index) => ({
+      id: `prop-${index}`,
+      exists: true,
+      data: () => ({ firmId: "firm-a", matterId: "m-priv" }),
+    }))
+    const db = pagedDb({
+      matters: [{ id: "m-priv", exists: true, data: () => ({ firmId: "firm-a", classification: "privileged" }) }],
+      propositions,
+    })
+    const loaded = await readRestrictedLabelRows(db as never, 2)
+    const propositionReads = db.calls.filter((call) => call.name === "propositions")
+    expect(propositionReads.length).toBeGreaterThan(1)
+    expect(propositionReads.every((call) => call.limit === 2)).toBe(true)
+    expect(loaded.propositions).toHaveLength(5)
+  })
+
+  it("B06 the writer raises an under-labelled row and a second write is a no-op", async () => {
+    const db = pagedDb({
+      matters: [{ id: "m-priv", exists: true, data: () => ({ firmId: "firm-a", classification: "privileged" }) }],
+      matter_members: [
+        { id: "low", exists: true, data: () => ({ firmId: "firm-a", matterId: "m-priv", classification: "internal" }) },
+      ],
+    })
+    const first = await stampRestrictedRowLabel(db as never, {
+      collection: "matter_members",
+      id: "low",
+      matterId: "m-priv",
+      classification: "privileged",
+    })
+    expect(first).toBe("written")
+    const second = await stampRestrictedRowLabel(db as never, {
+      collection: "matter_members",
+      id: "low",
+      matterId: "m-priv",
+      classification: "privileged",
+    })
+    expect(second).toBe("skipped")
+  })
+
+  it("B08 the script refuses a project that is not the emulator, before it initializes", () => {
+    const src = readFileSync(new URL("../scripts/backfill-restricted-row-labels.ts", import.meta.url), "utf8")
+    const guard = src.indexOf("assertRestrictedLabelEmulator(")
+    const init = src.indexOf("initializeApp(")
+    expect(guard).toBeGreaterThan(-1)
+    expect(init).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(init)
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "" })).toThrow(/FIRESTORE_EMULATOR_HOST/)
+    expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" })).not.toThrow()
   })
 })
