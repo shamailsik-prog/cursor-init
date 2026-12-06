@@ -222,6 +222,40 @@ export async function assertApproverStillStanding(release: CanonicalFilingReleas
   await assertPartnerStillStanding(release.approvedBy.trim(), firmId, matterId)
 }
 
+/**
+ * decide_package approve. The partner who decides the package must be outside the
+ * draft lineage and must not be the partner who recorded an override still in force.
+ */
+export function assertPackageDeciderIndependent(deciderId: string, release: CanonicalFilingRelease): void {
+  if (release.lineageUnproven === true) {
+    refuse(INDEPENDENT_APPROVER_REQUIRED, "package approval requires a partner who did not write the draft", 403)
+  }
+  const authorUid = (release.authorId ?? "").trim()
+  const recordedAuthorUid = (release.recordedAuthorId ?? authorUid).trim()
+  const computedContributors = Array.isArray(release.contributorIds) ? release.contributorIds : []
+  const recordedContributors = Array.isArray(release.recordedContributorIds) ? release.recordedContributorIds : []
+  if (
+    !approverIsIndependent(deciderId, {
+      authorUid: authorUid || recordedAuthorUid,
+      recordedAuthorUid,
+      editorUid: release.editorId,
+      contributorUids: [...computedContributors, ...recordedContributors],
+    })
+  ) {
+    refuse(INDEPENDENT_APPROVER_REQUIRED, "package approval requires a partner who did not write the draft", 403)
+  }
+  const override = release.override
+  const overrideInForce =
+    override !== null &&
+    override.invalidated !== true &&
+    override.overrideId.trim() !== "" &&
+    override.version === release.currentVersion &&
+    override.bodySha256 === release.currentBodySha256
+  if (overrideInForce && override && override.by.trim() !== "" && override.by.trim() === deciderId.trim()) {
+    refuse(INDEPENDENT_APPROVER_REQUIRED, "package approval requires a partner who did not record the gate override", 403)
+  }
+}
+
 /** create_package re-checks the partner who recorded an override still in force on this version. */
 export async function assertOverrideRecorderStillStanding(release: CanonicalFilingRelease, firmId: string, matterId: string): Promise<void> {
   const gate = release.gate

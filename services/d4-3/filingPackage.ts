@@ -29,6 +29,7 @@ import {
   assessCanonicalFilingRelease,
   assertApproverStillStanding,
   assertOverrideRecorderStillStanding,
+  assertPackageDeciderIndependent,
   canonicalFilingRefusal,
   FilingPrerequisiteError,
   installFreshFunctionsDraft,
@@ -235,6 +236,8 @@ export function planFilingPackageDecision(
   const auditRows: AuditEntry[] = []
   let release: FilingPackageDecision["release"]
   if (input.decision === "approve") {
+    const functionsRelease = filingReleaseFor(filingPackage.draftId)
+    if (functionsRelease?.origin === "functions") assertPackageDeciderIndependent(actor.id, functionsRelease)
     // E-22: approval is blocked on any non-VERIFIED result, re-checked now (treatments can
     // change between package creation and approval). Fails closed without the draft text.
     const draftBody = input.draftBody ?? store.drafts.get(filingPackage.draftId)?.body

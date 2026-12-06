@@ -250,6 +250,39 @@ async function createPackage(
   return { status: res.status, body: (await res.json()) as Record<string, unknown> }
 }
 
+async function decidePackage(
+  actor: Member,
+  firmId: string,
+  packageId: string,
+  decision: "approve" | "reject" = "approve"
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await FILINGS(
+    new Request("http://127.0.0.1/api/d4/filings", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${actor.token}`,
+        "X-Firm-Id": firmId,
+        "Idempotency-Key": randomUUID(),
+      },
+      body: JSON.stringify({
+        action: "decide_package",
+        actorId: actor.uid,
+        packageId,
+        decision,
+        reason: "Partner review of the synthetic package.",
+        filingProduced: completeFilingProduced(TYPE),
+      }),
+    })
+  )
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> }
+}
+
+function packageIdOf(body: Record<string, unknown>): string {
+  const result = body.result as { filingPackage?: { id?: string } } | undefined
+  return result?.filingPackage?.id ?? ""
+}
+
 function codeOf(body: Record<string, unknown>): string | undefined {
   if (typeof body.code === "string") return body.code
   const error = body.error
@@ -856,5 +889,85 @@ describe.skipIf(!EMULATORS)("gate override independence (B3-03)", () => {
     const dead = await createPackage(invalidated.editor, invalidated.firmId, invalidated.matterId, opened.draft.draftId)
     expect(dead.status, JSON.stringify(dead.body)).toBe(422)
     expect(codeOf(dead.body)).toBe("citation_gate_required")
+  })
+})
+
+describe.skipIf(!EMULATORS)("package decision independence (R3A-005)", () => {
+  async function pendingPackage(actor: Member, firm: { firmId: string; matterId: string }, draftId: string): Promise<string> {
+    const created = await createPackage(actor, firm.firmId, firm.matterId, draftId)
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const packageId = packageIdOf(created.body)
+    expect(packageId).not.toBe("")
+    return packageId
+  }
+
+  it("refuses the author and an editor, and allows an independent partner", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    await saveVersion(firm, firm.editor, draft.draftId, 1, EXTRA)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 2)
+    expect(gated.status).toBe("OK")
+    await approveDraft(firm, firm.approver, draft.draftId, 2, gated.resultId)
+    const packageId = await pendingPackage(firm.approver, firm, draft.draftId)
+    const author = await decidePackage(firm.author, firm.firmId, packageId)
+    expect(author.status, JSON.stringify(author.body)).toBe(403)
+    expect(codeOf(author.body)).toBe("independent_approver_required")
+    const editor = await decidePackage(firm.editor, firm.firmId, packageId)
+    expect(editor.status, JSON.stringify(editor.body)).toBe(403)
+    expect(codeOf(editor.body)).toBe("independent_approver_required")
+    expect((await adminDb().collection("filing_packages").doc(packageId).get()).data()?.status).toBe("pending_partner_approval")
+    const allowed = await decidePackage(firm.approver, firm.firmId, packageId)
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(200)
+    expect((await adminDb().collection("filing_packages").doc(packageId).get()).data()?.status).toBe("approved")
+  })
+
+  it("refuses the partner who recorded the active override, including when that partner approved the draft", async () => {
+    const firm = await newFirm()
+    const { draft, gated } = await (async () => {
+      const opened = await createDraft(firm, firm.author, UNVERIFIED_BODY)
+      const result = await gateDraft(firm, firm.author, opened.draftId, 1)
+      expect(result.status).not.toBe("OK")
+      return { draft: opened, gated: result }
+    })()
+    const recorded = await overrideGate(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId, {
+      acknowledgedOverrideId: recorded.override.overrideId,
+    })
+    const packageId = await pendingPackage(firm.editor, firm, draft.draftId)
+    const recorder = await decidePackage(firm.approver, firm.firmId, packageId)
+    expect(recorder.status, JSON.stringify(recorder.body)).toBe(403)
+    expect(codeOf(recorder.body)).toBe("independent_approver_required")
+    const author = await decidePackage(firm.author, firm.firmId, packageId)
+    expect(author.status, JSON.stringify(author.body)).toBe(403)
+    expect(codeOf(author.body)).toBe("independent_approver_required")
+    const outsider = await extraPartner(firm)
+    const allowed = await decidePackage(outsider, firm.firmId, packageId)
+    expect(allowed.status, JSON.stringify(allowed.body)).toBe(200)
+
+    const separate = await newFirm()
+    const opened = await createDraft(separate, separate.author, UNVERIFIED_BODY)
+    const gatedSeparate = await gateDraft(separate, separate.author, opened.draftId, 1)
+    const recorderPartner = await extraPartner(separate)
+    const override = await overrideGate(separate, recorderPartner, opened.draftId, 1, gatedSeparate.resultId)
+    await approveDraft(separate, separate.approver, opened.draftId, 1, gatedSeparate.resultId, {
+      acknowledgedOverrideId: override.override.overrideId,
+    })
+    const secondId = await pendingPackage(separate.editor, separate, opened.draftId)
+    const refused = await decidePackage(recorderPartner, separate.firmId, secondId)
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403)
+    expect(codeOf(refused.body)).toBe("independent_approver_required")
+    const passed = await decidePackage(separate.approver, separate.firmId, secondId)
+    expect(passed.status, JSON.stringify(passed.body)).toBe(200)
+  })
+
+  it("still lets the author reject a package", async () => {
+    const firm = await newFirm()
+    const draft = await createDraft(firm, firm.author)
+    const gated = await gateDraft(firm, firm.author, draft.draftId, 1)
+    await approveDraft(firm, firm.approver, draft.draftId, 1, gated.resultId)
+    const packageId = await pendingPackage(firm.editor, firm, draft.draftId)
+    const rejected = await decidePackage(firm.author, firm.firmId, packageId, "reject")
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(200)
+    expect((await adminDb().collection("filing_packages").doc(packageId).get()).data()?.status).toBe("rejected")
   })
 })

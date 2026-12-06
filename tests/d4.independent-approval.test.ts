@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest"
 import { attestFilingChecklistForRelease } from "@/platform/d4/filingChecklistGate"
 import { approverIsIndependent, lineageContributors } from "@/platform/d4/independentApproval"
 import type { CanonicalFilingRelease } from "@/platform/d4/canonicalFilingRelease"
-import { assessCanonicalFilingRelease, FilingPrerequisiteError } from "@/services/d4-3/canonicalFilingDraft"
+import {
+  assessCanonicalFilingRelease,
+  assertPackageDeciderIndependent,
+  FilingPrerequisiteError,
+} from "@/services/d4-3/canonicalFilingDraft"
 import { completeFilingProduced } from "@/functions/test/filingChecklistFixture"
 
 /**
@@ -317,5 +321,73 @@ describe("filing re-check of a gate override", () => {
       TITLE
     )
     expect(named.citationStatus).toBe("OK")
+  })
+})
+
+function deciderRefusal(deciderId: string, row: CanonicalFilingRelease = release()): string | undefined {
+  try {
+    assertPackageDeciderIndependent(deciderId, row)
+    return undefined
+  } catch (err) {
+    if (err instanceof FilingPrerequisiteError) return `${err.httpStatus}:${err.code}`
+    throw err
+  }
+}
+
+describe("package decision independence", () => {
+  it("refuses the author, the recorded author, the last editor and an earlier contributor", () => {
+    expect(deciderRefusal("author")).toBe("403:independent_approver_required")
+    expect(deciderRefusal("approver", release({ recordedAuthorId: "approver", authorId: "author" }))).toBe(
+      "403:independent_approver_required"
+    )
+    expect(deciderRefusal("editor")).toBe("403:independent_approver_required")
+    expect(deciderRefusal("earlier", release({ contributorIds: ["author", "earlier", "editor"] }))).toBe(
+      "403:independent_approver_required"
+    )
+    expect(deciderRefusal("approver", release({ lineageUnproven: true, contributorIds: undefined }))).toBe(
+      "403:independent_approver_required"
+    )
+  })
+
+  it("refuses the partner who recorded an override still in force, and nobody else", () => {
+    const row = release({
+      override: {
+        version: 1,
+        bodySha256: hash,
+        resultId: "result-1",
+        overrideId: "ov-1",
+        by: "recorder",
+        invalidated: false,
+      },
+      acknowledgedOverrideId: "ov-1",
+    })
+    expect(deciderRefusal("recorder", row)).toBe("403:independent_approver_required")
+    expect(deciderRefusal(" recorder ", row)).toBe("403:independent_approver_required")
+    expect(deciderRefusal("rec", row)).toBeUndefined()
+    expect(deciderRefusal("recorder-extra", row)).toBeUndefined()
+    expect(deciderRefusal("xrecorder", row)).toBeUndefined()
+    expect(deciderRefusal("approver", row)).toBeUndefined()
+  })
+
+  it("allows the recorder once the override is not in force", () => {
+    const base = {
+      version: 1,
+      resultId: "result-1",
+      overrideId: "ov-1",
+      by: "recorder",
+    }
+    expect(
+      deciderRefusal("recorder", release({ override: { ...base, bodySha256: hash, invalidated: true }, acknowledgedOverrideId: "ov-1" }))
+    ).toBeUndefined()
+    expect(
+      deciderRefusal(
+        "recorder",
+        release({ override: { ...base, bodySha256: "a".repeat(64), invalidated: false }, acknowledgedOverrideId: "ov-1" })
+      )
+    ).toBeUndefined()
+    expect(
+      deciderRefusal("recorder", release({ override: { ...base, bodySha256: hash, overrideId: "  ", invalidated: false } }))
+    ).toBeUndefined()
+    expect(deciderRefusal("approver")).toBeUndefined()
   })
 })
