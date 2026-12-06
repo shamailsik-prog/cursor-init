@@ -7,7 +7,7 @@
  * There is one filing path: gateDraft, then approveDraft, then create_package.
  */
 import { createHash } from "node:crypto"
-import { approverIsIndependent } from "@/platform/d4/independentApproval"
+import { approverIsIndependent, lineageContributors, type LineageVersion } from "@/platform/d4/independentApproval"
 import {
   FilingChecklistIncompleteError,
   requireFilingChecklistForRelease,
@@ -15,9 +15,10 @@ import {
 } from "@/platform/d4/filingChecklistGate"
 import type { Produced } from "@/platform/d4/checklist"
 import { PublicError } from "@/platform/http/publicError"
-import { isClassification } from "@/platform/p1/types"
+import { clearanceCovers, isClassification } from "@/platform/p1/types"
 import { timestampToMillis } from "@/platform/persistence/firestoreDbModular"
 import { readRuntimeDocument, resolvePersistenceMode } from "@/platform/persistence/runtimeRepositories"
+import { getRuntimeStore } from "@/platform/spine/runtimeStore"
 import type { DraftRecord, SpineStore } from "@/platform/spine/store"
 import {
   filingReleaseFor,
@@ -102,13 +103,19 @@ export function assessCanonicalFilingRelease(
   if (typeof release.approvedBodySha256 === "string" && release.approvedBodySha256 !== "" && release.approvedBodySha256 !== hash) {
     refuse("draft_content_changed", CONTENT_CHANGED, 409)
   }
+  if (release.lineageUnproven === true) {
+    refuse("independent_approver_required", "approval requires a different partner from the author", 403)
+  }
   const authorUid = (release.authorId ?? "").trim()
   const recordedAuthorUid = (release.recordedAuthorId ?? authorUid).trim()
+  const computedContributors = Array.isArray(release.contributorIds) ? release.contributorIds : []
+  const recordedContributors = Array.isArray(release.recordedContributorIds) ? release.recordedContributorIds : []
   if (
     !approverIsIndependent(release.approvedBy, {
       authorUid: authorUid || recordedAuthorUid,
       recordedAuthorUid,
       editorUid: release.editorId,
+      contributorUids: [...computedContributors, ...recordedContributors],
     })
   ) {
     refuse("independent_approver_required", "approval requires a different partner from the author", 403)
@@ -144,6 +151,46 @@ export function assessCanonicalFilingRelease(
     citationStatus: citationStatusOf(gate.status),
     temporalAllOk: gate.temporalAllOk === true,
   }
+}
+
+/**
+ * create_package re-reads the approver. A Firebase user document wins over the
+ * spine identity. A missing document falls back to the spine only so a runtime
+ * test whose identities live there still files; production starts with an empty
+ * spine, so a missing user document refuses. Membership and the matter label
+ * are read the same way.
+ */
+export async function assertApproverStillStanding(release: CanonicalFilingRelease, firmId: string, matterId: string): Promise<void> {
+  const approverId = release.approvedBy.trim()
+  if (!approverId) refuse("inactive_user", "approver is not an active partner of the firm", 403)
+  const userDoc = await readRuntimeDocument("users", approverId)
+  let active = false
+  let role = ""
+  let clearance: unknown
+  if (userDoc && userDoc.firmId === firmId) {
+    active = userDoc.active === true
+    role = typeof userDoc.role === "string" ? userDoc.role : ""
+    clearance = userDoc.clearanceLevel
+  } else if (!userDoc) {
+    const spine = getRuntimeStore().users.get(approverId)
+    if (spine && spine.firmId === firmId) {
+      active = spine.active === true
+      role = spine.role
+      clearance = spine.clearanceLevel
+    }
+  }
+  if (!active) refuse("inactive_user", "approver is not an active partner of the firm", 403)
+  if (role !== "partner") refuse("role_not_permitted", "approver is not a partner", 403)
+  const memberDoc = await readRuntimeDocument("matter_members", `${matterId}_${approverId}`)
+  let member = memberDoc !== null && memberDoc.firmId === firmId && (typeof memberDoc.userId !== "string" || memberDoc.userId === approverId)
+  if (!member && memberDoc === null) {
+    const store = getRuntimeStore()
+    member = store.members.get(store.memberKey(matterId, approverId))?.firmId === firmId
+  }
+  if (!member) refuse("not_member", "approver is not a member of the matter", 403)
+  const matter = await readRuntimeDocument("matters", matterId)
+  const label = matter && matter.firmId === firmId ? matter.classification : undefined
+  if (!clearanceCovers(clearance, label)) refuse("clearance", "approver is not cleared for the matter's label", 403)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -212,7 +259,23 @@ function sameFirm(raw: Record<string, unknown> | null, firmId: string): Record<s
   return raw
 }
 
-function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, version: Record<string, unknown> | null, gate: Record<string, unknown> | null, override: Record<string, unknown> | null): { draft: DraftRecord; release: CanonicalFilingRelease } | null {
+function versionActor(versionNo: number, raw: Record<string, unknown> | null): LineageVersion | null {
+  if (!raw) return null
+  return {
+    version: versionNo,
+    createdBy: typeof raw.createdBy === "string" ? raw.createdBy : "",
+    ...(typeof raw.kind === "string" ? { kind: raw.kind } : {}),
+    ...(typeof raw.restoredFrom === "number" ? { restoredFrom: raw.restoredFrom } : {}),
+  }
+}
+
+function projectFunctionsDraft(
+  draftId: string,
+  data: Record<string, unknown>,
+  versions: Array<Record<string, unknown> | null>,
+  gate: Record<string, unknown> | null,
+  override: Record<string, unknown> | null
+): { draft: DraftRecord; release: CanonicalFilingRelease } | null {
   const documentTypeId = data.documentTypeId
   const currentVersion = versionNumber(data.currentVersion)
   const currentBodySha256 = data.currentBodySha256
@@ -223,9 +286,17 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
   if (!isClassification(data.classification)) return null
   const summary = isRecord(data.gateResult) ? data.gateResult : null
   const overridden = summary?.overridden === true
+  const version = versions[currentVersion - 1] ?? null
   const versionTitle = version && typeof version.title === "string" ? version.title : ""
   const draftTitle = typeof data.title === "string" ? data.title : versionTitle
   const body = version && typeof version.body === "string" ? version.body : ""
+  const authorId = typeof data.createdBy === "string" ? data.createdBy : ""
+  const actors: Array<LineageVersion | null> = versions.map((row, index) => versionActor(index + 1, row))
+  const proved = actors.every((row) => row !== null)
+  const contributorIds = proved ? lineageContributors(authorId, actors.filter((row): row is LineageVersion => row !== null), currentVersion) : null
+  const recordedContributorIds = Array.isArray(data.approvalContributorIds)
+    ? data.approvalContributorIds.filter((id): id is string => typeof id === "string")
+    : []
   const createdAt = timestampToMillis(data.createdAt) ?? Date.now()
   const release: CanonicalFilingRelease = {
     status: data.status === "approved" ? "approved" : "draft",
@@ -233,9 +304,12 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
     currentVersion,
     approvedVersion: versionNumber(data.approvedVersion),
     approvedBy: typeof data.approvedBy === "string" ? data.approvedBy : "",
-    authorId: typeof data.createdBy === "string" ? data.createdBy : "",
-    recordedAuthorId: typeof data.approvalAuthorId === "string" && data.approvalAuthorId !== "" ? data.approvalAuthorId : typeof data.createdBy === "string" ? data.createdBy : "",
+    authorId,
+    recordedAuthorId: typeof data.approvalAuthorId === "string" && data.approvalAuthorId !== "" ? data.approvalAuthorId : authorId,
     editorId: version && typeof version.createdBy === "string" ? version.createdBy : "",
+    ...(contributorIds ? { contributorIds } : {}),
+    ...(recordedContributorIds.length > 0 ? { recordedContributorIds } : {}),
+    ...(proved && contributorIds ? {} : { lineageUnproven: true }),
     approvedBodySha256: typeof data.approvedBodySha256 === "string" ? data.approvedBodySha256 : "",
     currentBodySha256,
     title: versionTitle || draftTitle,
@@ -254,7 +328,7 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
       title: draftTitle,
       body,
       classification: data.classification,
-      createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
+      createdBy: authorId,
       createdAt,
       status: "draft",
       locked: data.locked === true,
@@ -283,17 +357,16 @@ export async function readFunctionsDraft(draftId: string, firmId: string): Promi
   if (!functionsShaped) return { kind: "next" }
   const versionNo = versionNumber(data.currentVersion)
   const versionId = versionNo === null ? "" : `${draftId}_${versionNo}`
-  const [version, gate, override] = versionId
-    ? await Promise.all([
-        readRuntimeDocument("draft_versions", versionId),
-        readRuntimeDocument("draft_gate_results", versionId),
-        readRuntimeDocument("draft_gate_overrides", versionId),
-      ])
-    : [null, null, null]
+  const versionReads = versionNo === null ? [] : Array.from({ length: versionNo }, (_, index) => readRuntimeDocument("draft_versions", `${draftId}_${index + 1}`))
+  const [versionRows, gate, override] = await Promise.all([
+    Promise.all(versionReads),
+    versionId ? readRuntimeDocument("draft_gate_results", versionId) : Promise.resolve(null),
+    versionId ? readRuntimeDocument("draft_gate_overrides", versionId) : Promise.resolve(null),
+  ])
   const projected = projectFunctionsDraft(
     draftId,
     data,
-    sameFirm(version, firmId),
+    versionRows.map((row) => sameFirm(row, firmId)),
     sameFirm(gate, firmId),
     sameFirm(override, firmId)
   )

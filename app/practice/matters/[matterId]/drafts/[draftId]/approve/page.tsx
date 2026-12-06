@@ -14,7 +14,13 @@ import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 type GateView = { status?: string; resultId?: string; version?: number }
 type Report = { gateResult?: GateView | null; override?: unknown }
-type DraftRead = { documentTypeId?: string; draftId?: string; createdBy?: string; contentEditedBy?: string }
+type DraftRead = {
+  documentTypeId?: string
+  draftId?: string
+  createdBy?: string
+  contentEditedBy?: string
+  contentContributorIds?: string[]
+}
 
 function ApproveScreen() {
   const params = useParams<{ matterId: string; draftId: string }>()
@@ -25,6 +31,7 @@ function ApproveScreen() {
   const [documentTypeId, setDocumentTypeId] = useState("")
   const [createdBy, setCreatedBy] = useState("")
   const [contentEditedBy, setContentEditedBy] = useState("")
+  const [contentContributorIds, setContentContributorIds] = useState<string[]>([])
   const [gate, setGate] = useState<GateView | null>(null)
   const [hasOverride, setHasOverride] = useState(false)
   const [evidence, setEvidence] = useState<string[]>([])
@@ -52,6 +59,7 @@ function ApproveScreen() {
       if (typeof typeId === "string") setDocumentTypeId(typeId)
       setCreatedBy(typeof loaded?.createdBy === "string" ? loaded.createdBy : "")
       setContentEditedBy(typeof loaded?.contentEditedBy === "string" ? loaded.contentEditedBy : "")
+      setContentContributorIds(Array.isArray(loaded?.contentContributorIds) ? loaded.contentContributorIds.filter((id) => typeof id === "string") : [])
       const report =
         reportResult.ok && reportResult.body && typeof reportResult.body === "object" ? (reportResult.body as Report) : null
       const gateResult = report?.gateResult ?? null
@@ -77,7 +85,9 @@ function ApproveScreen() {
   const needsSecondPartner =
     signedIn &&
     auth.uid !== "" &&
-    (auth.uid === createdBy || (contentEditedBy !== "" && auth.uid === contentEditedBy))
+    (auth.uid === createdBy ||
+      (contentEditedBy !== "" && auth.uid === contentEditedBy) ||
+      contentContributorIds.includes(auth.uid))
   const approvedId = approveCall ? approvalLockOf(approveCall.body) : null
   const approvedStatus =
     approvedId && approveCall?.body && typeof approveCall.body === "object"

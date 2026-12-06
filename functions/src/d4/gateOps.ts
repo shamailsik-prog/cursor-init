@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { Timestamp, type DocumentData, type DocumentReference, type Transaction } from "firebase-admin/firestore"
-import { approverIsIndependent, INDEPENDENT_APPROVER_REQUIRED } from "@/platform/d4/independentApproval"
+import {
+  approverIsIndependent,
+  lineageContributors,
+  INDEPENDENT_APPROVER_REQUIRED,
+  type LineageVersion,
+} from "@/platform/d4/independentApproval"
 import { clearanceCovers, type Classification } from "@/platform/p1/types"
 import type { DraftAction } from "@/platform/p5/permissionDecision"
 import { checkDraftCharset, cleanPasteArtefacts } from "@/services/d4-2/draftCharset"
@@ -516,10 +521,43 @@ async function requireApproverStillEligible(tx: Transaction, caller: Caller, mat
   if (!clearanceCovers(user.clearanceLevel, matterClassification)) throw new HttpError(403, "clearance")
 }
 
-function requireIndependentApprover(approverUid: string, authorUid: string, editorUid: string): void {
-  if (!approverIsIndependent(approverUid, { authorUid, editorUid }, { editorRequired: true })) {
+async function lineageRows(
+  draftId: string,
+  version: number,
+  firmId: string,
+  read: (id: string) => Promise<DocumentData | undefined>
+): Promise<LineageVersion[] | null> {
+  const rows: LineageVersion[] = []
+  for (let n = 1; n <= version; n += 1) {
+    const row = await read(versionId(draftId, n))
+    if (!row || row.firmId !== firmId || row.draftId !== draftId) return null
+    const restoredFrom = typeof row.restoredFrom === "number" ? row.restoredFrom : undefined
+    rows.push({
+      version: n,
+      createdBy: typeof row.createdBy === "string" ? row.createdBy : "",
+      ...(typeof row.kind === "string" ? { kind: row.kind } : {}),
+      ...(restoredFrom !== undefined ? { restoredFrom } : {}),
+    })
+  }
+  return rows
+}
+
+/** 403 when the approver wrote any version in the lineage, or the lineage cannot be proved. Returns the contributor ids. */
+function requireLineageIndependent(
+  approverUid: string,
+  authorUid: string,
+  editorUid: string,
+  rows: LineageVersion[] | null,
+  version: number
+): string[] {
+  const contributors = rows ? lineageContributors(authorUid, rows, version) : null
+  if (
+    !contributors ||
+    !approverIsIndependent(approverUid, { authorUid, editorUid, contributorUids: contributors }, { editorRequired: true })
+  ) {
     throw new HttpError(403, INDEPENDENT_APPROVER_REQUIRED)
   }
+  return contributors
 }
 
 /** The result document of one gate run (P4-6), with the draft's firm, matter and classification. */
@@ -868,9 +906,10 @@ function recordedChecks(stored: DocumentData): TemporalCheck[] {
  * without a check cannot drop a block the partner was shown), stores the fresh result (with a fresh `resultId`) and
  * summary, then:
  * - on a pass, sets `status: "approved"`, `locked: true`, `approvedBy` (the caller), `approvalAuthorId`,
- *   `approvedBodySha256`, `approvedAt`, `approvedVersion`. The caller must be a different active partner from the
- *   author and from the last editor of the version (403 `independent_approver_required`), checked before the gate
- *   re-runs and again in this transaction, so a self-approval stores nothing.
+ *   `approvalContributorIds`, `approvedBodySha256`, `approvedAt`, `approvedVersion`. The caller must be a different
+ *   active partner from the author and from every editor in the version's lineage, including a restored version and
+ *   its editors (403 `independent_approver_required`), checked before the gate re-runs and again on the versions read
+ *   in this transaction, so a self-approval stores nothing.
  *   and, when there is one, `reviewChecklist` (the entries in the type's order, with their evidence), writes the
  *   `draft.approved` event `<draftId>_<version>_approved` and the allow row;
  * - otherwise writes the deny row (`gate_blocked`), and the call answers 409 `gate_blocked` once that has committed, so
@@ -912,7 +951,8 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     // says. A result stored before the ruling can hold one; it must not make the approval's run OK.
     if (unpleadedChecks(text, temporalChecks).length > 0) throw new HttpError(422, "temporal_check_not_in_draft")
     const authorUid = typeof draft.createdBy === "string" ? draft.createdBy : ""
-    requireIndependentApprover(caller.uid, authorUid, text.createdBy)
+    const openedLineage = await lineageRows(draftId, version, caller.firmId, async (id) => (await versions().doc(id).get()).data())
+    requireLineageIndependent(caller.uid, authorUid, text.createdBy, openedLineage, version)
     const fresh = normaliseEvaluation(await runGate({ title: text.title, body: text.body, temporalChecks }, activeAuthorityStore()))
     requireStorable(fresh)
 
@@ -922,10 +962,10 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
       const current = await rereadDraft(tx, ref, caller, "draft.approve", version, text.bodySha256)
       const matter = (await tx.get(adminDb().collection("matters").doc(current.matterId as string))).data() ?? {}
       await requireApproverStillEligible(tx, caller, matter.classification)
-      const lockedVersion = (await tx.get(versions().doc(versionId(draftId, version)))).data() ?? {}
-      const lockedEditor = typeof lockedVersion.createdBy === "string" ? lockedVersion.createdBy : ""
+      const lockedRows = await lineageRows(draftId, version, caller.firmId, async (id) => (await tx.get(versions().doc(id))).data())
+      const lockedEditor = lockedRows?.find((row) => row.version === version)?.createdBy ?? ""
       const lockedAuthor = typeof current.createdBy === "string" ? current.createdBy : ""
-      requireIndependentApprover(caller.uid, lockedAuthor, lockedEditor)
+      const contributors = requireLineageIndependent(caller.uid, lockedAuthor, lockedEditor, lockedRows, version)
       requireGatedSummary(current, version)
       // A-6: the approving write is unreachable unless this returns. A throw aborts the transaction, so nothing is stored.
       // Re-read the type. A change after the pre-check is this call's input, not the earlier one.
@@ -959,6 +999,7 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
         locked: true,
         approvedBy: caller.uid,
         approvalAuthorId: typeof current.createdBy === "string" ? current.createdBy : "",
+        approvalContributorIds: contributors,
         approvedBodySha256: text.bodySha256,
         approvedAt: at,
         approvedVersion: version,

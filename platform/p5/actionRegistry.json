@@ -2587,7 +2587,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 150,
+      "line": 154,
       "via": "requirePermission",
       "binding": "parameter",
       "action": null,
@@ -2599,11 +2599,11 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:189 (loadDraftForCaller's action), :354 draft.create, :667 draft.read."
+      "note": "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:193 (loadDraftForCaller's action), :358 draft.create, :693 draft.read."
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 169,
+      "line": 173,
       "via": "decide",
       "binding": "parameter",
       "action": null,
@@ -2615,11 +2615,11 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:369 draft.create, :476 draft.edit; gateOps.ts:487 (rereadDraft's action), :778 draft.override."
+      "note": "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:373 draft.create, :480 draft.edit; gateOps.ts:492 (rereadDraft's action), :816 draft.override."
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 189,
+      "line": 193,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2631,11 +2631,11 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:543 and :567 draft.edit, :608 and :729 draft.read; gateOps.ts:650 draft.gate, :705 draft.read, :766 draft.override, :894 draft.approve."
+      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:547 and :571 draft.edit, :631 and :755 draft.read; gateOps.ts:688 draft.gate, :743 draft.read, :804 draft.override, :933 draft.approve."
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 354,
+      "line": 358,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2646,7 +2646,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 369,
+      "line": 373,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2657,7 +2657,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 476,
+      "line": 480,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2668,7 +2668,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 543,
+      "line": 547,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.edit",
@@ -2679,7 +2679,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 567,
+      "line": 571,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.edit",
@@ -2690,7 +2690,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 608,
+      "line": 631,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -2701,7 +2701,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 667,
+      "line": 693,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2712,7 +2712,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 729,
+      "line": 755,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -2723,7 +2723,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 487,
+      "line": 492,
       "via": "requireStillPermitted",
       "binding": "parameter",
       "action": null,
@@ -2731,23 +2731,12 @@
         "draft.gate",
         "draft.approve"
       ],
-      "note": "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:667 draft.gate, :922 draft.approve."
+      "note": "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:705 draft.gate, :962 draft.approve."
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 650,
+      "line": 688,
       "via": "loadDraftForCaller",
-      "binding": "literal",
-      "action": "draft.gate",
-      "actions": [
-        "draft.gate"
-      ],
-      "note": null
-    },
-    {
-      "file": "functions/src/d4/gateOps.ts",
-      "line": 667,
-      "via": "rereadDraft",
       "binding": "literal",
       "action": "draft.gate",
       "actions": [
@@ -2758,6 +2747,17 @@
     {
       "file": "functions/src/d4/gateOps.ts",
       "line": 705,
+      "via": "rereadDraft",
+      "binding": "literal",
+      "action": "draft.gate",
+      "actions": [
+        "draft.gate"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/gateOps.ts",
+      "line": 743,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -2768,7 +2768,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 766,
+      "line": 804,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.override",
@@ -2779,7 +2779,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 778,
+      "line": 816,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.override",
@@ -2790,7 +2790,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 894,
+      "line": 933,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.approve",
@@ -2801,7 +2801,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 922,
+      "line": 962,
       "via": "rereadDraft",
       "binding": "literal",
       "action": "draft.approve",
@@ -3272,7 +3272,7 @@
     },
     {
       "file": "services/d4-3/filingPackage.ts",
-      "line": 114,
+      "line": 115,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -3283,7 +3283,7 @@
     },
     {
       "file": "services/d4-3/filingPackage.ts",
-      "line": 225,
+      "line": 228,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",
@@ -3294,7 +3294,7 @@
     },
     {
       "file": "services/d4-3/filingPackage.ts",
-      "line": 427,
+      "line": 430,
       "via": "checkPermission",
       "binding": "literal",
       "action": "draft",

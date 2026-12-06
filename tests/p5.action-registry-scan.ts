@@ -98,21 +98,21 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["entity.confirm", "entity.dispute", "entity.reject"],
     note: "runDecision's action parameter. Sources: ops.ts:121 entity.confirm, :184 entity.dispute, :204 entity.reject.",
   },
-  "functions/src/d4/drafts.ts:150": {
+  "functions/src/d4/drafts.ts:154": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
-    note: "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:189 (loadDraftForCaller's action), :354 draft.create, :667 draft.read.",
+    note: "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:193 (loadDraftForCaller's action), :358 draft.create, :693 draft.read.",
   },
-  "functions/src/d4/drafts.ts:169": {
+  "functions/src/d4/drafts.ts:173": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
-    note: "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:369 draft.create, :476 draft.edit; gateOps.ts:487 (rereadDraft's action), :778 draft.override.",
+    note: "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:373 draft.create, :480 draft.edit; gateOps.ts:492 (rereadDraft's action), :816 draft.override.",
   },
-  "functions/src/d4/drafts.ts:189": {
+  "functions/src/d4/drafts.ts:193": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
-    note: "loadDraftForCaller forwards `action`. Sources: drafts.ts:543 and :567 draft.edit, :608 and :729 draft.read; gateOps.ts:650 draft.gate, :705 draft.read, :766 draft.override, :894 draft.approve.",
+    note: "loadDraftForCaller forwards `action`. Sources: drafts.ts:547 and :571 draft.edit, :631 and :755 draft.read; gateOps.ts:688 draft.gate, :743 draft.read, :804 draft.override, :933 draft.approve.",
   },
-  "functions/src/d4/gateOps.ts:487": {
+  "functions/src/d4/gateOps.ts:492": {
     actions: ["draft.gate", "draft.approve"],
-    note: "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:667 draft.gate, :922 draft.approve.",
+    note: "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:705 draft.gate, :962 draft.approve.",
   },
   "services/d2-1/dispatch.ts:73": {
     actions: ["client.read", "draft", "list_matters", "research"],
