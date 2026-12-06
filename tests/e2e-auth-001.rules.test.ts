@@ -3,7 +3,9 @@
  * A member whose clearance is internal or privileged is refused a privileged-restricted
  * proposition, follow-up, intimation row, membership row and routing row. routing_queue
  * is member-only (clerk, partner, associate). Client creates of follow-ups, the intimation
- * register and the routing queue stay closed. An unlabeled membership row stays readable.
+ * register and the routing queue stay closed. An unlabeled membership row stays readable
+ * on get. A membership list has to constrain classification. A membership or proposition
+ * label has to equal the matter's label. A routing row with no matter stays unreadable.
  */
 import { readFileSync } from "node:fs"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -21,6 +23,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from "firebase/firestore"
 
@@ -52,8 +55,11 @@ for (const name of PROVIDER_KEYS) delete process.env[name]
 const RULES = readFileSync("firestore.rules", "utf8")
 const FIRM = "auth001"
 const MATTER = "auth001m"
+const MATTER_IN = "auth001i"
+const MATTER_PRIV = "auth001p"
 const PR = "privileged-restricted"
 const INTERNAL = "internal"
+const PRIVILEGED = "privileged"
 
 type Actor = { uid: string; role: string; clearanceLevel: string; member: boolean }
 
@@ -71,6 +77,8 @@ const ACTORS = {
   outsider: { uid: "a-outsider", role: "associate", clearanceLevel: PR, member: false },
   accountsInternal: { uid: "a-accounts-in", role: "accounts", clearanceLevel: INTERNAL, member: false },
   accountsTop: { uid: "a-accounts-top", role: "accounts", clearanceLevel: PR, member: false },
+  publicAssoc: { uid: "a-public-assoc", role: "associate", clearanceLevel: "public", member: true },
+  confPartner: { uid: "a-conf-partner", role: "partner", clearanceLevel: "confidential", member: true },
 } as const satisfies Record<string, Actor>
 
 type ActorKey = keyof typeof ACTORS
@@ -89,6 +97,18 @@ beforeAll(async () => {
       firmId: FIRM,
       title: "restricted matter",
       classification: PR,
+      clientId: "c",
+    })
+    await setDoc(doc(db, "matters", MATTER_IN), {
+      firmId: FIRM,
+      title: "internal matter",
+      classification: INTERNAL,
+      clientId: "c",
+    })
+    await setDoc(doc(db, "matters", MATTER_PRIV), {
+      firmId: FIRM,
+      title: "privileged matter",
+      classification: PRIVILEGED,
       clientId: "c",
     })
     const writes: Array<Promise<unknown>> = []
@@ -111,6 +131,25 @@ beforeAll(async () => {
         )
       }
     }
+    for (const uid of [ACTORS.internalAssoc.uid, ACTORS.internalPartner.uid]) {
+      writes.push(
+        setDoc(doc(db, "matter_members", `${MATTER_IN}_${uid}`), {
+          firmId: FIRM,
+          matterId: MATTER_IN,
+          userId: uid,
+        })
+      )
+    }
+    for (const uid of [ACTORS.topPartner.uid, ACTORS.confPartner.uid]) {
+      writes.push(
+        setDoc(doc(db, "matter_members", `${MATTER_PRIV}_${uid}`), {
+          firmId: FIRM,
+          matterId: MATTER_PRIV,
+          userId: uid,
+          classification: PRIVILEGED,
+        })
+      )
+    }
     for (let i = 0; i < 40; i += 1) {
       const uid = `seat-${i}`
       writes.push(
@@ -131,6 +170,8 @@ beforeAll(async () => {
     writes.push(setDoc(doc(db, "intimation_register", "ir-in"), { ...labeled(INTERNAL), status: "asked" }))
     writes.push(setDoc(doc(db, "routing_queue", "rq-pr"), labeled(PR)))
     writes.push(setDoc(doc(db, "routing_queue", "rq-in"), labeled(INTERNAL)))
+    writes.push(setDoc(doc(db, "routing_queue", "rq-null"), { firmId: FIRM, matterId: null, classification: INTERNAL }))
+    writes.push(setDoc(doc(db, "propositions", "prop-floor"), { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL }))
     writes.push(
       setDoc(doc(db, "matter_members", `${MATTER}_seat-pr`), {
         firmId: FIRM,
@@ -178,24 +219,32 @@ function read(key: ActorKey, collectionName: string, id: string) {
   return client(key).then((db) => getDoc(doc(db, collectionName, id)))
 }
 
-function listWhere(key: ActorKey, collectionName: string, classification: string) {
+function listWhere(key: ActorKey, collectionName: string, classification: string, matterId = MATTER) {
   return client(key).then((db) =>
     getDocs(
       query(
         collection(db, collectionName),
         where("firmId", "==", FIRM),
-        where("matterId", "==", MATTER),
+        where("matterId", "==", matterId),
         where("classification", "==", classification)
       )
     )
   )
 }
 
-function createProposition(key: ActorKey, classification: string) {
+function listMembersUnfiltered(key: ActorKey, matterId = MATTER) {
+  return client(key).then((db) =>
+    getDocs(
+      query(collection(db, "matter_members"), where("firmId", "==", FIRM), where("matterId", "==", matterId))
+    )
+  )
+}
+
+function createProposition(key: ActorKey, classification: string, matterId = MATTER) {
   const id = `prop-new-${seat}`
   seat += 1
   return client(key).then((db) =>
-    setDoc(doc(db, "propositions", id), { firmId: FIRM, matterId: MATTER, classification })
+    setDoc(doc(db, "propositions", id), { firmId: FIRM, matterId, classification })
   )
 }
 
@@ -207,14 +256,14 @@ function createServerOnly(key: ActorKey, collectionName: string) {
   )
 }
 
-function createMembership(key: ActorKey, classification: string) {
+function createMembership(key: ActorKey, classification: string, matterId = MATTER) {
   const assignee = `seat-${seat}`
   seat += 1
   const actor = ACTORS[key]
   return client(key).then((db) =>
-    setDoc(doc(db, "matter_members", `${MATTER}_${assignee}`), {
+    setDoc(doc(db, "matter_members", `${matterId}_${assignee}`), {
       firmId: FIRM,
-      matterId: MATTER,
+      matterId,
       userId: assignee,
       addedBy: actor.uid,
       classification,
@@ -233,7 +282,8 @@ describe("E2E-AUTH-001 privileged-restricted reads", () => {
     ["propositions", "prop-pr", "internTop", "allow"],
     ["propositions", "prop-pr", "clientTop", "deny"],
     ["propositions", "prop-pr", "outsider", "deny"],
-    ["propositions", "prop-in", "internalAssoc", "allow"],
+    ["propositions", "prop-in", "internalAssoc", "deny"],
+    ["propositions", "prop-floor", "internalAssoc", "allow"],
     ["follow_ups", "fu-pr", "internalAssoc", "deny"],
     ["follow_ups", "fu-pr", "privAssoc", "deny"],
     ["follow_ups", "fu-pr", "topAssoc", "allow"],
@@ -314,7 +364,7 @@ describe("E2E-AUTH-001 creates", () => {
     ["privAssoc", PR, "deny"],
     ["topAssoc", PR, "allow"],
     ["topPartner", PR, "allow"],
-    ["internalAssoc", INTERNAL, "allow"],
+    ["internalAssoc", INTERNAL, "deny"],
     ["internTop", PR, "deny"],
     ["topClerk", PR, "deny"],
     ["clientTop", PR, "deny"],
@@ -329,7 +379,7 @@ describe("E2E-AUTH-001 creates", () => {
     ["internalPartner", PR, "deny"],
     ["privPartner", PR, "deny"],
     ["topPartner", PR, "allow"],
-    ["internalPartner", INTERNAL, "allow"],
+    ["internalPartner", INTERNAL, "deny"],
     ["topAssoc", PR, "deny"],
     ["internTop", PR, "deny"],
     ["clientTop", PR, "deny"],
@@ -360,6 +410,61 @@ describe("E2E-AUTH-001 creates", () => {
 
   it.each(closed)("%s cannot create %s", async (actor, collectionName) => {
     await assertFails(createServerOnly(actor, collectionName))
+  })
+})
+
+describe("E2E-AUTH-001 L2 list, label equality, routing without a matter", () => {
+  it.each(["internalAssoc", "publicAssoc", "confPartner"] as const)(
+    "%s listing matter_members without a classification filter is denied",
+    async (actor) => {
+      await assertFails(listMembersUnfiltered(actor))
+    }
+  )
+
+  it("a cleared member listing privileged-restricted membership is allowed", async () => {
+    await assertSucceeds(listWhere("topAssoc", "matter_members", PR))
+  })
+
+  it("a confidential partner cannot seat a member below a privileged matter", async () => {
+    await assertFails(createMembership("confPartner", "confidential", MATTER_PRIV))
+  })
+
+  it("a cleared partner seats a member at the privileged matter's label", async () => {
+    await assertSucceeds(createMembership("topPartner", PRIVILEGED, MATTER_PRIV))
+  })
+
+  it("a membership update to a label other than the matter's is denied", async () => {
+    const id = `${MATTER_PRIV}_seat-low`
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "matter_members", id), {
+        firmId: FIRM,
+        matterId: MATTER_PRIV,
+        userId: "seat-low",
+        classification: "confidential",
+      })
+    })
+    const db = await client("topPartner")
+    await assertFails(updateDoc(doc(db, "matter_members", id), { classification: "confidential" }))
+    await assertSucceeds(updateDoc(doc(db, "matter_members", id), { classification: PRIVILEGED }))
+  })
+
+  it("an internal member reads and creates an internal proposition on an internal matter", async () => {
+    await assertSucceeds(read("internalAssoc", "propositions", "prop-floor"))
+    await assertSucceeds(createProposition("internalAssoc", INTERNAL, MATTER_IN))
+  })
+
+  it("a proposition label other than the matter's is rejected", async () => {
+    await assertFails(createProposition("topAssoc", INTERNAL))
+  })
+
+  it("a routing row with a null matterId stays unreadable", async () => {
+    await assertFails(read("topClerk", "routing_queue", "rq-null"))
+    await assertFails(read("topPartner", "routing_queue", "rq-null"))
+    await assertFails(
+      client("topClerk").then((db) =>
+        getDocs(query(collection(db, "routing_queue"), where("firmId", "==", FIRM), where("matterId", "==", null)))
+      )
+    )
   })
 })
 

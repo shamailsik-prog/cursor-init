@@ -77,9 +77,9 @@ describe.skipIf(!EMU)("matter_members classification is monotonic (FA-DATA-002)"
     await assertFails(updateDoc(doc(await as(PARTNER), "matter_members", memberId), { classification: "privileged" }))
   })
 
-  it("allows a cleared raise and a same-rank note update", async () => {
+  it("denies a label other than the matter's and allows a same-rank note update", async () => {
     await seed({ classification: "internal" })
-    await assertSucceeds(updateDoc(doc(await as(PARTNER), "matter_members", memberId), { classification: "confidential" }))
+    await assertFails(updateDoc(doc(await as(PARTNER), "matter_members", memberId), { classification: "confidential" }))
     await assertSucceeds(updateDoc(doc(await as(PARTNER), "matter_members", memberId), { note: "lead" }))
   })
 

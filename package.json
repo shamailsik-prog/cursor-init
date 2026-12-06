@@ -61,6 +61,7 @@
     "eve:info": "eve info",
     "eve:toolchain-check": "bash scripts/eve-toolchain-check.sh",
     "backfill:matter-shapes": "tsx scripts/backfill-matter-shapes.ts",
+    "backfill:restricted-row-labels": "tsx scripts/backfill-restricted-row-labels.ts",
     "backfill:document-bytes": "tsx scripts/backfill-document-bytes.ts",
     "backfill:template-analytics": "tsx scripts/backfill-template-analytics.ts",
     "backfill:court-ops-acks": "tsx scripts/backfill-court-ops-acks.ts"

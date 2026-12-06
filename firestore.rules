@@ -95,6 +95,14 @@ service cloud.firestore {
         || rank(request.resource.data.classification)
            >= rank(get(/databases/$(database)/documents/matters/$(matterId)).data.classification);
     }
+    // L2-02 / L2-03: a membership or proposition label is the matter's label, and the matter is this firm's.
+    // Two gets of the same matter document are one read.
+    function matterLabel(matterId) {
+      return get(/databases/$(database)/documents/matters/$(matterId)).data.classification;
+    }
+    function matterOwned(matterId) {
+      return get(/databases/$(database)/documents/matters/$(matterId)).data.firmId == tok().firmId;
+    }
     // R1 #9 / R2 N7 / L17.3: a client-SDK create cannot prove its channel (only the server, via the
     // Admin SDK, stamps sourceChannel outside these rules), so every client-SDK document create is
     // treated as client-sourced: privileged at minimum, and any sourceChannel must be a known one.
@@ -206,10 +214,13 @@ service cloud.firestore {
           && (!('classification' in d) || d.classification in ['public', 'internal', 'confidential', 'privileged', 'privileged-restricted']);
       }
       // R-2: no role is exempt, including the founding partner — only members see a matter's membership.
-      // E2E-AUTH-001: a stored label needs the caller's clearance. A legacy row with no label stays
-      // readable (FA-F13-016 / FA-DATA-002). A missing label on a new create is already refused below.
-      allow read: if sameFirm() && memberReader(resource.data.matterId)
+      // E2E-AUTH-001 / L2-01: get keeps the legacy escape so an unlabeled row stays readable until
+      // the label stamp has run. list does not. A list that does not constrain classification is
+      // denied, including for a caller who could read every stored row.
+      allow get: if sameFirm() && memberReader(resource.data.matterId)
         && (!('classification' in resource.data) || cleared(resource.data.classification));
+      allow list: if sameFirm() && memberReader(resource.data.matterId)
+        && cleared(resource.data.classification);
       // isMember() keys on the doc id, so the id must be bound to the (immutable) matterId/userId fields.
       // R1 #6 (R-2, no role exempt): only a partner who is already a member assigns, and never
       // themselves — a non-member partner cannot self-assign into a matter. Initial membership of
@@ -218,6 +229,8 @@ service cloud.firestore {
         && request.resource.data.get('addedBy', null) == request.auth.uid
         && 'classification' in request.resource.data
         && cleared(request.resource.data.classification)
+        && matterOwned(request.resource.data.matterId)
+        && request.resource.data.classification == matterLabel(request.resource.data.matterId)
         && id == request.resource.data.matterId + '_' + request.resource.data.userId
         && isMember(request.resource.data.matterId) && request.resource.data.userId != request.auth.uid
         // Phase 2a: listMatters orders memberships by createdAt, so a client-SDK create must stamp it
@@ -232,10 +245,13 @@ service cloud.firestore {
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['matterId', 'userId', 'createdAt', 'addedBy'])
         // FA-F13-016: a stored classification cannot be removed (deleteField / merge); a legacy row without one may stay so.
         && (!('classification' in resource.data) || 'classification' in request.resource.data)
-        // FA-DATA-002: any label the update leaves on the row must be one the caller is cleared for, including a
-        // label added to a legacy row. A stored label cannot fall. A legacy note update names no label, so
-        // clearedNew() is not evaluated: rank() of an absent field would deny that update.
+        // FA-DATA-002 / L2-02: a label the update leaves on the row equals the matter's label and is one
+        // the caller is cleared for. A stored label cannot fall. A legacy note update names no label, so
+        // clearedNew() and matterLabel() are not evaluated: rank() of an absent field would deny that update.
         && (!('classification' in request.resource.data) || clearedNew())
+        && (!('classification' in request.resource.data)
+            || (request.resource.data.classification == matterLabel(resource.data.matterId)
+                && matterOwned(resource.data.matterId)))
         && (!('classification' in resource.data) || monotonic());
       allow delete: if sameFirm() && isPartner() && isMember(resource.data.matterId);
     }
@@ -413,16 +429,24 @@ service cloud.firestore {
       allow read: if sameFirm() && memberReader(copiedDocumentMatterId()) && notDeleted(copiedDocumentMatterId()) && cleared(resource.data.classification);
       allow create, update, delete: if false;
     }
-    // E2E-AUTH-001: a proposition's own label binds the read, the create and the patch.
-    // A missing label fails closed (rank() of an absent field denies). A list has to constrain
-    // classification. Interns may read a row they are cleared for; they may not create one.
+    // E2E-AUTH-001 / L2-03: the row carries the matter's label. A read needs clearance for the row
+    // and for the matter. A write whose label is not the matter's is refused. A missing label fails
+    // closed (rank() of an absent field denies). A list has to constrain classification and matterId.
+    // Interns may read a row they are cleared for; they may not create one.
     match /propositions/{id} {
-      allow read: if sameFirm() && memberReader(resource.data.matterId) && cleared(resource.data.classification);
+      allow read: if sameFirm() && memberReader(resource.data.matterId)
+        && cleared(resource.data.classification)
+        && cleared(matterLabel(resource.data.matterId))
+        && matterOwned(resource.data.matterId);
       allow create: if sameFirmNew() && isMember(request.resource.data.matterId) && role() in ['partner', 'associate']
         && request.resource.data.classification in ['public', 'internal', 'confidential', 'privileged', 'privileged-restricted']
-        && cleared(request.resource.data.classification);
+        && cleared(request.resource.data.classification)
+        && matterOwned(request.resource.data.matterId)
+        && request.resource.data.classification == matterLabel(request.resource.data.matterId);
       allow update: if sameFirm() && isMember(resource.data.matterId) && firmIdUnchanged()
         && cleared(resource.data.classification)
+        && matterOwned(resource.data.matterId)
+        && resource.data.classification == matterLabel(resource.data.matterId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['supersededBy', 'type', 'supports', 'confidence']);  // promote / supersede only
       allow delete: if false;
     }
@@ -469,10 +493,12 @@ service cloud.firestore {
       allow read: if sameFirm() && isStaff() && cleared(resource.data.classification);
       allow write: if false; // P6 / Postgres is the system of record; the mirror is read-only
     }
-    // E2E-AUTH-001: a routing row is readable by a clerk, partner or associate who is a member of
-    // its matter, cleared for its label, and whose matter is not tombstoned. A missing label fails
-    // closed. Interns, clients and non-members are refused. Client writes stay closed. A list has
-    // to constrain matterId and classification.
+    // E2E-AUTH-001 / L2-04: a routing row is readable by a clerk, partner or associate who is a
+    // member of its matter, cleared for its label, and whose matter is not tombstoned. A row with
+    // a null or missing matterId stays unreadable on purpose: intake is server-only (Admin SDK),
+    // and this match has no admin or intake read. A missing label fails closed. Interns, clients
+    // and non-members are refused. Client writes stay closed. A list has to constrain matterId
+    // and classification.
     match /routing_queue/{id}  {
       allow get, list: if sameFirm() && role() in ['clerk', 'partner', 'associate']
         && resource.data.matterId is string

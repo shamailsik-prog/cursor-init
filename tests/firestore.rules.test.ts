@@ -1915,7 +1915,7 @@ describe("review round 3 N14 and rules3 probes", () => {
   it("a member partner cannot assign a foreign-firm user; a same-firm associate is fine", async () => {
     const db = await authed("r3-pm", PARTNER)
     await assertFails(setDoc(doc(db, "matter_members", "r3m1_r3-foreign"), { firmId: "firmA", matterId: "r3m1", userId: "r3-foreign", addedBy: "r3-pm", classification: "internal", createdAt: serverTimestamp() }))
-    await assertSucceeds(setDoc(doc(db, "matter_members", "r3m1_r3-acc1"), { firmId: "firmA", matterId: "r3m1", userId: "r3-acc1", addedBy: "r3-pm", classification: "internal", createdAt: serverTimestamp() }))
+    await assertSucceeds(setDoc(doc(db, "matter_members", "r3m1_r3-acc1"), { firmId: "firmA", matterId: "r3m1", userId: "r3-acc1", addedBy: "r3-pm", classification: "privileged", createdAt: serverTimestamp() }))
   })
 
   it("a member cannot rewrite the matter case number", async () => {

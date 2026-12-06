@@ -320,9 +320,10 @@ describe("matter_members: addedBy is the caller and classification is typed (FA-
     await seed({ classification: "internal" })
     await assertFails(setDoc(await ref(), { classification: deleteField() }, { merge: true }))
   })
-  it("FA-F13-016: a typed change of a canonical row's classification is still allowed (control)", async () => {
+  it("FA-F13-016: a typed change away from the matter's classification is denied", async () => {
     await seed({ classification: "internal" })
-    await assertSucceeds(updateDoc(await ref(), { classification: "confidential" }))
+    await assertFails(updateDoc(await ref(), { classification: "confidential" }))
+    await assertSucceeds(updateDoc(await ref(), { classification: "internal" }))
   })
   it("FA-F13-016: a legacy row without classification stays updatable (control)", async () => {
     await seed({})
