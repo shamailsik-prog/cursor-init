@@ -50,10 +50,23 @@ describe("enforceFunctionsApiBaseUrlAtBuild", () => {
       enforceFunctionsApiBaseUrlAtBuild(
         hosted({ VERCEL_ENV: "preview", NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "  " })
       )
-    ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+    ).not.toThrow()
     expect(() =>
       enforceFunctionsApiBaseUrlAtBuild(hosted({ SIKANDER_DEPLOY_PROFILE: "production" }))
     ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+  })
+
+  it("fails a Vercel preview that sets a non-https URL, and allows a preview that omits it", () => {
+    expect(() =>
+      enforceFunctionsApiBaseUrlAtBuild({
+        VERCEL: "1",
+        VERCEL_ENV: "preview",
+        NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL: "http://lb.example.test",
+      })
+    ).toThrow(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)
+    expect(() =>
+      enforceFunctionsApiBaseUrlAtBuild({ VERCEL: "1", VERCEL_ENV: "preview" })
+    ).not.toThrow()
   })
 
   it("fails closed when the public URL is not https on staging or production", () => {
@@ -135,10 +148,18 @@ describe("S-02 next config load", () => {
     return { status: result.status, text: `${result.stdout ?? ""}\n${result.stderr ?? ""}` }
   }
 
-  it("fails the config load on a preview build with no https URL, and passes an https URL", () => {
-    const missing = loadConfig({
+  it("fails a production config with no https URL, allows a preview that omits it, and passes an https URL", () => {
+    const preview = loadConfig({
       VERCEL: "1",
       VERCEL_ENV: "preview",
+      NEXT_PUBLIC_FIREBASE_PROJECT_ID: "sikander-legal-os-stg",
+      NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",
+    })
+    expect(preview.status, preview.text).toBe(0)
+
+    const missing = loadConfig({
+      VERCEL: "1",
+      VERCEL_ENV: "production",
       NEXT_PUBLIC_FIREBASE_PROJECT_ID: "sikander-legal-os-stg",
       NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",
     })

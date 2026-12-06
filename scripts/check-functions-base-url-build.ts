@@ -87,9 +87,13 @@ async function main(): Promise<void> {
     NEXT_PUBLIC_FIREBASE_PROJECT_ID: "sikander-legal-os-stg",
     NEXT_PUBLIC_FIREBASE_API_KEY: "public-web-key",
   }
-  const missing = loadConfigInChild({ VERCEL: "1", VERCEL_ENV: "preview", ...firebase })
+  const preview = loadConfigInChild({ VERCEL: "1", VERCEL_ENV: "preview", ...firebase })
+  if (preview.status !== 0) {
+    throw new Error(`preview build with no functions URL failed\n${preview.text}`)
+  }
+  const missing = loadConfigInChild({ VERCEL: "1", VERCEL_ENV: "production", ...firebase })
   if (missing.status === 0 || !missing.text.includes(FUNCTIONS_API_BASE_URL_BUILD_REFUSAL)) {
-    throw new Error("preview build with no functions URL did not fail closed")
+    throw new Error("production build with no functions URL did not fail closed")
   }
   const http = loadConfigInChild({
     SIKANDER_DEPLOY_PROFILE: "staging",

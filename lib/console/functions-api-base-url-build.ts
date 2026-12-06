@@ -3,12 +3,17 @@
  *
  * Next inlines NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL only when the
  * client reads that member directly (lib/console/functions-emulator-url.ts).
- * On a staging or production build the value must already be an https load
- * balancer URL. A missing value, a non-https value, or a direct
- * cloudfunctions.net / run.app host fails the build.
+ * A staging or production build must already have an https load balancer URL.
+ * That is `SIKANDER_DEPLOY_PROFILE` of staging or production, or
+ * `VERCEL_ENV=production` (the staging project's production deployment).
+ * A missing value, a non-https value, or a direct cloudfunctions.net / run.app
+ * host fails that build.
  *
- * A CI `next build` sets NODE_ENV=production and does not set VERCEL or
- * SIKANDER_DEPLOY_PROFILE. That shape does not throw here.
+ * A pull-request preview (`VERCEL_ENV=preview`) may omit the URL: the load
+ * balancer does not exist yet, and the deploy hold forbids setting one.
+ * A preview that does set a value must still be https. A CI `next build`
+ * sets NODE_ENV=production and does not set VERCEL or SIKANDER_DEPLOY_PROFILE.
+ * That shape does not throw here.
  * The refusal text is fixed: it names neither the variable nor the value.
  */
 
@@ -25,10 +30,14 @@ export class FunctionsApiBaseUrlBuildError extends Error {
 export function isStagingOrProdFunctionsBuild(env: NodeJS.ProcessEnv): boolean {
   const profile = env.SIKANDER_DEPLOY_PROFILE?.trim()
   if (profile === "staging" || profile === "production") return true
+  return env.VERCEL_ENV?.trim() === "production"
+}
+
+function isVercelPreviewBuild(env: NodeJS.ProcessEnv): boolean {
   const vercelEnv = env.VERCEL_ENV?.trim()
-  if (vercelEnv === "production" || vercelEnv === "preview") return true
-  if ((env.VERCEL ?? "").trim() !== "" && vercelEnv !== "development") return true
-  return false
+  if (vercelEnv === "preview") return true
+  if (vercelEnv === "production" || vercelEnv === "development") return false
+  return (env.VERCEL ?? "").trim() !== ""
 }
 
 function isBlockedHost(hostname: string): boolean {
@@ -41,11 +50,7 @@ function isBlockedHost(hostname: string): boolean {
   )
 }
 
-/** Fail a staging or production build. Other builds, including CI, return. */
-export function enforceFunctionsApiBaseUrlAtBuild(env: NodeJS.ProcessEnv = process.env): void {
-  if (!isStagingOrProdFunctionsBuild(env)) return
-  const raw = env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL?.trim() ?? ""
-  if (raw === "") throw new FunctionsApiBaseUrlBuildError()
+function assertHttpsLoadBalancerUrl(raw: string): void {
   let url: URL
   try {
     url = new URL(raw)
@@ -57,4 +62,19 @@ export function enforceFunctionsApiBaseUrlAtBuild(env: NodeJS.ProcessEnv = proce
     throw new FunctionsApiBaseUrlBuildError()
   }
   if (isBlockedHost(url.hostname)) throw new FunctionsApiBaseUrlBuildError()
+}
+
+/**
+ * Fail a staging or production build when the public URL is missing or not
+ * https. A Vercel preview may omit it. Any value a preview does set must be
+ * https. CI, with no Vercel marker and no deploy profile, returns.
+ */
+export function enforceFunctionsApiBaseUrlAtBuild(env: NodeJS.ProcessEnv = process.env): void {
+  const raw = env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL?.trim() ?? ""
+  if (isStagingOrProdFunctionsBuild(env)) {
+    if (raw === "") throw new FunctionsApiBaseUrlBuildError()
+    assertHttpsLoadBalancerUrl(raw)
+    return
+  }
+  if (isVercelPreviewBuild(env) && raw !== "") assertHttpsLoadBalancerUrl(raw)
 }

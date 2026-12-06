@@ -19,10 +19,12 @@ function configuredDistDir(): string {
 // disagreeing value fails the Vercel build before the demo project can be inlined.
 enforceFirebaseWebConfigAtBuild();
 
-// Staging and production must inline an https load balancer URL for the
-// Functions `api`. A missing value or any non-https value fails this build.
-// The client reads process.env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL
-// directly so Next inlines whatever this check accepted.
+// Staging and production (VERCEL_ENV=production, or SIKANDER_DEPLOY_PROFILE
+// staging/production) must inline an https load balancer URL for the
+// Functions `api`. A missing value or any non-https value fails that build.
+// A pull-request preview may omit the URL. The client reads
+// process.env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL directly so Next
+// inlines whatever this check accepted.
 enforceFunctionsApiBaseUrlAtBuild();
 
 const nextConfig: NextConfig = {
