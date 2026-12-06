@@ -197,3 +197,125 @@ describe("filing re-check of the same ids", () => {
     expect(assessCanonicalFilingRelease(release(), BODY, TITLE).citationStatus).toBe("OK")
   })
 })
+
+function overriddenRelease(
+  over: Partial<CanonicalFilingRelease> = {},
+  overrideOver: Partial<NonNullable<CanonicalFilingRelease["override"]>> = {}
+): CanonicalFilingRelease {
+  return release({
+    gate: {
+      version: 1,
+      bodySha256: hash,
+      status: "UNVERIFIED",
+      resultId: "result-1",
+      overridden: true,
+      temporalAllOk: true,
+    },
+    override: {
+      version: 1,
+      bodySha256: hash,
+      resultId: "result-1",
+      overrideId: "ov-1",
+      by: "recorder",
+      invalidated: false,
+      ...overrideOver,
+    },
+    acknowledgedOverrideId: "ov-1",
+    ...over,
+  })
+}
+
+describe("filing re-check of a gate override", () => {
+  it("refuses a missing, wrong, prefix or superstring acknowledgement", () => {
+    expect(refusal(overriddenRelease({ acknowledgedOverrideId: undefined }))).toBe("override_acknowledgement_required")
+    expect(refusal(overriddenRelease({ acknowledgedOverrideId: "" }))).toBe("override_acknowledgement_required")
+    expect(refusal(overriddenRelease({ acknowledgedOverrideId: "ov-2" }))).toBe("override_acknowledgement_required")
+    expect(refusal(overriddenRelease({ acknowledgedOverrideId: "ov" }))).toBe("override_acknowledgement_required")
+    expect(refusal(overriddenRelease({ acknowledgedOverrideId: "ov-1-extra" }))).toBe("override_acknowledgement_required")
+    expect(refusal(overriddenRelease({ acknowledgedOverrideId: "xov-1" }))).toBe("override_acknowledgement_required")
+  })
+
+  it("accepts an acknowledgement that trims to the override id", () => {
+    const assessed = assessCanonicalFilingRelease(overriddenRelease({ acknowledgedOverrideId: " ov-1 " }), BODY, TITLE)
+    expect(assessed.citationStatus).toBe("UNVERIFIED")
+  })
+
+  it("refuses a recorder who wrote the draft, including an earlier contributor and a blank id", () => {
+    expect(refusal(overriddenRelease({}, { by: "author" }))).toBe("independent_approver_required")
+    expect(refusal(overriddenRelease({}, { by: "editor" }))).toBe("independent_approver_required")
+    expect(refusal(overriddenRelease({ contributorIds: ["author", "earlier", "editor"] }, { by: "earlier" }))).toBe(
+      "independent_approver_required"
+    )
+    expect(refusal(overriddenRelease({}, { by: "  " }))).toBe("independent_approver_required")
+  })
+
+  it("allows the approver to be the recorder when that partner is outside the lineage", () => {
+    const assessed = assessCanonicalFilingRelease(overriddenRelease({}, { by: "approver" }), BODY, TITLE)
+    expect(assessed.citationStatus).toBe("UNVERIFIED")
+  })
+
+  it("refuses an invalidated override and an override with no id", () => {
+    expect(refusal(overriddenRelease({}, { invalidated: true }))).toBe("citation_gate_required")
+    expect(refusal(overriddenRelease({}, { overrideId: "  " }))).toBe("citation_gate_required")
+  })
+
+  it("requires the acknowledgement when the gate is clean and an override is still in force", () => {
+    const clean = release({
+      override: {
+        version: 1,
+        bodySha256: hash,
+        resultId: "result-1",
+        overrideId: "ov-1",
+        by: "recorder",
+        invalidated: false,
+      },
+      acknowledgedOverrideId: "",
+    })
+    expect(refusal(clean)).toBe("override_acknowledgement_required")
+    expect(refusal(release())).toBeUndefined()
+    expect(
+      refusal(
+        release({
+          override: {
+            version: 1,
+            bodySha256: hash,
+            resultId: "result-1",
+            overrideId: "ov-1",
+            by: "recorder",
+            invalidated: true,
+          },
+        })
+      )
+    ).toBeUndefined()
+    expect(
+      refusal(
+        release({
+          override: {
+            version: 1,
+            bodySha256: "a".repeat(64),
+            resultId: "result-1",
+            overrideId: "ov-1",
+            by: "author",
+            invalidated: false,
+          },
+        })
+      )
+    ).toBeUndefined()
+    const named = assessCanonicalFilingRelease(
+      release({
+        override: {
+          version: 1,
+          bodySha256: hash,
+          resultId: "result-1",
+          overrideId: "ov-1",
+          by: "approver",
+          invalidated: false,
+        },
+        acknowledgedOverrideId: "ov-1",
+      }),
+      BODY,
+      TITLE
+    )
+    expect(named.citationStatus).toBe("OK")
+  })
+})

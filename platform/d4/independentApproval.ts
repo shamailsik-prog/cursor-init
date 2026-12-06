@@ -9,6 +9,9 @@
 
 export const INDEPENDENT_APPROVER_REQUIRED = "independent_approver_required"
 
+/** approveDraft refuses while an in-force override is not named by this id. */
+export const OVERRIDE_ACKNOWLEDGEMENT_REQUIRED = "override_acknowledgement_required"
+
 export type ApprovalActors = {
   /** User id of the draft's author (createdBy). */
   authorUid: string

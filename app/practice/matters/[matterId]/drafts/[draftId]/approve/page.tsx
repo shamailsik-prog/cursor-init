@@ -13,7 +13,8 @@ import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 type GateView = { status?: string; resultId?: string; version?: number }
-type Report = { gateResult?: GateView | null; override?: unknown }
+type OverrideView = { overrideId?: string; by?: string; reason?: string; invalidated?: boolean }
+type Report = { gateResult?: GateView | null; override?: OverrideView | null; current?: boolean }
 type DraftRead = {
   documentTypeId?: string
   draftId?: string
@@ -34,6 +35,8 @@ function ApproveScreen() {
   const [contentContributorIds, setContentContributorIds] = useState<string[]>([])
   const [gate, setGate] = useState<GateView | null>(null)
   const [hasOverride, setHasOverride] = useState(false)
+  const [activeOverride, setActiveOverride] = useState<OverrideView | null>(null)
+  const [acknowledged, setAcknowledged] = useState(false)
   const [evidence, setEvidence] = useState<string[]>([])
   const [ticks, setTicks] = useState<boolean[]>([])
   const [reason, setReason] = useState("")
@@ -64,7 +67,18 @@ function ApproveScreen() {
         reportResult.ok && reportResult.body && typeof reportResult.body === "object" ? (reportResult.body as Report) : null
       const gateResult = report?.gateResult ?? null
       setGate(gateResult)
-      setHasOverride(report?.override != null)
+      const loadedOverride = report?.override && typeof report.override === "object" ? report.override : null
+      const active =
+        loadedOverride &&
+        loadedOverride.invalidated !== true &&
+        report?.current === true &&
+        typeof loadedOverride.overrideId === "string" &&
+        loadedOverride.overrideId !== ""
+          ? loadedOverride
+          : null
+      setActiveOverride(active)
+      setHasOverride(active !== null)
+      setAcknowledged(false)
       const type = typeof typeId === "string" ? getDocumentType(typeId) : null
       const items = type ? reviewChecklistOf(type) : []
       setEvidence(items.map(() => ""))
@@ -82,6 +96,7 @@ function ApproveScreen() {
   const checklist = documentTypeId ? getChecklistForType(documentTypeId) : { known: false as const }
   const mandatory = checklist.known ? checklist.items.filter((item) => item.mandatory) : []
   const needsOverride = gate?.status !== undefined && gate.status !== "OK" && !hasOverride
+  const mustAcknowledge = needsOverride || activeOverride !== null
   const needsSecondPartner =
     signedIn &&
     auth.uid !== "" &&
@@ -97,9 +112,11 @@ function ApproveScreen() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
     if (!gate || typeof gate.version !== "number" || typeof gate.resultId !== "string") return
+    if (mustAcknowledge && !acknowledged) return
     setBusy(true)
     setOverrideCall(null)
     setApproveCall(null)
+    let acknowledgedOverrideId = activeOverride?.overrideId
     if (needsOverride) {
       const overridden = await postFunction(auth, "/api/d4/drafting/overrideGate", {
         draftId,
@@ -117,12 +134,22 @@ function ApproveScreen() {
         setBusy(false)
         return
       }
+      const recorded =
+        overridden.body && typeof overridden.body === "object" && "override" in overridden.body
+          ? (overridden.body as { override?: { overrideId?: string } }).override
+          : undefined
+      acknowledgedOverrideId = typeof recorded?.overrideId === "string" ? recorded.overrideId : undefined
+      if (!acknowledgedOverrideId) {
+        setBusy(false)
+        return
+      }
       setHasOverride(true)
     }
     const approved = await postFunction(auth, "/api/d4/drafting/approveDraft", {
       draftId,
       version: gate.version,
       resultId: gate.resultId,
+      ...(acknowledgedOverrideId ? { acknowledgedOverrideId } : {}),
       reviewChecklist: reviewItems.map((item, index) => ({ item, evidence: evidence[index] ?? "" })),
       filingProduced: {
         manualTicks: mandatory
@@ -199,10 +226,29 @@ function ApproveScreen() {
               </span>
             </div>
           ))}
+          {activeOverride ? (
+            <p className="text-sm" data-testid="active-override">
+              Active gate override <span data-testid="active-override-id">{activeOverride.overrideId}</span>
+              {activeOverride.by ? ` recorded by ${activeOverride.by}` : ""}. {activeOverride.reason}
+            </p>
+          ) : null}
           {needsOverride ? (
             <label className="flex flex-col gap-1 text-sm">
               Override reason
               <textarea className="min-h-16 border px-2 py-1" value={reason} onChange={(event) => setReason(event.target.value)} required />
+            </label>
+          ) : null}
+          {mustAcknowledge ? (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                data-testid="acknowledge-override"
+                aria-label="Acknowledge gate override"
+                checked={acknowledged}
+                onChange={(event) => setAcknowledged(event.target.checked)}
+                required
+              />
+              <span>I acknowledge this gate override.</span>
             </label>
           ) : null}
           {needsSecondPartner ? (
@@ -210,7 +256,7 @@ function ApproveScreen() {
               A second partner&apos;s approval is required.
             </p>
           ) : null}
-          <Button type="submit" disabled={!signedIn || busy || needsSecondPartner}>
+          <Button type="submit" disabled={!signedIn || busy || needsSecondPartner || (mustAcknowledge && !acknowledged)}>
             Approve draft
           </Button>
         </form>

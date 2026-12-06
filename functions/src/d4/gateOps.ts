@@ -4,6 +4,7 @@ import {
   approverIsIndependent,
   lineageContributors,
   INDEPENDENT_APPROVER_REQUIRED,
+  OVERRIDE_ACKNOWLEDGEMENT_REQUIRED,
   type LineageVersion,
 } from "@/platform/d4/independentApproval"
 import { clearanceCovers, type Classification } from "@/platform/p1/types"
@@ -349,12 +350,13 @@ function matchKey(item: unknown): string | null {
  */
 export function approvalPasses(
   fresh: EvaluationInput,
-  override: { bodySha256?: unknown; cleared?: unknown } | null,
+  override: { bodySha256?: unknown; cleared?: unknown; invalidatedAt?: unknown } | null,
   bodySha256: string
 ): { pass: boolean; overrideUsed: boolean } {
   const e = normaliseEvaluation(fresh)
   if (e.status === "OK") return { pass: true, overrideUsed: false }
   if (!override || override.bodySha256 !== bodySha256 || !Array.isArray(override.cleared)) return { pass: false, overrideUsed: false }
+  if (override.invalidatedAt != null) return { pass: false, overrideUsed: false }
   const cleared = new Set(override.cleared.map(matchKey).filter((k): k is string => k !== null))
   const needed = clearedItemsOf(e).map(matchKey)
   const pass = needed.length > 0 && needed.every((k) => k !== null && cleared.has(k))
@@ -387,10 +389,14 @@ export type OverrideView = {
   version: number
   bodySha256: string
   resultId: string | null
+  /** Id the approver must send back as acknowledgedOverrideId. */
+  overrideId: string
   by: string
   at: string | null
   reason: string
   cleared: ClearedItem[]
+  /** A later edit marked this override dead. */
+  invalidated: boolean
 }
 
 const idOf = (value: unknown): string | null => (typeof value === "string" ? value : null)
@@ -430,7 +436,40 @@ function clearedView(item: unknown): ClearedItem[] {
 
 function overrideView(d: DocumentData): OverrideView {
   const cleared = Array.isArray(d.cleared) ? d.cleared.flatMap(clearedView) : []
-  return { draftId: d.draftId, version: d.version, bodySha256: d.bodySha256, resultId: idOf(d.resultId), by: d.by, at: iso(d.at), reason: d.reason, cleared }
+  return {
+    draftId: d.draftId,
+    version: d.version,
+    bodySha256: d.bodySha256,
+    resultId: idOf(d.resultId),
+    overrideId: typeof d.overrideId === "string" ? d.overrideId : "",
+    by: d.by,
+    at: iso(d.at),
+    reason: d.reason,
+    cleared,
+    invalidated: d.invalidatedAt != null,
+  }
+}
+
+/** Absent or blank is no acknowledgement. Anything other than a string is 400. */
+function parseAcknowledgedOverrideId(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== "string") throw new HttpError(400, "invalid_override_acknowledgement")
+  const id = value.trim()
+  return id === "" ? null : id
+}
+
+/** The id an approval must name. A row written before override ids existed uses its document id. */
+function resolvedOverrideId(override: DocumentData, fallback: string): string {
+  if (typeof override.overrideId === "string" && override.overrideId.trim() !== "") return override.overrideId.trim()
+  return fallback
+}
+
+/** Bound to this body, and not marked dead by a later edit. */
+function overrideIsInForce(override: DocumentData | null, bodySha256: string): override is DocumentData {
+  if (!override) return false
+  if (override.invalidatedAt != null) return false
+  if (override.bodySha256 !== bodySha256) return false
+  return true
 }
 
 // ---------------------------------------------------------------------------
@@ -780,8 +819,8 @@ export type OverrideResult = { override: OverrideView; draft: DraftView }
  * `not_gated` (`recordedChecks`), as approval treats it. A result stored before the ruling can hold such a check, and
  * an override of it could never carry an approval (approval refuses it the same way) while it froze the version (R5);
  * refused, the version stays open to the recovery: a re-gate that re-supplies the check on the same key with the text
- * the version pleads. Otherwise it creates the immutable
- * override `{ firmId, matterId, draftId, version, bodySha256, resultId, classification, by, at, reason, cleared }`
+ * the version pleads. Otherwise it creates the
+ * override `{ firmId, matterId, draftId, version, bodySha256, resultId, overrideId, classification, by, at, reason, cleared }`
  * (`classification` is the draft's label; `by` is the authenticated caller, never a body field; `cleared` lists every
  * non-OK item of the reviewed result with its status, and for a NOT_ASSESSED result the one scope item
  * `{ kind: "scope", status: "NOT_ASSESSED" }`: the partner's explicit approval of prose nothing assessed, F06; a stored
@@ -807,6 +846,7 @@ export const overrideGateOp: FirmOperation<OverrideResult> = {
     // The version's stored text (versions are immutable), for the pleaded-text rule below, as approveDraft loads it.
     const text = await loadVersionText(caller, draftId, version, draft)
 
+    await filingReleaseSeam.beforeTransaction?.()
     const resultRef = results().doc(versionId(draftId, version))
     const overrideRef = overrides().doc(versionId(draftId, version))
     const out = await inTransaction(async (tx) => {
@@ -828,7 +868,14 @@ export const overrideGateOp: FirmOperation<OverrideResult> = {
       // version does not plead could never carry an approval, and it would freeze the version (R5). Nothing is written.
       if (text.bodySha256 !== stored.bodySha256) throw conflict("draft_changed")
       if (unpleadedChecks(text, recordedChecks(stored)).length > 0) throw new HttpError(422, "temporal_check_not_in_draft")
+      const matter = (await tx.get(adminDb().collection("matters").doc(current.matterId as string))).data() ?? {}
+      await requireApproverStillEligible(tx, caller, matter.classification)
+      const lockedRows = await lineageRows(draftId, version, caller.firmId, async (id) => (await tx.get(versions().doc(id))).data())
+      const lockedEditor = lockedRows?.find((row) => row.version === version)?.createdBy ?? ""
+      const lockedAuthor = typeof current.createdBy === "string" ? current.createdBy : ""
+      requireLineageIndependent(caller.uid, lockedAuthor, lockedEditor, lockedRows, version)
       await audit.stage(tx, "allow", "ok")
+      const overrideId = randomUUID()
       const doc = {
         firmId: current.firmId,
         matterId: current.matterId,
@@ -836,6 +883,7 @@ export const overrideGateOp: FirmOperation<OverrideResult> = {
         version,
         bodySha256: stored.bodySha256,
         resultId,
+        overrideId,
         // The reason is the partner's free text about the matter: it carries the draft's label, as results and events do.
         classification: current.classification,
         by: caller.uid,
@@ -929,6 +977,7 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
     const resultId = parseResultId(data.resultId)
     const sentChecklist = parseReviewChecklist(data.reviewChecklist)
     const filingProduced = parseFilingProduced(data.filingProduced)
+    const acknowledgedOverrideId = parseAcknowledgedOverrideId(data.acknowledgedOverrideId)
     audit.target = `drafts/${draftId}`
     const { ref, draft } = await loadDraftForCaller(caller, draftId, "draft.approve")
     refuseStale(draft, version)
@@ -983,6 +1032,12 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
       if (prior.resultId !== resultId) throw conflict("gate_result_changed")
       const override = (await tx.get(overrideRef)).data() ?? null
       const decision = approvalPasses(fresh, override, text.bodySha256)
+      let recordedAck: string | null = null
+      if (decision.pass && overrideIsInForce(override, text.bodySha256)) {
+        const expected = resolvedOverrideId(override, versionId(draftId, version))
+        if (!acknowledgedOverrideId || acknowledgedOverrideId !== expected) throw conflict(OVERRIDE_ACKNOWLEDGEMENT_REQUIRED)
+        recordedAck = expected
+      }
       const doc = resultDocument(current, draftId, version, text.bodySha256, fresh, caller.uid, at, typeof prior.gateRuns === "number" ? prior.gateRuns : 1)
       const summary = summaryOf(version, text.bodySha256, fresh.status, at, decision.overrideUsed, doc.resultId)
       tx.set(resultRef, doc)
@@ -1003,6 +1058,7 @@ export const approveDraftOp: FirmOperation<ApprovalResult> = {
         approvedBodySha256: text.bodySha256,
         approvedAt: at,
         approvedVersion: version,
+        ...(recordedAck ? { acknowledgedOverrideId: recordedAck } : {}),
         // The partner's review of a law-dependent document (F06), with the evidence for each item of its type's checklist.
         ...(reviewChecklist ? { reviewChecklist } : {}),
         // A-6: the filing gate that this approval passed. A later export refuses a draft that lacks `ready: true`.

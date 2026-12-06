@@ -28,6 +28,7 @@ import { resolvePersistenceMode } from "@/platform/persistence/runtimeRepositori
 import {
   assessCanonicalFilingRelease,
   assertApproverStillStanding,
+  assertOverrideRecorderStillStanding,
   canonicalFilingRefusal,
   FilingPrerequisiteError,
   installFreshFunctionsDraft,
@@ -133,7 +134,10 @@ export async function createFilingPackage(
   if (missing) throw missing
   const release = filingReleaseFor(draft.id)!
   const assessed = assessCanonicalFilingRelease(release, body, title)
-  if (resolvePersistenceMode() === "firestore") await assertApproverStillStanding(release, actor.firmId, input.matterId)
+  if (resolvePersistenceMode() === "firestore") {
+    await assertApproverStillStanding(release, actor.firmId, input.matterId)
+    await assertOverrideRecorderStillStanding(release, actor.firmId, input.matterId)
+  }
   const filingPackage: FilingPackage = {
     id: store.id("pkg"),
     firmId: matter.firmId,

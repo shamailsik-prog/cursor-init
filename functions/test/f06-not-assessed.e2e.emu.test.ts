@@ -114,11 +114,17 @@ const override = async (f: Firm, m: Member, draftId: string) =>
 const approve = async (f: Firm, m: Member, draftId: string, extra: Record<string, unknown> = {}) => {
   const typeId = (await adminDb().collection("drafts").doc(draftId).get()).data()?.documentTypeId
   const filingProduced = completeFilingProduced(typeId)
+  const row = (await adminDb().collection("draft_gate_overrides").doc(`${draftId}_1`).get()).data()
+  const ack =
+    row && row.invalidatedAt == null && typeof row.overrideId === "string" && row.overrideId !== ""
+      ? { acknowledgedOverrideId: row.overrideId }
+      : {}
   return send(approveApi, f, m, {
     draftId,
     version: 1,
     resultId: await reviewedResultId(f, draftId),
     ...(filingProduced ? { filingProduced } : {}),
+    ...ack,
     ...extra,
   })
 }
