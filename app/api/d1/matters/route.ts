@@ -195,7 +195,7 @@ async function handlePost(request: Request) {
       // The creator seats themselves (ensureActor already refused client/intern/accounts).
       const memberIds = new Set<string>([parsed.actorId, ...(parsed.memberUserIds ?? [])])
       try {
-        for (const userId of memberIds) validateMatterAssignee(store, parsed.firmId, userId)
+        for (const userId of memberIds) validateMatterAssignee(store, parsed.firmId, userId, parsed.classification)
       } catch (err) {
         if (err instanceof MembershipAssignmentError) {
           return NextResponse.json({ error: err.message, code: err.code }, { status: 403 })

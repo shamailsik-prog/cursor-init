@@ -8,14 +8,14 @@
  */
 import { afterEach, describe, expect, it } from "vitest"
 import { POST as MATTERS } from "@/app/api/d1/matters/route"
-import { GET as COURT_OPS } from "@/app/api/d2/court-ops/route"
+import { GET as COURT_OPS, POST as COURT_OPS_POST } from "@/app/api/d2/court-ops/route"
 import {
   decideRestrictedRow,
   type RestrictedCollection,
   type RestrictedOp,
 } from "@/platform/p5/restrictedRowAccess"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
-import { addMember, createMatter } from "@/services/d1-2/matters"
+import { addMember, createMatter, MembershipAssignmentError, validateMatterAssignee } from "@/services/d1-2/matters"
 import type { Classification, Role } from "@/platform/spine/store"
 
 const PROVIDER_KEYS = [
@@ -73,6 +73,7 @@ describe("POST /api/d1/matters add_member clearance", () => {
     user("intern_top", "intern", "privileged-restricted")
     user("client_top", "client", "privileged-restricted")
     user("seat_staff", "associate", "internal")
+    user("seat_cleared", "associate", "privileged-restricted")
     const row = createMatter(store, {
       firmId: "firmA",
       clientId: "client_a",
@@ -87,10 +88,14 @@ describe("POST /api/d1/matters add_member clearance", () => {
     return row.id
   }
 
-  async function assign(actorId: string, matterId: string) {
-    const res = await postMember({ action: "add_member", actorId, matterId, memberUserId: "seat_staff" })
+  async function assign(actorId: string, matterId: string, memberUserId = "seat_staff") {
+    const res = await postMember({ action: "add_member", actorId, matterId, memberUserId })
     const body = (await res.json()) as { code?: string }
-    return { status: res.status, code: body.code, seated: getRuntimeStore().members.has(getRuntimeStore().memberKey(matterId, "seat_staff")) }
+    return {
+      status: res.status,
+      code: body.code,
+      seated: getRuntimeStore().members.has(getRuntimeStore().memberKey(matterId, memberUserId)),
+    }
   }
 
   it("an internal partner who is a member cannot seat someone on a privileged-restricted matter", async () => {
@@ -109,11 +114,35 @@ describe("POST /api/d1/matters add_member clearance", () => {
     expect(result.seated).toBe(false)
   })
 
-  it("a privileged-restricted partner who is a member can seat staff", async () => {
+  it("a privileged-restricted partner who is a member can seat staff cleared for the matter", async () => {
     const matterId = matter()
-    const result = await assign("partner_top", matterId)
+    const result = await assign("partner_top", matterId, "seat_cleared")
     expect(result.status).toBe(200)
     expect(result.seated).toBe(true)
+  })
+
+  it("a cleared partner cannot seat an assignee below the matter", async () => {
+    const matterId = matter()
+    const result = await assign("partner_top", matterId, "seat_staff")
+    expect(result.status).toBe(403)
+    expect(result.code).toBe("assignee_clearance")
+    expect(result.seated).toBe(false)
+  })
+
+  it("the assignee check matter create uses refuses a member below the matter", () => {
+    const store = getRuntimeStore()
+    user("seat_staff", "associate", "internal")
+    user("seat_cleared", "associate", "privileged-restricted")
+    expect(() => validateMatterAssignee(store, "firmA", "seat_staff", "privileged-restricted")).toThrow(
+      MembershipAssignmentError
+    )
+    try {
+      validateMatterAssignee(store, "firmA", "seat_staff", "privileged-restricted")
+    } catch (err) {
+      expect(err).toBeInstanceOf(MembershipAssignmentError)
+      expect((err as MembershipAssignmentError).code).toBe("assignee_clearance")
+    }
+    expect(() => validateMatterAssignee(store, "firmA", "seat_cleared", "privileged-restricted")).not.toThrow()
   })
 
   it("a non-member partner is refused", async () => {
@@ -248,6 +277,25 @@ describe("GET /api/d2/court-ops follow-up clearance", () => {
     const matterId = queue()
     const result = await ids("ops_client", matterId)
     expect(result.status).toBe(400)
+  })
+
+  it("an internal member cannot acknowledge a privileged-restricted follow-up", async () => {
+    queue()
+    const ack = (id: string, actorId: string) =>
+      COURT_OPS_POST(
+        new Request("http://127.0.0.1/api/d2/court-ops", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key() },
+          body: JSON.stringify({ action: "acknowledge_item", actorId, queueType: "follow_up", id, reason: "seen" }),
+        })
+      )
+    const denied = await ack("fu-pr", "ops_internal")
+    expect(denied.status).toBe(404)
+    expect(((await denied.json()) as { code?: string }).code).toBe("court_ops_item_not_found")
+    const allowed = await ack("fu-in", "ops_internal")
+    expect(allowed.status).toBe(200)
+    const cleared = await ack("fu-pr", "ops_top")
+    expect(cleared.status).toBe(200)
   })
 })
 

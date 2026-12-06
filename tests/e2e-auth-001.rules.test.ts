@@ -19,6 +19,7 @@ import {
   collection,
   doc,
   getDoc,
+  deleteDoc,
   getDocs,
   query,
   serverTimestamp,
@@ -57,6 +58,7 @@ const FIRM = "auth001"
 const MATTER = "auth001m"
 const MATTER_IN = "auth001i"
 const MATTER_PRIV = "auth001p"
+const MATTER_DEAD = "auth001d"
 const PR = "privileged-restricted"
 const INTERNAL = "internal"
 const PRIVILEGED = "privileged"
@@ -157,7 +159,7 @@ beforeAll(async () => {
           active: true,
           firmId: FIRM,
           role: "associate",
-          clearanceLevel: INTERNAL,
+          clearanceLevel: PR,
         })
       )
     }
@@ -172,6 +174,30 @@ beforeAll(async () => {
     writes.push(setDoc(doc(db, "routing_queue", "rq-in"), labeled(INTERNAL)))
     writes.push(setDoc(doc(db, "routing_queue", "rq-null"), { firmId: FIRM, matterId: null, classification: INTERNAL }))
     writes.push(setDoc(doc(db, "propositions", "prop-floor"), { firmId: FIRM, matterId: MATTER_IN, classification: INTERNAL }))
+    writes.push(
+      setDoc(doc(db, "matters", MATTER_DEAD), {
+        firmId: FIRM,
+        title: "tombstoned matter",
+        classification: INTERNAL,
+        clientId: "c",
+      })
+    )
+    writes.push(
+      setDoc(doc(db, "matter_members", `${MATTER_DEAD}_${ACTORS.internalAssoc.uid}`), {
+        firmId: FIRM,
+        matterId: MATTER_DEAD,
+        userId: ACTORS.internalAssoc.uid,
+      })
+    )
+    writes.push(setDoc(doc(db, "matter_tombstones", MATTER_DEAD), { firmId: FIRM, matterId: MATTER_DEAD }))
+    writes.push(
+      setDoc(doc(db, "users", "seat-low"), {
+        active: true,
+        firmId: FIRM,
+        role: "associate",
+        clearanceLevel: INTERNAL,
+      })
+    )
     writes.push(
       setDoc(doc(db, "matter_members", `${MATTER}_seat-pr`), {
         firmId: FIRM,
@@ -240,11 +266,11 @@ function listMembersUnfiltered(key: ActorKey, matterId = MATTER) {
   )
 }
 
-function createProposition(key: ActorKey, classification: string, matterId = MATTER) {
+function createProposition(key: ActorKey, classification: string, matterId = MATTER, firmId = FIRM) {
   const id = `prop-new-${seat}`
   seat += 1
   return client(key).then((db) =>
-    setDoc(doc(db, "propositions", id), { firmId: FIRM, matterId, classification })
+    setDoc(doc(db, "propositions", id), { firmId, matterId, classification })
   )
 }
 
@@ -455,6 +481,72 @@ describe("E2E-AUTH-001 L2 list, label equality, routing without a matter", () =>
 
   it("a proposition label other than the matter's is rejected", async () => {
     await assertFails(createProposition("topAssoc", INTERNAL))
+  })
+
+  it("a cleared partner cannot seat an assignee below the matter", async () => {
+    const actor = ACTORS.topPartner
+    await assertFails(
+      client("topPartner").then((db) =>
+        setDoc(doc(db, "matter_members", `${MATTER}_seat-low`), {
+          firmId: FIRM,
+          matterId: MATTER,
+          userId: "seat-low",
+          addedBy: actor.uid,
+          classification: PR,
+          createdAt: serverTimestamp(),
+        })
+      )
+    )
+  })
+
+  it("a membership create without a classification is denied", async () => {
+    const assignee = `seat-${seat}`
+    seat += 1
+    const actor = ACTORS.topPartner
+    await assertFails(
+      client("topPartner").then((db) =>
+        setDoc(doc(db, "matter_members", `${MATTER}_${assignee}`), {
+          firmId: FIRM,
+          matterId: MATTER,
+          userId: assignee,
+          addedBy: actor.uid,
+          createdAt: serverTimestamp(),
+        })
+      )
+    )
+  })
+
+  it("deleting a membership requires clearance for the matter", async () => {
+    const id = `${MATTER}_seat-drop`
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "matter_members", id), {
+        firmId: FIRM,
+        matterId: MATTER,
+        userId: "seat-drop",
+        classification: PR,
+      })
+    })
+    await assertFails(client("confPartner").then((db) => deleteDoc(doc(db, "matter_members", id))))
+    await assertSucceeds(client("topPartner").then((db) => deleteDoc(doc(db, "matter_members", id))))
+  })
+
+  it("a member cannot read a tombstoned matter, and cannot create a proposition on it", async () => {
+    await assertFails(read("internalAssoc", "matters", MATTER_DEAD))
+    await assertSucceeds(read("internalAssoc", "matters", MATTER_IN))
+    await assertFails(createProposition("internalAssoc", INTERNAL, MATTER_DEAD))
+  })
+
+  it("a proposition create whose firmId is not the matter's is denied", async () => {
+    await assertFails(createProposition("topAssoc", PR, MATTER, "other-firm"))
+  })
+
+  it("an uncleared member cannot patch a proposition they are not cleared for", async () => {
+    await assertFails(
+      client("internalAssoc").then((db) => updateDoc(doc(db, "propositions", "prop-pr"), { supersededBy: "later" }))
+    )
+    await assertSucceeds(
+      client("topAssoc").then((db) => updateDoc(doc(db, "propositions", "prop-pr"), { supersededBy: "later" }))
+    )
   })
 
   it("a routing row with a null matterId stays unreadable", async () => {

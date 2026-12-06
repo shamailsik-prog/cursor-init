@@ -228,9 +228,11 @@ service cloud.firestore {
       allow create: if sameFirmNew() && isPartner() && memberRowTyped(request.resource.data)
         && request.resource.data.get('addedBy', null) == request.auth.uid
         && 'classification' in request.resource.data
-        && cleared(request.resource.data.classification)
+        // A missing label defaults to the matter's label for the comparisons below, so this
+        // presence check is what refuses an unlabelled create.
+        && request.resource.data.get('classification', matterLabel(request.resource.data.matterId)) == matterLabel(request.resource.data.matterId)
+        && cleared(request.resource.data.get('classification', matterLabel(request.resource.data.matterId)))
         && matterOwned(request.resource.data.matterId)
-        && request.resource.data.classification == matterLabel(request.resource.data.matterId)
         && id == request.resource.data.matterId + '_' + request.resource.data.userId
         && isMember(request.resource.data.matterId) && request.resource.data.userId != request.auth.uid
         // Phase 2a: listMatters orders memberships by createdAt, so a client-SDK create must stamp it
@@ -239,7 +241,8 @@ service cloud.firestore {
         // R2 N5: the assignee must be an existing same-firm staff user (never client or accounts).
         && exists(/databases/$(database)/documents/users/$(request.resource.data.userId))
         && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.firmId == request.auth.token.firmId
-        && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role in ['partner', 'associate', 'clerk', 'intern'];
+        && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role in ['partner', 'associate', 'clerk', 'intern']
+        && rank(get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.clearanceLevel) >= rank(matterLabel(request.resource.data.matterId));
       allow update: if sameFirm() && isPartner() && isMember(resource.data.matterId) && firmIdUnchanged()
         && memberRowTyped(request.resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['matterId', 'userId', 'createdAt', 'addedBy'])
@@ -253,7 +256,9 @@ service cloud.firestore {
             || (request.resource.data.classification == matterLabel(resource.data.matterId)
                 && matterOwned(resource.data.matterId)))
         && (!('classification' in resource.data) || monotonic());
-      allow delete: if sameFirm() && isPartner() && isMember(resource.data.matterId);
+      allow delete: if sameFirm() && isPartner() && isMember(resource.data.matterId)
+        && matterOwned(resource.data.matterId)
+        && cleared(matterLabel(resource.data.matterId));
     }
     match /clients/{id} {
       allow read: if sameFirm() && isStaff() && (!('classification' in resource.data) || cleared(resource.data.classification));
@@ -265,9 +270,11 @@ service cloud.firestore {
     match /matters/{matterId} {
       // Layer 18 §5.3 + Job E: membership is the access source. No role exempt (including partner).
       // Missing classification fails closed (rank() of an absent field errors -> deny); every writer sets it.
-      allow read: if sameFirm() && cleared(resource.data.classification)
-        // Audit F42 (spec R23): the client branch needs no membership. notDeleted reads the document id, which a list
-        // query cannot supply, so a client reads its own matters by id (the API lists them).
+      // A member get of a tombstoned matter is refused even when the membership row is still there.
+      // notDeleted reads the document id, so it is on get. A list keeps the previous shape: the API lists matters.
+      allow get: if sameFirm() && cleared(resource.data.classification) && notDeleted(matterId)
+        && (memberReader(matterId) || (role() == 'client' && resource.data.get('clientId', '') == request.auth.uid));
+      allow list: if sameFirm() && cleared(resource.data.classification)
         && (memberReader(matterId) || (role() == 'client' && resource.data.get('clientId', '') == request.auth.uid && notDeleted(matterId)));
       // R3 N14: the matters API (which also creates the first member) is the only create path; a
       // client-SDK create made orphans that staff could not see but the named client could read.
@@ -442,7 +449,9 @@ service cloud.firestore {
         && request.resource.data.classification in ['public', 'internal', 'confidential', 'privileged', 'privileged-restricted']
         && cleared(request.resource.data.classification)
         && matterOwned(request.resource.data.matterId)
-        && request.resource.data.classification == matterLabel(request.resource.data.matterId);
+        && request.resource.data.firmId == get(/databases/$(database)/documents/matters/$(request.resource.data.matterId)).data.firmId
+        && request.resource.data.classification == matterLabel(request.resource.data.matterId)
+        && notDeleted(request.resource.data.matterId);
       allow update: if sameFirm() && isMember(resource.data.matterId) && firmIdUnchanged()
         && cleared(resource.data.classification)
         && matterOwned(resource.data.matterId)
