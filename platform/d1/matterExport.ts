@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { DOCUMENT_CONTENT_HASH_ALG } from "@/platform/d1/documentContentHashAlg"
 import { classificationRank, isClassification, type Classification } from "@/platform/p1/types"
 import { readDocumentRecord } from "@/platform/d1/documentRecord"
 import {
@@ -42,6 +43,7 @@ export type MatterExportMatter = {
 export type MatterExportDocument = {
   documentId: string
   classification: Classification
+  /** sha256 of the firm id followed by the file bytes. See DOCUMENT_CONTENT_HASH_ALG. */
   contentHash: string
   sourceChannel: DocumentRecord["sourceChannel"]
   mimeType: string
@@ -66,7 +68,9 @@ export type MatterExportPackage = {
 
 export type MatterExportBody = {
   schema: typeof MATTER_EXPORT_SCHEMA
+  /** sha256 of the canonical JSON with `contentHash` omitted. Not the document byte hash. */
   hashAlg: "sha256"
+  documentContentHashAlg: typeof DOCUMENT_CONTENT_HASH_ALG
   kind: MatterExportKind
   matter: MatterExportMatter
   documents: MatterExportDocument[]
@@ -274,6 +278,7 @@ export function renderMatterExport(input: {
   const payload: Omit<MatterExportBody, "contentHash"> = {
     schema: MATTER_EXPORT_SCHEMA,
     hashAlg: "sha256",
+    documentContentHashAlg: DOCUMENT_CONTENT_HASH_ALG,
     kind: input.kind,
     matter: input.matter,
     documents: [...input.documents].sort((a, b) => a.documentId.localeCompare(b.documentId)),

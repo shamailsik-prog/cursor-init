@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { postNext, type LawyerCall } from "@/app/practice/calls"
+import { packageIdOf } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -19,13 +20,7 @@ function FilingForm({ matterId }: { matterId: string }) {
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const packageId =
-    call?.ok &&
-    call.body &&
-    typeof call.body === "object" &&
-    typeof (call.body as { result?: { filingPackage?: { id?: unknown } } }).result?.filingPackage?.id === "string"
-      ? (call.body as { result: { filingPackage: { id: string } } }).result.filingPackage.id
-      : ""
+  const packageId = call ? packageIdOf(call.body) ?? "" : ""
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -70,7 +65,9 @@ function FilingForm({ matterId }: { matterId: string }) {
           Create filing package
         </Button>
       </form>
-      {call ? <ApiOutcome step="create_package" status={call.status} body={call.body} /> : null}
+      {call ? (
+        <ApiOutcome step="create_package" status={call.status} body={call.body} identifier={packageIdOf(call.body)} />
+      ) : null}
       {packageId ? (
         <p className="text-sm">
           Package id <span data-testid="package-id">{packageId}</span>

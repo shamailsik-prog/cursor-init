@@ -252,6 +252,7 @@ test("lawyer journey: open matter calls openMatter", async ({ page }) => {
   expect(json.matterId).toBeTruthy()
   expect(json.conflictCheckId).toBe(checkId)
   await expect(page.getByTestId("matter-id")).toHaveText(json.matterId!)
+  await expect(page.getByTestId("outcome-openMatter")).toHaveAttribute("data-outcome", "recorded")
   await expect(page.getByTestId("outcome-openMatter")).toHaveAttribute("data-http-status", "200")
   await expect(page.getByRole("link", { name: "Open the matter" })).toHaveAttribute("href", `/practice/matters/${json.matterId}`)
 })
@@ -449,25 +450,37 @@ test("lawyer journey: matter export downloads the manifest and document bytes", 
     documents?: Array<{ documentId?: string }>
   }
   expect(manifest.schema).toBe("sikander.matter-export.v1")
+  expect((manifest as { documentContentHashAlg?: string }).documentContentHashAlg).toBe("sha256-firmId-then-bytes")
   expect(manifest.kind).toBe("record")
   expect(manifest.matter?.matterId).toBe(matterId)
   expect(manifest.contentHash).toMatch(/^[0-9a-f]{64}$/)
   expect(manifest.documents?.length).toBeGreaterThan(0)
   await expect(page.getByTestId("export-schema")).toHaveText("sikander.matter-export.v1")
+  await expect(page.getByTestId("export-document-hash-alg")).toHaveText("sha256-firmId-then-bytes")
   await expect(page.getByTestId("export-content-hash")).toHaveText(manifest.contentHash!)
   await expect(page.getByTestId("outcome-generateExport")).toHaveAttribute("data-outcome", "recorded")
   const download = await downloadPromise
   expect(download.suggestedFilename()).toContain(matterId)
+  expect(download.suggestedFilename()).toMatch(/\.json$/)
+  const documentId = manifest.documents?.[0]?.documentId
+  expect(documentId).toBeTruthy()
   const bytesResponse = page.waitForResponse(
     (res) => res.url().includes("/api/d1/documents") && res.url().includes("includeContent=true")
   )
+  const filePromise = page.waitForEvent("download")
   await page.getByRole("button", { name: "Download document bytes" }).first().click()
   const bytes = await bytesResponse
   expect(bytes.status()).toBe(200)
-  const bytesJson = (await bytes.json()) as { contentBase64?: string; byteSize?: number }
+  const bytesJson = (await bytes.json()) as { contentBase64?: string; byteSize?: number; doc?: { mimeType?: string } }
   expect(Buffer.from(bytesJson.contentBase64 ?? "", "base64").toString("utf8")).toBe(payload)
   expect(bytesJson.byteSize).toBe(Buffer.byteLength(payload))
-  await expect(page.getByTestId("outcome-document-bytes").first()).toHaveAttribute("data-outcome", "recorded")
+  expect(bytesJson.doc?.mimeType).toBe("text/plain")
+  const file = await filePromise
+  expect(file.suggestedFilename()).toBe(`${documentId}.txt`)
+  expect(file.suggestedFilename()).not.toContain(".bin")
+  const byteOutcome = page.getByTestId("outcome-document-bytes").first()
+  await expect(byteOutcome).toHaveAttribute("data-outcome", "recorded")
+  await expect(byteOutcome).not.toContainText(bytesJson.contentBase64 ?? "contentBase64")
 })
 
 test("lawyer journey: chained intake through export", async ({ page }) => {
@@ -548,7 +561,162 @@ test("lawyer journey: chained intake through export", async ({ page }) => {
   expect(exportResponse.status()).toBe(200)
   const manifest = (await exportResponse.json()) as { schema?: string; matter?: { matterId?: string }; documents?: unknown[] }
   expect(manifest.schema).toBe("sikander.matter-export.v1")
+  expect((manifest as { documentContentHashAlg?: string }).documentContentHashAlg).toBe("sha256-firmId-then-bytes")
   expect(manifest.matter?.matterId).toBe(matterId)
   expect((manifest.documents ?? []).length).toBeGreaterThan(0)
   await expect(page.getByTestId("export-schema")).toHaveText("sikander.matter-export.v1")
+})
+
+const PLANTED_BASE64 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo"
+
+type Fault = {
+  name: string
+  status: number
+  code: string
+  contentType: string
+  body: string
+  abort?: boolean
+  hidden?: string
+}
+
+const FAULTS: Fault[] = [
+  {
+    name: "200 non-JSON",
+    status: 200,
+    code: "unreadable_body",
+    contentType: "text/html",
+    body: "<html><body>proxy error</body></html>",
+    hidden: "proxy error",
+  },
+  {
+    name: "200 JSON missing id",
+    status: 200,
+    code: "missing_identifier",
+    contentType: "application/json",
+    body: JSON.stringify({ ok: true, contentBase64: PLANTED_BASE64 }),
+    hidden: PLANTED_BASE64,
+  },
+  {
+    name: "500",
+    status: 500,
+    code: "upstream_failed",
+    contentType: "application/json",
+    body: JSON.stringify({ error: { code: "upstream_failed" } }),
+  },
+  {
+    name: "403",
+    status: 403,
+    code: "forbidden",
+    contentType: "application/json",
+    body: JSON.stringify({ error: { code: "forbidden" } }),
+  },
+  {
+    name: "abort",
+    status: 0,
+    code: "request_failed",
+    contentType: "text/plain",
+    body: "",
+    abort: true,
+  },
+  {
+    name: "504",
+    status: 504,
+    code: "unreadable_body",
+    contentType: "text/plain",
+    body: "gateway timeout",
+    hidden: "gateway timeout",
+  },
+]
+
+async function stubPost(page: Page, urlPart: string, fault: Fault): Promise<void> {
+  await page.route(`**${urlPart}**`, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue()
+      return
+    }
+    if (fault.abort) {
+      await route.abort()
+      return
+    }
+    await route.fulfill({ status: fault.status, contentType: fault.contentType, body: fault.body })
+  })
+}
+
+async function expectFailure(page: Page, testId: string, fault: Fault): Promise<void> {
+  const outcome = page.getByTestId(testId)
+  await expect(outcome).toHaveAttribute("data-outcome", "failure")
+  await expect(outcome).toHaveAttribute("data-http-status", String(fault.status))
+  await expect(outcome).toHaveAttribute("data-code", fault.code)
+  await expect(outcome).toContainText("Failed")
+  await expect(outcome).not.toContainText("Recorded")
+  if (fault.hidden) await expect(outcome).not.toContainText(fault.hidden)
+}
+
+test("lawyer journey: intake shows a failure for 200 non-JSON", async ({ page }) => {
+  await signIn(page)
+  await page.goto("/practice/intake")
+  await page.getByLabel("Client name").fill(tokenName("Kestrel"))
+  await page.getByLabel("Primary mobile").fill(uniquePhone())
+  await stubPost(page, "/registerClient", FAULTS[0]!)
+  await page.getByRole("button", { name: "Register client" }).click()
+  await expectFailure(page, "outcome-registerClient", FAULTS[0]!)
+  await expect(page.getByTestId("client-id")).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "Check this client for conflicts" })).toHaveCount(0)
+})
+
+test.describe("lawyer journey fault responses", () => {
+  let matterId = ""
+  let draftId = ""
+
+  test.beforeAll(async () => {
+    const token = await idToken()
+    matterId = await seedOpenedMatter(token)
+    draftId = (await seedGatedDraft(token, matterId)).draftId
+  })
+
+  async function prepareApproval(page: Page): Promise<void> {
+    await signIn(page)
+    await page.goto(`/practice/matters/${matterId}/drafts/${draftId}/approve`)
+    await expect(page.getByTestId("gate-status")).toBeVisible()
+    const evidences = page.getByLabel("Review evidence")
+    const count = await evidences.count()
+    for (let i = 0; i < count; i += 1) await evidences.nth(i).fill(REVIEW_EVIDENCE)
+    const ticks = page.getByRole("checkbox", { name: "Filing item produced" })
+    const tickCount = await ticks.count()
+    for (let i = 0; i < tickCount; i += 1) await ticks.nth(i).check()
+    if (await page.getByLabel("Override reason").isVisible()) {
+      await page.getByLabel("Override reason").fill(OVERRIDE_REASON)
+    }
+  }
+
+  for (const fault of FAULTS) {
+    test(`lawyer journey: approve shows a failure for ${fault.name}`, async ({ page }) => {
+      await prepareApproval(page)
+      await stubPost(page, "/approveDraft", fault)
+      await page.getByRole("button", { name: "Approve draft" }).click()
+      await expectFailure(page, "outcome-approveDraft", fault)
+      await expect(page.getByRole("link", { name: "Create filing package" })).toHaveCount(0)
+      await expect(page.getByTestId("approval-status")).toHaveCount(0)
+    })
+
+    test(`lawyer journey: filing shows a failure for ${fault.name}`, async ({ page }) => {
+      await signIn(page)
+      await page.goto(`/practice/matters/${matterId}/filing?draftId=${draftId}`)
+      await expect(page.getByLabel("Draft id")).toHaveValue(draftId)
+      await stubPost(page, "/api/d4/filings", fault)
+      await page.getByRole("button", { name: "Create filing package" }).click()
+      await expectFailure(page, "outcome-create_package", fault)
+      await expect(page.getByTestId("package-id")).toHaveCount(0)
+    })
+
+    test(`lawyer journey: export shows a failure for ${fault.name}`, async ({ page }) => {
+      await signIn(page)
+      await page.goto(`/practice/matters/${matterId}/export`)
+      await stubPost(page, "/generateExport", fault)
+      await page.getByRole("button", { name: "Export matter record" }).click()
+      await expectFailure(page, "outcome-generateExport", fault)
+      await expect(page.getByTestId("export-schema")).toHaveCount(0)
+      await expect(page.getByTestId("export-content-hash")).toHaveCount(0)
+    })
+  }
 })

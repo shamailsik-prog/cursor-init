@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { postFunction, type LawyerCall } from "@/app/practice/calls"
+import { clientIdOf } from "@/app/practice/outcome"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 const CLASSIFICATIONS = ["public", "internal", "confidential", "privileged", "privileged-restricted"]
@@ -22,10 +23,7 @@ export default function IntakePage() {
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const clientId =
-    call?.ok && call.body && typeof call.body === "object" && typeof (call.body as { clientId?: unknown }).clientId === "string"
-      ? (call.body as { clientId: string }).clientId
-      : ""
+  const clientId = call ? clientIdOf(call.body) ?? "" : ""
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -95,7 +93,9 @@ export default function IntakePage() {
           Register client
         </Button>
       </form>
-      {call ? <ApiOutcome step="registerClient" status={call.status} body={call.body} /> : null}
+      {call ? (
+        <ApiOutcome step="registerClient" status={call.status} body={call.body} identifier={clientIdOf(call.body)} />
+      ) : null}
       {clientId ? (
         <p className="text-sm">
           Client id <span data-testid="client-id">{clientId}</span>

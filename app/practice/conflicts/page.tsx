@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { postFunction, type LawyerCall } from "@/app/practice/calls"
+import { conflictBlocked, conflictCheckIdOf } from "@/app/practice/outcome"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 function ConflictForm() {
@@ -17,9 +18,16 @@ function ConflictForm() {
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const result =
-    call?.body && typeof call.body === "object" ? (call.body as { checkId?: string; result?: string; hitCount?: number }) : {}
-  const cleared = call?.ok === true && result.result === "CLEAR" && typeof result.checkId === "string"
+  const checkId = call ? conflictCheckIdOf(call.body) : null
+  const resultLabel =
+    call?.body && typeof call.body === "object" && typeof (call.body as { result?: unknown }).result === "string"
+      ? (call.body as { result: string }).result
+      : ""
+  const hitCount =
+    call?.body && typeof call.body === "object" && typeof (call.body as { hitCount?: unknown }).hitCount === "number"
+      ? (call.body as { hitCount: number }).hitCount
+      : null
+  const cleared = call !== null && checkId !== null && resultLabel === "CLEAR" && !conflictBlocked(call.body)
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -53,22 +61,28 @@ function ConflictForm() {
         </Button>
       </form>
       {call ? (
-        <ApiOutcome step="runConflictCheck" status={call.status} body={call.body} blocked={call.ok && result.result !== "CLEAR"} />
+        <ApiOutcome
+          step="runConflictCheck"
+          status={call.status}
+          body={call.body}
+          identifier={checkId}
+          blocked={conflictBlocked(call.body)}
+        />
       ) : null}
-      {call?.ok && typeof result.result === "string" ? (
+      {resultLabel ? (
         <p className="text-sm">
-          Result <span data-testid="conflict-result">{result.result}</span>
-          {typeof result.hitCount === "number" ? ` · hits ${result.hitCount}` : ""}
+          Result <span data-testid="conflict-result">{resultLabel}</span>
+          {hitCount !== null ? ` · hits ${hitCount}` : ""}
         </p>
       ) : null}
-      {typeof result.checkId === "string" ? (
+      {checkId ? (
         <p className="text-sm">
-          Check id <span data-testid="conflict-check-id">{result.checkId}</span>
+          Check id <span data-testid="conflict-check-id">{checkId}</span>
         </p>
       ) : null}
-      {cleared ? (
+      {cleared && checkId ? (
         <Link
-          href={`/practice/matters/open?conflictCheckId=${encodeURIComponent(result.checkId!)}&clientId=${encodeURIComponent(clientId.trim())}`}
+          href={`/practice/matters/open?conflictCheckId=${encodeURIComponent(checkId)}&clientId=${encodeURIComponent(clientId.trim())}`}
         >
           Open a matter from this check
         </Link>

@@ -9,6 +9,8 @@ import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getNext, postFunction, type LawyerCall } from "@/app/practice/calls"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
+import { DOCUMENT_CONTENT_HASH_ALG } from "@/platform/d1/documentContentHashAlg"
+import { documentBytesMarker, downloadName, exportManifestMarker, mimeTypeOf } from "@/app/practice/outcome"
 
 type ExportDocument = { documentId?: string; objectBytesStatus?: string; byteSize?: number; contentHash?: string }
 type ExportBody = {
@@ -39,7 +41,8 @@ export default function ExportPage() {
   const [byteCalls, setByteCalls] = useState<Record<string, LawyerCall>>({})
   const [busy, setBusy] = useState(false)
 
-  const manifest = call?.ok && call.body && typeof call.body === "object" ? (call.body as ExportBody) : null
+  const manifestMarker = call ? exportManifestMarker(call.body) : null
+  const manifest = manifestMarker && call?.body && typeof call.body === "object" ? (call.body as ExportBody) : null
   const documents = manifest?.documents ?? []
 
   async function onSubmit(event: FormEvent) {
@@ -53,7 +56,7 @@ export default function ExportPage() {
     if (kind === "package") body.packageId = packageId.trim()
     const result = await postFunction(auth, "/api/d3/vault/generateExport", body, key)
     setCall(result)
-    if (result.ok) {
+    if (exportManifestMarker(result.body)) {
       saveBlob(
         `matter-${matterId}-export.json`,
         new Blob([JSON.stringify(result.body, null, 2)], { type: "application/json" })
@@ -72,13 +75,13 @@ export default function ExportPage() {
     })
     const result = await getNext(auth, `/api/d1/documents?${query.toString()}`)
     setByteCalls((current) => ({ ...current, [documentId]: result }))
-    if (!result.ok || !result.body || typeof result.body !== "object") return
-    const contentBase64 = (result.body as { contentBase64?: unknown }).contentBase64
-    if (typeof contentBase64 !== "string" || contentBase64 === "") return
+    if (!documentBytesMarker(result.body)) return
+    const contentBase64 = (result.body as { contentBase64: string }).contentBase64
+    const mimeType = mimeTypeOf(result.body)
     const binary = atob(contentBase64)
     const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-    saveBlob(`${documentId}.bin`, new Blob([bytes]))
+    saveBlob(downloadName(documentId, mimeType), new Blob([bytes], { type: mimeType || "application/octet-stream" }))
   }
 
   return (
@@ -86,8 +89,10 @@ export default function ExportPage() {
       <MatterNav matterId={matterId} />
       <h1 className="font-heading text-2xl">Matter export</h1>
       <p className="text-sm">
-        The export manifest records document metadata and hashes. Document bytes stay a separate clearance-scoped read;
-        they are not inside the export JSON.
+        The export manifest records document metadata. Each document contentHash is sha256 of the firm id followed by
+        the file bytes (<span data-testid="export-document-hash-alg">{DOCUMENT_CONTENT_HASH_ALG}</span>). The manifest
+        contentHash is sha256 of the canonical JSON with that field left out. Document bytes stay a separate
+        clearance-scoped read; they are not inside the export JSON.
       </p>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
@@ -118,7 +123,14 @@ export default function ExportPage() {
           Idempotency key <span data-testid="export-idempotency-key">{idempotencyKey}</span>
         </p>
       ) : null}
-      {call ? <ApiOutcome step="generateExport" status={call.status} body={call.body} /> : null}
+      {call ? (
+        <ApiOutcome
+          step="generateExport"
+          status={call.status}
+          body={call.body}
+          identifier={exportManifestMarker(call.body)}
+        />
+      ) : null}
       {manifest?.schema ? (
         <p className="text-sm">
           Schema <span data-testid="export-schema">{manifest.schema}</span>
@@ -143,7 +155,12 @@ export default function ExportPage() {
                   Download document bytes
                 </Button>
                 {byteCall ? (
-                  <ApiOutcome step="document-bytes" status={byteCall.status} body={byteCall.body} />
+                  <ApiOutcome
+                    step="document-bytes"
+                    status={byteCall.status}
+                    body={byteCall.body}
+                    identifier={documentBytesMarker(byteCall.body)}
+                  />
                 ) : null}
               </li>
             )

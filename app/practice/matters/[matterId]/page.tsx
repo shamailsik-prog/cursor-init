@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { useParams } from "next/navigation"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, type LawyerCall } from "@/app/practice/calls"
+import { judgeStep, matterIdOf } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -25,9 +26,11 @@ export default function MatterPage() {
   }, [signedIn, matterId, auth])
 
   const title =
-    call?.ok && call.body && typeof call.body === "object" && typeof (call.body as { title?: unknown }).title === "string"
+    call?.body && typeof call.body === "object" && typeof (call.body as { title?: unknown }).title === "string"
       ? (call.body as { title: string }).title
       : ""
+  const matterMarker = title || matterIdOf(call?.body ?? null)
+  const matterJudged = call ? judgeStep({ status: call.status, body: call.body, identifier: matterMarker }) : null
 
   return (
     <main className="flex flex-col gap-4">
@@ -35,12 +38,14 @@ export default function MatterPage() {
       <h1 className="font-heading text-2xl">Matter</h1>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
-      {title ? (
+      {matterJudged?.kind !== "failure" && title ? (
         <p className="text-sm" data-testid="matter-title">
           {title}
         </p>
       ) : null}
-      {call && !call.ok ? <ApiOutcome step="getMatter" status={call.status} body={call.body} /> : null}
+      {call && matterJudged?.kind === "failure" ? (
+        <ApiOutcome step="getMatter" status={call.status} body={call.body} identifier={matterMarker || null} />
+      ) : null}
     </main>
   )
 }

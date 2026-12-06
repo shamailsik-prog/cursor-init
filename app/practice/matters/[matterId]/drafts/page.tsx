@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { listDocumentTypes } from "@/platform/d4/doctypes"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
+import { draftIdOf, judgeStep } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -39,13 +40,13 @@ function DraftsScreen() {
     }
   }, [signedIn, matterId, auth, call])
 
-  const draftId =
-    call?.ok && call.body && typeof call.body === "object" && typeof (call.body as { draftId?: unknown }).draftId === "string"
-      ? (call.body as { draftId: string }).draftId
-      : ""
+  const draftId = call ? draftIdOf(call.body) ?? "" : ""
+  const listIdentifier =
+    list?.body && typeof list.body === "object" && Array.isArray((list.body as { items?: unknown }).items) ? "list" : null
+  const listJudged = list ? judgeStep({ status: list.status, body: list.body, identifier: listIdentifier }) : null
   const items =
-    list?.ok && list.body && typeof list.body === "object" && Array.isArray((list.body as { items?: unknown }).items)
-      ? (list.body as { items: DraftItem[] }).items
+    listIdentifier && list?.body && typeof list.body === "object"
+      ? ((list.body as { items: DraftItem[] }).items)
       : []
 
   async function onSubmit(event: FormEvent) {
@@ -69,7 +70,9 @@ function DraftsScreen() {
       <h1 className="font-heading text-2xl">Drafts</h1>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
-      {list && !list.ok ? <ApiOutcome step="listDrafts" status={list.status} body={list.body} /> : null}
+      {list && listJudged?.kind === "failure" ? (
+        <ApiOutcome step="listDrafts" status={list.status} body={list.body} identifier={listIdentifier} />
+      ) : null}
       {items.length > 0 ? (
         <ul className="flex flex-col gap-2 text-sm">
           {items.map((item) =>
@@ -116,7 +119,7 @@ function DraftsScreen() {
           Save draft
         </Button>
       </form>
-      {call ? <ApiOutcome step="createDraft" status={call.status} body={call.body} /> : null}
+      {call ? <ApiOutcome step="createDraft" status={call.status} body={call.body} identifier={draftIdOf(call.body)} /> : null}
       {draftId ? (
         <p className="text-sm">
           Draft id <span data-testid="draft-id">{draftId}</span>

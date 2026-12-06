@@ -5,6 +5,7 @@ import { useParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { postNext, type LawyerCall } from "@/app/practice/calls"
+import { documentIdOf } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -28,13 +29,7 @@ export default function DocumentsPage() {
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const documentId =
-    call?.ok &&
-    call.body &&
-    typeof call.body === "object" &&
-    typeof (call.body as { result?: { doc?: { id?: unknown } } }).result?.doc?.id === "string"
-      ? (call.body as { result: { doc: { id: string } } }).result.doc.id
-      : ""
+  const documentId = call ? documentIdOf(call.body) ?? "" : ""
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -84,7 +79,7 @@ export default function DocumentsPage() {
           Upload document
         </Button>
       </form>
-      {call ? <ApiOutcome step="ingest" status={call.status} body={call.body} /> : null}
+      {call ? <ApiOutcome step="ingest" status={call.status} body={call.body} identifier={documentIdOf(call.body)} /> : null}
       {documentId ? (
         <p className="text-sm">
           Document id <span data-testid="document-id">{documentId}</span>

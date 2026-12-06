@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { postFunction, type LawyerCall } from "@/app/practice/calls"
+import { matterIdOf } from "@/app/practice/outcome"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 const CLASSIFICATIONS = ["public", "internal", "confidential", "privileged", "privileged-restricted"]
@@ -21,10 +22,7 @@ function OpenMatterForm() {
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const matterId =
-    call?.ok && call.body && typeof call.body === "object" && typeof (call.body as { matterId?: unknown }).matterId === "string"
-      ? (call.body as { matterId: string }).matterId
-      : ""
+  const matterId = call ? matterIdOf(call.body) ?? "" : ""
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault()
@@ -74,7 +72,7 @@ function OpenMatterForm() {
           Open matter
         </Button>
       </form>
-      {call ? <ApiOutcome step="openMatter" status={call.status} body={call.body} /> : null}
+      {call ? <ApiOutcome step="openMatter" status={call.status} body={call.body} identifier={matterIdOf(call.body)} /> : null}
       {matterId ? (
         <p className="text-sm">
           Matter id <span data-testid="matter-id">{matterId}</span>

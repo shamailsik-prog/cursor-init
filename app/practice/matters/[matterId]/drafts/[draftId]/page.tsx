@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
+import { judgeStep, savedDraftIdOf } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -67,7 +68,16 @@ function DraftEditorScreen() {
       <h1 className="font-heading text-2xl">Edit draft</h1>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
-      {loaded && !loaded.ok ? <ApiOutcome step="getDraft" status={loaded.status} body={loaded.body} /> : null}
+      {loaded &&
+      judgeStep({ status: loaded.status, body: loaded.body, identifier: baseVersion !== null ? "draft" : null }).kind ===
+        "failure" ? (
+        <ApiOutcome
+          step="getDraft"
+          status={loaded.status}
+          body={loaded.body}
+          identifier={baseVersion !== null ? "draft" : null}
+        />
+      ) : null}
       <form className="flex flex-col gap-3" onSubmit={(event) => void onSubmit(event)}>
         <label className="flex flex-col gap-1 text-sm">
           Draft title
@@ -81,7 +91,9 @@ function DraftEditorScreen() {
           Save new version
         </Button>
       </form>
-      {call ? <ApiOutcome step="saveDraftVersion" status={call.status} body={call.body} /> : null}
+      {call ? (
+        <ApiOutcome step="saveDraftVersion" status={call.status} body={call.body} identifier={savedDraftIdOf(call.body)} />
+      ) : null}
       <Link href={`/practice/matters/${matterId}/drafts/${draftId}/gate`}>Citation gate</Link>
     </main>
   )

@@ -421,4 +421,13 @@ describe("POST/GET /api/d1/documents", () => {
     const actions = getRuntimeStore().audit.map((a) => a.action)
     expect(actions).toContain("document_ingest")
   })
+
+  it("returns 400 for a path-like document id", async () => {
+    for (const docId of ["../secrets", "a/b", "..", "foo\\bar"]) {
+      const res = await get(new URLSearchParams({ userId: "partner_a", docId, includeContent: "true" }))
+      expect(res.status).toBe(400)
+      const body = (await res.json()) as { error?: string }
+      expect(body.error).toBe("invalid document id")
+    }
+  })
 })

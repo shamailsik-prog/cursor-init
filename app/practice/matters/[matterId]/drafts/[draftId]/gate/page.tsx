@@ -6,6 +6,7 @@ import { useParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, postNext, type LawyerCall } from "@/app/practice/calls"
+import { gateBlocked, gateResultIdOf, judgeStep, preflightBlocked, preflightMarker } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -48,7 +49,7 @@ function GateScreen() {
       ? (gate.body as { status?: string; resultId?: string; version?: number })
       : {}
   const preflightBody = preflight ? preflightDetail(preflight.body) : {}
-  const gateBlocked = gate?.ok === true && gateBody.status !== "OK"
+  const gateId = gate ? gateResultIdOf(gate.body) : null
 
   async function runGate() {
     if (!draft || typeof draft.version !== "number") return
@@ -80,7 +81,19 @@ function GateScreen() {
       <p className="text-sm">gateDraft is the filing gate. Preflight is shown beside it and does not release a draft.</p>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
-      {draftCall && !draftCall.ok ? <ApiOutcome step="getDraft" status={draftCall.status} body={draftCall.body} /> : null}
+      {draftCall &&
+      judgeStep({
+        status: draftCall.status,
+        body: draftCall.body,
+        identifier: typeof draft?.version === "number" ? "draft" : null,
+      }).kind === "failure" ? (
+        <ApiOutcome
+          step="getDraft"
+          status={draftCall.status}
+          body={draftCall.body}
+          identifier={typeof draft?.version === "number" ? "draft" : null}
+        />
+      ) : null}
       {typeof draft?.body === "string" ? (
         <p className="text-sm whitespace-pre-wrap" data-testid="draft-body">
           {draft.body}
@@ -89,7 +102,15 @@ function GateScreen() {
       <Button type="button" disabled={!signedIn || busy || draft === null} onClick={() => void runGate()}>
         Run citation gate
       </Button>
-      {gate ? <ApiOutcome step="gateDraft" status={gate.status} body={gate.body} blocked={gateBlocked} /> : null}
+      {gate ? (
+        <ApiOutcome
+          step="gateDraft"
+          status={gate.status}
+          body={gate.body}
+          identifier={gateId}
+          blocked={gateBlocked(gate.body)}
+        />
+      ) : null}
       {typeof gateBody.status === "string" ? (
         <p className="text-sm">
           Gate status <span data-testid="gate-status">{gateBody.status}</span>
@@ -105,7 +126,8 @@ function GateScreen() {
           step="preflight"
           status={preflight.status}
           body={preflight.body}
-          blocked={preflight.ok && preflightBody.ok === false}
+          identifier={preflightMarker(preflight.body)}
+          blocked={preflightBlocked(preflight.body)}
         />
       ) : null}
       {typeof preflightBody.citationStatus === "string" ? (
@@ -113,7 +135,7 @@ function GateScreen() {
           Preflight citation status <span data-testid="preflight-citation-status">{preflightBody.citationStatus}</span>
         </p>
       ) : null}
-      {gate?.ok && typeof gateBody.resultId === "string" ? (
+      {gate && gateId && judgeStep({ status: gate.status, body: gate.body, identifier: gateId, blocked: gateBlocked(gate.body) }).kind !== "failure" ? (
         <Link href={`/practice/matters/${matterId}/drafts/${draftId}/approve`}>Partner approval</Link>
       ) : null}
     </main>

@@ -8,6 +8,7 @@ import { getChecklistForType } from "@/platform/d4/checklist"
 import { getDocumentType, reviewChecklistOf } from "@/platform/d4/doctypes"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
+import { approvalLockOf, draftIdOf, judgeStep } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -70,12 +71,10 @@ function ApproveScreen() {
   const checklist = documentTypeId ? getChecklistForType(documentTypeId) : { known: false as const }
   const mandatory = checklist.known ? checklist.items.filter((item) => item.mandatory) : []
   const needsOverride = gate?.status !== undefined && gate.status !== "OK" && !hasOverride
+  const approvedId = approveCall ? approvalLockOf(approveCall.body) : null
   const approvedStatus =
-    approveCall?.ok &&
-    approveCall.body &&
-    typeof approveCall.body === "object" &&
-    typeof (approveCall.body as { draft?: { status?: unknown } }).draft?.status === "string"
-      ? (approveCall.body as { draft: { status: string } }).draft.status
+    approvedId && approveCall?.body && typeof approveCall.body === "object"
+      ? String((approveCall.body as { draft?: { status?: string } }).draft?.status ?? "")
       : ""
 
   async function onSubmit(event: FormEvent) {
@@ -92,7 +91,12 @@ function ApproveScreen() {
         reason: reason.trim(),
       })
       setOverrideCall(overridden)
-      if (!overridden.ok) {
+      const overrideJudged = judgeStep({
+        status: overridden.status,
+        body: overridden.body,
+        identifier: draftIdOf(overridden.body),
+      })
+      if (overrideJudged.kind === "failure") {
         setBusy(false)
         return
       }
@@ -119,8 +123,26 @@ function ApproveScreen() {
       <h1 className="font-heading text-2xl">Partner approval</h1>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
-      {draftCall && !draftCall.ok ? <ApiOutcome step="getDraft" status={draftCall.status} body={draftCall.body} /> : null}
-      {reportCall && !reportCall.ok ? <ApiOutcome step="getVerificationReport" status={reportCall.status} body={reportCall.body} /> : null}
+      {draftCall &&
+      judgeStep({ status: draftCall.status, body: draftCall.body, identifier: documentTypeId ? "draft" : null }).kind ===
+        "failure" ? (
+        <ApiOutcome
+          step="getDraft"
+          status={draftCall.status}
+          body={draftCall.body}
+          identifier={documentTypeId ? "draft" : null}
+        />
+      ) : null}
+      {reportCall &&
+      judgeStep({ status: reportCall.status, body: reportCall.body, identifier: gate ? "report" : null }).kind ===
+        "failure" ? (
+        <ApiOutcome
+          step="getVerificationReport"
+          status={reportCall.status}
+          body={reportCall.body}
+          identifier={gate ? "report" : null}
+        />
+      ) : null}
       {typeof gate?.status === "string" ? (
         <p className="text-sm">
           Gate status <span data-testid="gate-status">{gate.status}</span>
@@ -171,14 +193,18 @@ function ApproveScreen() {
           </Button>
         </form>
       ) : null}
-      {overrideCall ? <ApiOutcome step="overrideGate" status={overrideCall.status} body={overrideCall.body} /> : null}
-      {approveCall ? <ApiOutcome step="approveDraft" status={approveCall.status} body={approveCall.body} /> : null}
+      {overrideCall ? (
+        <ApiOutcome step="overrideGate" status={overrideCall.status} body={overrideCall.body} identifier={draftIdOf(overrideCall.body)} />
+      ) : null}
+      {approveCall ? (
+        <ApiOutcome step="approveDraft" status={approveCall.status} body={approveCall.body} identifier={approvedId} />
+      ) : null}
       {approvedStatus ? (
         <p className="text-sm">
           Approval status <span data-testid="approval-status">{approvedStatus}</span>
         </p>
       ) : null}
-      {approveCall?.ok ? (
+      {approvedId ? (
         <Link href={`/practice/matters/${matterId}/filing?draftId=${encodeURIComponent(draftId)}`}>Create filing package</Link>
       ) : null}
     </main>
