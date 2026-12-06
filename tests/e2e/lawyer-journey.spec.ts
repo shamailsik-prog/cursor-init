@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { initializeApp, getApps } from "firebase-admin/app"
-import { FieldValue, getFirestore } from "firebase-admin/firestore"
 import { expect, test, type Page } from "@playwright/test"
 
 /**
@@ -141,20 +139,6 @@ async function signIn(page: Page, address = email(), secret = password()): Promi
 async function signOut(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Sign out" }).click()
   await expect(page.getByPlaceholder("email")).toBeVisible()
-}
-
-/** Seats the second partner on a matter the first partner opened from the UI. The Admin SDK writes past the client rules, which only a signed-in partner may use, and which require a server timestamp. */
-async function seatSecondPartner(matterId: string): Promise<void> {
-  const projectId = process.env.GCLOUD_PROJECT ?? process.env.FIREBASE_PROJECT_ID ?? "demo-sikander"
-  const app = getApps()[0] ?? initializeApp({ projectId })
-  await getFirestore(app).collection("matter_members").doc(`${matterId}_${uid2()}`).set({
-    firmId: firmId(),
-    matterId,
-    userId: uid2(),
-    addedBy: null,
-    classification: "internal",
-    createdAt: FieldValue.serverTimestamp(),
-  })
 }
 
 async function seedClient(token: string): Promise<{ clientId: string; name: string }> {
@@ -575,9 +559,15 @@ test("lawyer journey: chained intake through export", async ({ page }) => {
   expect(openResponse.status()).toBe(200)
   const matterId = ((await openResponse.json()) as { matterId?: string }).matterId
   expect(matterId).toBeTruthy()
-  await seatSecondPartner(matterId!)
   await page.getByRole("link", { name: "Open the matter" }).click()
   await expect(page.getByTestId("matter-title")).toBeVisible()
+  await page.getByLabel("Member user id").fill(uid2())
+  const addMemberPromise = page.waitForResponse(
+    (res) => res.url().includes("/addMatterMember") && res.request().method() === "POST",
+  )
+  await page.getByRole("button", { name: "Add member" }).click()
+  expect((await addMemberPromise).status()).toBe(200)
+  await expect(page.getByTestId(`member-role-${uid2()}`)).toHaveText("partner")
   await page.getByRole("link", { name: "Documents" }).click()
   const exhibit = `Chained exhibit ${randomUUID()}`
   await page.getByLabel("Document file").setInputFiles({

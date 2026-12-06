@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 291,
-  "uniqueLiveActionCount": 50,
-  "literalCount": 273,
+  "inventoryCount": 295,
+  "uniqueLiveActionCount": 51,
+  "literalCount": 277,
   "parameterCount": 18,
   "genericActions": [
     "research",
@@ -67,6 +67,7 @@
     "list_matters",
     "matter.advance_stage",
     "matter.close",
+    "matter.manage_members",
     "matter.open",
     "matter.read",
     "mfa.approve_disable",
@@ -2437,6 +2438,50 @@
       "action": "entity.unmerge",
       "actions": [
         "entity.unmerge"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d1/matter/members.ts",
+      "line": 51,
+      "via": "decide",
+      "binding": "literal",
+      "action": "matter.manage_members",
+      "actions": [
+        "matter.manage_members"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d1/matter/members.ts",
+      "line": 111,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "matter.manage_members",
+      "actions": [
+        "matter.manage_members"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d1/matter/members.ts",
+      "line": 138,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "matter.manage_members",
+      "actions": [
+        "matter.manage_members"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d1/matter/members.ts",
+      "line": 227,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "matter.read",
+      "actions": [
+        "matter.read"
       ],
       "note": null
     },

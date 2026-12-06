@@ -298,9 +298,9 @@ describe("base parity matrix", () => {
     expect(registerAccountsDiff).toHaveLength(0)
     expect(unknownDiff).toHaveLength(660)
     expect(unknownSame).toBe(110)
-    expect(fixture.knownCount).toBe(3850)
+    expect(fixture.knownCount).toBe(3920)
     expect(fixture.unknownCount).toBe(770)
-    expect(fixture.rows).toHaveLength(4620)
+    expect(fixture.rows).toHaveLength(4690)
   })
 })
 

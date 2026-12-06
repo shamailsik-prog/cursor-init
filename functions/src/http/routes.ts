@@ -18,6 +18,7 @@ import { setFirmNumberingOp } from "../d1/client/numberingOp"
 import { getClientOp, listClientsOp, registerClientOp } from "../d1/client/ops"
 import { getConflictResultOp, getConflictTrailOp, recordPartnerWaiverOp, resolveReviewItemOp, runConflictCheckOp } from "../d1/conflict/ops"
 import { advanceStageOp, closeMatterOp, getMatterOp, listMattersOp, openMatterOp } from "../d1/matter/ops"
+import { addMatterMemberOp, listMatterMembersOp, removeMatterMemberOp, setMatterMemberRoleOp } from "../d1/matter/members"
 import { generateExportOp } from "../d3/vault/generateExport"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
@@ -77,7 +78,9 @@ const get = (path: string, handler: Operation): Route => ({ method: "GET", path,
  * Audit F09 (spec §4): the identity operations whose post-commit Auth step a same-key retry is designed to heal, each
  * idempotent by construction: onboardFirm resumes its firm (FN-1), createFirmUser is deduplicated by the Auth email,
  * setUserClaims re-applies the same role and clearance (or reverts), deactivateUser sets `active: false` again, and
- * disableMfa resumes from its approval. The nine F02 Next-authority POSTs are also
+ * disableMfa resumes from its approval. setMatterMemberRole delegates to setUserClaims, so it is
+ * `rerun` as well: a claims sync that fails after the user document commits is healed by a same-key
+ * retry. The nine F02 Next-authority POSTs are also
  * `rerun` (http/f02NextAuthority.ts): their domain write is fenced by the Next
  * core, not by a Functions effect marker. Matter export is `rebuild`: the key keeps a digest and the handler runs
  * again. Every other POST route is `once` (or `resume`).
@@ -109,6 +112,10 @@ export const ROUTES: readonly Route[] = [
   post(`${D1_MATTER}/openMatter`, openMatterOp),
   get(`${D1_MATTER}/getMatter`, getMatterOp),
   get(`${D1_MATTER}/listMatters`, listMattersOp),
+  get(`${D1_MATTER}/listMatterMembers`, listMatterMembersOp),
+  post(`${D1_MATTER}/addMatterMember`, addMatterMemberOp),
+  post(`${D1_MATTER}/removeMatterMember`, removeMatterMemberOp),
+  post(`${D1_MATTER}/setMatterMemberRole`, setMatterMemberRoleOp, RERUN),
   post(`${D1_MATTER}/advanceStage`, advanceStageOp),
   post(`${D1_MATTER}/closeMatter`, closeMatterOp),
   post(`${D3_VAULT}/generateExport`, generateExportOp, { idempotency: "rebuild" }),
