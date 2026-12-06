@@ -7,6 +7,7 @@
  * There is one filing path: gateDraft, then approveDraft, then create_package.
  */
 import { createHash } from "node:crypto"
+import { approverIsIndependent } from "@/platform/d4/independentApproval"
 import {
   FilingChecklistIncompleteError,
   requireFilingChecklistForRelease,
@@ -98,6 +99,20 @@ export function assessCanonicalFilingRelease(
 
   const hash = bodyHash(normalisedBody)
   if (hash !== release.currentBodySha256) refuse("draft_content_changed", CONTENT_CHANGED, 409)
+  if (typeof release.approvedBodySha256 === "string" && release.approvedBodySha256 !== "" && release.approvedBodySha256 !== hash) {
+    refuse("draft_content_changed", CONTENT_CHANGED, 409)
+  }
+  const authorUid = (release.authorId ?? "").trim()
+  const recordedAuthorUid = (release.recordedAuthorId ?? authorUid).trim()
+  if (
+    !approverIsIndependent(release.approvedBy, {
+      authorUid: authorUid || recordedAuthorUid,
+      recordedAuthorUid,
+      editorUid: release.editorId,
+    })
+  ) {
+    refuse("independent_approver_required", "approval requires a different partner from the author", 403)
+  }
 
   const gate = release.gate
   if (!gate || gate.version !== release.currentVersion || gate.resultId.trim() === "") {
@@ -218,6 +233,10 @@ function projectFunctionsDraft(draftId: string, data: Record<string, unknown>, v
     currentVersion,
     approvedVersion: versionNumber(data.approvedVersion),
     approvedBy: typeof data.approvedBy === "string" ? data.approvedBy : "",
+    authorId: typeof data.createdBy === "string" ? data.createdBy : "",
+    recordedAuthorId: typeof data.approvalAuthorId === "string" && data.approvalAuthorId !== "" ? data.approvalAuthorId : typeof data.createdBy === "string" ? data.createdBy : "",
+    editorId: version && typeof version.createdBy === "string" ? version.createdBy : "",
+    approvedBodySha256: typeof data.approvedBodySha256 === "string" ? data.approvedBodySha256 : "",
     currentBodySha256,
     title: versionTitle || draftTitle,
     documentTypeId,

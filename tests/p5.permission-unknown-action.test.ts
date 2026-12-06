@@ -118,7 +118,7 @@ describe("action registry", () => {
     const keys = new Set(committed.callers.map((c: { file: string; line: number }) => `${c.file}:${c.line}`))
     for (const required of [
       "functions/src/d1/matter/ops.ts:453",
-      "functions/src/d4/drafts.ts:163",
+      "functions/src/d4/drafts.ts:169",
       "platform/p5/committeeScope.ts:88",
       "services/d2-1/whatsapp.ts:71",
       "services/d2-1/whatsapp.ts:81",
