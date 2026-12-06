@@ -244,7 +244,8 @@ export async function seedFirm(firmId: string, tag: "alpha" | "beta"): Promise<F
       title: matterTitle,
       courtId: "SHC",
       classification: "confidential",
-      memberUserIds: [`associate_${s}`, `clerk_${s}`, `intern_${s}`],
+      // intern clearance is internal, below this confidential matter, so the intern is not seated.
+      memberUserIds: [`associate_${s}`, `clerk_${s}`],
     })
   )
   const matterId = matter.result.matter.id

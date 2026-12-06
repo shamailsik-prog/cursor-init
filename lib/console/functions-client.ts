@@ -1,3 +1,4 @@
+import type { MatterExportBody, MatterExportKind } from "@/platform/d1/matterExport"
 import { consoleAuthHeaders, type ConsoleAuthContext } from "@/lib/console/auth-headers"
 import { committeeBrainMatterGate } from "@/lib/console/committee-brain-matter"
 import { functionsApiBaseUrl } from "@/lib/console/functions-emulator-url"
@@ -82,6 +83,26 @@ export async function listMattersViaFunctions(
         : {}),
     },
     fetchImpl,
+  })
+}
+
+export async function exportMatterViaFunctions(
+  auth: ConsoleAuthContext,
+  input: { matterId: string; kind: MatterExportKind; packageId?: string },
+  fetchImpl?: FunctionsFetch,
+  idempotency?: { idempotencyKey?: string; idempotentAction?: IdempotentUserAction }
+) {
+  return callFunctionsApi<MatterExportBody>(auth, {
+    method: "POST",
+    path: "/api/d3/vault/generateExport",
+    body: {
+      matterId: input.matterId,
+      kind: input.kind,
+      ...(input.packageId !== undefined ? { packageId: input.packageId } : {}),
+    },
+    fetchImpl,
+    idempotencyKey: idempotency?.idempotencyKey,
+    idempotentAction: idempotency?.idempotentAction,
   })
 }
 

@@ -18,6 +18,7 @@ import { setFirmNumberingOp } from "../d1/client/numberingOp"
 import { getClientOp, listClientsOp, registerClientOp } from "../d1/client/ops"
 import { getConflictResultOp, getConflictTrailOp, recordPartnerWaiverOp, resolveReviewItemOp, runConflictCheckOp } from "../d1/conflict/ops"
 import { advanceStageOp, closeMatterOp, getMatterOp, listMattersOp, openMatterOp } from "../d1/matter/ops"
+import { generateExportOp } from "../d3/vault/generateExport"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
 import { unmergeEntityOp } from "../d1/entity/unmerge"
@@ -57,6 +58,8 @@ const D4_DRAFTING = "/api/d4/drafting"
 const D4_INTELLIGENCE = "/api/d4/intelligence"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
+/** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
+const D3_VAULT = "/api/d3/vault"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (path: string, handler: Operation, extra: Pick<Route, "redactReplay" | "idempotency"> = {}): Route => ({
@@ -76,7 +79,8 @@ const get = (path: string, handler: Operation): Route => ({ method: "GET", path,
  * setUserClaims re-applies the same role and clearance (or reverts), deactivateUser sets `active: false` again, and
  * disableMfa resumes from its approval. The nine F02 Next-authority POSTs are also
  * `rerun` (http/f02NextAuthority.ts): their domain write is fenced by the Next
- * core, not by a Functions effect marker. Every other POST route is `once` (or `resume`).
+ * core, not by a Functions effect marker. Matter export is `rebuild`: the key keeps a digest and the handler runs
+ * again. Every other POST route is `once` (or `resume`).
  */
 const RERUN = { idempotency: "rerun" } as const
 
@@ -107,6 +111,7 @@ export const ROUTES: readonly Route[] = [
   get(`${D1_MATTER}/listMatters`, listMattersOp),
   post(`${D1_MATTER}/advanceStage`, advanceStageOp),
   post(`${D1_MATTER}/closeMatter`, closeMatterOp),
+  post(`${D3_VAULT}/generateExport`, generateExportOp, { idempotency: "rebuild" }),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),
