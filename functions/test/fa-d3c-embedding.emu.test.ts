@@ -91,9 +91,12 @@ afterEach(async () => {
   if (EMULATORS) await platformConfigRef().delete()
 })
 
+// deleteFirmData walks every collection on the shared emulator. By the time
+// this file cleans up, that walk has exceeded the 120s hook limit with every
+// assertion already passed.
 afterAll(async () => {
   if (EMULATORS) await deleteFirmData(firms)
-}, 120_000)
+}, 300_000)
 
 describe.skipIf(!EMULATORS)("FA-D3C-002 callP1Embedding: an allowed call", () => {
   it("reserves, sends only the masked input, and commits the usage row, month total, event and audit row, settling the reservation", async () => {

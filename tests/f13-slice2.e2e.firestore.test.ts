@@ -263,7 +263,7 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("F13 slice 2: case-number race, adm
     const m = await openViaFunctions(partner)
     const claims = { firmId, role: "partner", clearanceLevel: "privileged-restricted" }
     await adminDb().collection("users").doc(partner.uid).set({ ...claims, active: true }, { merge: true })
-    await adminDb().collection("users").doc(associate.uid).set({ firmId, role: "associate", clearanceLevel: "internal", active: true }, { merge: true })
+    await adminDb().collection("users").doc(associate.uid).set({ firmId, role: "associate", clearanceLevel: "confidential", active: true }, { merge: true })
     const firebase = { sign_in_provider: "password", sign_in_second_factor: "phone" } as unknown as { sign_in_provider: "password" }
     const db = (await rules()).authenticatedContext(partner.uid, { ...claims, firebase }).firestore()
     const ref = cdoc(db, "matter_members", `${m.matterId}_${associate.uid}`)

@@ -45,6 +45,7 @@ export function scheduleLimitationAlerts(
       }
       continue
     }
+    const matter = store.matters.get(input.matterId)
     store.followUps.push({
       id,
       firmId: input.firmId,
@@ -55,6 +56,7 @@ export function scheduleLimitationAlerts(
       status: "open",
       resolvedBy: null,
       resolvedAt: null,
+      ...(matter ? { classification: matter.classification } : {}),
       dueOn: alert.dueOn,
       daysBefore: alert.daysBefore,
       deadline: input.deadline,

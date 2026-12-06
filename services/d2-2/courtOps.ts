@@ -1,5 +1,6 @@
 import { checkPermission } from "@/platform/p5/checkPermission"
 import { canReadDocument } from "@/platform/p5/documentAccess"
+import { labeledFollowUpVisible } from "@/platform/p5/restrictedRowAccess"
 import { PublicError } from "@/platform/http/publicError"
 import type { FollowUp, SpineStore } from "@/platform/spine/store"
 
@@ -7,6 +8,7 @@ type OpsActor = {
   id: string
   firmId: string
   role: string
+  clearanceLevel: string
 }
 
 function requireOpsActor(store: SpineStore, userId: string): OpsActor {
@@ -56,6 +58,8 @@ export function listCourtOpsQueue(
     .filter((row) => (opts.matterId ? row.matterId === opts.matterId : true))
     .filter((row) => row.status !== "resolved")
     .filter((row) => canAccessMatter(store, actor.id, row.matterId))
+    // E2E-AUTH-001: a stored label above the caller is hidden. An unlabeled legacy row stays.
+    .filter((row) => labeledFollowUpVisible(actor.clearanceLevel, row.classification))
     .map((row) => ({
       queueType: "follow_up" as const,
       id: row.id,
@@ -130,7 +134,12 @@ export function resolveCourtOpsAckItem(
   const actor = requireOpsActor(store, input.actorId)
   if (input.queueType === "follow_up") {
     const follow = store.followUps.find((row) => row.id === input.id)
-    if (!follow || follow.firmId !== actor.firmId || !canAccessMatter(store, actor.id, follow.matterId)) {
+    if (
+      !follow ||
+      follow.firmId !== actor.firmId ||
+      !canAccessMatter(store, actor.id, follow.matterId) ||
+      !labeledFollowUpVisible(actor.clearanceLevel, follow.classification)
+    ) {
       throw new CourtOpsItemNotFoundError()
     }
     return { actor, documentId: null, followUpId: follow.id }

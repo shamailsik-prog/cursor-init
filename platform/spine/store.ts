@@ -127,7 +127,7 @@ export interface FollowUp {
   kind: "case_number_reject" | "l4_10_silence" | "limitation_alert"
   status?: "open" | "resolved"
   resolvedBy?: string | null
-  resolvedAt?: number | null
+  resolvedAt?: number | null; classification?: Classification
 }
 
 export type Intimation = {
@@ -135,7 +135,7 @@ export type Intimation = {
   firmId: string
   matterId: string
   notifiedAt: number
-  confirmedAt: number | null
+  confirmedAt: number | null; classification?: Classification
 }
 export type AuditEntry = {
   id?: string
