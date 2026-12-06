@@ -22,10 +22,11 @@ export class HttpError extends Error {
   /**
    * The JSON `error` object. Every code is `{ code }`. A filing-checklist refusal also
    * carries `reason` and `missingMandatory`. A field token passed as the message
-   * (a lowercase snake token, not the code itself) is copied to `reason`. A sentence
-   * is not: it stays off the wire.
+   * (a lowercase snake token, not the code itself) is copied to `reason`.
+   * A vault configuration sentence is copied to `message`. Any other sentence
+   * stays off the wire.
    */
-  toErrorBody(): { code: string; reason?: string; missingMandatory?: string[] } {
+  toErrorBody(): { code: string; reason?: string; message?: string; missingMandatory?: string[] } {
     if (this.code === "filing_checklist_incomplete" && this.details !== undefined) {
       return {
         code: this.code,
@@ -35,6 +36,9 @@ export class HttpError extends Error {
     }
     if (this.message !== this.code && /^[a-z][a-z0-9_]{0,40}$/.test(this.message)) {
       return { code: this.code, reason: this.message }
+    }
+    if (this.code === "vault_unconfigured" && this.message !== this.code && this.message.length <= 240 && !/[\r\n]/.test(this.message)) {
+      return { code: this.code, message: this.message }
     }
     return { code: this.code }
   }

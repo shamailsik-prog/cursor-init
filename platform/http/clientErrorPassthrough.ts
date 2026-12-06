@@ -98,13 +98,34 @@ function belowMatter(): MappedClientError {
   }
 }
 
-function vault(): MappedClientError {
+function vault(message?: string): MappedClientError {
   return {
     status: 503,
     code: "vault_unconfigured",
-    error: "document vault is not configured",
+    error: vaultClientText(message),
     logReason: "vault_unconfigured: document object store is not configured",
   }
+}
+
+/**
+ * The route's own configuration sentence may reach the client. A parenthetical,
+ * a `value:` tail, or a long hex run is a secret or a raw setting and is removed.
+ * The log line stays the fixed reason and never carries this text.
+ */
+function vaultClientText(message: string | undefined): string {
+  const fallback = "document vault is not configured"
+  if (!message) return fallback
+  const cleaned = message.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s+value:\s+\S.*$/i, "").trim()
+  if (
+    cleaned.length > 0 &&
+    cleaned.length <= 240 &&
+    !/[\r\n]/.test(cleaned) &&
+    isVaultText(cleaned) &&
+    !/[0-9a-f]{32,}/i.test(cleaned)
+  ) {
+    return cleaned
+  }
+  return fallback
 }
 
 function workflowConflict(): MappedClientError {
@@ -113,7 +134,7 @@ function workflowConflict(): MappedClientError {
 
 function isVaultText(message: string): boolean {
   // Configuration sentences only. A path-safety error that mentions a document
-  // object is not one of these. The text itself is never logged or returned.
+  // object is not one of these. The sentence may be returned; it is never logged.
   return /encryption[_ ]key|DOCUMENT_OBJECT_ROOT|DOCUMENT_OBJECT_BACKEND|document object store is not configured|document vault is not configured|S3-compatible document object/i.test(
     message
   )
@@ -130,7 +151,7 @@ function known(code: string | undefined, message: string | undefined): MappedCli
     return belowMatter()
   }
   if (code === "workflow_conflict" || message === "workflow conflict") return workflowConflict()
-  if (code === "vault_unconfigured" || (message !== undefined && isVaultText(message))) return vault()
+  if (code === "vault_unconfigured" || (message !== undefined && isVaultText(message))) return vault(message)
   return undefined
 }
 
@@ -193,7 +214,7 @@ function withoutLog(mapped: MappedClientError): MappedClientError {
  */
 export function mapThrown(err: unknown): MappedClientError | null {
   const duck = duckOf(err)
-  if (duck.name === "DocumentObjectConfigurationError") return vault()
+  if (duck.name === "DocumentObjectConfigurationError") return vault(duck.message)
   const match = known(duck.code, duck.message)
   if (match) return match
   if (duck.code && isSafeClientCode(duck.code) && !MASKS.has(duck.code) && typeof duck.status === "number") {

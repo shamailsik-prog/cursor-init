@@ -275,7 +275,8 @@ describe("GET/POST /api/d4/filings", () => {
       },
       "43f2111e-f0cc-4eb5-9b32-c24744d633cb"
     )
-    expect(denied.status).toBe(400)
+    expect(denied.status).toBe(403)
+    expect(((await denied.json()) as { code?: string }).code).toBe("role_not_permitted")
 
     const approved = await post(
       {

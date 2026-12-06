@@ -192,7 +192,8 @@ function f02Op(path: string, method: "GET" | "POST"): FirmOperation {
       const mapped = mapCoreResponse(payload, response.status)
       logMappedReason("f02", mapped)
       if (operationId) throw new CommittedEffectError(mapped.status, mapped.code, operationId)
-      throw new HttpError(mapped.status, mapped.code, mapped.reason)
+      const detail = mapped.reason ?? (mapped.code === "vault_unconfigured" && mapped.error !== mapped.code ? mapped.error : undefined)
+      throw new HttpError(mapped.status, mapped.code, detail)
     },
   }
 }
