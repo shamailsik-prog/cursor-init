@@ -15,8 +15,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const repoRoot = process.cwd();
 // The gate process is killed before the test times out, so a hang fails with its output.
-const GATE_PROCESS_TIMEOUT_MS = 60_000;
-const GATE_TIMEOUT_MS = 90_000;
+const GATE_PROCESS_TIMEOUT_MS = 120_000;
+const GATE_TIMEOUT_MS = 150_000;
 
 // Every temp directory is registered the moment it exists, so afterAll removes it even when
 // populating it throws.
@@ -31,7 +31,7 @@ function mkTemp(prefix: string): string {
 function copyFromRepo(dest: string, rel: string): void {
   fs.cpSync(path.join(repoRoot, rel), path.join(dest, rel), {
     recursive: true,
-    filter: (src) => path.basename(src) !== "__pycache__",
+    filter: (src) => path.basename(src) !== "__pycache__" && path.basename(src) !== ".terraform",
   });
 }
 
@@ -125,6 +125,13 @@ function buildBaseTree(): string {
     "platform/p1/providerKeyGuard.ts",
     "platform/http",
     "scripts/deploy-preflight.sh",
+    // Check [26] (S-02): the TTL check, the load-balancer dry-run, and the staging
+    // runbook. The gate fails closed when these are absent, so the minimal tree
+    // has to carry them. The runbook still refuses vercel-build: this tree has no
+    // functions env file, and a forged state file is not authority.
+    "scripts/apply-firestore-ttl.sh",
+    "scripts/gclb-asia-south1.sh",
+    "scripts/staging-deploy-runbook.sh",
     "app/api/p1/committee-brain/route.ts",
     "app/api/d1/documents/route.ts",
     // Check [23] (audit F41): minimal manifest (no listed monolith paths) + flag default.

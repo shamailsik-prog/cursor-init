@@ -1,0 +1,16 @@
+{
+  "location": "asia-south1",
+  "database": "(default)",
+  "compositeIndexesReady": 60,
+  "policies": [
+    { "collectionGroup": "idempotency_keys", "field": "expiresAt" },
+    { "collectionGroup": "idempotency_effects", "field": "expiresAt" },
+    { "collectionGroup": "rate_limits", "field": "expiresAt" },
+    { "collectionGroup": "second_actor_approval_rates", "field": "expiresAt" },
+    { "collectionGroup": "second_actor_approvals", "field": "expiresAt" },
+    { "collectionGroup": "conflict_index_breaks", "field": "expiresAt" },
+    { "collectionGroup": "counters", "field": "expiresAt" },
+    { "collectionGroup": "whatsapp_outbound_keys", "field": "expiresAt" },
+    { "collectionGroup": "upload_sessions", "field": "expiresAt" }
+  ]
+}

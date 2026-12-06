@@ -1,0 +1,16 @@
+{
+  "region": "asia-south1",
+  "service": "api",
+  "scheme": "EXTERNAL_MANAGED",
+  "negType": "serverless",
+  "port": 443,
+  "names": {
+    "address": "sikander-api-lb-ip",
+    "neg": "sikander-api-neg",
+    "backend": "sikander-api-backend",
+    "urlMap": "sikander-api-url-map",
+    "certificate": "sikander-api-cert",
+    "proxy": "sikander-api-https-proxy",
+    "forwardingRule": "sikander-api-https"
+  }
+}
