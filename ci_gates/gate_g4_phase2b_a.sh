@@ -40,7 +40,7 @@ trap 'rm -rf "$out"' EXIT
 routes_out="$out/routes.txt"
 echo "--- [1] every D1 route is exercised by a test"
 python3 ci_gates/check_route_coverage.py functions/src/http/routes.ts functions/test | tee "$routes_out"
-grep -q "d1 routes found: 21; d1 entries in the route table: 21" "$routes_out" || { echo "expected 21 d1 routes (14 + 6 entity + unmergeEntity from 3b)"; exit 1; }
+grep -q "d1 routes found: 25; d1 entries in the route table: 25" "$routes_out" || { echo "expected 25 d1 routes (21 plus listMatterMembers, addMatterMember, removeMatterMember, setMatterMemberRole)"; exit 1; }
 
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
 export no_proxy="$NO_PROXY"

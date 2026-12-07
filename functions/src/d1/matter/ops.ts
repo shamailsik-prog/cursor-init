@@ -353,6 +353,7 @@ export const openMatterOp: FirmOperation<Record<string, unknown>> = {
           for (const uid of [caller.uid, ...memberIds]) {
             tx.create(members().doc(`${matterId}_${uid}`), {
               ...canonicalMatterMemberDocument({ firmId: caller.firmId, matterId, userId: uid, addedBy: caller.uid, classification }),
+              role: uid === caller.uid ? caller.role : users.find((u) => u.id === uid)?.get("role"),
               createdAt: FieldValue.serverTimestamp(),
             })
           }

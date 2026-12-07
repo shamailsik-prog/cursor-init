@@ -16,6 +16,11 @@ export type AuditRow = {
   counts?: { documents: number; matters: number }
   /** matter.export: `record` or `package`. */
   exportKind?: "record" | "package"
+  /** Membership change: role and whether the person was a member, before and after. */
+  fromRole?: string | null
+  toRole?: string | null
+  fromActive?: boolean
+  toActive?: boolean
 }
 
 /**

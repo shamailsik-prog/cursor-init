@@ -18,6 +18,7 @@ import { setFirmNumberingOp } from "../d1/client/numberingOp"
 import { getClientOp, listClientsOp, registerClientOp } from "../d1/client/ops"
 import { getConflictResultOp, getConflictTrailOp, recordPartnerWaiverOp, resolveReviewItemOp, runConflictCheckOp } from "../d1/conflict/ops"
 import { advanceStageOp, closeMatterOp, getMatterOp, listMattersOp, openMatterOp } from "../d1/matter/ops"
+import { addMatterMemberOp, listMatterMembersOp, removeMatterMemberOp, setMatterMemberRoleOp } from "../d1/matter/members"
 import { generateExportOp } from "../d3/vault/generateExport"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
@@ -109,6 +110,10 @@ export const ROUTES: readonly Route[] = [
   post(`${D1_MATTER}/openMatter`, openMatterOp),
   get(`${D1_MATTER}/getMatter`, getMatterOp),
   get(`${D1_MATTER}/listMatters`, listMattersOp),
+  get(`${D1_MATTER}/listMatterMembers`, listMatterMembersOp),
+  post(`${D1_MATTER}/addMatterMember`, addMatterMemberOp),
+  post(`${D1_MATTER}/removeMatterMember`, removeMatterMemberOp),
+  post(`${D1_MATTER}/setMatterMemberRole`, setMatterMemberRoleOp),
   post(`${D1_MATTER}/advanceStage`, advanceStageOp),
   post(`${D1_MATTER}/closeMatter`, closeMatterOp),
   post(`${D3_VAULT}/generateExport`, generateExportOp, { idempotency: "rebuild" }),

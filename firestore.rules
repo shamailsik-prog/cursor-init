@@ -271,6 +271,8 @@ service cloud.firestore {
         && matterOwned(request.resource.data.matterId)
         && id == request.resource.data.matterId + '_' + request.resource.data.userId
         && isMember(request.resource.data.matterId) && request.resource.data.userId != request.auth.uid
+        // The role on a membership row is written only by the membership API (Admin SDK).
+        && !('role' in request.resource.data)
         // Phase 2a: listMatters orders memberships by createdAt, so a client-SDK create must stamp it
         // with the server time (serverTimestamp()); a missing or client-chosen time is refused.
         && request.resource.data.get('createdAt', null) == request.time
@@ -284,7 +286,7 @@ service cloud.firestore {
         && notDeleted(request.resource.data.matterId);
       allow update: if sameFirm() && isPartner() && isMember(resource.data.matterId) && firmIdUnchanged()
         && memberRowTyped(request.resource.data)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['matterId', 'userId', 'createdAt', 'addedBy'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['matterId', 'userId', 'createdAt', 'addedBy', 'role'])
         // FA-F13-016: a stored classification cannot be removed (deleteField / merge); a legacy row without one may stay so.
         && (!('classification' in resource.data) || 'classification' in request.resource.data)
         // FA-DATA-002 / L2-02: a label the update leaves on the row equals the matter's label and is one
@@ -295,9 +297,8 @@ service cloud.firestore {
             || (request.resource.data.classification == matterLabel(resource.data.matterId)
                 && matterOwned(resource.data.matterId)))
         && (!('classification' in resource.data) || monotonic());
-      allow delete: if sameFirm() && isPartner() && isMember(resource.data.matterId)
-        && matterOwned(resource.data.matterId)
-        && cleared(matterLabel(resource.data.matterId));
+      // Removing a member is the membership API only. A client delete has no last-partner guard and no audit.
+      allow delete: if false;
     }
     match /clients/{id} {
       // L2-06: get keeps the unlabeled escape. list does not, so an unconstrained list cannot

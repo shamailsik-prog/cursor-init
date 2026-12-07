@@ -588,7 +588,7 @@ describe("E2E-AUTH-001 L2 list, label equality, routing without a matter", () =>
     )
   })
 
-  it("deleting a membership requires clearance for the matter", async () => {
+  it("a client cannot delete a membership, including a partner cleared for the matter", async () => {
     const id = `${MATTER}_seat-drop`
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "matter_members", id), {
@@ -599,7 +599,12 @@ describe("E2E-AUTH-001 L2 list, label equality, routing without a matter", () =>
       })
     })
     await assertFails(client("confPartner").then((db) => deleteDoc(doc(db, "matter_members", id))))
-    await assertSucceeds(client("topPartner").then((db) => deleteDoc(doc(db, "matter_members", id))))
+    await assertFails(client("topPartner").then((db) => deleteDoc(doc(db, "matter_members", id))))
+    let stillExists = false
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      stillExists = (await getDoc(doc(ctx.firestore(), "matter_members", id))).exists()
+    })
+    expect(stillExists).toBe(true)
   })
 
   it("a member cannot read a tombstoned matter, and cannot create a proposition on it", async () => {

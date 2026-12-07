@@ -118,6 +118,7 @@ export const D1_ACTIONS = [
   "matter.open",
   "matter.advance_stage",
   "matter.close",
+  "matter.manage_members",
   "conflict.run",
   "conflict.resolve_review",
   "conflict.waive",
@@ -145,6 +146,8 @@ const D1_ROLES: Record<D1Action, readonly string[]> = {
   "matter.open": D1_PARTNER_ASSOCIATE,
   "matter.advance_stage": D1_PARTNER_ASSOCIATE,
   "matter.close": ["partner"],
+  // A partner who is a member. The operation also admits the firm's founding partner (platform_onboarding).
+  "matter.manage_members": ["partner"],
   "conflict.run": D1_PARTNER_ASSOCIATE,
   "conflict.resolve_review": D1_PARTNER_ASSOCIATE,
   "conflict.waive": ["partner"],
@@ -157,7 +160,12 @@ const D1_ROLES: Record<D1Action, readonly string[]> = {
   "entity.reject": ["partner"],
   "entity.unmerge": ["partner"],
 }
-const D1_MATTER_LEVEL: ReadonlySet<string> = new Set(["matter.read", "matter.advance_stage", "matter.close"])
+const D1_MATTER_LEVEL: ReadonlySet<string> = new Set([
+  "matter.read",
+  "matter.advance_stage",
+  "matter.close",
+  "matter.manage_members",
+])
 
 /**
  * P2 job engine (Phase 3a, P3-11): read a job (partner, associate, clerk; matter-level when a

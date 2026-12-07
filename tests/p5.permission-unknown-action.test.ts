@@ -117,7 +117,7 @@ describe("action registry", () => {
     expect(committed.base).toBe(MATRIX_BASE)
     const keys = new Set(committed.callers.map((c: { file: string; line: number }) => `${c.file}:${c.line}`))
     for (const required of [
-      "functions/src/d1/matter/ops.ts:453",
+      "functions/src/d1/matter/ops.ts:454",
       "functions/src/d4/drafts.ts:176",
       "platform/p5/committeeScope.ts:88",
       "services/d2-1/whatsapp.ts:71",
@@ -298,9 +298,9 @@ describe("base parity matrix", () => {
     expect(registerAccountsDiff).toHaveLength(0)
     expect(unknownDiff).toHaveLength(660)
     expect(unknownSame).toBe(110)
-    expect(fixture.knownCount).toBe(3850)
+    expect(fixture.knownCount).toBe(3920)
     expect(fixture.unknownCount).toBe(770)
-    expect(fixture.rows).toHaveLength(4620)
+    expect(fixture.rows).toHaveLength(4690)
   })
 })
 
