@@ -482,6 +482,17 @@ describe("client error codes pass through", () => {
     expect(errorCode(invalidBody)).toBe("invalid_transition")
     expect(JSON.stringify(invalidBody)).not.toContain("queued")
 
+    vi.mocked(transitionDocumentWorkflow).mockRejectedValueOnce(new PublicError("actor not permitted for this document"))
+    const permittedRes = await nextPost(COURT_OPS, "http://127.0.0.1/api/d2/court-ops", {
+      action: "resolve_workflow",
+      actorId: "associate_a",
+      documentId: "doc-permitted",
+      nextStatus: "processing",
+    })
+    expect(permittedRes.status).toBe(400)
+    const permittedBody = await permittedRes.json()
+    expect((permittedBody as { error?: string }).error).toBe("actor not permitted for this document")
+
     const flattened = await mirror(
       "POST",
       F02_COURT_OPS,
@@ -609,6 +620,8 @@ describe("client error codes pass through", () => {
     expect(new HttpError(503, "vault_unconfigured", "Invalid encryption key length /var/key").toErrorBody()).toEqual({
       code: "vault_unconfigured",
     })
+    expect(mapThrown(new PublicError("actor not permitted for this document"))).toBeNull()
+    expect(mapThrown(new Error("kms.example.internal /var/keys/secret"))).toBeNull()
   })
 
   it("covers the Functions label boundaries", async () => {
