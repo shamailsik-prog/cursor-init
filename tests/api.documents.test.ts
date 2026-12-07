@@ -422,7 +422,7 @@ describe("POST/GET /api/d1/documents", () => {
     expect(actions).toContain("document_ingest")
   })
 
-  it("a vault configuration error is 503 vault_misconfigured", async () => {
+  it("a vault configuration error is 503 vault_unconfigured", async () => {
     const previous = process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
     delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
     try {
@@ -433,15 +433,17 @@ describe("POST/GET /api/d1/documents", () => {
           actorId: "partner_a",
           firmId: "firmA",
           matterId,
-          contentBase64: b64("%PDF-vault-misconfigured%"),
+          contentBase64: b64("%PDF-vault-unconfigured%"),
           sourceChannel: "web",
           classification: "internal",
         },
         "c2b1a0e4-6d5f-4a18-9c77-0e5d4c3b2a19"
       )
       expect(res.status).toBe(503)
-      const body = (await res.json()) as { code?: string }
-      expect(body.code).toBe("vault_misconfigured")
+      const body = (await res.json()) as { code?: string; error?: string }
+      expect(body.code).toBe("vault_unconfigured")
+      expect(body.error).toBe("document vault encryption key is not configured")
+      expect(JSON.stringify(body)).not.toContain("SIKANDER_")
     } finally {
       if (previous === undefined) delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
       else process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY = previous
