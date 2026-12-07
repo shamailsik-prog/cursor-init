@@ -8,6 +8,7 @@
 import { FieldPath } from "firebase-admin/firestore"
 import { clearanceCovers, isClassification, type Classification } from "@/platform/p1/types"
 import { REAL_CREDENTIAL_ENV_NAMES } from "./deployMarkerBinding"
+import { emulatorHostSet } from "./projectMarkerGuard"
 import {
   clientLabelPatch,
   committeeOutputRepairLabel,
@@ -72,7 +73,26 @@ export function explicitCredentialSet(env: NodeJS.ProcessEnv = process.env): boo
   })
 }
 
-/** Refuses unless the process is pointed at 127.0.0.1, localhost, or ::1, with no real credential set. Call this before initializeApp. */
+function demoProjectId(value: string): boolean {
+  return value.trim().startsWith("demo-")
+}
+
+/** GCLOUD_PROJECT or FIREBASE_CONFIG naming a project outside the demo-* emulator ids. */
+export function emulatorPointsAtRealProject(env: NodeJS.ProcessEnv): boolean {
+  const cloud = env.GCLOUD_PROJECT
+  if (typeof cloud === "string" && cloud.trim().length > 0 && !demoProjectId(cloud)) return true
+  const config = env.FIREBASE_CONFIG
+  if (typeof config !== "string" || config.trim().length === 0) return false
+  try {
+    const parsed: unknown = JSON.parse(config)
+    const projectId = parsed && typeof parsed === "object" ? (parsed as { projectId?: unknown }).projectId : undefined
+    return typeof projectId !== "string" || !demoProjectId(projectId)
+  } catch {
+    return true
+  }
+}
+
+/** Refuses unless the process is pointed at 127.0.0.1, localhost, or ::1, with no Admin SDK credential, and no real project id in the emulator env. Call this before initializeApp. */
 export function assertRestrictedLabelEmulator(env: NodeJS.ProcessEnv = process.env): void {
   if (explicitCredentialSet(env)) {
     throw new Error("backfill-restricted-row-labels refuses FIRESTORE_EMULATOR_HOST when a real credential is set")
@@ -81,15 +101,26 @@ export function assertRestrictedLabelEmulator(env: NodeJS.ProcessEnv = process.e
   if (typeof host !== "string" || !isLoopbackHostname(emulatorHostname(host))) {
     throw new Error("backfill-restricted-row-labels refuses to run unless FIRESTORE_EMULATOR_HOST is a loopback address (127.0.0.1, localhost, or ::1)")
   }
+  if (emulatorPointsAtRealProject(env)) {
+    throw new Error("backfill-restricted-row-labels refuses emulator mode when GCLOUD_PROJECT or FIREBASE_CONFIG names a non-demo project")
+  }
 }
 
-/** A real project needs an explicit credential. Application default and the metadata server are not used. Call this before initializeApp. */
-export function assertRealProjectCredential(env: NodeJS.ProcessEnv = process.env): void {
-  const host = env.FIRESTORE_EMULATOR_HOST
-  if (typeof host === "string" && host.length > 0) return
-  if (!explicitCredentialSet(env)) {
-    throw new Error("backfill-restricted-row-labels refuses a real project with no explicit credential")
-  }
+/**
+ * A real project needs GOOGLE_APPLICATION_CREDENTIALS or an explicit --allow-adc.
+ * FIREBASE_TOKEN and FIREBASE_SERVICE_ACCOUNT_JSON do not count. The gcloud ADC
+ * file and the metadata server are not used unless --allow-adc is present.
+ * Call this before initializeApp.
+ */
+export function assertRealProjectCredential(env: NodeJS.ProcessEnv = process.env, argv: readonly string[] = []): void {
+  if (typeof env.FIRESTORE_EMULATOR_HOST === "string" && env.FIRESTORE_EMULATOR_HOST.trim().length > 0) return
+  if (explicitCredentialSet(env)) return
+  if (argv.includes("--allow-adc")) return
+  throw new Error("backfill-restricted-row-labels refuses a real project with no explicit credential")
+}
+
+export function suppressEmulatorMetadataLookup(env: NodeJS.ProcessEnv = process.env): void {
+  if (emulatorHostSet(env)) process.env.METADATA_SERVER_DETECTION = "none"
 }
 
 async function readCollection(db: LabelAdminLike, name: string, pageSize: number): Promise<RestrictedLabelRow[]> {
@@ -298,15 +329,17 @@ export async function stampRestrictedRowLabelBatch(
   })
 }
 
-/**
- * Fills a missing label on document_versions and committee_outputs from the same-firm
- * document or matter. Re-reads inside the transaction. Writes classification only.
- */
-export async function stampObservedRepairBatch(
+/** One repair transaction stays inside this cap so a large set commits in pieces. */
+export const REPAIR_TX_BATCH = 200
+
+async function stampObservedRepairTransaction(
   db: LabelAdminLike,
   planned: readonly ObservedRepairStamp[]
 ): Promise<{ written: number; skipped: number }> {
   if (planned.length === 0) return { written: 0, skipped: 0 }
+  if (planned.length > REPAIR_TX_BATCH) {
+    throw new Error("repair transaction exceeds the batch cap")
+  }
   return db.runTransaction(async (tx) => {
     const loaded = []
     for (const item of planned) {
@@ -332,6 +365,11 @@ export async function stampObservedRepairBatch(
     for (const entry of loaded) {
       const row = dataOf(entry.rowSnap)
       if (!row) {
+        skipped += 1
+        continue
+      }
+      const stored = row.classification
+      if (typeof stored === "string" && stored.length > 0) {
         skipped += 1
         continue
       }
@@ -363,4 +401,26 @@ export async function stampObservedRepairBatch(
     }
     return { written, skipped }
   })
+}
+
+/**
+ * Fills a missing label on document_versions and committee_outputs from the same-firm
+ * document or matter. Each transaction re-reads the row and skips it when a label
+ * is already stored, so a label is never overwritten or lowered. At most
+ * REPAIR_TX_BATCH rows share a transaction. An earlier batch stays committed
+ * when a later batch fails.
+ */
+export async function stampObservedRepairBatch(
+  db: LabelAdminLike,
+  planned: readonly ObservedRepairStamp[]
+): Promise<{ written: number; skipped: number }> {
+  let written = 0
+  let skipped = 0
+  for (let index = 0; index < planned.length; index += REPAIR_TX_BATCH) {
+    const slice = planned.slice(index, index + REPAIR_TX_BATCH)
+    const result = await stampObservedRepairTransaction(db, slice)
+    written += result.written
+    skipped += result.skipped
+  }
+  return { written, skipped }
 }

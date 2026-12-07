@@ -149,7 +149,7 @@ describe("stampConvertCopyBatch", () => {
 })
 
 describe("assessConvertCopyMarker", () => {
-  const digest = convertCopyPlanDigest({ stamps: [], alreadySet: [], left: ["document_workflow/d-loose"], blocked: [] })
+  const digest = convertCopyPlanDigest({ stamps: [], alreadySet: [], left: [], blocked: [] })
   const clear = {
     kind: "convert-copy-verify" as const,
     mode: "project" as const,
@@ -157,16 +157,23 @@ describe("assessConvertCopyMarker", () => {
     pending: 0,
     written: 0,
     blocked: 0,
-    left: 1,
+    left: 0,
     batches: 0,
     ...currentMarkerBinding(digest),
   }
-  const live = { pending: 0, blocked: 0, left: 1, planDigest: digest }
+  const live = { pending: 0, blocked: 0, left: 0, planDigest: digest }
 
-  it("accepts a real-project re-dry-run only when pending, blocked, and left match the live plan", () => {
+  it("accepts a real-project re-dry-run only when pending, blocked, and left are all 0", () => {
     expect(
       assessConvertCopyMarker(JSON.stringify(clear), { ...currentMarkerContext(), projectId: clear.projectId, live }).ok
     ).toBe(true)
+    expect(
+      assessConvertCopyMarker(JSON.stringify({ ...clear, left: 1 }), {
+        ...currentMarkerContext(),
+        projectId: clear.projectId,
+        live: { ...live, left: 1 },
+      })
+    ).toEqual({ ok: false, reason: "left" })
     expect(assessConvertCopyMarker(JSON.stringify(clear), "sikander-legal-os-stg")).toEqual({ ok: false, reason: "commit" })
     expect(
       assessConvertCopyMarker(JSON.stringify(clear), { ...currentMarkerContext(), projectId: clear.projectId })
@@ -187,9 +194,53 @@ describe("assessConvertCopyMarker", () => {
       assessConvertCopyMarker(JSON.stringify(clear), {
         ...currentMarkerContext(),
         projectId: clear.projectId,
-        live: { ...live, left: 0 },
+        live: { ...live, left: 5 },
       })
     ).toEqual({ ok: false, reason: "left" })
+  })
+
+  it("exits 1 on --expect-zero when a copy is left, and that marker does not authorise", async () => {
+    const loaded = input({
+      documentWorkflow: [row("d-missing", { firmId: "firm-a", documentId: "d-missing", matterId: null })],
+    })
+    const recorded: Array<{ left: number; pending: number; kind: string }> = []
+    const deps = {
+      load: async () => loaded,
+      stampBatch: async () => ({ written: 0, blocked: 0 }),
+      recordMarker: (marker: { left: number; pending: number; kind: string }) => recorded.push(marker),
+    }
+    const options = { target: { mode: "project" as const, projectId: "sikander-legal-os-stg", production: false } }
+    expect(await runConvertCopyBackfill(["--expect-zero"], deps, options)).toBe(1)
+    expect(await runConvertCopyBackfill([], deps, options)).toBe(0)
+    expect(recorded.at(-1)?.left).toBeGreaterThan(0)
+    expect(assessConvertCopyMarker(JSON.stringify(recorded.at(-1)), "sikander-legal-os-stg")).toEqual({
+      ok: false,
+      reason: "left",
+    })
+  })
+
+  it("records pending 0 after every planned copy is written", async () => {
+    const loaded = input({
+      documents: [
+        row("d-a", { firmId: "firm-a", matterId: "m-1" }),
+        row("d-b", { firmId: "firm-a", matterId: "m-1" }),
+      ],
+      documentWorkflow: [
+        row("d-a", { firmId: "firm-a", documentId: "d-a", matterId: null }),
+        row("d-b", { firmId: "firm-a", documentId: "d-b", matterId: null }),
+      ],
+    })
+    const recorded: Array<{ pending: number }> = []
+    await runConvertCopyBackfill(
+      ["--apply"],
+      {
+        load: async () => loaded,
+        stampBatch: async (stamps) => ({ written: stamps.length, blocked: 0 }),
+        recordMarker: (marker) => recorded.push(marker),
+      },
+      { target: { mode: "project", projectId: "sikander-legal-os-stg", production: false } }
+    )
+    expect(recorded[0]?.pending).toBe(0)
   })
 
   it("an apply marker records the full pending count when a resume cursor skips rows", async () => {

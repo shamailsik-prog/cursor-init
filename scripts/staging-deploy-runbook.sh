@@ -9,8 +9,10 @@
 # --apply is refused wherever it appears. Each backfill apply step is not that
 # flag: executing it needs --confirm set to the same project id. A later step
 # can print the apply command without that confirmation.
-# firestore-rules re-runs both dry-runs. It prints the deploy command only when
-# both live re-runs report pending 0. --marker is the label re-dry-run.
+# firestore-rules re-runs both dry-runs against the named project. An emulator
+# host in the environment refuses that step. It prints the deploy command only
+# when both checkers exit 0: pending, skipped, unlabeled, blocked, and left are
+# all 0. --marker is the label re-dry-run.
 # --convert-marker is the convert backfill re-dry-run. Printing the rules
 # command does not need --confirm. This script does not call terraform apply,
 # psql, firebase deploy, or next build. A resume immediately after SIGKILL
@@ -342,6 +344,10 @@ PY
       ;;
     firestore-rules)
       require_restricted_label_project
+      if [ -n "${FIRESTORE_EMULATOR_HOST:-}" ] || [ -n "${FIREBASE_AUTH_EMULATOR_HOST:-}" ] || [ -n "${FIREBASE_STORAGE_EMULATOR_HOST:-}" ]; then
+        echo "restricted-row label marker refused: emulator" >&2
+        exit 1
+      fi
       if [ -z "$MARKER" ]; then
         echo "restricted-row label marker refused: missing" >&2
         exit 1

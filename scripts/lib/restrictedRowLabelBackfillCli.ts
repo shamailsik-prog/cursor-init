@@ -25,6 +25,9 @@ import {
 } from "./restrictedRowLabelBackfillTarget"
 
 export const RESTRICTED_LABEL_WRITE_BATCH = 100
+export const REPAIR_WRITE_BATCH = 200
+
+const REPAIR_COLLECTIONS = ["document_versions", "committee_outputs"] as const
 
 export type RestrictedLabelCliDeps = {
   load: () => Promise<RestrictedLabelInput>
@@ -38,6 +41,7 @@ export type RestrictedLabelCliDeps = {
 export type RestrictedLabelCliOptions = {
   target?: RestrictedLabelTarget
   batchSize?: number
+  repairBatchSize?: number
   now?: Date
 }
 
@@ -66,11 +70,40 @@ export function selectRestrictedLabelStamps(
   if (slash <= 0) throw new Error("resume cursor must be collection/id")
   const collection = resumeAfter.slice(0, slash)
   const id = resumeAfter.slice(slash + 1)
-  if (collectionIndex(collection) < 0 || id.length === 0) {
+  if (id.length === 0) throw new Error("resume cursor must be collection/id")
+  if (collectionIndex(collection) < 0) {
+    if ((REPAIR_COLLECTIONS as readonly string[]).includes(collection)) return ordered
     throw new Error("resume cursor must name a restricted-row collection")
   }
   const cursor = sortKey(collection, id)
   return ordered.filter((stamp) => sortKey(stamp.collection, stamp.id) > cursor)
+}
+
+function repairSortKey(collection: string, id: string): string {
+  const index = REPAIR_COLLECTIONS.indexOf(collection as (typeof REPAIR_COLLECTIONS)[number])
+  return `${String(index).padStart(2, "0")}\t${id}`
+}
+
+/** A repair cursor skips the repair prefix already logged. A main-stamp cursor leaves the repair set intact. */
+export function selectObservedRepairStamps(
+  stamps: readonly ObservedRepairStamp[],
+  resumeAfter: string | undefined
+): ObservedRepairStamp[] {
+  const ordered = [...stamps].sort((left, right) => {
+    const a = repairSortKey(left.collection, left.id)
+    const b = repairSortKey(right.collection, right.id)
+    if (a < b) return -1
+    if (a > b) return 1
+    return 0
+  })
+  if (!resumeAfter) return ordered
+  const slash = resumeAfter.indexOf("/")
+  if (slash <= 0) return ordered
+  const collection = resumeAfter.slice(0, slash)
+  const id = resumeAfter.slice(slash + 1)
+  if (!(REPAIR_COLLECTIONS as readonly string[]).includes(collection) || id.length === 0) return ordered
+  const cursor = repairSortKey(collection, id)
+  return ordered.filter((stamp) => repairSortKey(stamp.collection, stamp.id) > cursor)
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -93,13 +126,14 @@ function markerFor(
   written: number,
   skipped: number,
   batches: number,
-  now: Date
+  now: Date,
+  pending = view.stamps.length
 ): RestrictedLabelMarker {
   return {
     kind,
     mode: target.mode,
     projectId: markerProjectId(target, argv),
-    pending: view.stamps.length,
+    pending,
     written,
     skipped,
     unlabeled: view.unlabeled.length,
@@ -137,6 +171,7 @@ export async function runRestrictedRowLabelBackfill(
   selectRestrictedLabelStamps([], resume)
   const log = deps.log ?? ((line: string) => console.log(line))
   const batchSize = options.batchSize ?? RESTRICTED_LABEL_WRITE_BATCH
+  const repairBatchSize = options.repairBatchSize ?? REPAIR_WRITE_BATCH
   const now = options.now ?? new Date()
   const plan = planRestrictedRowLabelBackfill(await deps.load(), {
     repairObserved: argv.includes("--repair-observed"),
@@ -154,6 +189,7 @@ export async function runRestrictedRowLabelBackfill(
   }
   const batches = chunk(selected, batchSize)
   let written = 0
+  let stampWritten = 0
   let skipped = 0
   if (batches.length === 0) {
     log("[backfill-restricted-row-labels] audit batch=0 size=0 written=0 skipped=0 resumeAfter=-")
@@ -174,6 +210,7 @@ export async function runRestrictedRowLabelBackfill(
       }
     }
     written += batchWritten
+    stampWritten += batchWritten
     skipped += batchSkipped
     const last = batch[batch.length - 1]
     const cursor = last ? `${last.collection}/${last.id}` : "-"
@@ -181,28 +218,34 @@ export async function runRestrictedRowLabelBackfill(
       `[backfill-restricted-row-labels] audit batch=${index + 1} size=${batch.length} written=${batchWritten} skipped=${batchSkipped} resumeAfter=${cursor}`
     )
   }
-  if (plan.repairStamps.length > 0) {
+  const repairSelected = selectObservedRepairStamps(plan.repairStamps, resume)
+  const repairBatches = chunk(repairSelected, repairBatchSize)
+  for (let index = 0; index < repairBatches.length; index += 1) {
+    const batch = repairBatches[index] ?? []
+    const last = batch[batch.length - 1]
+    const cursor = last ? `${last.collection}/${last.id}` : "-"
     if (!deps.stampRepair) {
-      skipped += plan.repairStamps.length
+      skipped += batch.length
       log(
-        `[backfill-restricted-row-labels] audit batch=repair size=${plan.repairStamps.length} written=0 skipped=${plan.repairStamps.length} resumeAfter=-`
+        `[backfill-restricted-row-labels] audit batch=repair-${index + 1} size=${batch.length} written=0 skipped=${batch.length} resumeAfter=${cursor}`
       )
-    } else {
-      const repaired = await deps.stampRepair(plan.repairStamps)
-      written += repaired.written
-      skipped += repaired.skipped
-      log(
-        `[backfill-restricted-row-labels] audit batch=repair size=${plan.repairStamps.length} written=${repaired.written} skipped=${repaired.skipped} resumeAfter=-`
-      )
+      continue
     }
+    const repaired = await deps.stampRepair(batch)
+    written += repaired.written
+    skipped += repaired.skipped
+    log(
+      `[backfill-restricted-row-labels] audit batch=repair-${index + 1} size=${batch.length} written=${repaired.written} skipped=${repaired.skipped} resumeAfter=${cursor}`
+    )
   }
   log(`[backfill-restricted-row-labels] apply written=${written} skipped=${skipped}`)
   const skippedTotal = plan.skipped.length + skipped
   log(
     `[backfill-restricted-row-labels] summary stamps=${plan.stamps.length} alreadyLabeled=${plan.alreadyLabeled.length} skipped=${skippedTotal} unlabeled=${plan.unlabeled.length} written=${written}`
   )
+  const pendingAfter = Math.max(0, plan.stamps.length - stampWritten)
   deps.recordMarker?.(
-    markerFor(target, argv, "restricted-row-label-apply", plan, written, skippedTotal, batches.length, now)
+    markerFor(target, argv, "restricted-row-label-apply", plan, written, skippedTotal, batches.length, now, pendingAfter)
   )
   return restrictedLabelExitCode(plan, skipped, expectZero)
 }

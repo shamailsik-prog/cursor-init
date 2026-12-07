@@ -691,6 +691,33 @@ describe("restricted-row label steps before rules deploy", () => {
     expect(rules.text).toContain("marker refused: missing")
     expect(rules.text).not.toContain("firestore:rules")
     expect(spawnSync("test", ["-f", rules.called]).status).not.toBe(0)
+
+    const ready = installGcloud("ready")
+    const state = path.join(mkdtempSync(path.join(tmpdir(), "s02-emulator-host-")), "state.json")
+    const hosted = run(
+      "scripts/staging-deploy-runbook.sh",
+      [
+        "--step",
+        "firestore-rules",
+        "--state",
+        state,
+        "--project",
+        "sikander-legal-os-stg",
+        "--confirm",
+        "sikander-legal-os-stg",
+        "--profile",
+        "staging",
+        "--marker",
+        labelMarker("sikander-legal-os-stg", "restricted-row-label-verify", 0),
+        "--convert-marker",
+        convertMarker("sikander-legal-os-stg"),
+      ],
+      { ...ENV_OK, PATH: `${ready.bin}:${process.env.PATH}`, FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080" }
+    )
+    expect(hosted.status, hosted.text).not.toBe(0)
+    expect(hosted.text).toContain("marker refused: emulator")
+    expect(hosted.text).not.toContain("re-dry-run is 0")
+    expect(hosted.text).not.toContain("firestore:rules")
   }, 180_000)
 
   it("refuses a pending verification, an emulator marker, the wrong project, and a forged state file", () => {

@@ -66,7 +66,7 @@ function markerProjectId(target: RestrictedLabelTarget, argv: readonly string[])
 
 export function convertCopyExitCode(plan: ConvertCopyPlan, writerBlocked: number, expectZero: boolean): number {
   if (plan.blocked.length + writerBlocked > 0) return 1
-  if (expectZero && plan.stamps.length > 0) return 1
+  if (expectZero && (plan.stamps.length > 0 || plan.left.length > 0)) return 1
   return 0
 }
 
@@ -124,7 +124,7 @@ export async function runConvertCopyBackfill(
     kind: "convert-copy-apply",
     mode: target.mode,
     projectId: markerProjectId(target, argv),
-    pending: plan.stamps.length,
+    pending: Math.max(0, plan.stamps.length - written),
     written,
     blocked: plan.blocked.length + blocked,
     left: plan.left.length,

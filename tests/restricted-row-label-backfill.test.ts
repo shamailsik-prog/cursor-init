@@ -2,11 +2,11 @@
  * The restricted-row label stamp plans a missing classification from the row's matter
  * and raises a stored label that sits below the matter. The test never opens a Firebase project.
  */
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { describe, expect, it } from "vitest"
 import {
   formatRestrictedRowLabelDryRun,
@@ -18,11 +18,14 @@ import {
   type RestrictedLabelRow,
   type RestrictedLabelStamp,
 } from "@/platform/persistence/restrictedRowLabelBackfill"
-import { currentMarkerBinding, currentMarkerContext, MARKER_MAX_AGE_MS } from "../scripts/lib/deployMarkerBinding"
+import { assertCleanWorktree, currentMarkerBinding, currentMarkerContext, MARKER_MAX_AGE_MS, MARKER_MAX_AGE_MS_MINUTES } from "../scripts/lib/deployMarkerBinding"
+import { recordUsedNonce } from "../scripts/lib/markerNonceLedger"
 import {
   assertRealProjectCredential,
   assertRestrictedLabelEmulator,
+  REPAIR_TX_BATCH,
   readRestrictedLabelRows,
+  stampObservedRepairBatch,
   stampRestrictedRowLabel,
   stampRestrictedRowLabelBatch,
 } from "../scripts/lib/restrictedRowLabelBackfillAdmin"
@@ -453,7 +456,17 @@ describe("restricted-row label reader", () => {
     expect(resolver.indexOf("assertRestrictedLabelEmulator(")).toBeGreaterThan(-1)
     expect(resolver.indexOf("assertRestrictedLabelEmulator(")).toBeLessThan(resolver.indexOf('return { mode: "emulator" }'))
     expect(src.indexOf("assertRealProjectCredential(")).toBeGreaterThan(confirmAt)
-    expect(src.indexOf("assertRealProjectCredential(")).toBeLessThan(init)
+    const cleanAt = src.indexOf("assertCleanWorktree(")
+    expect(cleanAt).toBeGreaterThan(src.indexOf("assertRealProjectCredential("))
+    expect(cleanAt).toBeLessThan(init)
+    expect(src).not.toContain("applicationDefault(")
+    const checkerSrc = readFileSync(new URL("../scripts/check-restricted-label-marker.ts", import.meta.url), "utf8")
+    const convertCheckerSrc = readFileSync(new URL("../scripts/check-convert-copy-marker.ts", import.meta.url), "utf8")
+    expect(checkerSrc).not.toContain("resolveRestrictedLabelTarget")
+    expect(convertCheckerSrc).not.toContain("resolveRestrictedLabelTarget")
+    const credentialSrc = readFileSync(new URL("../scripts/lib/firestoreAdminOptions.ts", import.meta.url), "utf8")
+    expect(credentialSrc.indexOf("applicationDefault(")).toBeGreaterThan(credentialSrc.indexOf("--allow-adc"))
+    expect(credentialSrc).toContain("cert(")
     const runbook = readFileSync(new URL("../scripts/staging-deploy-runbook.sh", import.meta.url), "utf8")
     const rules = runbook.slice(runbook.indexOf("firestore-rules)"))
     const checkerAt = rules.indexOf("check-restricted-label-marker.ts")
@@ -507,10 +520,36 @@ describe("restricted-row label reader", () => {
     expect(() => assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "  127.0.0.1:8080" })).not.toThrow()
     expect(() =>
       assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080", FIREBASE_SERVICE_ACCOUNT_JSON: "{}" })
-    ).toThrow(/credential/)
+    ).not.toThrow()
     expect(() =>
       assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080", FIREBASE_TOKEN: "tok" })
-    ).toThrow(/credential/)
+    ).not.toThrow()
+    expect(() =>
+      assertRestrictedLabelEmulator({
+        FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+        GCLOUD_PROJECT: "sikander-legal-os-stg",
+      })
+    ).toThrow(/non-demo/)
+    expect(() =>
+      assertRestrictedLabelEmulator({
+        FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+        FIREBASE_CONFIG: JSON.stringify({ projectId: "sikander-legal-os-prod" }),
+      })
+    ).toThrow(/non-demo/)
+    expect(() =>
+      assertRestrictedLabelEmulator({
+        FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+        GCLOUD_PROJECT: "demo-sikander",
+        FIREBASE_CONFIG: JSON.stringify({ projectId: "demo-sikander" }),
+      })
+    ).not.toThrow()
+    expect(() => assertRealProjectCredential({ FIREBASE_TOKEN: "tok" })).toThrow(/explicit credential/)
+    expect(() => assertRealProjectCredential({ FIREBASE_SERVICE_ACCOUNT_JSON: "{}" })).toThrow(/explicit credential/)
+    expect(() => assertRealProjectCredential({ CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: "/tmp/adc.json" })).toThrow(
+      /explicit credential/
+    )
+    expect(() => assertRealProjectCredential({ GOOGLE_APPLICATION_CREDENTIALS: "/tmp/key.json" })).not.toThrow()
+    expect(() => assertRealProjectCredential({}, ["--allow-adc"])).not.toThrow()
     expect(() =>
       assertRestrictedLabelEmulator({ FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080", GOOGLE_APPLICATION_CREDENTIALS: "   " })
     ).not.toThrow()
@@ -660,7 +699,7 @@ describe("real-project restricted-row label gate", () => {
     expect(audit[1]).toContain("resumeAfter=matter_members/c")
     expect(recorded[0]?.kind).toBe("restricted-row-label-apply")
     expect(recorded[0]?.mode).toBe("project")
-    expect(recorded[0]?.pending).toBe(3)
+    expect(recorded[0]?.pending).toBe(0)
     expect(recorded[0]?.written).toBe(3)
     expect(assessRestrictedLabelMarker(JSON.stringify(recorded[0]), stagingId)).toEqual({ ok: false, reason: "kind" })
   })
@@ -676,7 +715,7 @@ describe("real-project restricted-row label gate", () => {
       { target, batchSize: 10 }
     )
     expect(resumed.writes.map((item) => item.id)).toEqual(["b", "c"])
-    expect(resumeMarkers[0]?.pending).toBe(3)
+    expect(resumeMarkers[0]?.pending).toBe(1)
 
     const failed = harness(input({ matterMembers: members }))
     const recorded: RestrictedLabelMarker[] = []
@@ -835,6 +874,47 @@ describe("real-project restricted-row label gate", () => {
     expect(productionDry.status).not.toBe(0)
     expect(`${productionDry.stdout ?? ""}\n${productionDry.stderr ?? ""}`).toContain("confirm")
     expect(`${productionDry.stdout ?? ""}\n${productionDry.stderr ?? ""}`).not.toMatch(/metadata\.google|169\.254\.169\.254/)
+
+    const emulatorHost = spawnSync(tsx, [checker, "--project", stagingId, "--marker", file], {
+      cwd: process.cwd(),
+      env: { ...env, FIRESTORE_EMULATOR_HOST: "127.0.0.1:18088" },
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    const emulatorText = `${emulatorHost.stdout ?? ""}\n${emulatorHost.stderr ?? ""}`
+    expect(emulatorHost.status, emulatorText).not.toBe(0)
+    expect(emulatorText).toContain("marker refused: emulator")
+    expect(emulatorText).not.toContain("re-dry-run is 0")
+    expect(emulatorText).not.toMatch(/metadata\.google|169\.254\.169\.254/)
+
+    const authHost = spawnSync(tsx, [checker, "--project", stagingId, "--marker", file], {
+      cwd: process.cwd(),
+      env: { ...env, FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:19099" },
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(`${authHost.stdout ?? ""}\n${authHost.stderr ?? ""}`).toContain("marker refused: emulator")
+
+    const storageHost = spawnSync(tsx, [checker, "--project", stagingId, "--marker", file], {
+      cwd: process.cwd(),
+      env: { ...env, FIREBASE_STORAGE_EMULATOR_HOST: "127.0.0.1:19199" },
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    expect(`${storageHost.stdout ?? ""}\n${storageHost.stderr ?? ""}`).toContain("marker refused: emulator")
+
+    const replayNonce = JSON.parse(readFileSync(file, "utf8")) as { nonce: string }
+    recordUsedNonce(file, replayNonce.nonce)
+    const replay = spawnSync(tsx, [checker, "--project", stagingId, "--marker", file], {
+      cwd: process.cwd(),
+      env,
+      encoding: "utf8",
+      timeout: 20_000,
+    })
+    const replayText = `${replay.stdout ?? ""}\n${replay.stderr ?? ""}`
+    expect(replay.status, replayText).not.toBe(0)
+    expect(replayText).toContain("marker refused: nonce")
+    expect(replayText).not.toMatch(/metadata\.google|169\.254\.169\.254/)
   })
 })
 
@@ -898,6 +978,18 @@ describe("verify marker attacks", () => {
     expect(assessRestrictedLabelMarker(JSON.stringify(atLimit), { ...context(atLimit), live })).toEqual({ ok: true })
     const past = bound({ recordedAt: new Date(nowMs - MARKER_MAX_AGE_MS - 1).toISOString() })
     expect(assessRestrictedLabelMarker(JSON.stringify(past), { ...context(past), live })).toEqual({ ok: false, reason: "age" })
+    const future = bound({ recordedAt: new Date(nowMs + 1_000).toISOString() })
+    expect(assessRestrictedLabelMarker(JSON.stringify(future), { ...context(future), live })).toEqual({ ok: false, reason: "age" })
+    for (const recordedAt of ["2026-06-01", "2026-06-01T00:00:00", "2026-06-01 00:00:00Z", "not-a-date"]) {
+      const malformed = bound({ recordedAt })
+      expect(assessRestrictedLabelMarker(JSON.stringify(malformed), { ...context(malformed), live })).toEqual({
+        ok: false,
+        reason: "age",
+      })
+    }
+    expect(MARKER_MAX_AGE_MS_MINUTES).toBe(30)
+    expect(MARKER_MAX_AGE_MS).toBe(MARKER_MAX_AGE_MS_MINUTES * 60 * 1000)
+    expect(MARKER_MAX_AGE_MS).not.toBe(30 * 24 * 60 * 60 * 1000)
   })
 
   it("A8 six new unlabeled rows after a clean marker fail the live re-run", () => {
@@ -940,5 +1032,130 @@ describe("repair unlabeled document_versions and committee_outputs", () => {
       })
     ).toBe(1)
     expect(repaired).toEqual(["v-open", "co-open"])
+  })
+
+  it("repair batches are resumable and a later batch does not roll back an earlier one", async () => {
+    const loaded = input({
+      documents: [
+        row("d-1", { firmId: "firm-a", matterId: "m-priv", classification: "internal" }),
+        row("d-2", { firmId: "firm-a", matterId: "m-priv", classification: "internal" }),
+      ],
+      documentVersions: [
+        row("v-1", { firmId: "firm-a", documentId: "d-1" }),
+        row("v-2", { firmId: "firm-a", documentId: "d-2" }),
+      ],
+    })
+    const sizes: number[] = []
+    const run = harness(loaded)
+    await expect(
+      runRestrictedRowLabelBackfill(["--repair-observed", "--apply"], {
+        ...run.deps,
+        stampRepair: async (stamps) => {
+          sizes.push(stamps.length)
+          if (stamps.some((stamp) => stamp.id === "v-2")) throw new Error("repair batch failed")
+          return { written: stamps.length, skipped: 0 }
+        },
+      }, { repairBatchSize: 1 })
+    ).rejects.toThrow(/repair batch failed/)
+    expect(sizes).toEqual([1, 1])
+    expect(run.lines.some((line) => line.includes("resumeAfter=document_versions/v-1"))).toBe(true)
+    expect(run.lines.some((line) => line.includes("resumeAfter=document_versions/v-2"))).toBe(false)
+  })
+})
+
+describe("repair transaction", () => {
+  it("re-reads the row and skips a label that is already stored", async () => {
+    const updates: string[] = []
+    const rows: Record<string, Record<string, unknown>> = {
+      "v-kept": { firmId: "firm-a", documentId: "d-1", classification: "internal" },
+      "v-same": { firmId: "firm-a", documentId: "d-1", classification: "privileged" },
+      "v-open": { firmId: "firm-a", documentId: "d-1" },
+    }
+    const db = {
+      collection(name: string) {
+        return { doc(id: string) { return { name, id } } }
+      },
+      async runTransaction<T>(fn: (tx: {
+        get(ref: { name: string; id: string }): Promise<{ exists: boolean; data(): unknown }>
+        update(ref: { name: string; id: string }, data: Record<string, unknown>): void
+      }) => Promise<T>): Promise<T> {
+        return fn({
+          async get(ref) {
+            if (ref.name === "document_versions") return { exists: true, data: () => rows[ref.id] }
+            if (ref.name === "documents") return { exists: true, data: () => ({ firmId: "firm-a", matterId: "m-priv", classification: "internal" }) }
+            if (ref.name === "matters") return { exists: true, data: () => ({ firmId: "firm-a", classification: "privileged" }) }
+            return { exists: false, data: () => undefined }
+          },
+          update(ref, data) {
+            updates.push(ref.id)
+            rows[ref.id] = { ...rows[ref.id], ...data }
+          },
+        })
+      },
+    }
+    const result = await stampObservedRepairBatch(db as never, [
+      { collection: "document_versions", id: "v-kept", classification: "privileged", documentId: "d-1" },
+      { collection: "document_versions", id: "v-same", classification: "privileged", documentId: "d-1" },
+      { collection: "document_versions", id: "v-open", classification: "privileged", documentId: "d-1" },
+    ])
+    expect(result).toEqual({ written: 1, skipped: 2 })
+    expect(updates).toEqual(["v-open"])
+    expect(rows["v-kept"]?.classification).toBe("internal")
+    expect(rows["v-same"]?.classification).toBe("privileged")
+    expect(rows["v-open"]?.classification).toBe("privileged")
+  })
+
+  it("splits a repair set into transactions of 200", async () => {
+    let calls = 0
+    const db = {
+      collection(name: string) {
+        return { doc(id: string) { return { name, id } } }
+      },
+      async runTransaction<T>(fn: (tx: {
+        get(ref: { name: string; id: string }): Promise<{ exists: boolean; data(): unknown }>
+        update(ref: { name: string; id: string }, data: Record<string, unknown>): void
+      }) => Promise<T>): Promise<T> {
+        calls += 1
+        return fn({
+          async get() {
+            return { exists: true, data: () => ({ firmId: "firm-a", classification: "internal" }) }
+          },
+          update() {
+            throw new Error("a stored label must not be written")
+          },
+        })
+      },
+    }
+    const planned = Array.from({ length: REPAIR_TX_BATCH + 1 }, (_, index) => ({
+      collection: "document_versions" as const,
+      id: `v-${index}`,
+      classification: "privileged" as const,
+      documentId: "d-1",
+    }))
+    const result = await stampObservedRepairBatch(db as never, planned)
+    expect(calls).toBe(2)
+    expect(result.skipped).toBe(REPAIR_TX_BATCH + 1)
+    expect(result.written).toBe(0)
+  })
+})
+
+describe("commit binding", () => {
+  it("refuses a dirty worktree and accepts a clean one", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "rlabel-git-"))
+    execFileSync("git", ["init"], { cwd: dir })
+    writeFileSync(path.join(dir, "note.txt"), "a\n")
+    expect(() => assertCleanWorktree(dir)).toThrow(/dirty/)
+    execFileSync("git", ["add", "note.txt"], { cwd: dir })
+    execFileSync("git", ["commit", "-m", "note"], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "label-test",
+        GIT_AUTHOR_EMAIL: "label-test@example.com",
+        GIT_COMMITTER_NAME: "label-test",
+        GIT_COMMITTER_EMAIL: "label-test@example.com",
+      },
+    })
+    expect(() => assertCleanWorktree(dir)).not.toThrow()
   })
 })

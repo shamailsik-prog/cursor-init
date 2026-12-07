@@ -1,7 +1,7 @@
 /**
  * The rules deploy accepts this marker only for a real-project re-dry-run
- * whose pending and blocked counts are both 0, whose left count matches the
- * live re-run, and whose commit, rules hash, digest, and age still match.
+ * whose pending, blocked, and left counts are all 0, and whose commit,
+ * rules hash, digest, and age still match. A left count above 0 does not authorise.
  */
 import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
@@ -103,12 +103,13 @@ function assessConvertCopyMarkerBody(
   if (marker.kind !== "convert-copy-verify") return { ok: false, reason: "kind" }
   if (marker.pending !== 0) return { ok: false, reason: "pending" }
   if (marker.blocked !== 0) return { ok: false, reason: "blocked" }
+  if (marker.left !== 0) return { ok: false, reason: "left" }
   const binding = assessMarkerBinding(marker, context)
   if (!binding.ok) return binding
   if (!requireLive) return { ok: true }
   if (!context.live) return { ok: false, reason: "live" }
   if (context.live.pending !== 0 || context.live.blocked !== 0) return { ok: false, reason: "live" }
-  if (context.live.left !== marker.left) return { ok: false, reason: "left" }
+  if (context.live.left !== 0) return { ok: false, reason: "left" }
   if (context.live.planDigest !== marker.planDigest) return { ok: false, reason: "digest" }
   return { ok: true }
 }

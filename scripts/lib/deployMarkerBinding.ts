@@ -8,15 +8,12 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-export const MARKER_MAX_AGE_MS = 30 * 60 * 1000
+/** Thirty minutes. Not thirty days. */
+export const MARKER_MAX_AGE_MS_MINUTES = 30
+export const MARKER_MAX_AGE_MS = MARKER_MAX_AGE_MS_MINUTES * 60 * 1000
 
-export const REAL_CREDENTIAL_ENV_NAMES = [
-  "GOOGLE_APPLICATION_CREDENTIALS",
-  "FIREBASE_SERVICE_ACCOUNT_JSON",
-  "FIREBASE_TOKEN",
-  "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
-  "GOOGLE_GHA_CREDS_PATH",
-] as const
+/** The Admin SDK reads this file. Other env vars do not count as a credential. */
+export const REAL_CREDENTIAL_ENV_NAMES = ["GOOGLE_APPLICATION_CREDENTIALS"] as const
 
 export type MarkerBindingFields = {
   commitSha: string
@@ -39,6 +36,17 @@ export function markerNonce(): string {
 
 export function gitCommitSha(cwd = process.cwd()): string {
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" }).trim()
+}
+
+/** Non-empty `git status --porcelain` means HEAD does not describe the files being bound. */
+export function worktreePorcelain(cwd = process.cwd()): string {
+  return execFileSync("git", ["status", "--porcelain"], { cwd, encoding: "utf8" })
+}
+
+export function assertCleanWorktree(cwd = process.cwd()): void {
+  if (worktreePorcelain(cwd).trim() !== "") {
+    throw new Error("refuses to bind a commit on a dirty worktree")
+  }
 }
 
 export function firestoreRulesSha256(root = process.cwd()): string {

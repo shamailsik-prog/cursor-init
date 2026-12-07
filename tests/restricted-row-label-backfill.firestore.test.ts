@@ -14,6 +14,8 @@ import { getFirestore, type Firestore } from "firebase-admin/firestore"
 import { assessRestrictedLabelMarker } from "../scripts/lib/restrictedRowLabelBackfillTarget"
 import { HAS_AUTH_FIRESTORE_EMULATORS } from "./helpers/emulator-require"
 
+process.env.METADATA_SERVER_DETECTION = "none"
+
 const ROOT = path.resolve(__dirname, "..")
 
 function cli(args: string[], env: NodeJS.ProcessEnv) {
@@ -151,9 +153,10 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("restricted-row label backfill on t
     expect((await db.collection("document_workflow").doc("d-loose").get()).data()?.matterId).toBeNull()
 
     const again = convertCli(["--project", projectId, "--expect-zero"], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
-    expect(again.status, again.text).toBe(0)
+    expect(again.status, again.text).not.toBe(0)
     expect(again.text).toContain("summary pending=0")
     expect(again.text).toContain("blocked=0")
+    expect(again.text).toMatch(/left=[1-9]/)
   }, 40_000)
 
   it("A8 re-runs the dry-run and refuses six unlabeled rows that landed after the marker", async () => {
@@ -167,15 +170,17 @@ describe.runIf(HAS_AUTH_FIRESTORE_EMULATORS)("restricted-row label backfill on t
     produced.projectId = projectId
     writeFileSync(marker, JSON.stringify(produced))
     const checker = spawnScript("scripts/check-restricted-label-marker.ts", ["--project", projectId, "--marker", marker], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
-    expect(checker.status, checker.text).toBe(0)
+    expect(checker.status, checker.text).not.toBe(0)
+    expect(checker.text).toContain("marker refused: emulator")
     expect(checker.text).not.toContain("re-dry-run is 0")
     for (let index = 0; index < 6; index += 1) {
       await db.collection("matter_members").doc(`new-${index}`).set({ firmId: "firm-a", matterId: "m-priv" })
     }
-    const again = spawnScript("scripts/check-restricted-label-marker.ts", ["--project", projectId, "--marker", marker], childEnv(process.env.FIRESTORE_EMULATOR_HOST))
+    const again = spawnScript("scripts/check-restricted-label-marker.ts", ["--project", projectId, "--marker", marker], childEnv(undefined))
     expect(again.status, again.text).not.toBe(0)
-    expect(again.text).toContain("marker refused: live")
+    expect(again.text).toContain("marker refused: credential")
     expect(again.text).not.toContain("re-dry-run is 0")
+    expect(again.text).not.toContain("marker refused: live")
   }, 40_000)
 
   it("repair-observed writes a label from the document and matter and leaves a row with no source", async () => {
