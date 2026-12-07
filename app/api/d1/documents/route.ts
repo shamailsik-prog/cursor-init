@@ -340,7 +340,7 @@ async function handlePost(request: Request) {
       assertDocumentObjectIngestAllowed()
     } catch (err) {
       if (err instanceof DocumentObjectConfigurationError) {
-        return NextResponse.json({ error: err.message }, { status: 503 })
+        return NextResponse.json({ error: err.message, code: "vault_misconfigured" }, { status: 503 })
       }
       throw err
     }
@@ -437,7 +437,7 @@ async function handlePost(request: Request) {
     return NextResponse.json({ result: payload, idempotencyKey: key, reused: write.reused })
   } catch (err) {
     if (err instanceof DocumentObjectConfigurationError) {
-      return NextResponse.json({ error: err.message }, { status: 503 })
+      return NextResponse.json({ error: err.message, code: "vault_misconfigured" }, { status: 503 })
     }
     const message = publicErrorMessage(err, "document ingest failed")
     return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })

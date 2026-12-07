@@ -104,6 +104,32 @@ async function postFunctions(token: string, path: string, body: Record<string, u
   return json
 }
 
+/**
+ * The drafts screen remounts when the signed-in uid arrives. Text entered
+ * before that sits on the signed-out form, which is thrown away. The fresh
+ * required fields then block submit, so createDraft is never sent. listDrafts
+ * is the request that screen sends once the uid is mounted.
+ */
+async function waitForDraftEditor(page: Page, navigate: () => Promise<unknown>): Promise<void> {
+  const listed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/drafting/listDrafts") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
+  )
+  await navigate()
+  try {
+    await listed
+  } catch (err) {
+    throw new Error(
+      "listDrafts did not return HTTP 200 within 20s, so the signed-in draft form is not ready",
+      { cause: err }
+    )
+  }
+  const title = page.getByLabel("Draft title")
+  await expect(title).toBeEnabled()
+  await expect(title).toHaveValue("")
+  await expect(page.getByRole("button", { name: "Save draft" })).toBeEnabled()
+}
+
 async function signIn(page: Page, address = email(), secret = password()): Promise<void> {
   await page.goto("/")
   await page.getByPlaceholder("email").fill(address)
@@ -315,9 +341,10 @@ test("lawyer journey: draft editor creates a functions draft", async ({ page }) 
   const token = await idToken()
   const matterId = await seedOpenedMatter(token)
   await signIn(page)
-  await page.goto(`/practice/matters/${matterId}/drafts`)
+  await waitForDraftEditor(page, () => page.goto(`/practice/matters/${matterId}/drafts`))
+  const title = page.getByLabel("Draft title")
   await page.getByLabel("Document type").selectOption(TYPE_ID)
-  await page.getByLabel("Draft title").fill(DRAFT_TITLE)
+  await title.fill(DRAFT_TITLE)
   await page.getByLabel("Draft body").fill(DRAFT_BODY)
   const responsePromise = page.waitForResponse(
     (res) => res.url().includes("/api/d4/drafting/createDraft") && res.request().method() === "POST"
@@ -325,6 +352,9 @@ test("lawyer journey: draft editor creates a functions draft", async ({ page }) 
   await page.getByRole("button", { name: "Save draft" }).click()
   const response = await responsePromise
   expect(response.status()).toBe(200)
+  const sent = response.request().postDataJSON() as { title?: string; body?: string }
+  expect(sent.title).toBe(DRAFT_TITLE)
+  expect(sent.body).toBe(DRAFT_BODY)
   const json = (await response.json()) as { draftId?: string; documentTypeId?: string; currentVersion?: number }
   expect(json.draftId).toBeTruthy()
   expect(json.documentTypeId).toBe(TYPE_ID)
@@ -560,7 +590,7 @@ test("lawyer journey: chained intake through export", async ({ page }) => {
   )
   await page.getByRole("button", { name: "Upload document" }).click()
   expect((await ingestPromise).status()).toBe(200)
-  await page.getByRole("link", { name: "Drafts" }).click()
+  await waitForDraftEditor(page, () => page.getByRole("link", { name: "Drafts" }).click())
   await page.getByLabel("Document type").selectOption(TYPE_ID)
   await page.getByLabel("Draft title").fill(DRAFT_TITLE)
   await page.getByLabel("Draft body").fill(DRAFT_BODY)
