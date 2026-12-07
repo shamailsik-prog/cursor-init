@@ -36,5 +36,7 @@ export class CorpusUnavailableError extends Error {
     super(`corpus_unavailable:${reason}`)
     this.name = "CorpusUnavailableError"
     this.reason = reason
+    // Same symbol as platform/http/clientErrorBrand.ts. This module stays import-free.
+    Object.defineProperty(this, Symbol.for("sikander.clientError"), { value: true })
   }
 }

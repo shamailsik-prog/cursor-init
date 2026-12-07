@@ -1,9 +1,12 @@
 import type { Caller } from "../p5/auth"
+import { adminDb } from "../admin"
 import { isKnownClassification, rankOf } from "../p5/classification"
 import type { Data, FirmOperation } from "../p5/common"
 import { checkPermission } from "../p5/permission"
 import { asOperationId, CommittedEffectError, EFFECT_COMMITTED_HEADER, effectCommittedOperationId, HttpError } from "./errors"
 import { invokeF02Core } from "@/platform/authority/f02Registry"
+import { isAllowlistedReason, isAllowlistedVaultSentence, logMappedReason, mapCoreResponse } from "@/platform/http/clientErrorPassthrough"
+import type { Classification } from "@/platform/p1/types"
 import {
   F02_COURT_OPS,
   F02_DOCUMENT_WORKFLOW,
@@ -33,7 +36,8 @@ import {
 
 const DEFAULT_UPLOAD_BYTES = 25 * 1024 * 1024
 const DRAFTS_MAX_BODY_BYTES = 2 * 1024 * 1024
-const CODE = /^[a-z][a-z0-9_]{0,63}$/
+const PRIVILEGED: Classification = "privileged"
+const MOST_RESTRICTIVE: Classification = "privileged-restricted"
 
 /** Same ceiling as platform/http/validation.ts maxUploadRequestBytes, read per request. */
 function documentsMaxBodyBytes(): number {
@@ -119,20 +123,30 @@ function committedOperationId(response: Response, payload: unknown): string | un
   return fromHeader ?? fromBody
 }
 
-function errorCodeOf(body: unknown, status: number): string {
-  if (isPlainObject(body)) {
-    if (typeof body.code === "string" && CODE.test(body.code)) return body.code
-    if (typeof body.error === "string" && CODE.test(body.error)) return body.error
-    if (isPlainObject(body.error) && typeof body.error.code === "string" && CODE.test(body.error.code)) {
-      return body.error.code
-    }
+/**
+ * The same floor as the Next ingest route, applied before the core so a
+ * below-label upload is refused even when this process has no Next core.
+ * An omitted label is floored by the core and is not a refusal here. A matter
+ * in another firm is 404, with no cross-firm wording.
+ */
+async function refuseDocumentBelowMatter(caller: Caller, data: Data): Promise<void> {
+  if (!isKnownClassification(data.classification)) return
+  const matterId = matterIdOf(data)
+  if (!matterId) return
+  let row: Record<string, unknown> | undefined
+  try {
+    const snap = await adminDb().collection("matters").doc(matterId).get()
+    row = snap.data() as Record<string, unknown> | undefined
+  } catch {
+    console.error("[api] f02 document label check failed")
+    return
   }
-  if (status === 400) return "invalid_request"
-  if (status === 403) return "forbidden"
-  if (status === 404) return "not_found"
-  if (status === 409) return "conflict"
-  if (status === 413) return "payload_too_large"
-  return "request_failed"
+  if (!row) return
+  if (row.firmId !== caller.firmId) throw new HttpError(404, "not_found")
+  const matterRank = isKnownClassification(row.classification) ? rankOf(row.classification) : rankOf(MOST_RESTRICTIVE)
+  let label: Classification = data.classification
+  if (data.sourceChannel === "whatsapp" && rankOf(label) < rankOf(PRIVILEGED)) label = PRIVILEGED
+  if (rankOf(label) < matterRank) throw new HttpError(400, "classification_below_matter", "classification")
 }
 
 async function callCore(path: string, method: "GET" | "POST"): Promise<Response> {
@@ -141,8 +155,10 @@ async function callCore(path: string, method: "GET" | "POST"): Promise<Response>
   } catch (err) {
     if (err instanceof HttpError) throw err
     if (err instanceof Error && err.message === "authority_core_unconfigured") {
+      console.error("[api] f02 authority core is not configured")
       throw new HttpError(503, "authority_core_unconfigured")
     }
+    console.error("[api] f02 authority core failed")
     throw new HttpError(500, "internal")
   }
 }
@@ -160,6 +176,7 @@ function f02Op(path: string, method: "GET" | "POST"): FirmOperation {
         throw new HttpError(403, "actor_role_not_allowed")
       }
       await enforceMatterAndClassification(caller, data)
+      if (path === F02_DOCUMENTS && method === "POST") await refuseDocumentBelowMatter(caller, data)
       const response = await callCore(path, method)
       const payload = await readPayload(response)
       if (response.status >= 200 && response.status < 300) {
@@ -172,9 +189,16 @@ function f02Op(path: string, method: "GET" | "POST"): FirmOperation {
       // outer operation has no effect marker either. A client then retries with
       // a new Idempotency-Key and duplicates the write (FA-F02-001).
       const operationId = committedOperationId(response, payload)
-      const code = errorCodeOf(payload, response.status)
-      if (operationId) throw new CommittedEffectError(response.status, code, operationId)
-      throw new HttpError(response.status, code)
+      const mapped = mapCoreResponse(payload, response.status)
+      logMappedReason("f02", mapped)
+      if (operationId) throw new CommittedEffectError(mapped.status, mapped.code, operationId)
+      const detail =
+        mapped.reason && isAllowlistedReason(mapped.reason)
+          ? mapped.reason
+          : mapped.code === "vault_unconfigured" && isAllowlistedVaultSentence(mapped.error)
+            ? mapped.error
+            : undefined
+      throw new HttpError(mapped.status, mapped.code, detail)
     },
   }
 }

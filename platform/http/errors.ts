@@ -8,6 +8,8 @@ import { NextResponse } from "next/server"
 import { PublicError } from "@/platform/http/publicError"
 import { PersistenceConfigurationError } from "@/platform/persistence/errors"
 
+export { logMappedReason, mappedBody, mapThrown } from "@/platform/http/clientErrorPassthrough"
+
 export { PublicError }
 
 export const INTERNAL_ERROR_CODE = "INTERNAL_ERROR"

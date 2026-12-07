@@ -9,6 +9,7 @@ import {
 import {
   DocumentObjectConfigurationError,
   DocumentObjectStoreError,
+  VAULT_CODE,
   type DocumentObjectStoreOperation,
 } from "@/platform/documents/documentObjectStoreTypes"
 import { DEFAULT_MAX_UPLOAD_BYTES, maxUploadBytes } from "@/platform/http/validation"
@@ -87,7 +88,8 @@ export function resolveDocumentObjectS3SseMode(): DocumentObjectS3SseMode {
     return cachedSseMode
   }
   throw new DocumentObjectConfigurationError(
-    "unsupported SIKANDER_DOCUMENT_OBJECT_S3_SSE value (expected none or AES256)"
+    "unsupported SIKANDER_DOCUMENT_OBJECT_S3_SSE value (expected none or AES256)",
+    VAULT_CODE.s3Setting
   )
 }
 
@@ -106,7 +108,8 @@ function setting(name: string): string | null {
   if (!value) return null
   if (!PRINTABLE_SETTING.test(value)) {
     throw new DocumentObjectConfigurationError(
-      `${name} must be printable ASCII without spaces or line breaks`
+      `${name} must be printable ASCII without spaces or line breaks`,
+      VAULT_CODE.s3Setting
     )
   }
   return value
@@ -117,18 +120,19 @@ function validatedEndpoint(raw: string): string {
   try {
     url = new URL(raw)
   } catch {
-    throw new DocumentObjectConfigurationError(`${ENDPOINT_ENV} must be an absolute http(s) URL`)
+    throw new DocumentObjectConfigurationError(`${ENDPOINT_ENV} must be an absolute http(s) URL`, VAULT_CODE.s3Endpoint)
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new DocumentObjectConfigurationError(`${ENDPOINT_ENV} must be an absolute http(s) URL`)
+    throw new DocumentObjectConfigurationError(`${ENDPOINT_ENV} must be an absolute http(s) URL`, VAULT_CODE.s3Endpoint)
   }
   if (url.username || url.password || url.search || url.hash || (url.pathname && url.pathname !== "/")) {
     throw new DocumentObjectConfigurationError(
-      `${ENDPOINT_ENV} must be a bare origin (no credentials, path, query or fragment)`
+      `${ENDPOINT_ENV} must be a bare origin (no credentials, path, query or fragment)`,
+      VAULT_CODE.s3Endpoint
     )
   }
   if (process.env.NODE_ENV === "production" && url.protocol !== "https:") {
-    throw new DocumentObjectConfigurationError(`${ENDPOINT_ENV} must use https in production`)
+    throw new DocumentObjectConfigurationError(`${ENDPOINT_ENV} must use https in production`, VAULT_CODE.s3Endpoint)
   }
   return url.origin
 }
@@ -141,14 +145,15 @@ export function s3ConfigFromEnv(): DocumentObjectS3Config {
   const region = setting(REGION_ENV) ?? "auto"
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
     throw new DocumentObjectConfigurationError(
-      `S3-compatible document storage requires ${ENDPOINT_ENV}, ${BUCKET_ENV}, ${ACCESS_KEY_ENV} and ${SECRET_KEY_ENV}`
+      `S3-compatible document storage requires ${ENDPOINT_ENV}, ${BUCKET_ENV}, ${ACCESS_KEY_ENV} and ${SECRET_KEY_ENV}`,
+      VAULT_CODE.s3Unconfigured
     )
   }
   if (!BUCKET_NAME.test(bucket)) {
-    throw new DocumentObjectConfigurationError(`${BUCKET_ENV} is not a valid bucket name`)
+    throw new DocumentObjectConfigurationError(`${BUCKET_ENV} is not a valid bucket name`, VAULT_CODE.s3Bucket)
   }
   if (!REGION_NAME.test(region)) {
-    throw new DocumentObjectConfigurationError(`${REGION_ENV} is not a valid region name`)
+    throw new DocumentObjectConfigurationError(`${REGION_ENV} is not a valid region name`, VAULT_CODE.s3Region)
   }
   const pathStyle = process.env.SIKANDER_DOCUMENT_OBJECT_S3_FORCE_PATH_STYLE?.trim().toLowerCase()
   return {
@@ -175,7 +180,7 @@ function boundedIntegerSetting(name: string, fallback: number, min: number, max:
   if (!raw) return fallback
   const value = /^[0-9]{1,6}$/.test(raw) ? Number(raw) : Number.NaN
   if (!Number.isSafeInteger(value) || value < min || value > max) {
-    throw new DocumentObjectConfigurationError(`${name} must be an integer from ${min} to ${max}`)
+    throw new DocumentObjectConfigurationError(`${name} must be an integer from ${min} to ${max}`, VAULT_CODE.s3Setting)
   }
   return value
 }

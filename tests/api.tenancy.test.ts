@@ -149,7 +149,8 @@ describe("GET/POST /api/p5/tenancy", () => {
         cursor: "0",
       })
     )
-    expect(denied.status).toBe(400)
+    expect(denied.status).toBe(403)
+    expect(((await denied.json()) as { code?: string }).code).toBe("role_not_permitted")
 
     const deniedRefs = await get(
       new URLSearchParams({
@@ -160,7 +161,8 @@ describe("GET/POST /api/p5/tenancy", () => {
         cursor: "0",
       })
     )
-    expect(deniedRefs.status).toBe(400)
+    expect(deniedRefs.status).toBe(403)
+    expect(((await deniedRefs.json()) as { code?: string }).code).toBe("role_not_permitted")
   })
 
   it("lists partner-admin audit entries and denies non-partner audit reads", async () => {
@@ -256,7 +258,8 @@ describe("GET/POST /api/p5/tenancy", () => {
         cursor: "0",
       })
     )
-    expect(deniedAudit.status).toBe(400)
+    expect(deniedAudit.status).toBe(403)
+    expect(((await deniedAudit.json()) as { code?: string }).code).toBe("role_not_permitted")
   })
 
   it("revokes session references and blocks stale replay after privilege drift", async () => {

@@ -53,7 +53,7 @@ function requirePartnerInFirm(store: SpineStore, actorId: string, firmId: string
   const actor = store.users.get(actorId)
   // One answer for not-found and other-firm (no cross-firm existence oracle).
   if (!actor || actor.firmId !== firmId) throw new PublicError("unknown actor")
-  if (actor.role !== "partner") throw new PublicError("partner role required")
+  if (actor.role !== "partner") throw new PublicError("partner role required", "role_not_permitted", 403)
   return actor
 }
 

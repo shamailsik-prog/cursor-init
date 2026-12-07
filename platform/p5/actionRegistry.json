@@ -2654,7 +2654,7 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:555 and :579 draft.edit, :639 and :763 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :982 draft.approve."
+      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:555 and :579 draft.edit, :639 and :763 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :985 draft.approve."
     },
     {
       "file": "functions/src/d4/drafts.ts",
@@ -2754,7 +2754,7 @@
         "draft.gate",
         "draft.approve"
       ],
-      "note": "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:744 draft.gate, :1011 draft.approve."
+      "note": "rereadDraft forwards `action` to requireStillPermitted. Sources: gateOps.ts:744 draft.gate, :1014 draft.approve."
     },
     {
       "file": "functions/src/d4/gateOps.ts",
@@ -2813,7 +2813,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 982,
+      "line": 985,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.approve",
@@ -2824,7 +2824,7 @@
     },
     {
       "file": "functions/src/d4/gateOps.ts",
-      "line": 1011,
+      "line": 1014,
       "via": "rereadDraft",
       "binding": "literal",
       "action": "draft.approve",
@@ -2835,7 +2835,7 @@
     },
     {
       "file": "functions/src/http/f02NextAuthority.ts",
-      "line": 60,
+      "line": 64,
       "via": "checkPermission",
       "binding": "literal",
       "action": "matter.read",

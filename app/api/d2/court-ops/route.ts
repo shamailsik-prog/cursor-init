@@ -7,7 +7,7 @@ import { actionOf, getQuery, isAction, refuseUndeclaredBody } from "@/platform/h
 import { withSession } from "@/platform/http/withSession"
 import { withF02Authority } from "@/platform/authority/f02Gate"
 import { F02_COURT_OPS } from "@/platform/authority/f02Routes"
-import { REQUEST_FAILED_CODE, publicErrorMessage } from "@/platform/http/errors"
+import { logMappedReason, mappedBody, mapThrown } from "@/platform/http/clientErrorPassthrough"
 import {
   beginIdempotentRequest,
   IdempotencyError,
@@ -142,6 +142,25 @@ export async function GET(request: Request) {
   return withSession(request, handleGetAuthorised, { surface: COURT_OPS_SURFACE })
 }
 
+/**
+ * A branded PublicError keeps its client sentence at 400 (or its own 4xx/5xx).
+ * Anything mapThrown does not recognise, including a raw exception, is 500
+ * and the exception text stays off the wire.
+ */
+function courtOpsClientError(err: unknown): NextResponse {
+  const mapped = mapThrown(err)
+  if (mapped) {
+    logMappedReason("court-ops", mapped)
+    return NextResponse.json(mappedBody(mapped), { status: mapped.status })
+  }
+  if (err instanceof PublicError) {
+    const status = typeof err.status === "number" && err.status >= 400 && err.status <= 599 ? err.status : 400
+    return NextResponse.json({ error: err.message, code: "invalid_request" }, { status })
+  }
+  console.error("[api] court-ops: internal")
+  return NextResponse.json({ error: "internal", code: "internal" }, { status: 500 })
+}
+
 async function handleGet(request: Request) {
   const store = getRuntimeStore()
   const url = new URL(request.url)
@@ -164,8 +183,7 @@ async function handleGet(request: Request) {
       nextCursor: queue.nextCursor,
     })
   } catch (err) {
-    const message = publicErrorMessage(err, "queue read failed")
-    return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
+    return courtOpsClientError(err)
   }
 }
 
@@ -184,7 +202,9 @@ async function handlePost(request: Request) {
     key = requireIdempotencyKey(request)
   } catch (err) {
     const message =
-      err instanceof IdempotencyError ? err.message : "Idempotency-Key header required"
+      err instanceof IdempotencyError && err.message === "Idempotency-Key must be UUID v4"
+        ? "Idempotency-Key must be UUID v4"
+        : "Idempotency-Key header required"
     return NextResponse.json({ error: message }, { status: 400 })
   }
 
@@ -276,7 +296,7 @@ async function handlePost(request: Request) {
         target = resolveCourtOpsAckItem(store, { actorId: parsed.actorId, queueType: parsed.queueType, id: parsed.id })
       } catch (err) {
         if (err instanceof CourtOpsItemNotFoundError) {
-          return NextResponse.json({ error: err.message, code: err.code }, { status: 404 })
+          return NextResponse.json({ error: "court ops item not found", code: "court_ops_item_not_found" }, { status: 404 })
         }
         throw err
       }
@@ -435,13 +455,7 @@ async function handlePost(request: Request) {
           reason: parsed.reason ?? "court-ops-resolve",
         })
       } catch (err) {
-        if (err instanceof PublicError && typeof err.status === "number" && err.status !== 400) {
-          return NextResponse.json(
-            { error: err.message, code: err.code ?? REQUEST_FAILED_CODE },
-            { status: err.status }
-          )
-        }
-        throw err
+        return courtOpsClientError(err)
       }
       const payload = { action: "resolve_workflow", row }
       claim.complete(payload)
@@ -455,7 +469,6 @@ async function handlePost(request: Request) {
     if (err instanceof CorpusUnavailableError) {
       return NextResponse.json({ error: CORPUS_UNAVAILABLE_MESSAGE, code: CORPUS_UNAVAILABLE_CODE }, { status: 503 })
     }
-    const message = publicErrorMessage(err, "court ops write failed")
-    return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status: 400 })
+    return courtOpsClientError(err)
   }
 }

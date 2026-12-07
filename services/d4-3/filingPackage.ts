@@ -225,7 +225,7 @@ export function planFilingPackageDecision(
 ): FilingPackageDecision {
   const actor = store.users.get(input.actorId)
   if (!actor) throw new PublicError("unknown actor")
-  if (actor.role !== "partner") throw new PublicError("partner role required")
+  if (actor.role !== "partner") throw new PublicError("partner role required", "role_not_permitted", 403)
   if (!input.reason.trim()) throw new PublicError("reason is required")
   const filingPackage = store.filingPackages.get(input.packageId)
   if (!filingPackage) throw new PublicError("unknown filing package")

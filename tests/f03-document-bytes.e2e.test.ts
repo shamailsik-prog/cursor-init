@@ -205,7 +205,8 @@ describe("F03: uploaded document bytes are retained and integrity-checked", () =
     )
     expect(res.status).toBe(503)
     const body = (await res.json()) as { error: string }
-    expect(body.error).toMatch(/SIKANDER_DOCUMENT_OBJECT_ROOT/)
+    expect(body.error).toBe("document vault storage root is not configured")
+    expect(body.error).not.toMatch(/SIKANDER_/)
   })
 
   it("refuses ingest when encryption key is missing (non-memory mode)", async () => {
@@ -226,7 +227,7 @@ describe("F03: uploaded document bytes are retained and integrity-checked", () =
     )
     expect(res.status).toBe(503)
     const body = (await res.json()) as { error: string }
-    expect(body.error).toMatch(/encryption key/)
+    expect(body.error).toBe("document vault encryption key is not configured")
   })
 
   it("legacy metadata without bytes: duplicate upload backfills; read without bytes stays unavailable", async () => {
@@ -397,8 +398,9 @@ describe("F03: uploaded document bytes are retained and integrity-checked", () =
     )
     expect(res.status).toBe(503)
     const body = (await res.json()) as { error: string }
-    expect(body.error).toMatch(/SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY/)
+    expect(body.error).toBe("document vault encryption key is not valid")
     expect(body.error).not.toContain(key)
+    expect(body.error).not.toMatch(/SIKANDER_/)
     expect(getRuntimeStore().documents.size).toBe(0)
     expect(encFiles()).toEqual([])
   })

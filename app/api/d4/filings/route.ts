@@ -11,7 +11,7 @@ import { F02_FILINGS } from "@/platform/authority/f02Routes"
 import { gateByFlag } from "@/platform/flags/routeGate"
 import { isFilingsCoreRequest } from "@/platform/flags/filingsCore"
 import { isFeatureEnabled } from "@/platform/flags/featureFlags"
-import { REQUEST_FAILED_CODE, errorResponse, publicErrorMessage } from "@/platform/http/errors"
+import { REQUEST_FAILED_CODE, errorResponse, logMappedReason, mappedBody, mapThrown, publicErrorMessage } from "@/platform/http/errors"
 import { resolvePartnerOverride } from "@/services/d4-2/partnerOverride"
 import { closureRowVisible } from "@/services/d4-3/closureVisibility"
 import { DraftCharsetError } from "@/services/d4-2/draftCharset"
@@ -19073,6 +19073,7 @@ async function handlePost(request: Request, session: HandlerSession | null) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err instanceof FilingPrerequisiteError ? err.httpStatus : 409 })
     }
     if (err instanceof FilingChecklistIncompleteError || err instanceof InvalidFilingProducedError) return NextResponse.json({ error: err.toErrorBody() }, { status: err.status })
+    { const mapped = mapThrown(err); if (mapped) { logMappedReason("filings", mapped); return NextResponse.json(mappedBody(mapped), { status: mapped.status }) } }
     const message = publicErrorMessage(err, "filing package write failed")
     const status = /preflight blocked/.test(message) ? 422 : 400
     return NextResponse.json({ error: message, code: REQUEST_FAILED_CODE }, { status })

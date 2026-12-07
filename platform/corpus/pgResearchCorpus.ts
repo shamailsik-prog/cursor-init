@@ -23,6 +23,7 @@ import pg from "pg"
 import { PENDING_OVERRULING } from "@/functions/src/d4/authorityPending"
 import type { CorpusReaderConfig } from "@/functions/src/d4/corpusReaderConfig"
 import { verdictFromTreatments, type Bench, type CitationVerdict, type TreatmentFact } from "@/services/d4-2/citationVerdict"
+import { PublicError } from "@/platform/http/publicError"
 import { CorpusUnavailableError, type CorpusUnavailableReason } from "@/services/d5-1/corpusUnavailable"
 import {
   EMBEDDING_DIM,
@@ -346,9 +347,9 @@ export class PgResearchCorpus implements ResearchSource {
         committed = true
         client.release()
         client = undefined
-        const corpus = await this.load((m) => ({ vectors: unitQuery !== null }))
+        const corpus = await this.load((_m) => ({ vectors: unitQuery !== null }))
         if (unitQuery !== null && corpus.embeddingModel !== meta.embeddingModel) {
-          throw new Error("search refuses: embedding_model mismatch")
+          throw new PublicError("search refuses: embedding_model mismatch")
         }
         return rankResearchCorpus(corpus, prepared, unitQuery)
       }
