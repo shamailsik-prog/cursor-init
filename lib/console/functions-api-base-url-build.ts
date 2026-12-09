@@ -30,6 +30,8 @@
  * omit the URL. A value it does set must still be https. The Vercel
  * production environment of legal-os-staging is what serves staging, and
  * that environment must set SIKANDER_DEPLOY_PROFILE=staging.
+ * Production (profile production) sets both variables to
+ * https://api.nhslegal.com. Staging uses its own host.
  * The refusal text is fixed: it names neither the variable nor the value.
  */
 

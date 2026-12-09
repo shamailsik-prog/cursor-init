@@ -1,0 +1,7 @@
+# Production apply only. Terraform does not load a *.tfvars.example file.
+# From infra/terraform/stage2, after the api function exists:
+#   terraform apply -var-file=production.tfvars.example
+# The same values are -var project_id=sikander-legal-os-prod -var domain=api.nhslegal.com
+# Staging does not use this file. Pass the staging project and its own domain.
+project_id = "sikander-legal-os-prod"
+domain     = "api.nhslegal.com"

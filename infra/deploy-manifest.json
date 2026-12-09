@@ -451,7 +451,8 @@
     "functionsApi": {
       "serverBaseUrl": "SIKANDER_FUNCTIONS_API_BASE_URL",
       "browserBaseUrl": "NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL",
-      "why": "The browser reads the public variable, which Next inlines at build time. The server variable is the Next process forwarder. Both are the load balancer HTTPS URL, never a run.app or cloudfunctions.net URL once ingress is restricted."
+      "productionBaseUrl": "https://api.nhslegal.com",
+      "why": "The browser reads the public variable, which Next inlines at build time. The server variable is the Next process forwarder. Both are the load balancer HTTPS URL, never a run.app or cloudfunctions.net URL once ingress is restricted. Production sets both to https://api.nhslegal.com. Staging keeps its own host."
     },
     "corpusResearch": {
       "source": "postgres",

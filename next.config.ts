@@ -32,6 +32,8 @@ enforceFirebaseWebConfigAtBuild();
 // (VERCEL_ENV exactly preview) with no profile may omit the URL.
 // The client reads process.env.NEXT_PUBLIC_SIKANDER_FUNCTIONS_API_BASE_URL
 // directly so Next inlines whatever this check accepted.
+// Production (profile production) sets both variables to
+// https://api.nhslegal.com. Staging uses its own host.
 enforceFunctionsApiBaseUrlAtBuild();
 
 const nextConfig: NextConfig = {
