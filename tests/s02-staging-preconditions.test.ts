@@ -66,7 +66,7 @@ if "ttls" in args and "list" in args:
     for group in json.loads(${JSON.stringify(groups)}):
         rows.append({
             "name": f"projects/p/databases/(default)/collectionGroups/{group}/fields/expiresAt",
-            "state": state,
+            "ttlConfig": {"state": state},
         })
     json.dump(rows, sys.stdout)
     sys.exit(0)
@@ -202,7 +202,7 @@ sys.exit(99)
     const readyRow = (state: string) => ({ state })
     const ttlRow = (group: string, field: string, state: string) => ({
       name: `projects/p/databases/(default)/collectionGroups/${group}/fields/${field}`,
-      state,
+      ttlConfig: { state },
     })
     const active = GROUPS.map((group) => ttlRow(group, "expiresAt", "ACTIVE"))
 
@@ -228,13 +228,14 @@ sys.exit(99)
 
     const inactive = stub(
       Array.from({ length: 60 }, () => readyRow("READY")),
-      active.map((row, index) => (index === 0 ? { ...row, state: "INACTIVE" } : row))
+      active.map((row, index) => (index === 0 ? { ...row, ttlConfig: { state: "INACTIVE" } } : row))
     )
     const inactiveRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
       PATH: `${inactive.bin}:${process.env.PATH}`,
     })
     expect(inactiveRun.status, inactiveRun.text).not.toBe(0)
-    expect(inactiveRun.text).toContain("not ACTIVE")
+    expect(inactiveRun.text).toContain("TTL record state is unknown")
+    expect(inactiveRun.text).not.toContain("ttl policies ACTIVE")
     expect(inactiveRun.text).not.toContain("Traceback")
 
     const missingGroup = stub(

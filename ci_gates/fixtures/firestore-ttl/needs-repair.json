@@ -1,0 +1,92 @@
+[
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/idempotency_keys/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/idempotency_effects/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/rate_limits/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/second_actor_approval_rates/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/second_actor_approvals/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/conflict_index_breaks/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/counters/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/whatsapp_outbound_keys/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  },
+  {
+    "name": "projects/sikander-legal-os-stg/databases/(default)/collectionGroups/upload_sessions/fields/expiresAt",
+    "indexConfig": {
+      "indexes": []
+    },
+    "ttlConfig": {
+      "expirationOffset": "0s",
+      "state": "NEEDS_REPAIR"
+    }
+  }
+]

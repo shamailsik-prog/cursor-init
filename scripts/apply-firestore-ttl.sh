@@ -152,6 +152,27 @@ def record_state(record, label: str) -> str:
         fail(f"{label} is missing state")
     return state.strip()
 
+# Firestore Admin v1 Field JSON (`gcloud firestore fields ttls list` and
+# `describe --format=json`) puts readiness on ttlConfig.state. The Field
+# resource has no top-level state; Index.state is a different resource and is
+# not a TTL fallback. STATE_UNSPECIFIED and any other value fail closed.
+# CREATING and NEEDS_REPAIR are known and are not ready.
+TTL_STATES = {"CREATING", "ACTIVE", "NEEDS_REPAIR"}
+
+def ttl_record_state(record) -> str:
+    if not isinstance(record, dict):
+        fail("TTL record is missing state")
+    config = record.get("ttlConfig")
+    if not isinstance(config, dict) or "state" not in config:
+        fail("TTL record is missing state")
+    state = config.get("state")
+    if not isinstance(state, str) or state.strip() == "":
+        fail("TTL record is missing state")
+    state = state.strip()
+    if state not in TTL_STATES:
+        fail("TTL record state is unknown")
+    return state
+
 def collection_group(record) -> str:
     if isinstance(record, dict) and isinstance(record.get("collectionGroup"), str) and record["collectionGroup"].strip():
         return record["collectionGroup"].strip()
@@ -186,7 +207,7 @@ if mode == "check":
     ttl_rows_live = load_records(ttl_raw, "TTL list")
     seen = set()
     for record in ttl_rows_live:
-        if record_state(record, "TTL record") != "ACTIVE":
+        if ttl_record_state(record) != "ACTIVE":
             fail("TTL field is not ACTIVE")
         seen.add((collection_group(record), ttl_field(record)))
     if not set(declared) <= seen:

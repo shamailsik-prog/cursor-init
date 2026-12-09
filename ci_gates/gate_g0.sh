@@ -104,6 +104,7 @@ python3 ci_gates/check_node_toolchains.py || fail=1
 python3 ci_gates/test_check_node_toolchains.py >/dev/null 2>&1 || { echo "FAIL: ci_gates/test_check_node_toolchains.py"; fail=1; }
 
 echo "[26] S-02 TTL manifest, load balancer dry-run, staging precondition order"
+python3 ci_gates/test_apply_firestore_ttl.py >/dev/null 2>&1 || { echo "FAIL: ci_gates/test_apply_firestore_ttl.py"; fail=1; }
 s02_bin="$(mktemp -d)"
 cat > "$s02_bin/gcloud" <<'EOF'
 #!/bin/sh
@@ -124,7 +125,10 @@ if "ttls" in args and "list" in args:
         "upload_sessions",
     ]
     json.dump([
-        {"name": f"projects/p/databases/(default)/collectionGroups/{group}/fields/expiresAt", "state": "ACTIVE"}
+        {
+            "name": f"projects/p/databases/(default)/collectionGroups/{group}/fields/expiresAt",
+            "ttlConfig": {"state": "ACTIVE"},
+        }
         for group in groups
     ], sys.stdout)
     sys.exit(0)
