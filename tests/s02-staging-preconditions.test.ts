@@ -552,15 +552,20 @@ describe("staging deploy runbook order", () => {
     expect(passed.status, passed.text).toBe(0)
   })
 
-  it("rejects a production console origin on an example host and accepts another host", () => {
+  it("rejects a production console origin on an example host and accepts the production console origin", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "s02-prod-"))
-    const placeholder = run(
+    const prodEnv = readFileSync(path.join(ROOT, "functions/.env.sikander-legal-os-prod"), "utf8")
+    expect(prodEnv).toContain("SIKANDER_CONSOLE_ALLOWED_ORIGINS=https://legalos.nhslegal.com")
+    expect(prodEnv).not.toContain("console.example")
+    const stagingEnv = readFileSync(path.join(ROOT, "functions/.env.sikander-legal-os-stg"), "utf8")
+    expect(stagingEnv).not.toContain("nhslegal.com")
+    const accepted = run(
       "scripts/staging-deploy-runbook.sh",
       [
         "--step",
         "env",
         "--state",
-        path.join(dir, "state-placeholder.json"),
+        path.join(dir, "state-accepted.json"),
         "--project",
         "sikander-legal-os-prod",
         "--profile",
@@ -568,9 +573,10 @@ describe("staging deploy runbook order", () => {
       ],
       ENV_OK
     )
-    expect(placeholder.status, placeholder.text).not.toBe(0)
-    expect(placeholder.text).toContain("SIKANDER_CONSOLE_ALLOWED_ORIGINS")
-    expect(placeholder.text).not.toContain("console.example")
+    expect(accepted.status, accepted.text).toBe(0)
+    expect(accepted.text).toContain("recorded step env")
+    expect(accepted.text).not.toContain("legalos.nhslegal.com")
+    expect(accepted.text).not.toContain("console.example")
 
     const base = [
       "SIKANDER_DEPLOY_PROFILE=production",
@@ -608,6 +614,24 @@ describe("staging deploy runbook order", () => {
     )
     expect(passed.status, passed.text).toBe(0)
     expect(passed.text).toContain("recorded step env")
+
+    const runbook = readFileSync(path.join(ROOT, "docs/deploy/RELEASE_RUNBOOK.md"), "utf8")
+    expect(runbook).toContain("https://api.nhslegal.com")
+    expect(runbook).toContain("https://legalos.nhslegal.com")
+    expect(runbook).toContain("cname.vercel-dns.com")
+    expect(runbook).toContain("api-stg.nhslegal.com")
+    expect(runbook).toContain("legalos-stg.nhslegal.com")
+    const example = readFileSync(path.join(ROOT, "infra/terraform/stage2/production.tfvars.example"), "utf8")
+    expect(example).toContain('domain     = "api.nhslegal.com"')
+    expect(example).not.toContain("api-stg.nhslegal.com")
+    expect(example).not.toContain("legalos-stg.nhslegal.com")
+    const stage2 = [
+      readFileSync(path.join(ROOT, "infra/terraform/stage2/variables.tf"), "utf8"),
+      readFileSync(path.join(ROOT, "infra/terraform/stage2/loadbalancer.tf"), "utf8"),
+    ].join("\n")
+    expect(stage2).toContain("api.nhslegal.com")
+    expect(stage2).not.toContain("api-stg.nhslegal.com")
+    expect(stage2).not.toContain("legalos-stg.nhslegal.com")
   })
 
   it("refuses the env step when persistence is unset or auth mode is insecure-dev, without printing secret material", () => {

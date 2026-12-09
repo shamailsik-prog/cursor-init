@@ -68,6 +68,9 @@ resource "google_compute_url_map" "api" {
   default_service = google_compute_backend_service.api.id
 }
 
+# Production managed certificate domain: api.nhslegal.com
+# (production.tfvars.example, or -var domain=api.nhslegal.com).
+# Staging passes its own domain. The HTTPS origin is https://<domain>.
 resource "google_compute_managed_ssl_certificate" "api" {
   project = var.project_id
   name    = "sikander-api-cert"
