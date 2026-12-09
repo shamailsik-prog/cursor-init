@@ -1535,7 +1535,10 @@ async function expectRefused(memory: InMemoryMasterStore, input: CommitVersionIn
 
 function emptyFirmPool(): pg.Pool {
   const client = {
-    query: async () => ({ rows: [], rowCount: 0 }),
+    query: async (sql: string) => {
+      if (typeof sql === "string" && sql.includes("rolsuper")) return { rows: [{ bypass: false }], rowCount: 1 }
+      return { rows: [], rowCount: 0 }
+    },
     release() {},
   }
   return { connect: async () => client } as unknown as pg.Pool

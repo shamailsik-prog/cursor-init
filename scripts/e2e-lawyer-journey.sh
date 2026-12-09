@@ -82,7 +82,10 @@ for _ in $(seq 1 45); do
 done
 if [[ "$ready" -ne 1 ]]; then
   e2e_stop_next "$PORT" || true
-  sleep 1
+  if ! e2e_wait_port_free "$PORT"; then
+    echo "FAIL: port ${PORT} stayed in use" >&2
+    exit 1
+  fi
   e2e_start_next "$PORT"
   for _ in $(seq 1 45); do
     if curl -sf "${PLAYWRIGHT_BASE_URL}/" >/dev/null 2>&1; then

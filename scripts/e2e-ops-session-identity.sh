@@ -87,7 +87,10 @@ next_stayed_up() {
 e2e_start_next "$PORT"
 if ! wait_ready || ! next_stayed_up; then
   e2e_stop_next "$PORT" || true
-  sleep 1
+  if ! e2e_wait_port_free "$PORT"; then
+    echo "FAIL: port ${PORT} stayed in use" >&2
+    exit 1
+  fi
   e2e_start_next "$PORT"
 fi
 if ! wait_ready || ! next_stayed_up; then

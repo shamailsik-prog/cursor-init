@@ -14,6 +14,12 @@
 #   APP_DB_USER      runtime role for api/workers/beat: CONNECT, USAGE on public, and
 #                    SELECT/INSERT/UPDATE/DELETE on tables (USAGE/SELECT/UPDATE on sequences).
 #                    No DDL, no TRUNCATE, no CREATE on the database or schema.
+#                    NOBYPASSRLS. It does not own application tables.
+# 013_row_level_security.sql (platform, not Annex A) adds app_runtime (NOLOGIN, NOBYPASSRLS,
+# not an owner) and app_migrator (owner of the platform tables until the move below).
+# This script never grants BYPASSRLS. When that migration is present in this database it
+# checks forced RLS on the tenant tables, rejects a permissive USING (true) policy on them,
+# and grants the app login app_runtime and p6_service WITH INHERIT FALSE, SET TRUE.
 # The bootstrap superuser (POSTGRES_USER) keeps only extensions and catalog ownership; existing
 # application tables it owns (pre-F30 installs created them as the superuser) move to
 # MIGRATE_DB_USER.
@@ -49,8 +55,9 @@
 # (pg_auth_members.inherit_option / set_option).
 #
 # It then checks the result in the same transaction and rolls everything back on any surprise:
-# memberships of the two application roles other than corpus_clients and the app's single
-# corpus_writer membership (INHERIT FALSE, SET TRUE, no admin); a privileged attribute on corpus_writer,
+# memberships of the two application roles other than corpus_clients, the app's single
+# corpus_writer membership, and (when 009 and 013 created them) the app's app_runtime and
+# p6_service memberships, each INHERIT FALSE, SET TRUE, no admin; a privileged attribute on corpus_writer,
 # or any membership it holds; an Annex A relation or routine not
 # owned by a superuser; any table or column privilege on an Annex A relation, or any privilege on a
 # sequence one owns, that either application role holds directly, through corpus_clients or PUBLIC, or
@@ -225,6 +232,13 @@ SELECT format('REVOKE %I FROM %I', g.rolname, u.rolname)
 GRANT corpus_clients TO :"mig_user", :"app_user";
 -- Annex A publishing (D14): SET ROLE corpus_writer only, never its rights by inheritance.
 GRANT corpus_writer TO :"app_user" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+-- C-03. These roles exist only after 009 and 013. Annex-only databases skip both grants.
+-- SET TRUE, INHERIT FALSE: the login can enter the role for one transaction and does not
+-- carry its privileges otherwise. A re-run revokes the membership above, then grants it again.
+SELECT format('GRANT app_runtime TO %I WITH ADMIN FALSE, INHERIT FALSE, SET TRUE', :'app_user')
+ WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_runtime') \gexec
+SELECT format('GRANT p6_service TO %I WITH ADMIN FALSE, INHERIT FALSE, SET TRUE', :'app_user')
+ WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'p6_service') \gexec
 
 -- Database: only corpus_clients may connect; nobody but the superuser may CREATE (schemas,
 -- trusted extensions) or use TEMP.
@@ -411,6 +425,8 @@ BEGIN
    WHERE u.rolname IN (app, mig)
      AND NOT (g.rolname = 'corpus_clients' AND NOT m.admin_option)
      AND NOT (g.rolname = 'corpus_writer' AND u.rolname = app
+              AND NOT m.inherit_option AND m.set_option AND NOT m.admin_option)
+     AND NOT (g.rolname IN ('app_runtime', 'p6_service') AND u.rolname = app
               AND NOT m.inherit_option AND m.set_option AND NOT m.admin_option);
   IF problem IS NOT NULL THEN
     RAISE EXCEPTION 'unexpected role membership: %', problem;
@@ -486,6 +502,104 @@ BEGIN
    WHERE NOT f.public_execute AND has_function_privilege(u.n, f.routine, 'EXECUTE');
   IF problem IS NOT NULL THEN
     RAISE EXCEPTION 'an application role, corpus_clients or PUBLIC may execute an Annex A routine: %', problem;
+  END IF;
+END
+$$;
+
+-- C-03. Annex-only databases have not applied 013, so the function is absent and this is a no-op.
+-- Roles are cluster-wide; the check is the function and the tables in THIS database.
+DO $$
+DECLARE
+  app text := current_setting('corpus.app_user');
+  mig text := current_setting('corpus.mig_user');
+  problem text;
+BEGIN
+  IF pg_catalog.to_regprocedure('public.app_firm_id()') IS NULL THEN
+    RETURN;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles
+     WHERE rolname = 'app_runtime'
+       AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcanlogin
+       AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
+  ) THEN
+    RAISE EXCEPTION 'app_runtime is missing or holds a privileged attribute';
+  END IF;
+  SELECT string_agg(c.relname, ', ' ORDER BY c.relname)
+    INTO problem
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_roles o ON o.oid = c.relowner
+   WHERE n.nspname = 'public' AND c.relkind = 'r' AND o.rolname = 'app_runtime';
+  IF problem IS NOT NULL THEN
+    RAISE EXCEPTION 'app_runtime owns a table: %', problem;
+  END IF;
+  SELECT string_agg(c.relname, ', ' ORDER BY c.relname)
+    INTO problem
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_catalog.pg_roles o ON o.oid = c.relowner
+   WHERE n.nspname = 'public'
+     AND c.relkind = 'r'
+     AND c.relname IN (
+       'feature_flags', 'firm_feature_overrides', 'firm_decisions_register', 'idempotency_keys',
+       'change_proposals', 'master_versions', 'master_knowledge'
+     )
+     AND (
+       NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+       OR o.rolname NOT IN (mig, 'app_migrator')
+       OR o.rolname IN ('app_runtime', app)
+       OR o.rolbypassrls OR o.rolsuper
+     );
+  IF problem IS NOT NULL THEN
+    RAISE EXCEPTION 'tenant tables are missing forced RLS or are owned by the runtime role: %', problem;
+  END IF;
+  -- A permissive USING (true) on a tenant table would ignore the firm. Shared corpus policies
+  -- are not in this list.
+  SELECT string_agg(format('%s.%s', c.relname, pol.polname), ', ' ORDER BY c.relname, pol.polname)
+    INTO problem
+    FROM pg_catalog.pg_policy pol
+    JOIN pg_catalog.pg_class c ON c.oid = pol.polrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public'
+     AND c.relname IN (
+       'feature_flags', 'firm_feature_overrides', 'firm_decisions_register', 'idempotency_keys',
+       'change_proposals', 'master_versions', 'master_knowledge'
+     )
+     AND pol.polpermissive
+     AND (
+       pol.polqual IS NULL
+       OR pg_catalog.pg_get_expr(pol.polqual, pol.polrelid) IN ('true', '(true)')
+       OR pg_catalog.pg_get_expr(pol.polwithcheck, pol.polrelid) IN ('true', '(true)')
+     );
+  IF problem IS NOT NULL THEN
+    RAISE EXCEPTION 'a tenant policy is USING true: %', problem;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_catalog.pg_auth_members m
+      JOIN pg_catalog.pg_roles granted ON granted.oid = m.roleid
+      JOIN pg_catalog.pg_roles member ON member.oid = m.member
+     WHERE member.rolname = app
+       AND granted.rolname = 'app_runtime'
+       AND m.inherit_option IS FALSE
+       AND m.set_option IS TRUE
+       AND m.admin_option IS FALSE
+  ) THEN
+    RAISE EXCEPTION 'app login is missing SET-only membership of app_runtime';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_catalog.pg_auth_members m
+      JOIN pg_catalog.pg_roles granted ON granted.oid = m.roleid
+      JOIN pg_catalog.pg_roles member ON member.oid = m.member
+     WHERE member.rolname = app
+       AND granted.rolname = 'p6_service'
+       AND m.inherit_option IS FALSE
+       AND m.set_option IS TRUE
+       AND m.admin_option IS FALSE
+  ) THEN
+    RAISE EXCEPTION 'app login is missing SET-only membership of p6_service';
   END IF;
 END
 $$;

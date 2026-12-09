@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
+import { registerPostgresRlsSuite } from "./helpers/postgres-rls";
 
 const postgresUrl = process.env.SIKANDER_POSTGRES_URL;
 const ON_CI = Boolean(process.env.CI) && !/^(false|0)$/i.test(process.env.CI ?? "");
@@ -2110,3 +2111,5 @@ suite("Postgres DDL integration (FA-CI-002 / FA-DATA-001)", () => {
     }
   });
 });
+
+registerPostgresRlsSuite(postgresUrl);

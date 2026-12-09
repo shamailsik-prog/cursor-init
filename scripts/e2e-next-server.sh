@@ -4,23 +4,46 @@
 # "Another next dev server is already running".
 # Source this file. Do not execute it.
 #
-# This script kills only the process group it started. It does not trust a
-# pid written in the lock file, and it does not kill whatever is listening
-# on the port. The port check uses node so a missing lsof is not fatal.
+# This script kills the process group it started. It does not trust a
+# pid written in the lock file. The port check uses node so a missing lsof
+# is not fatal, and it probes both 127.0.0.1 and ::1: a listener on ::
+# answers IPv6 while an IPv4 connect still fails. If that listener is still
+# a next process after the group is gone, only that process is signalled.
 
 e2e_port_open() {
   node -e '
     const net = require("net")
     const port = Number(process.argv[1])
-    const socket = net.connect({ port, host: "127.0.0.1" })
-    const done = (code) => { socket.destroy(); process.exit(code) }
-    socket.once("connect", () => done(0))
-    socket.once("error", () => done(1))
+    function probe(host) {
+      return new Promise((resolve) => {
+        const socket = net.connect({ port, host, family: host.includes(":") ? 6 : 4 })
+        const done = (open) => { socket.destroy(); resolve(open) }
+        socket.setTimeout(300, () => done(false))
+        socket.once("connect", () => done(true))
+        socket.once("timeout", () => done(false))
+        socket.once("error", () => done(false))
+      })
+    }
+    Promise.all([probe("127.0.0.1"), probe("::1")]).then((open) => {
+      process.exit(open.some(Boolean) ? 0 : 1)
+    })
   ' "$1" >/dev/null 2>&1
 }
 
 e2e_port_free() {
   ! e2e_port_open "$1"
+}
+
+e2e_wait_port_free() {
+  local port="$1"
+  local _
+  for _ in $(seq 1 50); do
+    if e2e_port_free "$port"; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
 }
 
 e2e_start_next() {
@@ -30,9 +53,29 @@ e2e_start_next() {
     export E2E_NEXT_LOG
   fi
   : >"$E2E_NEXT_LOG"
-  # setsid makes this process the group leader. Its children stay in the group.
-  setsid npx next dev --port "$port" >>"$E2E_NEXT_LOG" 2>&1 &
+  # setsid makes this process the group leader. Bind IPv4 only so a
+  # leftover :: socket is not this server. Prefer the local binary: npx
+  # can exit and leave a child outside the group.
+  local next_bin="${PWD}/node_modules/.bin/next"
+  if [[ -x "$next_bin" ]]; then
+    setsid "$next_bin" dev --hostname 127.0.0.1 --port "$port" >>"$E2E_NEXT_LOG" 2>&1 &
+  else
+    setsid npx next dev --hostname 127.0.0.1 --port "$port" >>"$E2E_NEXT_LOG" 2>&1 &
+  fi
   E2E_NEXT_PID=$!
+}
+
+e2e_stop_next_listeners() {
+  local port="$1"
+  command -v ss >/dev/null 2>&1 || return 0
+  local pids pid args
+  pids="$(ss -lptn "sport = :${port}" 2>/dev/null | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | sort -u)"
+  for pid in $pids; do
+    args="$(ps -o args= -p "$pid" 2>/dev/null || true)"
+    case "$args" in
+      *next*) kill -TERM "$pid" 2>/dev/null || true ;;
+    esac
+  done
 }
 
 e2e_stop_next() {
@@ -54,6 +97,9 @@ e2e_stop_next() {
   kill -KILL -"$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   E2E_NEXT_PID=""
+  if ! e2e_port_free "$port"; then
+    e2e_stop_next_listeners "$port"
+  fi
   for _ in $(seq 1 50); do
     if e2e_port_free "$port"; then
       return 0
