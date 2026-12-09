@@ -172,6 +172,7 @@ order = [
     "postgres/ddl/009_p6_master.sql",
     "postgres/ddl/010_p6_learners_flag.sql",
     "postgres/ddl/011_p6_actor_key.sql",
+    "postgres/ddl/013_row_level_security.sql",
 ]
 for rel in order:
     path = root / rel

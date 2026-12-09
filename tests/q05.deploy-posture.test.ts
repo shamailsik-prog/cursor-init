@@ -45,6 +45,7 @@ const PLATFORM_DDL = new Set([
   "009_p6_master.sql",
   "010_p6_learners_flag.sql",
   "011_p6_actor_key.sql",
+  "013_row_level_security.sql",
 ])
 
 function ddlMinusPlatform(): string[] {
@@ -186,6 +187,18 @@ describe("Q05 deploy posture", () => {
     const drift = gate.match(/python3 ci_gates\/test_check_deploy_drift\.py[^\n]*\|\| \{[^}]*fail=1; \}/)
     expect(contract, "test_check_deploy_contract.py is not wired under [20]").not.toBeNull()
     expect(drift, "test_check_deploy_drift.py is not wired under [20]").not.toBeNull()
+  })
+
+  it("row-level security migration is 013 and is not an Annex A file", () => {
+    const names = fs.readdirSync(path.join(REPO, "postgres/ddl")).filter((name) => name.endsWith(".sql"))
+    expect(names).toContain("013_row_level_security.sql")
+    expect(names.filter((name) => name.startsWith("012"))).toEqual([])
+    expect(PLATFORM_DDL.has("013_row_level_security.sql")).toBe(true)
+    const runbook = read("scripts/staging-deploy-runbook.sh")
+    const actor = runbook.indexOf("postgres/ddl/011_p6_actor_key.sql")
+    const rls = runbook.indexOf("postgres/ddl/013_row_level_security.sql")
+    expect(actor).toBeGreaterThan(0)
+    expect(rls).toBeGreaterThan(actor)
   })
 
   it("annex list parity", () => {

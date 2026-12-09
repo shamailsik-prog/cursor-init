@@ -5,6 +5,7 @@
  */
 import { createHash, randomUUID } from "node:crypto"
 import pg from "pg"
+import { applyTenantSettings } from "@/platform/db/tenantSession"
 import { classificationRank, isClassification, type Classification } from "@/platform/p1/types"
 import { LEARNING_DURABLE_VOID_ERROR } from "@/platform/p6/learning/durableVoid"
 import type { MasterWriteAuditEntry, MasterWriteSession, StagedMasterWrite } from "@/platform/p6/masterWrite"
@@ -96,7 +97,7 @@ export interface MasterStore {
   commitVersion(input: CommitVersionInput): Promise<CommitVersionResult>
   /**
    * One write transaction. Memory: a mutex, restored if `fn` throws. Postgres: BEGIN, SET ROLE
-   * p6_service, COMMIT, or ROLLBACK. The session's reads and writes share that transaction.
+   * p6_service, set app.firm_id and app.user_id, COMMIT, or ROLLBACK. The session's reads and writes share that transaction.
    */
   runExclusive<T>(fn: (tx: MasterSession) => Promise<T>): Promise<T>
 }
@@ -1049,7 +1050,9 @@ const PROPOSAL_COLUMNS = `id, firm_id, source_module, classification, change_cla
   payload, proposed_by, status, decided_by, decided_kind, decided_role, requested_class, declassify, payload_hash`
 
 /**
- * Postgres adapter. Every call sets the session role to p6_service for that transaction.
+ * Postgres adapter. Every call sets the session role to p6_service for that transaction,
+ * then sets app.firm_id and app.user_id from the tenant scope (empty when the caller
+ * opened none, which the row policies treat as unset).
  * The migration's grants and writer trigger refuse any other role. A failed commit throws;
  * the caller must not treat that as masterWritten.
  */
@@ -1070,6 +1073,7 @@ export function createPgMasterStore(pool: pg.Pool): MasterStore {
     try {
       await client.query("BEGIN")
       await client.query("SET LOCAL ROLE p6_service")
+      await applyTenantSettings(client)
       const result = await fn(client)
       await client.query("COMMIT")
       return result
@@ -1225,6 +1229,7 @@ export function createPgMasterStore(pool: pg.Pool): MasterStore {
       try {
         await client.query("BEGIN")
         await client.query("SET LOCAL ROLE p6_service")
+        await applyTenantSettings(client)
         tx = await openSession(client, staged)
         const result = await fn(tx)
         await client.query("COMMIT")
