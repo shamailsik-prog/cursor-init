@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
 # Least-privilege Postgres roles for the corpus service (audit F30). Idempotent.
 #
-# Runs in two places, always as the container OS user "postgres" over the local socket:
+# Runs in two places as the container OS user "postgres" over the local socket:
 #   1. fresh volume: the image entrypoint runs it from /docker-entrypoint-initdb.d/ after
 #      10-init.sql has created the extensions;
 #   2. existing volume: scripts/rotate_postgres_password.sh runs it via
 #      `docker compose exec -u postgres postgres /docker-entrypoint-initdb.d/20-provision-roles.sh`.
+#
+# Staging-only managed Postgres (Supabase legal-os-staging). PROVISION_TARGET=supabase-staging
+# connects with PROVISION_DSN, a postgres URI, instead of the local socket. The URI is never
+# printed. The managed admin role is postgres: it is not a superuser, it must not hold
+# BYPASSRLS, and it is the owner of record for Annex A. SIKANDER_DEPLOY_PROFILE must be
+# staging. The mode is refused when that profile is production or prod, when GCLOUD_PROJECT,
+# GOOGLE_CLOUD_PROJECT, GCP_PROJECT, FIREBASE_PROJECT, SIKANDER_GCP_PROJECT, or
+# FIREBASE_CONFIG projectId is sikander-legal-os-prod, and when the DSN host is not a
+# Supabase host (a name under supabase.co or supabase.com). Production uses a real superuser
+# host over the local socket and leaves PROVISION_TARGET unset. In this mode the app and
+# migrate login passwords may come from the environment, or be generated into
+# PROVISION_PASSWORD_OUT (mode 0600) only after the transaction commits. An existing
+# file is left in place when provisioning fails. They are not written to stdout.
 #
 # Roles (all NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS):
 #   corpus_clients   NOLOGIN group; pg_hba.conf only lets its members in over TCP (TLS + SCRAM).
@@ -27,7 +40,8 @@
 # Annex A corpus contract (audit F19, PR 2b). 15-apply-annex-a.sh applies postgres/ddl 001, 003-008 as
 # the bootstrap superuser before this script runs, which refuses to run without it. Its relations
 # (public.corpus_contract_relations()) and routines (public.corpus_contract_routines()) stay owned by
-# the superuser: the relations are left out of the ownership move and of the runtime role's DML grants.
+# that superuser, or by the managed admin role in supabase-staging mode: the relations are left out
+# of the ownership move and of the runtime role's DML grants.
 # On every run this script resets, on every Annex A relation and the sequences they own, any grant to
 # APP_DB_USER, MIGRATE_DB_USER, corpus_clients or PUBLIC (001/003 grant PUBLIC nothing there), and on
 # every Annex A routine any grant to those three roles, and to PUBLIC wherever the DDL itself keeps
@@ -59,7 +73,9 @@
 # corpus_writer membership, and (when 009 and 013 created them) the app's app_runtime and
 # p6_service memberships, each INHERIT FALSE, SET TRUE, no admin; a privileged attribute on corpus_writer,
 # or any membership it holds; an Annex A relation or routine not
-# owned by a superuser; any table or column privilege on an Annex A relation, or any privilege on a
+# owned by a superuser (in supabase-staging mode, not owned by the managed admin role
+# postgres, which itself must not be a superuser and must not hold BYPASSRLS); any table or
+# column privilege on an Annex A relation, or any privilege on a
 # sequence one owns, that either application role holds directly, through corpus_clients or PUBLIC, or
 # through a role it inherits; EXECUTE on an Annex A routine the DDL keeps from PUBLIC, for either
 # application role (directly, or through corpus_clients, PUBLIC or an inherited role), corpus_clients
@@ -79,10 +95,19 @@
 # this role would not be callable by the runtime role.
 #
 # Passwords come from files (compose secrets: APP_DB_PASSWORD_FILE, MIGRATE_DB_PASSWORD_FILE,
-# POSTGRES_PASSWORD_FILE) or, failing that, the variable itself. They reach psql through its
-# environment (\getenv), never argv.
+# POSTGRES_PASSWORD_FILE) or, failing that, the variable itself. supabase-staging mode may
+# instead generate the two login passwords into PROVISION_PASSWORD_OUT (mode 0600). They reach
+# psql through its environment (\getenv), never argv, and the DSN is not passed on the command line.
 provision_corpus_roles() (
   set -euo pipefail
+  fail() { echo "provision-roles: $*" >&2; exit 1; }
+  password_stage=""
+  cleanup_password_stage() {
+    if [[ -n $password_stage && -f $password_stage ]]; then
+      rm -f "$password_stage"
+    fi
+  }
+  trap cleanup_password_stage EXIT
   for v in APP_DB_PASSWORD MIGRATE_DB_PASSWORD POSTGRES_PASSWORD; do
     f="${v}_FILE"
     if [[ -z ${!v:-} && -n ${!f:-} ]]; then
@@ -90,14 +115,236 @@ provision_corpus_roles() (
       export "$v=$(<"${!f}")"
     fi
   done
+
+  urldecode() {
+    local encoded="$1" out="" rest hex
+    # A postgres URI uses percent-encoding. A literal '+' is part of the password.
+    while [[ $encoded == *%* ]]; do
+      out+=${encoded%%%*}
+      rest=${encoded#*%}
+      hex=${rest:0:2}
+      if [[ ! $hex =~ ^[0-9A-Fa-f]{2}$ ]]; then
+        return 1
+      fi
+      out+=$(printf "\\x${hex}")
+      encoded=${rest:2}
+    done
+    printf '%s' "${out}${encoded}"
+  }
+  decode_or_fail() {
+    local raw_lc decoded
+    raw_lc=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+    if [[ $raw_lc == *%0a* || $raw_lc == *%0d* || $raw_lc == *%00* ]]; then
+      fail "PROVISION_DSN has a control character"
+    fi
+    decoded=$(urldecode "$1") || fail "PROVISION_DSN has a bad percent-escape"
+    case "$decoded" in
+      *$'\n'*|*$'\r'*) fail "PROVISION_DSN has a control character" ;;
+    esac
+    printf '%s' "$decoded"
+  }
+  project_value() {
+    local raw="$1" trimmed
+    trimmed=${raw//[[:space:]]/}
+    printf '%s' "$trimmed"
+  }
+  refuse_managed_target() {
+    local profile project v firebase_project
+    profile=$(printf '%s' "${SIKANDER_DEPLOY_PROFILE:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+    case "$profile" in
+      production|prod) fail "supabase-staging mode is refused when the deploy profile is production" ;;
+    esac
+    firebase_project=""
+    if [[ -n ${FIREBASE_CONFIG:-} ]]; then
+      local firebase_re='"projectId"[[:space:]]*:[[:space:]]*"([^"]+)"'
+      if [[ $FIREBASE_CONFIG =~ $firebase_re ]]; then
+        firebase_project=$(project_value "${BASH_REMATCH[1]}")
+      else
+        fail "supabase-staging mode refuses FIREBASE_CONFIG without a projectId"
+      fi
+    fi
+    for v in GCLOUD_PROJECT GOOGLE_CLOUD_PROJECT GCP_PROJECT FIREBASE_PROJECT SIKANDER_GCP_PROJECT; do
+      project=$(project_value "${!v:-}")
+      if [[ -n $project && $project == "sikander-legal-os-prod" ]]; then
+        fail "supabase-staging mode is refused for project sikander-legal-os-prod"
+      fi
+    done
+    if [[ $firebase_project == "sikander-legal-os-prod" ]]; then
+      fail "supabase-staging mode is refused for project sikander-legal-os-prod"
+    fi
+    if [[ $profile != "staging" ]]; then
+      fail "supabase-staging mode requires SIKANDER_DEPLOY_PROFILE=staging"
+    fi
+    for v in GCLOUD_PROJECT GOOGLE_CLOUD_PROJECT GCP_PROJECT FIREBASE_PROJECT SIKANDER_GCP_PROJECT; do
+      project=$(project_value "${!v:-}")
+      if [[ -n $project && $project != "sikander-legal-os-stg" ]]; then
+        fail "supabase-staging mode is refused for project ${project}"
+      fi
+    done
+    if [[ -n $firebase_project && $firebase_project != "sikander-legal-os-stg" ]]; then
+      fail "supabase-staging mode is refused for project ${firebase_project}"
+    fi
+  }
+  parse_provision_dsn() {
+    local dsn rest userinfo hostpart hostport restpath query key val part
+    local -a parts
+    dsn=${PROVISION_DSN:-}
+    if [[ -z $dsn || $dsn != "${dsn//[[:space:]]/}" ]]; then
+      fail "PROVISION_DSN must be a single-line postgres URI"
+    fi
+    case "$dsn" in
+      postgres://*|postgresql://*) ;;
+      *) fail "PROVISION_DSN must be a postgres URI" ;;
+    esac
+    if (( ${#dsn} > 4096 )); then fail "PROVISION_DSN is not a usable connection string"; fi
+    rest=${dsn#*://}
+    if [[ $rest != *@* ]]; then fail "PROVISION_DSN must name a user, password, and host"; fi
+    userinfo=${rest%@*}
+    hostpart=${rest##*@}
+    if [[ $userinfo != *:* ]]; then fail "PROVISION_DSN must name a user and a password"; fi
+    dsn_user=$(decode_or_fail "${userinfo%%:*}")
+    dsn_password=$(decode_or_fail "${userinfo#*:}")
+    if [[ -z $dsn_user || -z $dsn_password ]]; then fail "PROVISION_DSN must name a user and a password"; fi
+    if [[ $dsn_user != "postgres" ]]; then fail "supabase-staging mode requires the DSN user postgres"; fi
+    if [[ $hostpart != */* ]]; then fail "PROVISION_DSN is missing a database name"; fi
+    hostport=${hostpart%%/*}
+    restpath=${hostpart#*/}
+    if [[ $hostport == *:* ]]; then
+      dsn_host=$(decode_or_fail "${hostport%%:*}")
+      dsn_port=$(decode_or_fail "${hostport##*:}")
+    else
+      dsn_host=$(decode_or_fail "$hostport")
+      dsn_port=5432
+    fi
+    dsn_db=$(decode_or_fail "${restpath%%\?*}")
+    query=""
+    if [[ $restpath == *\?* ]]; then query=${restpath#*\?}; fi
+    dsn_host=${dsn_host%.}
+    dsn_host=$(printf '%s' "$dsn_host" | tr '[:upper:]' '[:lower:]')
+    local host_re='^[a-z0-9-]+(\.[a-z0-9-]+)+\.supabase\.(co|com)$'
+    if [[ ! $dsn_host =~ $host_re ]]; then
+      fail "PROVISION_DSN host is not a Supabase host"
+    fi
+    if [[ ! $dsn_port =~ ^[0-9]+$ ]] || (( dsn_port < 1 || dsn_port > 65535 )); then
+      fail "PROVISION_DSN port is not usable"
+    fi
+    if [[ ! $dsn_db =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]]; then
+      fail "PROVISION_DSN database name is not usable"
+    fi
+    dsn_sslmode=""
+    dsn_connect_timeout=""
+    if [[ -n $query ]]; then
+      IFS='&' read -ra parts <<< "$query"
+      for part in "${parts[@]}"; do
+        [[ -n $part ]] || fail "PROVISION_DSN query parameter is not allowed"
+        key=$(decode_or_fail "${part%%=*}")
+        if [[ $part == *=* ]]; then val=$(decode_or_fail "${part#*=}"); else val=""; fi
+        case "$key" in
+          sslmode)
+            [[ -z $dsn_sslmode ]] || fail "PROVISION_DSN query parameter is not allowed"
+            case "$val" in
+              disable|allow|prefer|require|verify-ca|verify-full) dsn_sslmode=$val ;;
+              *) fail "PROVISION_DSN sslmode is not allowed" ;;
+            esac
+            ;;
+          connect_timeout)
+            [[ -z $dsn_connect_timeout ]] || fail "PROVISION_DSN query parameter is not allowed"
+            [[ $val =~ ^[0-9]+$ ]] || fail "PROVISION_DSN connect_timeout is not allowed"
+            dsn_connect_timeout=$val
+            ;;
+          host|hostaddr|port|user|password|dbname|options|service|passfile|target_session_attrs)
+            fail "PROVISION_DSN query must not set ${key}"
+            ;;
+          *) fail "PROVISION_DSN query parameter is not allowed" ;;
+        esac
+      done
+    fi
+  }
+  gen_secret() {
+    local raw
+    raw=$(od -An -N 32 -tx1 /dev/urandom | tr -d ' \n')
+    [[ ${#raw} -ge 32 ]] || fail "could not generate a password"
+    printf '%s' "${raw:0:32}"
+  }
+  check_password_out() {
+    local out="$1" dir
+    case "$out" in
+      -|/dev/stdout|/dev/stderr|/dev/fd/*) fail "PROVISION_PASSWORD_OUT must be a regular file" ;;
+    esac
+    if [[ $out == *[[:space:]]* || -z $out ]]; then fail "PROVISION_PASSWORD_OUT must be a regular file"; fi
+    if [[ -L $out ]]; then fail "PROVISION_PASSWORD_OUT must not be a symlink"; fi
+    if [[ -e $out && ! -f $out ]]; then fail "PROVISION_PASSWORD_OUT must be a regular file"; fi
+    dir=$(dirname -- "$out")
+    [[ -d $dir && ! -L $dir ]] || fail "PROVISION_PASSWORD_OUT directory is missing"
+  }
+  publish_password_file() {
+    local out="$1" old mode dir
+    check_password_out "$out"
+    dir=$(dirname -- "$out")
+    old=$(umask)
+    umask 077
+    password_stage=$(mktemp "$dir/.provision-passwords.XXXXXX")
+    chmod 0600 "$password_stage"
+    printf 'APP_DB_USER=%s\nAPP_DB_PASSWORD=%s\nMIGRATE_DB_USER=%s\nMIGRATE_DB_PASSWORD=%s\n' \
+      "$APP_DB_USER" "$APP_DB_PASSWORD" "$MIGRATE_DB_USER" "$MIGRATE_DB_PASSWORD" > "$password_stage"
+    chmod 0600 "$password_stage"
+    umask "$old"
+    if [[ -L $out || ( -e $out && ! -f $out ) ]]; then
+      fail "PROVISION_PASSWORD_OUT must be a regular file"
+    fi
+    mv -f "$password_stage" "$out"
+    password_stage=""
+    chmod 0600 "$out"
+    mode=$(stat -c %a "$out")
+    [[ $mode == 600 ]] || fail "password file mode is not 0600"
+  }
+
+  target=${PROVISION_TARGET:-}
+  if [[ -n $target && $target != "supabase-staging" ]]; then
+    fail "PROVISION_TARGET must be unset or supabase-staging"
+  fi
+  managed=0
+  if [[ $target == "supabase-staging" ]]; then
+    managed=1
+    refuse_managed_target
+    parse_provision_dsn
+    if [[ -n ${POSTGRES_USER:-} && $POSTGRES_USER != "$dsn_user" ]]; then
+      fail "POSTGRES_USER does not match the DSN user"
+    fi
+    export POSTGRES_USER="$dsn_user"
+    if [[ -n ${POSTGRES_DB:-} && $POSTGRES_DB != "$dsn_db" ]]; then
+      fail "POSTGRES_DB does not match the DSN database"
+    fi
+    export POSTGRES_DB="$dsn_db"
+    if [[ -n ${POSTGRES_PASSWORD:-} && $POSTGRES_PASSWORD != "$dsn_password" ]]; then
+      fail "POSTGRES_PASSWORD does not match PROVISION_DSN"
+    fi
+    export POSTGRES_PASSWORD="$dsn_password"
+  fi
+
   : "${POSTGRES_USER:?POSTGRES_USER required}"
   : "${APP_DB_USER:?APP_DB_USER required}"
-  : "${APP_DB_PASSWORD:?APP_DB_PASSWORD required}"
   : "${MIGRATE_DB_USER:?MIGRATE_DB_USER required}"
+  if [[ $managed -eq 0 ]]; then
+    export POSTGRES_DB="${POSTGRES_DB:-legal_scraper}"
+  fi
+  generated_passwords=0
+  if [[ $managed -eq 1 && -z ${APP_DB_PASSWORD:-} && -z ${MIGRATE_DB_PASSWORD:-} ]]; then
+    if [[ -z ${PROVISION_PASSWORD_OUT:-} ]]; then
+      fail "supabase-staging mode needs APP_DB_PASSWORD and MIGRATE_DB_PASSWORD, or PROVISION_PASSWORD_OUT"
+    fi
+    APP_DB_PASSWORD=$(gen_secret)
+    MIGRATE_DB_PASSWORD=$(gen_secret)
+    if [[ $APP_DB_PASSWORD == "$MIGRATE_DB_PASSWORD" ]]; then
+      MIGRATE_DB_PASSWORD=$(gen_secret)
+    fi
+    export APP_DB_PASSWORD MIGRATE_DB_PASSWORD
+    generated_passwords=1
+  elif [[ $managed -eq 1 && ( -z ${APP_DB_PASSWORD:-} || -z ${MIGRATE_DB_PASSWORD:-} ) ]]; then
+    fail "APP_DB_PASSWORD and MIGRATE_DB_PASSWORD must both be set, or both be generated"
+  fi
+  : "${APP_DB_PASSWORD:?APP_DB_PASSWORD required}"
   : "${MIGRATE_DB_PASSWORD:?MIGRATE_DB_PASSWORD required}"
-  export POSTGRES_DB="${POSTGRES_DB:-legal_scraper}"
-
-  fail() { echo "provision-roles: $*" >&2; exit 1; }
   name_re='^[a-z_][a-z0-9_]{0,62}$'
   for v in APP_DB_USER MIGRATE_DB_USER; do
     n=${!v}
@@ -119,18 +366,40 @@ provision_corpus_roles() (
      && [[ $APP_DB_PASSWORD == "$POSTGRES_PASSWORD" || $MIGRATE_DB_PASSWORD == "$POSTGRES_PASSWORD" ]]; then
     fail "application role passwords must differ from POSTGRES_PASSWORD"
   fi
+  if [[ $generated_passwords -eq 1 ]]; then
+    check_password_out "$PROVISION_PASSWORD_OUT"
+  fi
 
-  psql -v ON_ERROR_STOP=1 --no-psqlrc --no-password --quiet \
-    --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
+  export PROVISION_TARGET="${target}"
+  local_psql=(psql -v ON_ERROR_STOP=1 --no-psqlrc --no-password --quiet)
+  if [[ $managed -eq 1 ]]; then
+    unset PROVISION_DSN PGSERVICE PGSERVICEFILE PGOPTIONS PGHOSTADDR PGREQUIRESSL PGREALM PGPASSFILE
+    export PGHOST="$dsn_host" PGPORT="$dsn_port" PGUSER="$dsn_user" PGDATABASE="$dsn_db" PGPASSWORD="$dsn_password"
+    if [[ -n $dsn_sslmode ]]; then export PGSSLMODE="$dsn_sslmode"; else unset PGSSLMODE || true; fi
+    if [[ -n $dsn_connect_timeout ]]; then
+      export PGCONNECT_TIMEOUT="$dsn_connect_timeout"
+    else
+      export PGCONNECT_TIMEOUT=10
+    fi
+    local_psql+=(--host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE")
+  else
+    local_psql+=(--username "$POSTGRES_USER" --dbname "$POSTGRES_DB")
+  fi
+
+  "${local_psql[@]}" <<'SQL'
 \getenv app_user APP_DB_USER
 \getenv app_pw APP_DB_PASSWORD
 \getenv mig_user MIGRATE_DB_USER
 \getenv mig_pw MIGRATE_DB_PASSWORD
 \getenv db POSTGRES_DB
 \getenv boot POSTGRES_USER
+\getenv provision_target PROVISION_TARGET
 SET password_encryption = 'scram-sha-256';
 SET client_min_messages = warning;
 BEGIN;
+SELECT set_config('corpus.provision_target', :'provision_target', true) AS provision_target_setting \gset
+SELECT set_config('corpus.boot_user', :'boot', true) AS boot_user_setting \gset
+SELECT (:'provision_target' = 'supabase-staging') AS managed_mode \gset
 
 -- Fail closed before changing anything: PostgreSQL 16 role-membership options, and Annex A applied.
 DO $$
@@ -141,6 +410,18 @@ BEGIN
             AND attname IN ('inherit_option', 'set_option') AND NOT attisdropped) <> 2 THEN
     RAISE EXCEPTION 'PostgreSQL 16 or later is required (GRANT ... WITH INHERIT FALSE, SET TRUE); this server is %',
       pg_catalog.current_setting('server_version');
+  END IF;
+  IF current_setting('corpus.provision_target', true) = 'supabase-staging' THEN
+    IF current_user IS DISTINCT FROM current_setting('corpus.boot_user')
+       OR current_setting('corpus.boot_user') <> 'postgres' THEN
+      RAISE EXCEPTION 'supabase-staging mode must connect as the managed admin role postgres';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM pg_catalog.pg_roles
+       WHERE rolname = current_user AND (rolsuper OR rolbypassrls)
+    ) THEN
+      RAISE EXCEPTION 'supabase-staging mode refuses a superuser or BYPASSRLS admin';
+    END IF;
   END IF;
   IF pg_catalog.to_regprocedure('public.corpus_contract_relations()') IS NULL
      OR pg_catalog.to_regprocedure('public.corpus_contract_routines()') IS NULL THEN
@@ -204,15 +485,28 @@ SELECT format('CREATE ROLE %I', :'mig_user')
 SELECT format('CREATE ROLE %I', :'app_user')
  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app_user') \gexec
 
+-- A non-superuser cannot mention SUPERUSER, REPLICATION, or BYPASSRLS in ALTER ROLE, even to
+-- clear them. Managed mode sets the attributes it is allowed to set; the check below refuses
+-- the role if a privileged attribute remains. The superuser path still clears them here.
+\if :managed_mode
+ALTER ROLE corpus_clients WITH NOLOGIN NOCREATEDB NOCREATEROLE;
+ALTER ROLE :"mig_user" WITH LOGIN NOCREATEDB NOCREATEROLE INHERIT PASSWORD :'mig_pw';
+ALTER ROLE :"app_user" WITH LOGIN NOCREATEDB NOCREATEROLE INHERIT PASSWORD :'app_pw';
+\else
 ALTER ROLE corpus_clients WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE :"mig_user" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
   INHERIT PASSWORD :'mig_pw';
 ALTER ROLE :"app_user" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
   INHERIT PASSWORD :'app_pw';
+\endif
 -- corpus_writer is reachable from the runtime role by SET ROLE (below), so it may carry nothing 001 does
 -- not give it: no privileged attribute, no membership (pg_execute_server_program, a superuser, ...).
 -- Its LOGIN attribute is 001's and stays; pg_hba.conf admits only corpus_clients members over TCP.
+\if :managed_mode
+ALTER ROLE corpus_writer WITH NOCREATEDB NOCREATEROLE NOINHERIT;
+\else
 ALTER ROLE corpus_writer WITH NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+\endif
 -- GRANTED BY each membership's own grantor: a plain REVOKE would only remove grants made as this role.
 SELECT format('REVOKE %I FROM corpus_writer GRANTED BY %I CASCADE', g.rolname, pg_get_userbyid(m.grantor))
   FROM pg_auth_members m
@@ -262,6 +556,29 @@ GRANT USAGE ON SCHEMA public TO corpus_writer, corpus_reader, corpus_authority_r
 -- by the superuser, which applied them) are left alone; ALTER TABLE ... OWNER moves a table's
 -- indexes and owned sequences with it.
 SELECT set_config('corpus.mig_user', :'mig_user', false) AS mig_user_setting \gset
+-- PG16 records the creator's ADMIN membership with INHERIT false and SET false, granted by
+-- the bootstrap superuser. ADMIN TRUE on a self-grant is rejected. A second membership,
+-- granted by this admin, carries INHERIT and SET so ownership transfer and default
+-- privileges are allowed. It is revoked before the checks, and the ADMIN membership stays.
+DO $$
+BEGIN
+  IF current_setting('corpus.provision_target', true) IS DISTINCT FROM 'supabase-staging' THEN
+    RETURN;
+  END IF;
+  EXECUTE format(
+    'GRANT %I TO %I WITH INHERIT TRUE, SET TRUE',
+    current_setting('corpus.mig_user'), current_user);
+  IF EXISTS (
+    SELECT 1
+      FROM pg_catalog.pg_auth_members m
+      JOIN pg_catalog.pg_roles g ON g.oid = m.roleid
+      JOIN pg_catalog.pg_roles u ON u.oid = m.member
+     WHERE g.rolname = 'app_migrator' AND u.rolname = current_user AND m.admin_option
+  ) THEN
+    EXECUTE format('GRANT app_migrator TO %I WITH INHERIT TRUE, SET TRUE', current_user);
+  END IF;
+END
+$$;
 DO $$
 DECLARE
   r record;
@@ -401,9 +718,44 @@ END
 $$;
 
 -- Large objects live outside the tables' grants; the app never uses them, so only the superuser
--- may create them (re-audit D8).
-REVOKE EXECUTE ON FUNCTION lo_creat(integer), lo_create(oid), lo_from_bytea(oid, bytea),
-  lo_import(text), lo_import(text, oid) FROM PUBLIC;
+-- may create them (re-audit D8). On managed Postgres the catalog owner is the platform
+-- superuser, which this admin is not. insufficient_privilege is ignored only in that mode.
+-- The application roles still receive no large-object grant from this script.
+DO $$
+BEGIN
+  REVOKE EXECUTE ON FUNCTION lo_creat(integer), lo_create(oid), lo_from_bytea(oid, bytea),
+    lo_import(text), lo_import(text, oid) FROM PUBLIC;
+EXCEPTION
+  WHEN insufficient_privilege THEN
+    IF current_setting('corpus.provision_target', true) IS DISTINCT FROM 'supabase-staging' THEN
+      RAISE;
+    END IF;
+END
+$$;
+
+-- Drop only the membership this admin granted itself. The ADMIN membership, granted by the
+-- bootstrap superuser, stays so the next run can still change the role's password.
+DO $$
+BEGIN
+  IF current_setting('corpus.provision_target', true) IS DISTINCT FROM 'supabase-staging' THEN
+    RETURN;
+  END IF;
+  EXECUTE format(
+    'REVOKE %I FROM %I GRANTED BY %I',
+    current_setting('corpus.mig_user'), current_user, current_user);
+  IF EXISTS (
+    SELECT 1
+      FROM pg_catalog.pg_auth_members m
+      JOIN pg_catalog.pg_roles g ON g.oid = m.roleid
+      JOIN pg_catalog.pg_roles u ON u.oid = m.member
+     WHERE g.rolname = 'app_migrator'
+       AND u.rolname = current_user
+       AND pg_catalog.pg_get_userbyid(m.grantor) = current_user
+  ) THEN
+    EXECUTE format('REVOKE app_migrator FROM %I GRANTED BY %I', current_user, current_user);
+  END IF;
+END
+$$;
 
 -- Fail closed (D14, D25, re-audit D1): the result, not just the statements above. Exactly what it
 -- covers is listed in the header; any surprise (a membership granted by another grantor, an Annex A
@@ -453,13 +805,36 @@ BEGIN
   IF problem IS NOT NULL THEN
     RAISE EXCEPTION 'corpus_writer is a member of another role: %', problem;
   END IF;
+  -- Managed mode cannot clear SUPERUSER, REPLICATION, or BYPASSRLS. Refuse them on the
+  -- application roles either way, so a pre-existing privileged role does not survive.
+  SELECT string_agg(format('%s %s', r.rolname, concat_ws(' ',
+                       CASE WHEN r.rolsuper THEN 'SUPERUSER' END,
+                       CASE WHEN r.rolreplication THEN 'REPLICATION' END,
+                       CASE WHEN r.rolbypassrls THEN 'BYPASSRLS' END,
+                       CASE WHEN r.rolcreatedb THEN 'CREATEDB' END,
+                       CASE WHEN r.rolcreaterole THEN 'CREATEROLE' END)), '; ')
+    INTO problem
+    FROM pg_roles r
+   WHERE r.rolname IN (app, mig, 'corpus_clients')
+     AND (r.rolsuper OR r.rolreplication OR r.rolbypassrls OR r.rolcreatedb OR r.rolcreaterole);
+  IF problem IS NOT NULL THEN
+    RAISE EXCEPTION 'an application role holds a privileged attribute: %', problem;
+  END IF;
   SELECT string_agg(format('%s owned by %s', c.oid::regclass, o.rolname), '; ')
     INTO problem
     FROM public.corpus_contract_relations() a
     JOIN pg_class c ON c.oid = a
     JOIN pg_roles o ON o.oid = c.relowner
-   WHERE NOT o.rolsuper;
+   WHERE NOT (
+     (current_setting('corpus.provision_target', true) IS DISTINCT FROM 'supabase-staging' AND o.rolsuper)
+     OR (current_setting('corpus.provision_target', true) = 'supabase-staging'
+         AND o.rolname = current_setting('corpus.boot_user')
+         AND NOT o.rolsuper AND NOT o.rolbypassrls)
+   );
   IF problem IS NOT NULL THEN
+    IF current_setting('corpus.provision_target', true) = 'supabase-staging' THEN
+      RAISE EXCEPTION 'an Annex A relation is not owned by the managed admin role: %', problem;
+    END IF;
     RAISE EXCEPTION 'an Annex A relation is not owned by a superuser: %', problem;
   END IF;
   -- Owners first: a role that owned an Annex A routine (corpus_contract_relations() or
@@ -469,8 +844,16 @@ BEGIN
     FROM public.corpus_contract_routines() f
     JOIN pg_proc p ON p.oid = f.routine
     JOIN pg_roles o ON o.oid = p.proowner
-   WHERE NOT o.rolsuper;
+   WHERE NOT (
+     (current_setting('corpus.provision_target', true) IS DISTINCT FROM 'supabase-staging' AND o.rolsuper)
+     OR (current_setting('corpus.provision_target', true) = 'supabase-staging'
+         AND o.rolname = current_setting('corpus.boot_user')
+         AND NOT o.rolsuper AND NOT o.rolbypassrls)
+   );
   IF problem IS NOT NULL THEN
+    IF current_setting('corpus.provision_target', true) = 'supabase-staging' THEN
+      RAISE EXCEPTION 'an Annex A function is not owned by the managed admin role: %', problem;
+    END IF;
     RAISE EXCEPTION 'an Annex A function is not owned by a superuser: %', problem;
   END IF;
   SELECT string_agg(DISTINCT format('%s on %s', u.n, r.rel), '; ')
@@ -606,6 +989,9 @@ $$;
 
 COMMIT;
 SQL
+  if [[ $generated_passwords -eq 1 ]]; then
+    publish_password_file "$PROVISION_PASSWORD_OUT"
+  fi
   echo "provision-roles: roles ${MIGRATE_DB_USER} (schema owner) and ${APP_DB_USER} (runtime DML) ready in ${POSTGRES_DB}"
 )
 

@@ -6,6 +6,9 @@
 #   convert-copies-dry-run -> convert-copies-apply -> convert-copies-verify ->
 #   firestore-rules -> functions -> load-balancer -> vercel-build
 # --project and --profile select the Firebase project and the deploy profile.
+# pg-roles does not connect. Staging Supabase (legal-os-staging) is the only
+# place that runs provision-roles.sh with PROVISION_TARGET=supabase-staging.
+# Production (sikander-legal-os-prod) uses a real superuser host and does not.
 # --apply is refused wherever it appears. Each backfill apply step is not that
 # flag: executing it needs --confirm set to the same project id. A later step
 # can print the apply command without that confirmation.
@@ -186,6 +189,11 @@ if unexpected:
     sys.exit(1)
 print("ddl order checked; SQL was not applied")
 print("app login is granted app_runtime and p6_service WITH INHERIT FALSE, SET TRUE when those roles exist")
+print("supabase-staging mode is staging-only: PROVISION_TARGET=supabase-staging")
+print("that mode reads PROVISION_DSN and does not print it; the host must be a Supabase host")
+print("the managed admin role postgres is the owner of record and is not a superuser")
+print("production sikander-legal-os-prod uses a real superuser host and does not set PROVISION_TARGET")
+print("the mode is refused for a production profile or project, and for a non-Supabase host")
 PY
       ;;
     env)
