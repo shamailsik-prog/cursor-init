@@ -445,9 +445,26 @@ def test_e_statement_timeout_cancels_a_slow_query(client, corpus, corpus_db, mon
                 deadline = time.monotonic() + 8.0  # main: the request waits this long, then succeeds
                 while not checked.is_set() and time.monotonic() < deadline:
                     await asyncio.sleep(0.05)
-                seen["waiting"] = await conn.fetchval(
-                    "SELECT count(*) FROM pg_locks WHERE relation = 'case_law_master'::regclass AND NOT granted"
-                )
+                # The 503 returns before the cancelled backend leaves the lock queue.
+                # Count only client backends, and give that abort a moment, while this
+                # session still holds the exclusive lock. A query that was not cancelled
+                # is still waiting at the end of the second.
+                waiting = 1
+                for _ in range(20):
+                    waiting = await conn.fetchval(
+                        """
+                        SELECT count(*)
+                          FROM pg_locks l
+                          JOIN pg_stat_activity a ON a.pid = l.pid
+                         WHERE l.relation = 'case_law_master'::regclass
+                           AND NOT l.granted
+                           AND a.backend_type = 'client backend'
+                        """
+                    )
+                    if waiting == 0:
+                        break
+                    await asyncio.sleep(0.05)
+                seen["waiting"] = waiting
                 seen["released_at"] = time.monotonic()
                 await tx.rollback()
             finally:
