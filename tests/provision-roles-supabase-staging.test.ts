@@ -3,6 +3,8 @@
  * The PG16 non-superuser proof is provision-roles-supabase-staging.pg.test.ts.
  */
 import { spawnSync } from "node:child_process"
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
@@ -140,6 +142,91 @@ describe("supabase-staging provision refusals", () => {
     expect(result.text).toContain("POSTGRES_USER required")
     expect(result.text).not.toContain("supabase-staging mode is refused")
     expect(result.text.includes(SECRET)).toBe(false)
+  })
+
+  it("keeps a literal plus in the DSN password", () => {
+    const plus = "plus+kept-literal-value"
+    const spaced = "plus kept-literal-value"
+    const encoded = "encoded+plus-value-xx"
+    const spacedFromPercent = "has space-value-xxxx"
+    const host = "db.nosuch-provision-99ee.supabase.co"
+    const base = {
+      ...staging,
+      APP_DB_PASSWORD: "app-login-password-xx",
+      MIGRATE_DB_PASSWORD: "migrate-login-password",
+    }
+    const reached = run({
+      ...base,
+      POSTGRES_PASSWORD: plus,
+      PROVISION_DSN: `postgresql://postgres:${plus}@${host}:5432/legal_os_staging?sslmode=disable&connect_timeout=1`,
+    })
+    expect(reached.status).not.toBe(0)
+    expect(reached.text.includes("does not match PROVISION_DSN")).toBe(false)
+    expect(reached.text.includes(plus)).toBe(false)
+    expect(reached.text.toLowerCase()).toMatch(/could not translate|name or service not known|timeout|connection refused/)
+
+    const mismatch = run({
+      ...base,
+      POSTGRES_PASSWORD: spaced,
+      PROVISION_DSN: `postgresql://postgres:${plus}@${host}:5432/legal_os_staging?sslmode=disable&connect_timeout=1`,
+    })
+    expect(mismatch.status).not.toBe(0)
+    expect(mismatch.text).toContain("POSTGRES_PASSWORD does not match PROVISION_DSN")
+    expect(mismatch.text.includes(plus)).toBe(false)
+    expect(mismatch.text.includes(spaced)).toBe(false)
+
+    const percent = run({
+      ...base,
+      POSTGRES_PASSWORD: encoded,
+      PROVISION_DSN: `postgresql://postgres:${encoded.replace("+", "%2B")}@${host}:5432/legal_os_staging?sslmode=disable&connect_timeout=1`,
+    })
+    expect(percent.status).not.toBe(0)
+    expect(percent.text.includes("does not match PROVISION_DSN")).toBe(false)
+    expect(percent.text.includes(encoded)).toBe(false)
+
+    const space = run({
+      ...base,
+      POSTGRES_PASSWORD: spacedFromPercent,
+      PROVISION_DSN: `postgresql://postgres:has%20space-value-xxxx@${host}:5432/legal_os_staging?sslmode=disable&connect_timeout=1`,
+    })
+    expect(space.status).not.toBe(0)
+    expect(space.text.includes("does not match PROVISION_DSN")).toBe(false)
+    expect(space.text.includes(spacedFromPercent)).toBe(false)
+  })
+
+  it("leaves an existing password file in place when provisioning fails", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "provision-pass-"))
+    const file = path.join(dir, "passwords.env")
+    const sentinel = "APP_DB_PASSWORD=keep-the-previous-file\n"
+    try {
+      writeFileSync(file, sentinel, { mode: 0o600 })
+      chmodSync(file, 0o600)
+      const result = run({
+        ...staging,
+        PROVISION_PASSWORD_OUT: file,
+        PROVISION_DSN:
+          "postgresql://postgres:dsn-secret-not-for-stdout@db.nosuch-provision-99ee.supabase.co:5432/legal_os_staging?sslmode=disable&connect_timeout=1",
+      })
+      expect(result.status).not.toBe(0)
+      expect(result.text.toLowerCase()).toMatch(/could not translate|name or service not known|timeout|connection refused/)
+      expect(readFileSync(file, "utf8")).toBe(sentinel)
+      expect(existsSync(path.join(dir, "absent.env"))).toBe(false)
+      const absent = path.join(dir, "absent.env")
+      const missing = run({
+        ...staging,
+        PROVISION_PASSWORD_OUT: absent,
+        PROVISION_DSN:
+          "postgresql://postgres:dsn-secret-not-for-stdout@db.nosuch-provision-99ee.supabase.co:5432/legal_os_staging?sslmode=disable&connect_timeout=1",
+      })
+      expect(missing.status).not.toBe(0)
+      expect(existsSync(absent)).toBe(false)
+      expect(readdirSync(dir).some((name) => name.startsWith(".provision-passwords."))).toBe(false)
+      expect(missing.text.includes(SECRET)).toBe(false)
+      expect(result.text.includes(SECRET)).toBe(false)
+      expect(result.text.includes("keep-the-previous-file")).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it("refuses an unknown target instead of falling through to the socket", () => {

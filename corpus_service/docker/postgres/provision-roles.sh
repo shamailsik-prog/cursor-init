@@ -17,7 +17,8 @@
 # Supabase host (a name under supabase.co or supabase.com). Production uses a real superuser
 # host over the local socket and leaves PROVISION_TARGET unset. In this mode the app and
 # migrate login passwords may come from the environment, or be generated into
-# PROVISION_PASSWORD_OUT (mode 0600). They are not written to stdout.
+# PROVISION_PASSWORD_OUT (mode 0600) only after the transaction commits. An existing
+# file is left in place when provisioning fails. They are not written to stdout.
 #
 # Roles (all NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS):
 #   corpus_clients   NOLOGIN group; pg_hba.conf only lets its members in over TCP (TLS + SCRAM).
@@ -100,6 +101,13 @@
 provision_corpus_roles() (
   set -euo pipefail
   fail() { echo "provision-roles: $*" >&2; exit 1; }
+  password_stage=""
+  cleanup_password_stage() {
+    if [[ -n $password_stage && -f $password_stage ]]; then
+      rm -f "$password_stage"
+    fi
+  }
+  trap cleanup_password_stage EXIT
   for v in APP_DB_PASSWORD MIGRATE_DB_PASSWORD POSTGRES_PASSWORD; do
     f="${v}_FILE"
     if [[ -z ${!v:-} && -n ${!f:-} ]]; then
@@ -110,7 +118,7 @@ provision_corpus_roles() (
 
   urldecode() {
     local encoded="$1" out="" rest hex
-    encoded=${encoded//+/ }
+    # A postgres URI uses percent-encoding. A literal '+' is part of the password.
     while [[ $encoded == *%* ]]; do
       out+=${encoded%%%*}
       rest=${encoded#*%}
@@ -258,8 +266,8 @@ provision_corpus_roles() (
     [[ ${#raw} -ge 32 ]] || fail "could not generate a password"
     printf '%s' "${raw:0:32}"
   }
-  write_password_file() {
-    local out="$1" old mode dir
+  check_password_out() {
+    local out="$1" dir
     case "$out" in
       -|/dev/stdout|/dev/stderr|/dev/fd/*) fail "PROVISION_PASSWORD_OUT must be a regular file" ;;
     esac
@@ -268,14 +276,25 @@ provision_corpus_roles() (
     if [[ -e $out && ! -f $out ]]; then fail "PROVISION_PASSWORD_OUT must be a regular file"; fi
     dir=$(dirname -- "$out")
     [[ -d $dir && ! -L $dir ]] || fail "PROVISION_PASSWORD_OUT directory is missing"
+  }
+  publish_password_file() {
+    local out="$1" old mode dir
+    check_password_out "$out"
+    dir=$(dirname -- "$out")
     old=$(umask)
     umask 077
-    : > "$out"
-    chmod 0600 "$out"
+    password_stage=$(mktemp "$dir/.provision-passwords.XXXXXX")
+    chmod 0600 "$password_stage"
     printf 'APP_DB_USER=%s\nAPP_DB_PASSWORD=%s\nMIGRATE_DB_USER=%s\nMIGRATE_DB_PASSWORD=%s\n' \
-      "$APP_DB_USER" "$APP_DB_PASSWORD" "$MIGRATE_DB_USER" "$MIGRATE_DB_PASSWORD" > "$out"
-    chmod 0600 "$out"
+      "$APP_DB_USER" "$APP_DB_PASSWORD" "$MIGRATE_DB_USER" "$MIGRATE_DB_PASSWORD" > "$password_stage"
+    chmod 0600 "$password_stage"
     umask "$old"
+    if [[ -L $out || ( -e $out && ! -f $out ) ]]; then
+      fail "PROVISION_PASSWORD_OUT must be a regular file"
+    fi
+    mv -f "$password_stage" "$out"
+    password_stage=""
+    chmod 0600 "$out"
     mode=$(stat -c %a "$out")
     [[ $mode == 600 ]] || fail "password file mode is not 0600"
   }
@@ -348,7 +367,7 @@ provision_corpus_roles() (
     fail "application role passwords must differ from POSTGRES_PASSWORD"
   fi
   if [[ $generated_passwords -eq 1 ]]; then
-    write_password_file "$PROVISION_PASSWORD_OUT"
+    check_password_out "$PROVISION_PASSWORD_OUT"
   fi
 
   export PROVISION_TARGET="${target}"
@@ -970,6 +989,9 @@ $$;
 
 COMMIT;
 SQL
+  if [[ $generated_passwords -eq 1 ]]; then
+    publish_password_file "$PROVISION_PASSWORD_OUT"
+  fi
   echo "provision-roles: roles ${MIGRATE_DB_USER} (schema owner) and ${APP_DB_USER} (runtime DML) ready in ${POSTGRES_DB}"
 )
 
