@@ -969,6 +969,32 @@ suite("G3 master grants on local Postgres", () => {
     return { name, url: url.toString(), client }
   }
 
+  async function runtimePool(db: { name: string; client: pg.Client }): Promise<pg.Pool> {
+    const role = `login_${db.name}`
+    const password = randomBytes(18).toString("hex")
+    await db.client.query("BEGIN")
+    await db.client.query(`SELECT set_config('rls.login', $1, true), set_config('rls.login_pw', $2, true)`, [
+      role,
+      password,
+    ])
+    await db.client.query(`DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_setting('rls.login')) THEN
+          EXECUTE format(
+            'CREATE ROLE %I LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD %L',
+            current_setting('rls.login'),
+            current_setting('rls.login_pw')
+          );
+        END IF;
+      END $$`)
+    await db.client.query("COMMIT")
+    const url = new URL(adminUrl)
+    url.pathname = `/${db.name}`
+    url.username = role
+    url.password = password
+    return new pg.Pool({ connectionString: url.toString(), max: 1 })
+  }
+
   async function dropDb(name: string, client?: pg.Client): Promise<void> {
     await client?.end()
     const drop = new pg.Client({ connectionString: adminUrl })
@@ -979,6 +1005,7 @@ suite("G3 master grants on local Postgres", () => {
         [name],
       )
       await drop.query(`DROP DATABASE IF EXISTS ${quoteIdent(name)}`)
+      await drop.query(`DROP ROLE IF EXISTS ${quoteIdent(`login_${name}`)}`)
     } finally {
       await drop.end()
     }
@@ -1223,11 +1250,11 @@ suite("G3 master grants on local Postgres", () => {
 
   it("DOC-252-R3-003: tx.commitVersion runs the proposal guards", async () => {
     const db = await freshDb("p6doc")
-    const pool = new pg.Pool({ connectionString: db.url, max: 1 })
+    const pool = await runtimePool(db)
     try {
       await db.client.query(DDL)
       await db.client.query(ACTOR_KEY_DDL)
-      await db.client.query(`GRANT p6_service TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`)
+      await db.client.query(`GRANT p6_service TO ${quoteIdent(`login_${db.name}`)} WITH INHERIT FALSE, SET TRUE`)
       const store = createPgMasterStore(pool)
       const pending = await proposeChange(
         {
@@ -1909,11 +1936,11 @@ suite("G3 master grants on local Postgres", () => {
 
   it("BYPASS-271: a rollback forge, a pending substantive, and a swapped snapshot are refused", async () => {
     const db = await freshDb("p6bypass")
-    const pool = new pg.Pool({ connectionString: db.url, max: 1 })
+    const pool = await runtimePool(db)
     try {
       await db.client.query(DDL)
       await db.client.query(ACTOR_KEY_DDL)
-      await db.client.query(`GRANT p6_service TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`)
+      await db.client.query(`GRANT p6_service TO ${quoteIdent(`login_${db.name}`)} WITH INHERIT FALSE, SET TRUE`)
       const store = createPgMasterStore(pool)
       const forged = {
         entries: {
@@ -2072,7 +2099,7 @@ suite("G3 master grants on local Postgres", () => {
 
   it("TEST-271-004: a deferred trigger fails COMMIT and the same proposal can retry", async () => {
     const db = await freshDb("p6commit")
-    const pool = new pg.Pool({ connectionString: db.url, max: 1 })
+    const pool = await runtimePool(db)
     try {
       await db.client.query(DDL)
       await db.client.query(ACTOR_KEY_DDL)
@@ -2092,7 +2119,7 @@ suite("G3 master grants on local Postgres", () => {
           FOR EACH ROW EXECUTE FUNCTION public.p6_fail_commit_fn();
         GRANT SELECT ON public.p6_fail_commit TO p6_service;
       `)
-      await db.client.query(`GRANT p6_service TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`)
+      await db.client.query(`GRANT p6_service TO ${quoteIdent(`login_${db.name}`)} WITH INHERIT FALSE, SET TRUE`)
       await db.client.query(`INSERT INTO public.p6_fail_commit (id) VALUES (1)`)
       const store = createPgMasterStore(pool)
       const pending = await proposeChange(
@@ -2133,11 +2160,11 @@ suite("G3 master grants on local Postgres", () => {
 
   it("BYPASS-271-R2-001: a stale cosmetic proposal cannot revert a partner change", async () => {
     const db = await freshDb("p6stale")
-    const pool = new pg.Pool({ connectionString: db.url, max: 1 })
+    const pool = await runtimePool(db)
     try {
       await db.client.query(DDL)
       await db.client.query(ACTOR_KEY_DDL)
-      await db.client.query(`GRANT p6_service TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`)
+      await db.client.query(`GRANT p6_service TO ${quoteIdent(`login_${db.name}`)} WITH INHERIT FALSE, SET TRUE`)
       const store = createPgMasterStore(pool)
       const partner: ApprovalActor = { actorId: "partner_b", kind: "partner", role: "partner" }
       const first = await proposeChange(
@@ -2220,11 +2247,11 @@ suite("G3 master grants on local Postgres", () => {
 
   it("BYPASS-271-R2-002: an exported seal cannot commit a lying session or a forged rollback", async () => {
     const db = await freshDb("p6seal")
-    const pool = new pg.Pool({ connectionString: db.url, max: 1 })
+    const pool = await runtimePool(db)
     try {
       await db.client.query(DDL)
       await db.client.query(ACTOR_KEY_DDL)
-      await db.client.query(`GRANT p6_service TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`)
+      await db.client.query(`GRANT p6_service TO ${quoteIdent(`login_${db.name}`)} WITH INHERIT FALSE, SET TRUE`)
       const store = createPgMasterStore(pool)
       const partner: ApprovalActor = { actorId: "partner_b", kind: "partner", role: "partner" }
       const pending = await proposeChange(
@@ -2396,11 +2423,11 @@ suite("G3 master grants on local Postgres", () => {
 
   it("STATUS-R2-003 and N3b: a committed approval is applied, and a finished session is closed", async () => {
     const db = await freshDb("p6status")
-    const pool = new pg.Pool({ connectionString: db.url, max: 1 })
+    const pool = await runtimePool(db)
     try {
       await db.client.query(DDL)
       await db.client.query(ACTOR_KEY_DDL)
-      await db.client.query(`GRANT p6_service TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`)
+      await db.client.query(`GRANT p6_service TO ${quoteIdent(`login_${db.name}`)} WITH INHERIT FALSE, SET TRUE`)
       const store = createPgMasterStore(pool)
       const partner: ApprovalActor = { actorId: "partner_b", kind: "partner", role: "partner" }
       const pending = await proposeChange(
@@ -2472,10 +2499,10 @@ suite("G3 master grants on local Postgres", () => {
     store: ReturnType<typeof createPgMasterStore>
   }> {
     const db = await freshDb(prefix)
-    const pool = new pg.Pool({ connectionString: db.url, max: 1 })
+    const pool = await runtimePool(db)
     await db.client.query(DDL)
     await db.client.query(ACTOR_KEY_DDL)
-    await db.client.query(`GRANT p6_service TO CURRENT_USER WITH INHERIT FALSE, SET TRUE`)
+    await db.client.query(`GRANT p6_service TO ${quoteIdent(`login_${db.name}`)} WITH INHERIT FALSE, SET TRUE`)
     return { db, pool, store: createPgMasterStore(pool) }
   }
 

@@ -185,6 +185,7 @@ if unexpected:
     print("unexpected platform migration file", file=sys.stderr)
     sys.exit(1)
 print("ddl order checked; SQL was not applied")
+print("app login is granted app_runtime and p6_service WITH INHERIT FALSE, SET TRUE when those roles exist")
 PY
       ;;
     env)

@@ -2,11 +2,14 @@
 -- apply-annex-a.sh does not apply this file. Run it after 011_p6_actor_key.sql,
 -- when every application table already exists. Idempotent. No login password is created here.
 --
--- Roles. app_migrator owns the platform tables and is not a login. app_runtime is the
--- tenant runtime role: NOLOGIN, NOBYPASSRLS, and it owns nothing. The bootstrap superuser
--- that applies this file stays the owner of Annex A relations (provision-roles.sh refuses
--- an Annex A relation that is not owned by a superuser). FORCE ROW LEVEL SECURITY covers
--- app_migrator. A superuser still bypasses row security; the runtime role cannot.
+-- Roles. The migration login (MIGRATE_DB_USER, from provision-roles.sh) owns the platform
+-- tables. This file first names app_migrator, a NOLOGIN NOBYPASSRLS role, so a database
+-- that has not been provisioned yet is not left owned by the bootstrap superuser.
+-- provision-roles.sh then moves every non-Annex table to the migration login, which is
+-- also NOBYPASSRLS, and grants the app login SET (not INHERIT) on app_runtime and p6_service.
+-- app_runtime owns nothing. Annex A stays owned by the bootstrap superuser. FORCE ROW
+-- LEVEL SECURITY covers the migration login and app_migrator. A superuser still bypasses
+-- row security; the runtime role cannot.
 --
 -- Session keys, set per transaction by the server (SET LOCAL / set_config(..., true)):
 --   app.firm_id   the tenant firm
@@ -153,5 +156,78 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
 TO app_runtime;
 
 GRANT SELECT, INSERT ON TABLE public.master_versions TO app_runtime;
+
+-- Foreign keys do not consult row security, so a single-column id reference lets firm A
+-- point at firm B. The composite key includes firm_id. A null id is still allowed.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'public.change_proposals'::regclass
+       AND contype = 'u'
+       AND pg_get_constraintdef(oid) = 'UNIQUE (firm_id, id)'
+  ) THEN
+    ALTER TABLE public.change_proposals
+      ADD CONSTRAINT change_proposals_firm_id_id_key UNIQUE (firm_id, id);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'public.master_versions'::regclass
+       AND contype = 'u'
+       AND pg_get_constraintdef(oid) = 'UNIQUE (firm_id, id)'
+  ) THEN
+    ALTER TABLE public.master_versions
+      ADD CONSTRAINT master_versions_firm_id_id_key UNIQUE (firm_id, id);
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  old_fk record;
+BEGIN
+  FOR old_fk IN
+    SELECT c.oid::regclass AS rel, con.conname
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public'
+       AND c.relname IN ('master_versions', 'master_knowledge')
+       AND con.contype = 'f'
+       AND pg_get_constraintdef(con.oid) NOT LIKE 'FOREIGN KEY (firm_id,%'
+  LOOP
+    EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', old_fk.rel, old_fk.conname);
+  END LOOP;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'public.master_versions'::regclass
+       AND conname = 'master_versions_proposal_firm_fkey'
+  ) THEN
+    ALTER TABLE public.master_versions
+      ADD CONSTRAINT master_versions_proposal_firm_fkey
+      FOREIGN KEY (firm_id, proposal_id) REFERENCES public.change_proposals (firm_id, id);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'public.master_versions'::regclass
+       AND conname = 'master_versions_parent_firm_fkey'
+  ) THEN
+    ALTER TABLE public.master_versions
+      ADD CONSTRAINT master_versions_parent_firm_fkey
+      FOREIGN KEY (firm_id, parent_version_id) REFERENCES public.master_versions (firm_id, id);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'public.master_knowledge'::regclass
+       AND conname = 'master_knowledge_version_firm_fkey'
+  ) THEN
+    ALTER TABLE public.master_knowledge
+      ADD CONSTRAINT master_knowledge_version_firm_fkey
+      FOREIGN KEY (firm_id, version_id) REFERENCES public.master_versions (firm_id, id);
+  END IF;
+END $$;
 
 COMMIT;

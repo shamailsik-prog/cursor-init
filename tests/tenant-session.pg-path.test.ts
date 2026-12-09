@@ -53,6 +53,7 @@ function recordingPool(): { pool: pg.Pool; calls: Call[] } {
   const client = {
     query: async (sql: string, params?: unknown[]) => {
       calls.push({ sql, params })
+      if (sql.includes("rolsuper")) return { rows: [{ bypass: false }], rowCount: 1 }
       return { rows: [], rowCount: 0 }
     },
     release() {},
@@ -114,6 +115,7 @@ describe("tenant session on the Postgres path", () => {
     await withTenantTransaction(pool, { firmId: "firmB", userId: "userB" }, async () => undefined)
     expect(calls.map((call) => call.sql)).toEqual([
       "BEGIN",
+      expect.stringContaining("rolsuper"),
       "SET LOCAL ROLE app_runtime",
       expect.stringContaining("set_config"),
       "COMMIT",
@@ -124,7 +126,7 @@ describe("tenant session on the Postgres path", () => {
   it("uses p6_service only when that role is requested", async () => {
     const { pool, calls } = recordingPool()
     await withTenantTransaction(pool, { firmId: "firmB", userId: "userB" }, async () => undefined, "p6_service")
-    expect(calls[1]?.sql).toBe("SET LOCAL ROLE p6_service")
+    expect(calls[2]?.sql).toBe("SET LOCAL ROLE p6_service")
     expect(calls.some((call) => call.sql === "SET LOCAL ROLE app_runtime")).toBe(false)
   })
 

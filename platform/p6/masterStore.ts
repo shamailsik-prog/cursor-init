@@ -5,7 +5,7 @@
  */
 import { createHash, randomUUID } from "node:crypto"
 import pg from "pg"
-import { applyTenantSettings } from "@/platform/db/tenantSession"
+import { applyTenantSettings, assertTenantLogin } from "@/platform/db/tenantSession"
 import { classificationRank, isClassification, type Classification } from "@/platform/p1/types"
 import { LEARNING_DURABLE_VOID_ERROR } from "@/platform/p6/learning/durableVoid"
 import type { MasterWriteAuditEntry, MasterWriteSession, StagedMasterWrite } from "@/platform/p6/masterWrite"
@@ -1072,6 +1072,7 @@ export function createPgMasterStore(pool: pg.Pool): MasterStore {
     const client = await pool.connect()
     try {
       await client.query("BEGIN")
+      await assertTenantLogin(client)
       await client.query("SET LOCAL ROLE p6_service")
       await applyTenantSettings(client)
       const result = await fn(client)
@@ -1228,6 +1229,7 @@ export function createPgMasterStore(pool: pg.Pool): MasterStore {
       let tx: MasterSession | undefined
       try {
         await client.query("BEGIN")
+        await assertTenantLogin(client)
         await client.query("SET LOCAL ROLE p6_service")
         await applyTenantSettings(client)
         tx = await openSession(client, staged)

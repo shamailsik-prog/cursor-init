@@ -17,6 +17,21 @@ const storage = new AsyncLocalStorage<TenantScope>()
 const SET_TENANT_SQL =
   "SELECT set_config('app.firm_id', $1, true), set_config('app.user_id', $2, true)"
 
+const LOGIN_BYPASS_SQL = `SELECT r.rolsuper OR r.rolbypassrls AS bypass
+  FROM pg_catalog.pg_roles r
+ WHERE r.rolname = session_user`
+
+/**
+ * Right after BEGIN. session_user is the login, before any SET ROLE.
+ * A superuser or BYPASSRLS login can RESET ROLE inside the callback and read every firm.
+ */
+export async function assertTenantLogin(client: pg.PoolClient): Promise<void> {
+  const found = await client.query<{ bypass: boolean }>(LOGIN_BYPASS_SQL)
+  if (!found.rows[0] || found.rows[0].bypass) {
+    throw new Error("tenant session refuses a superuser or BYPASSRLS login")
+  }
+}
+
 const TENANT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 
 function requiredId(value: string, label: "firm" | "user"): string {
@@ -49,9 +64,9 @@ export async function applyTenantSettings(client: pg.PoolClient): Promise<void> 
 
 /**
  * One transaction as app_runtime. Pass p6_service only for a master write.
- * Omitting the role still switches to app_runtime, so a superuser pool cannot
- * keep a role that bypasses row security. The role name is a fixed choice,
- * never a caller string.
+ * The login is refused when it is a superuser or has BYPASSRLS, before SET ROLE,
+ * so the callback cannot RESET ROLE back to a login that bypasses row security.
+ * The role name is a fixed choice, never a caller string.
  */
 export async function withTenantTransaction<T>(
   pool: pg.Pool,
@@ -63,6 +78,7 @@ export async function withTenantTransaction<T>(
     const client = await pool.connect()
     try {
       await client.query("BEGIN")
+      await assertTenantLogin(client)
       if (role === "p6_service") await client.query("SET LOCAL ROLE p6_service")
       else await client.query("SET LOCAL ROLE app_runtime")
       await applyTenantSettings(client)

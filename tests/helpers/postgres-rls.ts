@@ -5,8 +5,10 @@
  * Local: SIKANDER_POSTGRES_URL=postgresql://USER@127.0.0.1:5432/postgres npm run test:postgres-ddl
  * Synthetic firms only. This file does not print the connection string.
  */
+import { spawnSync } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import pg from "pg"
@@ -428,48 +430,23 @@ export function registerPostgresRlsSuite(postgresUrl: string | undefined): void 
       expect(still.rows[0]).toEqual({ rls: true, forced: true })
     })
 
-    it("applies the firm policy through the server transaction helper and the master store", async () => {
-        const pool = new pg.Pool({ ...configFor(postgresUrl!, database), max: 1 })
+    it("refuses a superuser login before any tenant statement", async () => {
+      const pool = new pg.Pool({ ...configFor(postgresUrl!, database), max: 1 })
       try {
-        const inserted = await withTenantTransaction(
-          pool,
-          { firmId: "firmA", userId: "userA" },
-          async (client) => {
-            const result = await client.query(
-              `INSERT INTO firm_feature_overrides (firm_id, flag, enabled)
-               VALUES ('firmA', 'L18_TEMPLATE_EXAMPLE', true)
-               RETURNING firm_id`,
-            )
-            return result.rows[0]?.firm_id
-          },
-        )
-        expect(inserted).toBe("firmA")
         await expect(
-          withTenantTransaction(
-            pool,
-            { firmId: "firmA", userId: "userA" },
-            async (client) => {
-              await client.query(
-                `INSERT INTO firm_feature_overrides (firm_id, flag, enabled)
-                 VALUES ('firmB', 'L18_TEMPLATE_EXAMPLE', false)`,
-              )
-            },
-          ),
-        ).rejects.toMatchObject({ code: "42501" })
-
+          withTenantTransaction(pool, { firmId: "firmA", userId: "userA" }, async () => "ran"),
+        ).rejects.toThrow(/superuser or BYPASSRLS/)
         const store = createPgMasterStore(pool)
-        const row = proposalRow(randomUUID(), "firmA")
-        await runWithTenant({ firmId: "firmA", userId: "userA" }, () => store.insertProposal(row))
-        const hidden = await runWithTenant({ firmId: "firmB", userId: "userB" }, () => store.getProposal(row.id))
-        expect(hidden).toBeNull()
-        const shown = await runWithTenant({ firmId: "firmA", userId: "userA" }, () => store.getProposal(row.id))
-        expect(shown?.firmId).toBe("firmA")
-        await expect(store.insertProposal(proposalRow(randomUUID(), "firmA"))).rejects.toThrow(/row-level security/)
+        await expect(
+          runWithTenant({ firmId: "firmA", userId: "userA" }, () => store.insertProposal(proposalRow(randomUUID(), "firmA"))),
+        ).rejects.toThrow(/superuser or BYPASSRLS/)
       } finally {
         await pool.end()
       }
     })
   })
+
+  provisionedLoginSuite(postgresUrl, suite)
 }
 
 async function setTenant(admin: pg.Client, firmId: string, userId: string): Promise<void> {
@@ -592,4 +569,247 @@ async function seed(
      VALUES ($1, 'RLS probe v State', 'privileged', 'promoted')`,
     [ids.judgmentId],
   )
+}
+
+function provisionedLoginSuite(postgresUrl: string | undefined, suite: typeof describe | typeof describe.skip): void {
+  suite("provisioned app login", () => {
+    const stamp = randomBytes(4).toString("hex")
+    const database = `rls_login_${stamp}`
+    const appUser = `rlsapp_${stamp}`
+    const migrateUser = `rlsmig_${stamp}`
+    const appPassword = randomBytes(24).toString("hex")
+    const migratePassword = randomBytes(24).toString("hex")
+    const proposalB = randomUUID()
+    let admin: pg.Client
+    let directory = ""
+
+    beforeAll(async () => {
+      const maintenance = maintenanceDatabase(postgresUrl!)
+      const bootstrap = new pg.Client({ ...configFor(postgresUrl!, maintenance), connectionTimeoutMillis: 10_000 })
+      await bootstrap.connect()
+      await bootstrap.query(`CREATE DATABASE ${quoteIdent(database)}`)
+      await bootstrap.end()
+      admin = new pg.Client({ ...configFor(postgresUrl!, database), connectionTimeoutMillis: 10_000 })
+      await admin.connect()
+      const files = fs.readdirSync(DDL_DIR).filter((name) => name.endsWith(".sql")).sort()
+      for (const file of files) {
+        await admin.query(fs.readFileSync(path.join(DDL_DIR, file), "utf8"))
+      }
+      await admin.query(fs.readFileSync(path.join(DDL_DIR, "013_row_level_security.sql"), "utf8"))
+      directory = fs.mkdtempSync(path.join(os.tmpdir(), "rls-login-"))
+      const appFile = path.join(directory, "app")
+      const migrateFile = path.join(directory, "migrate")
+      fs.writeFileSync(appFile, `${appPassword}\n`, { mode: 0o600 })
+      fs.writeFileSync(migrateFile, `${migratePassword}\n`, { mode: 0o600 })
+      const parsed = parseConnection(postgresUrl!)
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        POSTGRES_USER: parsed.user ?? "postgres",
+        POSTGRES_DB: database,
+        APP_DB_USER: appUser,
+        MIGRATE_DB_USER: migrateUser,
+        APP_DB_PASSWORD_FILE: appFile,
+        MIGRATE_DB_PASSWORD_FILE: migrateFile,
+      }
+      if (parsed.host) env.PGHOST = parsed.host
+      else delete env.PGHOST
+      if (parsed.port) env.PGPORT = String(parsed.port)
+      else delete env.PGPORT
+      if (parsed.password) env.PGPASSWORD = parsed.password
+      else delete env.PGPASSWORD
+      delete env.POSTGRES_PASSWORD
+      const result = spawnSync("bash", [path.join(process.cwd(), "corpus_service/docker/postgres/provision-roles.sh")], {
+        env,
+        encoding: "utf8",
+      })
+      if (result.status !== 0) {
+        throw new Error(`provision-roles exited ${result.status}`)
+      }
+      await admin.query("BEGIN")
+      await admin.query(
+        `INSERT INTO firm_decisions_register (firm_id, decision_key, decision_value, effective_from, decided_by)
+         VALUES ('firmA', 'seat', 'karachi', DATE '2026-01-01', 'userA')`,
+      )
+      await admin.query(
+        `INSERT INTO firm_decisions_register (firm_id, decision_key, decision_value, effective_from, decided_by)
+         VALUES ('firmB', 'seat', 'lahore', DATE '2026-01-01', 'userB')`,
+      )
+      await admin.query("SET LOCAL ROLE p6_service")
+      await setTenant(admin, "firmB", "userB")
+      await admin.query(
+        `INSERT INTO change_proposals
+           (id, firm_id, source_module, classification, change_class, partition, entry_key, payload, proposed_by, status)
+         VALUES ($1, 'firmB', 'rls-test', 'internal', 'cosmetic', 'mutable', 'clause.b', '{}', 'userB', 'pending')`,
+        [proposalB],
+      )
+      await admin.query("COMMIT")
+    }, 180_000)
+
+    afterAll(async () => {
+      if (directory) fs.rmSync(directory, { recursive: true, force: true })
+      await admin?.end().catch(() => undefined)
+      const maintenance = maintenanceDatabase(postgresUrl!)
+      const drop = new pg.Client({ ...configFor(postgresUrl!, maintenance), connectionTimeoutMillis: 10_000 })
+      await drop.connect()
+      await drop.query(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+        [database],
+      )
+      await drop.query(`DROP DATABASE IF EXISTS ${quoteIdent(database)}`)
+      await drop.query(`DROP ROLE IF EXISTS ${quoteIdent(appUser)}`)
+      await drop.query(`DROP ROLE IF EXISTS ${quoteIdent(migrateUser)}`)
+      await drop.end()
+    })
+
+    function loginPool(): pg.Pool {
+      const url = parseConnection(postgresUrl!)
+      url.database = database
+      url.user = appUser
+      url.password = appPassword
+      return new pg.Pool({ ...configFor(toConnectionString(url), database), max: 1, connectionTimeoutMillis: 10_000 })
+    }
+
+    it("keeps firm B hidden when the login resets its role", async () => {
+      const pool = loginPool()
+      try {
+        const visible = await withTenantTransaction(
+          pool,
+          { firmId: "firmA", userId: "userA" },
+          async (client) => {
+            await client.query("RESET ROLE")
+            const afterReset = await client.query<{ firm: string }>(
+              `SELECT firm_id AS firm FROM firm_decisions_register ORDER BY firm_id`,
+            )
+            await client.query(`SET LOCAL ROLE ${quoteIdent(appUser)}`)
+            const afterLogin = await client.query<{ n: number }>(
+              `SELECT count(*)::int AS n FROM firm_decisions_register WHERE firm_id = 'firmB'`,
+            )
+            return { firms: afterReset.rows.map((row) => row.firm), hidden: afterLogin.rows[0]?.n }
+          },
+        )
+        expect(visible.firms).toEqual(["firmA"])
+        expect(visible.hidden).toBe(0)
+      } finally {
+        await pool.end()
+      }
+    })
+
+    it("does not leak a transaction-local tenant setting onto the next checkout", async () => {
+      const pool = loginPool()
+      try {
+        await withTenantTransaction(pool, { firmId: "firmA", userId: "userA" }, async (client) => {
+          const set = await client.query<{ v: string }>(`SELECT current_setting('app.firm_id', true) AS v`)
+          expect(set.rows[0]?.v).toBe("firmA")
+        })
+        const client = await pool.connect()
+        try {
+          const leaked = await client.query<{ v: string | null }>(`SELECT current_setting('app.firm_id', true) AS v`)
+          expect(leaked.rows[0]?.v ?? "").toBe("")
+          await client.query("BEGIN")
+          await client.query(`SELECT set_config('app.firm_id', 'firmA', false)`)
+          await client.query("COMMIT")
+        } finally {
+          client.release()
+        }
+        const again = await pool.connect()
+        try {
+          const stayed = await again.query<{ v: string | null }>(`SELECT current_setting('app.firm_id', true) AS v`)
+          expect(stayed.rows[0]?.v).toBe("firmA")
+          await again.query(`SELECT set_config('app.firm_id', '', false)`)
+        } finally {
+          again.release()
+        }
+      } finally {
+        await pool.end()
+      }
+    })
+
+    it("rejects a firm write when the user id is blank and keeps flags read-only", async () => {
+      const pool = loginPool()
+      const client = await pool.connect()
+      try {
+        await client.query("BEGIN")
+        await client.query("SET LOCAL ROLE app_runtime")
+        await client.query(`SELECT set_config('app.firm_id', 'firmA', true), set_config('app.user_id', '', true)`)
+        await client.query("SAVEPOINT blank_user")
+        await expect(
+          client.query(
+            `INSERT INTO firm_decisions_register (firm_id, decision_key, decision_value, effective_from, decided_by)
+             VALUES ('firmA', 'blank', 'no', DATE '2026-01-01', 'userA')`,
+          ),
+        ).rejects.toMatchObject({ code: "42501" })
+        await client.query("ROLLBACK TO SAVEPOINT blank_user")
+        const closed = await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM feature_flags`)
+        expect(closed.rows[0]?.n).toBe(0)
+        await client.query(`SELECT set_config('app.user_id', 'userA', true)`)
+        const open = await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM feature_flags`)
+        expect(open.rows[0]?.n).toBeGreaterThan(0)
+        await client.query("SAVEPOINT flag_write")
+        await expect(
+          client.query(
+            `INSERT INTO feature_flags (flag, description, layer) VALUES ('RLS_PROBE_FLAG', 'synthetic', 'L18')`,
+          ),
+        ).rejects.toMatchObject({ code: "42501" })
+        await client.query("ROLLBACK TO SAVEPOINT flag_write")
+        await client.query("ROLLBACK")
+      } finally {
+        client.release()
+        await pool.end()
+      }
+    })
+
+    it("does not grant the runtime role the shared corpus and rejects a cross-firm reference", async () => {
+      const privilege = await admin.query<{ judgment: boolean; broad: boolean }>(
+        `SELECT has_table_privilege('app_runtime', 'public.judgment', 'SELECT') AS judgment,
+                EXISTS (
+                  SELECT 1
+                    FROM pg_policy pol
+                    JOIN pg_class c ON c.oid = pol.polrelid
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                   WHERE n.nspname = 'public'
+                     AND c.relname IN (
+                       'feature_flags', 'firm_feature_overrides', 'firm_decisions_register', 'idempotency_keys',
+                       'change_proposals', 'master_versions', 'master_knowledge'
+                     )
+                     AND pol.polpermissive
+                     AND (
+                       pol.polqual IS NULL
+                       OR pg_get_expr(pol.polqual, pol.polrelid) IN ('true', '(true)')
+                       OR pg_get_expr(pol.polwithcheck, pol.polrelid) IN ('true', '(true)')
+                     )
+                ) AS broad`,
+      )
+      expect(privilege.rows[0]).toEqual({ judgment: false, broad: false })
+      const pool = loginPool()
+      try {
+        await expect(
+          withTenantTransaction(
+            pool,
+            { firmId: "firmA", userId: "userA" },
+            async (client) => {
+              await client.query("SET LOCAL ROLE p6_service")
+              await client.query(
+                `INSERT INTO master_versions
+                   (id, firm_id, proposal_id, version_no, action, diff, snapshot, author_id, author_kind)
+                 VALUES ($1, 'firmA', $2, 1, 'apply', '{}', '{}', 'userA', 'system')`,
+                [randomUUID(), proposalB],
+              )
+            },
+            "p6_service",
+          ),
+        ).rejects.toMatchObject({ code: "23503" })
+      } finally {
+        await pool.end()
+      }
+    })
+  })
+}
+
+function toConnectionString(parsed: ReturnType<typeof parseConnection>): string {
+  const host = parsed.host ?? "127.0.0.1"
+  const port = parsed.port ?? 5432
+  const user = encodeURIComponent(parsed.user ?? "")
+  const password = encodeURIComponent(parsed.password ?? "")
+  const auth = password ? `${user}:${password}` : user
+  return `postgresql://${auth}@${host}:${port}/${parsed.database ?? "postgres"}`
 }
