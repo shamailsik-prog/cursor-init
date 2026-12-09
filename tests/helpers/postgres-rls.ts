@@ -442,7 +442,6 @@ export function registerPostgresRlsSuite(postgresUrl: string | undefined): void 
             )
             return result.rows[0]?.firm_id
           },
-          "app_runtime",
         )
         expect(inserted).toBe("firmA")
         await expect(
@@ -455,7 +454,6 @@ export function registerPostgresRlsSuite(postgresUrl: string | undefined): void 
                  VALUES ('firmB', 'L18_TEMPLATE_EXAMPLE', false)`,
               )
             },
-            "app_runtime",
           ),
         ).rejects.toMatchObject({ code: "42501" })
 

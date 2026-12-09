@@ -109,9 +109,9 @@ describe("tenant session on the Postgres path", () => {
     expect(tenantCalls(calls)[0]?.params).toEqual(["", ""])
   })
 
-  it("sets the runtime role and the same parameters for a tenant transaction", async () => {
+  it("defaults a tenant transaction to app_runtime", async () => {
     const { pool, calls } = recordingPool()
-    await withTenantTransaction(pool, { firmId: "firmB", userId: "userB" }, async () => undefined, "app_runtime")
+    await withTenantTransaction(pool, { firmId: "firmB", userId: "userB" }, async () => undefined)
     expect(calls.map((call) => call.sql)).toEqual([
       "BEGIN",
       "SET LOCAL ROLE app_runtime",
@@ -119,6 +119,13 @@ describe("tenant session on the Postgres path", () => {
       "COMMIT",
     ])
     expect(tenantCalls(calls)[0]?.params).toEqual(["firmB", "userB"])
+  })
+
+  it("uses p6_service only when that role is requested", async () => {
+    const { pool, calls } = recordingPool()
+    await withTenantTransaction(pool, { firmId: "firmB", userId: "userB" }, async () => undefined, "p6_service")
+    expect(calls[1]?.sql).toBe("SET LOCAL ROLE p6_service")
+    expect(calls.some((call) => call.sql === "SET LOCAL ROLE app_runtime")).toBe(false)
   })
 
   it("refuses a tenant id that is blank", async () => {

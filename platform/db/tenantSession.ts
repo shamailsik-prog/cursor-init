@@ -48,21 +48,23 @@ export async function applyTenantSettings(client: pg.PoolClient): Promise<void> 
 }
 
 /**
- * One transaction as the runtime role (or p6_service for master writes).
- * The role name is a fixed choice, never a caller string.
+ * One transaction as app_runtime. Pass p6_service only for a master write.
+ * Omitting the role still switches to app_runtime, so a superuser pool cannot
+ * keep a role that bypasses row security. The role name is a fixed choice,
+ * never a caller string.
  */
 export async function withTenantTransaction<T>(
   pool: pg.Pool,
   scope: TenantScope,
   fn: (client: pg.PoolClient) => Promise<T>,
-  role?: "app_runtime" | "p6_service",
+  role: "app_runtime" | "p6_service" = "app_runtime",
 ): Promise<T> {
   return runWithTenant(scope, async () => {
     const client = await pool.connect()
     try {
       await client.query("BEGIN")
-      if (role === "app_runtime") await client.query("SET LOCAL ROLE app_runtime")
-      else if (role === "p6_service") await client.query("SET LOCAL ROLE p6_service")
+      if (role === "p6_service") await client.query("SET LOCAL ROLE p6_service")
+      else await client.query("SET LOCAL ROLE app_runtime")
       await applyTenantSettings(client)
       const result = await fn(client)
       await client.query("COMMIT")
