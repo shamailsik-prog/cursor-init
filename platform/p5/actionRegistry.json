@@ -2835,7 +2835,7 @@
     },
     {
       "file": "functions/src/d5/ops.ts",
-      "line": 51,
+      "line": 58,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",

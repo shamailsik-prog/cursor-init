@@ -172,10 +172,14 @@ describe("PgStatuteLibrary (Module 22)", () => {
     await db.admin.query(`GRANT SELECT ON public.judgment TO "${role}"`)
     try {
       const lib = library()
-      await expect(lib.listStatutes({ limit: 10 })).rejects.toMatchObject({
-        name: "StatuteLibraryUnavailableError",
-        reason: "wrong_role",
-      })
+      const err = await lib.listStatutes({ limit: 10 }).then(
+        () => {
+          throw new Error("expected wrong_role")
+        },
+        (e: unknown) => e
+      )
+      expect(err).toBeInstanceOf(StatuteLibraryUnavailableError)
+      expect(err).toMatchObject({ reason: "wrong_role" })
     } finally {
       await db.admin.query(`REVOKE SELECT ON public.judgment FROM "${role}"`)
     }

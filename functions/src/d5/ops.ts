@@ -9,7 +9,7 @@ import { adminDb } from "../admin"
 import { HttpError } from "../http/errors"
 import type { Caller } from "../p5/auth"
 import { checkPermission } from "../p5/permission"
-import { isSafeDocId, type CallAudit, type Data, type FirmOperation } from "../p5/common"
+import { isSafeDocId, type Data, type FirmOperation } from "../p5/common"
 import { diffSectionRecord, isIsoDate, viewSection } from "./asAt"
 import { getStatuteLibrary, StatuteLibraryUnavailableError } from "./statuteLibrary"
 import { buildStatuteTree } from "./statuteTree"
@@ -262,17 +262,15 @@ export const pinStatuteSectionOp: FirmOperation<{ pinId: string; sectionId: stri
     const sectionId = parseUuid(data.sectionId)
     const asAt = parseAsAt(data.asAt)
     audit.target = `matters/${matterId}`
-    const matterSnap = await adminDb().collection("matters").doc(matterId).get()
-    const matter = matterSnap.data()
-    if (!matter || matter.firmId !== caller.firmId) throw new HttpError(404, "not_found")
-    const classification = isKnownClassification(matter.classification) ? matter.classification : "confidential"
     const record = await withLibrary((lib) => lib.getSection(sectionId))
     if (!record) throw new HttpError(404, "not_found")
     const pinId = `${matterId}_${sectionId}`
-    await adminDb()
-      .collection(STATUTE_PINS)
-      .doc(pinId)
-      .set({
+    await adminDb().runTransaction(async (tx) => {
+      const matterSnap = await tx.get(adminDb().collection("matters").doc(matterId))
+      const matter = matterSnap.data()
+      if (!matter || matter.firmId !== caller.firmId) throw new HttpError(404, "not_found")
+      const classification = isKnownClassification(matter.classification) ? matter.classification : "confidential"
+      tx.set(adminDb().collection(STATUTE_PINS).doc(pinId), {
         firmId: caller.firmId,
         matterId,
         sectionId,
@@ -283,7 +281,8 @@ export const pinStatuteSectionOp: FirmOperation<{ pinId: string; sectionId: stri
         createdAt: FieldValue.serverTimestamp(),
         classification,
       })
-    await audit.allow()
+      await audit.stage(tx, "allow", "ok")
+    })
     return { pinId, sectionId, matterId }
   },
 }
