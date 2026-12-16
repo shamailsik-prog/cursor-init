@@ -1,0 +1,148 @@
+import { readFileSync } from "node:fs"
+import { describe, expect, it } from "vitest"
+import { evaluateFence, haversineMeters } from "@/lib/court-presence/geo"
+import { COURT_PRESENCE_TRANSPORT } from "@/lib/court-presence/collections"
+import {
+  calendarOf,
+  coverageOf,
+  visitsFromLogs,
+  type AppearanceFact,
+  type AttendanceFact,
+} from "@/lib/court-presence/report"
+import { daySpan, durationMins, pktDayKey, pktDayStartMs } from "@/lib/court-presence/time"
+import { decide, type DecisionCaller, type DecisionMatter } from "@/platform/p5/permissionDecision"
+
+const IN = Date.parse("2026-07-07T04:42:00.000Z")
+const OUT = Date.parse("2026-07-07T08:15:00.000Z")
+
+function fact(partial: Partial<AttendanceFact> & Pick<AttendanceFact, "logId" | "kind" | "atMs">): AttendanceFact {
+  return {
+    advocateId: "adv",
+    initials: "SS",
+    courtKey: "city-courts",
+    court: "City Courts",
+    source: "geofence",
+    disposition: "accepted",
+    visitId: "v1",
+    casesAttended: [],
+    flagged: false,
+    correctsLogId: null,
+    correctedAtMs: null,
+    ...partial,
+  }
+}
+
+function hearing(partial: Partial<AppearanceFact> & Pick<AppearanceFact, "appearanceId">): AppearanceFact {
+  return {
+    matterId: "m1",
+    court: "City Courts",
+    bench: "SB-I",
+    dayKey: "2026-07-07",
+    scheduledAt: "2026-07-07T04:30:00.000Z",
+    briefHolderId: "holder",
+    briefHolderInitials: "SS",
+    appearedById: null,
+    appearedByInitials: null,
+    outcome: null,
+    ...partial,
+  }
+}
+
+const partner: DecisionCaller = { role: "partner", firmId: "f", clearanceLevel: "internal" }
+const matter: DecisionMatter = { firmId: "f", classification: "internal" }
+
+describe("court presence geometry and diary", () => {
+  it("measures a short northward step and refuses a coarse fix before trusting distance", () => {
+    const metres = haversineMeters({ lat: 24.86, lng: 67 }, { lat: 24.861, lng: 67 })
+    expect(metres).toBeGreaterThan(110)
+    expect(metres).toBeLessThan(112)
+    expect(haversineMeters({ lat: 24.86, lng: 67 }, { lat: 24.86, lng: 67 })).toBe(0)
+    const fence = {
+      lat: 24.87,
+      lng: 67.011,
+      accuracyMeters: 10,
+      centerLat: 24.856,
+      centerLng: 67.011,
+      radiusMeters: 200,
+      accuracyMaxMeters: 50,
+      outOfFence: "reject" as const,
+    }
+    expect(evaluateFence(fence).ok).toBe(false)
+    expect(evaluateFence(fence)).toMatchObject({ code: "outside_geofence" })
+    expect(evaluateFence({ ...fence, accuracyMeters: 80 })).toMatchObject({ ok: false, code: "location_inaccurate", distanceMeters: null })
+    expect(evaluateFence({ ...fence, outOfFence: "flag" })).toMatchObject({ ok: true, disposition: "flagged", flagged: true })
+    expect(evaluateFence({ ...fence, lat: 24.856, lng: 67.011 })).toMatchObject({ ok: true, disposition: "accepted", flagged: false })
+    expect(evaluateFence({ ...fence, lat: 91 })).toMatchObject({ code: "invalid_location" })
+  })
+
+  it("keeps the Pakistan civil day and floors duration", () => {
+    expect(pktDayKey(IN)).toBe("2026-07-07")
+    expect(pktDayKey(Date.parse("2026-07-06T18:30:00.000Z"))).toBe("2026-07-06")
+    expect(pktDayKey(Date.parse("2026-07-06T19:30:00.000Z"))).toBe("2026-07-07")
+    expect(pktDayStartMs("2026-07-07")).toBe(Date.parse("2026-07-06T19:00:00.000Z"))
+    expect(durationMins(IN, OUT)).toBe(213)
+    expect(durationMins(OUT, IN)).toBe(0)
+    expect(daySpan("2026-07-07", "2026-07-08")).toBe(1)
+  })
+
+  it("pairs visits, applies a correction as a new fact, and omits a rejected attempt", () => {
+    const checkIn = fact({ logId: "in", kind: "check_in", atMs: IN })
+    const rejected = fact({ logId: "bad", kind: "check_in", atMs: IN + 1, disposition: "rejected", visitId: null })
+    const checkOut = fact({ logId: "out", kind: "check_out", atMs: OUT })
+    const correction = fact({
+      logId: "fix",
+      kind: "correction",
+      atMs: OUT + 60_000,
+      correctsLogId: "in",
+      correctedAtMs: IN + 5 * 60_000,
+      visitId: "v1",
+    })
+    const visits = visitsFromLogs([checkOut, rejected, correction, checkIn])
+    expect(visits).toHaveLength(1)
+    expect(visits[0]).toMatchObject({ durationMins: 208, corrected: true, inMs: IN + 5 * 60_000 })
+    expect(checkIn.atMs).toBe(IN)
+    expect("lat" in checkIn).toBe(false)
+  })
+
+  it("counts brief-holder coverage separately from who appeared", () => {
+    const rows = [
+      hearing({ appearanceId: "a", appearedById: null }),
+      hearing({ appearanceId: "b", appearedById: "holder", appearedByInitials: "SS", outcome: "Adjourned" }),
+      hearing({ appearanceId: "c", court: "SHC", appearedById: "other", appearedByInitials: "AK", briefHolderId: "holder" }),
+    ]
+    const coverage = coverageOf(rows)
+    expect(coverage.hearings).toBe(3)
+    expect(coverage.uncovered).toBe(1)
+    expect(coverage.byLawyer.find((row) => row.advocateId === "holder")).toMatchObject({
+      asBriefHolder: 3,
+      appeared: 1,
+      briefHeldByOther: 1,
+    })
+    expect(coverage.byCourt.find((row) => row.court === "City Courts")).toMatchObject({ uncovered: 1, withOutcome: 1 })
+    expect(calendarOf(rows)).toEqual([{ date: "2026-07-07", items: rows }])
+  })
+})
+
+describe("court presence permissions", () => {
+  it("keeps clients and accounts off the diary and requires a matter to assign an appearance", () => {
+    expect(decide(partner, "court.appearance.write", matter, true)).toMatchObject({ allow: true })
+    expect(decide(partner, "court.appearance.write", undefined, true).reason).toBe("cross-firm")
+    expect(decide({ ...partner, role: "intern" }, "court.appearance.write", matter, true).reason).toBe("role-not-permitted")
+    expect(decide({ ...partner, role: "client" }, "court.attendance.write", undefined, false).reason).toBe("client-denied")
+    expect(decide({ ...partner, role: "accounts" }, "court.geofence.read", undefined, false).reason).toBe("accounts-register-only")
+    expect(decide({ ...partner, role: "associate" }, "court.geofence.manage", undefined, false).reason).toBe("role-not-permitted")
+    expect(decide(partner, "court.attendance.correct", undefined, false)).toMatchObject({ allow: true })
+    expect(decide(partner, "court.not-a-real-action", matter, true).reason).toBe("unknown-action")
+    expect(decide({ ...partner, role: "associate" }, "court.attendance.write", { firmId: "other", classification: "internal" }, true).reason).toBe("cross-firm")
+  })
+})
+
+describe("court presence source bounds", () => {
+  it("does not send SMS or transmit to a court, and attendance logs are created only", () => {
+    const source = readFileSync("functions/src/d6/courtPresence/ops.ts", "utf8")
+    expect(source.toLowerCase()).not.toMatch(/twilio|whatsapp|sendgrid|\bsms\b/)
+    expect(source).not.toMatch(/COURT_ATTENDANCE_LOGS_COLLECTION\)[\s\S]{0,80}\.(update|delete|set)\(/)
+    expect(source).toContain("tx.create")
+    expect(COURT_PRESENCE_TRANSPORT).toBe("none")
+  })
+})

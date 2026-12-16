@@ -30,6 +30,20 @@ import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDr
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
+import {
+  assignAppearanceOp,
+  checkInOp,
+  checkOutOp,
+  correctAttendanceOp,
+  getAttendanceReportOp,
+  getCoverageStatsOp,
+  getVisitReportOp,
+  listAppearancesOp,
+  listCourtGeofencesOp,
+  recordBriefHolderOp,
+  recordHearingOutcomeOp,
+  upsertCourtGeofenceOp,
+} from "../d6/courtPresence/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
 import type { Route } from "./routerRuntime"
 
@@ -59,6 +73,8 @@ const D4_DRAFTING = "/api/d4/drafting"
 const D4_INTELLIGENCE = "/api/d4/intelligence"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
+/** Module 41 / L2.1 court presence and time-log. Outside /api/d1 so the pinned d1 route count stays put. */
+const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
 
@@ -158,6 +174,18 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_RETENTION}/getDeletionRequest`, getDeletionRequestOp),
   post(`${PLATFORM_RETENTION}/placeLegalHold`, placeLegalHoldOp),
   post(`${PLATFORM_RETENTION}/releaseLegalHold`, releaseLegalHoldOp),
+  post(`${D6_COURT_PRESENCE}/upsertCourtGeofence`, upsertCourtGeofenceOp),
+  get(`${D6_COURT_PRESENCE}/listCourtGeofences`, listCourtGeofencesOp),
+  post(`${D6_COURT_PRESENCE}/assignAppearance`, assignAppearanceOp),
+  post(`${D6_COURT_PRESENCE}/recordBriefHolder`, recordBriefHolderOp),
+  post(`${D6_COURT_PRESENCE}/recordHearingOutcome`, recordHearingOutcomeOp),
+  get(`${D6_COURT_PRESENCE}/listAppearances`, listAppearancesOp),
+  get(`${D6_COURT_PRESENCE}/getCoverageStats`, getCoverageStatsOp),
+  post(`${D6_COURT_PRESENCE}/checkIn`, checkInOp),
+  post(`${D6_COURT_PRESENCE}/checkOut`, checkOutOp),
+  post(`${D6_COURT_PRESENCE}/correctAttendance`, correctAttendanceOp),
+  get(`${D6_COURT_PRESENCE}/getVisitReport`, getVisitReportOp),
+  get(`${D6_COURT_PRESENCE}/getAttendanceReport`, getAttendanceReportOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]

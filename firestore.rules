@@ -976,6 +976,49 @@ service cloud.firestore {
     match /feature_flags/{id}  { allow read: if signedIn() && !isRegisterOnly(); allow write: if false; }
     match /firm_feature_overrides/{id} { allow read: if sameFirm() && !isRegisterOnly(); allow write: if false; }
 
+    // Module 41 / L2.1. The API is the writer (Admin SDK). Client create, update and delete are
+    // false, so an attendance log cannot be edited or removed: a correction is a new log.
+    // Location fixes live in court_attendance_locations and are server-only. They are written
+    // only for a consented geofence check-in or check-out.
+    function courtStaffRead() {
+      return sameFirm() && isStaff() && cleared(resource.data.classification);
+    }
+    function courtMatterReadable() {
+      return resource.data.matterId == null
+        || (memberReader(resource.data.matterId)
+          && notDeleted(resource.data.matterId)
+          && clearedForMatterNow(resource.data.matterId, resource.data.firmId));
+    }
+    match /court_geofences/{id} {
+      allow get, list: if courtStaffRead();
+      allow create, update, delete: if false;
+    }
+    match /court_appearances/{id} {
+      allow get, list: if courtStaffRead()
+        && memberReader(resource.data.matterId)
+        && notDeleted(resource.data.matterId)
+        && clearedForMatterNow(resource.data.matterId, resource.data.firmId);
+      allow create, update, delete: if false;
+    }
+    match /court_attendance_logs/{id} {
+      allow get, list: if courtStaffRead() && courtMatterReadable();
+      allow create, update, delete: if false;
+    }
+    match /court_visits/{id} {
+      allow get, list: if courtStaffRead() && courtMatterReadable();
+      allow create, update, delete: if false;
+    }
+    match /court_presence_events/{id} {
+      allow get, list: if courtStaffRead();
+      allow create, update, delete: if false;
+    }
+    match /court_attendance_locations/{id} {
+      allow read, write: if false;
+    }
+    match /court_open_visits/{id} {
+      allow read, write: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

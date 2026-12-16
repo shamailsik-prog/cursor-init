@@ -3,6 +3,7 @@ import {
   decide,
   type AiAction,
   type AlertAction,
+  type CourtAction,
   type D1Action,
   type DocTypeAction,
   type DraftAction,
@@ -75,7 +76,7 @@ export async function checkPermission(
  */
 export async function requirePermission(
   caller: Caller,
-  action: FirmAdminAction | D1Action | JobAction | AiAction | DraftAction | DocTypeAction | RetentionAction | AlertAction,
+  action: FirmAdminAction | D1Action | JobAction | AiAction | DraftAction | DocTypeAction | RetentionAction | AlertAction | CourtAction,
   matterId?: string
 ): Promise<void> {
   const decision = await checkPermission(caller, action, matterId)
