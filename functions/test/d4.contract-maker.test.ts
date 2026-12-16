@@ -58,6 +58,17 @@ describe("clause library catalogue", () => {
       }
     }
   })
+
+  it("assembles every contract type's default clauses from common facts only", () => {
+    for (const type of CONTRACT_TYPES) {
+      for (const id of type.defaultClauseTypeIds) {
+        const clause = getClauseType(id)
+        expect(clause, `${type.id}.${id}`).not.toBeNull()
+        const result = renderTemplate(clause!.syntheticBody, clause!.variables, COMMON)
+        expect(result.ok, `${type.id}.${id} ${!result.ok ? result.error.detail : ""}`).toBe(true)
+      }
+    }
+  })
 })
 
 describe("templates engine renderer", () => {

@@ -373,7 +373,7 @@ export async function latestFirmClauseTemplate(
   firmId: string,
   clauseTypeId: string,
   clearance: Classification
-): Promise<{ templateId: string; version: number; body: string; variables: TemplateVariable[] } | null> {
+): Promise<{ templateId: string; version: number; body: string; variables: TemplateVariable[]; clauseTypeId: string | null } | null> {
   const snap = await templates()
     .where("firmId", "==", firmId)
     .where("clauseTypeId", "==", clauseTypeId)
@@ -390,6 +390,7 @@ export async function latestFirmClauseTemplate(
       version: row.currentVersion as number,
       body: ver.body as string,
       variables: Array.isArray(ver.variables) ? (ver.variables as TemplateVariable[]) : [],
+      clauseTypeId: typeof row.clauseTypeId === "string" ? row.clauseTypeId : null,
     }
   }
   return null

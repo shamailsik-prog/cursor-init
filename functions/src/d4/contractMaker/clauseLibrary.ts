@@ -158,9 +158,9 @@ export const CLAUSE_TYPES: readonly ClauseType[] = [
     id: "consideration",
     name: "Consideration",
     description: "Consideration and subject-matter",
-    variables: [...COMMON, v("consideration", true, "Consideration as recorded on the matter")],
+    variables: [...COMMON, v("consideration", false, "Consideration as recorded on the matter")],
     syntheticBody: sample([
-      "In consideration of {{consideration}} and of the mutual covenants in this Agreement, the Parties agree to the terms that follow.",
+      "In consideration of {{#if consideration}}{{consideration}}{{/if}}{{#unless consideration}}the consideration recorded on the matter{{/unless}} and of the mutual covenants in this Agreement, the Parties agree to the terms that follow.",
       "Whether this consideration satisfies the Contract Act 1872 [REQUIRES VERIFICATION] is a question for counsel on the facts.",
     ]),
   },
@@ -168,9 +168,9 @@ export const CLAUSE_TYPES: readonly ClauseType[] = [
     id: "payment",
     name: "Payment",
     description: "Price, timing and method",
-    variables: [...COMMON, v("paymentAmount", true, "Amount"), v("paymentSchedule", false, "Schedule"), v("currency", false, "Currency")],
+    variables: [...COMMON, v("paymentAmount", false, "Amount"), v("paymentSchedule", false, "Schedule"), v("currency", false, "Currency")],
     syntheticBody: sample([
-      "The Second Party shall pay {{#if currency}}{{currency}} {{/if}}{{paymentAmount}} to the First Party.",
+      "The Second Party shall pay {{#if currency}}{{currency}} {{/if}}{{#if paymentAmount}}{{paymentAmount}}{{/if}}{{#unless paymentAmount}}the amount recorded on the matter{{/unless}} to the First Party.",
       "{{#if paymentSchedule}}Payment shall be made in accordance with: {{paymentSchedule}}.{{/if}}{{#unless paymentSchedule}}Payment shall be made on {{effectiveDate}} unless the Parties record a different date in writing.{{/unless}}",
     ]),
   },
@@ -178,8 +178,10 @@ export const CLAUSE_TYPES: readonly ClauseType[] = [
     id: "term",
     name: "Term",
     description: "Duration",
-    variables: [...COMMON, v("termLength", true, "Stated term")],
-    syntheticBody: sample(["This Agreement shall continue for {{termLength}} from {{effectiveDate}} unless terminated earlier in accordance with its terms."]),
+    variables: [...COMMON, v("termLength", false, "Stated term")],
+    syntheticBody: sample([
+      "This Agreement shall continue{{#if termLength}} for {{termLength}}{{/if}} from {{effectiveDate}} unless terminated earlier in accordance with its terms.",
+    ]),
   },
   {
     id: "commencement",
