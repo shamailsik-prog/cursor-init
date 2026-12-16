@@ -402,8 +402,11 @@ service cloud.firestore {
     }
     match /document_shares/{id} {
       // A firm-internal share record. No link, no token. Same read scope as the vault metadata.
+      // documentId is read with a default: a row that omits it denies, and does not throw.
       allow read: if sameFirm() && role() in ['partner', 'associate', 'clerk']
-        && cleared(currentDocumentLabel(resource.data.documentId))
+        && resource.data.get('documentId', '') is string
+        && resource.data.get('documentId', '') != ''
+        && cleared(currentDocumentLabel(resource.data.get('documentId', '')))
         && canAccessScope(resource.data.matterId)
         && clearedForMatterNow(resource.data.matterId, resource.data.firmId)
         && (resource.data.matterId == null || notDeleted(resource.data.matterId));

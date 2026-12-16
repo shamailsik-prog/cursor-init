@@ -21,6 +21,8 @@ Rules for this file:
   gate CI/build/emulator/test tooling (`firebase-tools`, `vitest`, and their
   transitive trees) that still runs with repository credentials.
 
+Re-checked 2026-12-16: dev `vite` override 7.3.7 → 7.3.8 on root and `functions/` (GHSA-p4f5-76q4-ffq7, dev-server RCE, versions 7.0.0–7.3.7). Fixed, not listed. The allowlist stays empty.
+
 Re-checked 2026-12-04 (C-05): the allowlist stays empty. The high and critical advisories that appeared after the 2026-11-15 re-check are fixed by upgrades, not listed.
 
 - Root `firebase-admin` 14.5.0 -> 14.5.1. `functions/` `firebase-admin` 13.10.0 -> 14.5.1. `firebase-functions` 6.6.0 declares a peer of `firebase-admin` `^11.10.0 || ^12.0.0 || ^13.0.0` only, so `functions/` moves to `firebase-functions` 7.4.0, which adds `^14.0.0` to that peer and is the version the root app already locks. That SDK depends on `@types/express` `^5`, so `functions/` moves its direct `@types/express` from `^4.17.25` to `^5.0.0`; two copies made `Request` and `Response` incompatible. `logger.error` in 7.4.0 still rewrites a string-first ERROR line into a stack trace, which is the behaviour `functions/src/log.ts` already accounts for.
