@@ -5,6 +5,7 @@ import {
   escapeLikePattern,
   judgmentVisible,
   memoryLawLibrarySource,
+  type MemoryStatuteSectionVersion,
   parseBrowseQuery,
   parseRelatedQuery,
   registerLawLibraryLinks,
@@ -26,7 +27,9 @@ describe("law library (Module 34)", () => {
   })
 
   it("escapes LIKE metacharacters and builds clearance label lists", () => {
-    expect(escapeLikePattern("100%_")).toBe("100\\%\\_")
+    expect(escapeLikePattern("100%_")).toBe("100!%!_")
+    expect(escapeLikePattern("a\\b")).toBe("a!\\b")
+    expect(escapeLikePattern("!")).toBe("!!")
     expect(classificationsAtOrBelow(1)).toEqual(["public", "internal"])
   })
 
@@ -40,7 +43,7 @@ describe("law library (Module 34)", () => {
     const store = newStore()
     const sectionId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     const judgmentId = "ffffffff-1111-2222-3333-444444444444"
-    store.sectionVersions.push({
+    const sectionRow: MemoryStatuteSectionVersion = {
       sectionId,
       versionNo: 1,
       effectiveFrom: "2099-01-01",
@@ -50,7 +53,8 @@ describe("law library (Module 34)", () => {
       statuteId: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
       jurisdiction: "Fixture-Federal",
       sectionTitle: "§ 42 fixture",
-    })
+    }
+    store.sectionVersions.push(sectionRow)
     store.judgments.set(judgmentId, {
       id: judgmentId,
       title: "Synthetic appeal 2099-B",

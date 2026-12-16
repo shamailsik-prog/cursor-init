@@ -19,11 +19,14 @@ test("law library console: browse screen loads after sign-in", async ({ page }) 
   await expect(page.getByRole("button", { name: "Browse statutes" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Law library" })).toBeVisible()
 
-  await page.goto("/library/statutes/ppc-1860%2Fs302")
-  await expect(page.getByRole("heading", { name: "Statute section" })).toBeVisible()
-  await expect(page.locator("code")).toContainText("ppc-1860")
+  const syntheticStatuteId = "e2e-synthetic-statute-2099-s99"
+  const syntheticCitationId = "e2e-synthetic-judgment-2099-a1"
 
-  await page.goto("/library/citations/judgment-ppc-302")
+  await page.goto(`/library/statutes/${encodeURIComponent(syntheticStatuteId)}`)
+  await expect(page.getByRole("heading", { name: "Statute section" })).toBeVisible()
+  await expect(page.locator("code")).toContainText(syntheticStatuteId)
+
+  await page.goto(`/library/citations/${encodeURIComponent(syntheticCitationId)}`)
   await expect(page.getByRole("heading", { name: "Citation / judgment" })).toBeVisible()
-  await expect(page.locator("code")).toContainText("judgment-ppc-302")
+  await expect(page.locator("code")).toContainText(syntheticCitationId)
 })

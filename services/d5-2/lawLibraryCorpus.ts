@@ -22,6 +22,12 @@ function refusing(reason: CorpusUnavailableReason): LawLibrarySource {
     async relatedJudgments() {
       throw new CorpusUnavailableError(reason)
     },
+    async sectionExists() {
+      throw new CorpusUnavailableError(reason)
+    },
+    async resolveBookmarkAuthority() {
+      throw new CorpusUnavailableError(reason)
+    },
   }
 }
 
@@ -39,6 +45,8 @@ function logged(source: LawLibrarySource): LawLibrarySource {
   return {
     browse: (q, c) => wrap(() => source.browse(q, c)),
     relatedJudgments: (q, c) => wrap(() => source.relatedJudgments(q, c)),
+    sectionExists: (id) => wrap(() => source.sectionExists(id)),
+    resolveBookmarkAuthority: (ref, c) => wrap(() => source.resolveBookmarkAuthority(ref, c)),
   }
 }
 
@@ -58,6 +66,8 @@ function postgresSource(config: import("@/functions/src/d4/corpusReaderConfig").
   return logged({
     browse: async (q, c) => (await current).browse(q, c),
     relatedJudgments: async (q, c) => (await current).relatedJudgments(q, c),
+    sectionExists: async (id) => (await current).sectionExists(id),
+    resolveBookmarkAuthority: async (ref, c) => (await current).resolveBookmarkAuthority(ref, c),
   })
 }
 

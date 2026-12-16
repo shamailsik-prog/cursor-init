@@ -15,6 +15,7 @@ import {
   type RelatedJudgmentsQuery,
   type RelatedJudgmentsResult,
   LIBRARY_DEFAULT_LIMIT,
+  SQL_LIKE_ESCAPE_CLAUSE,
   statuteHref,
   clearanceMaxRank,
   judgmentVisible,
@@ -31,8 +32,6 @@ export const CONNECT_TIMEOUT_MS = 3000
 export const STATEMENT_TIMEOUT_MS = 8000
 export const IDLE_TIMEOUT_MS = 10000
 export const APPLICATION_NAME = "sikander-d5-law-library"
-
-const LIKE_ESCAPE = ` ESCAPE '\\\\'`
 
 const CLASSIFICATION_RANK_SQL = `CASE j.classification
   WHEN 'public' THEN 0
@@ -120,7 +119,7 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
     }
   }
 
-  private async sectionCitationLinkage(client: pg.PoolClient): Promise<"available" | "unavailable"> {
+  private async corpusHasSectionCitationLinks(client: pg.PoolClient): Promise<boolean> {
     const probe = await client.query<{ ok: boolean }>(
       `SELECT EXISTS (
          SELECT 1 FROM public.v_judgment j
@@ -132,7 +131,31 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
             )
        ) AS ok`
     )
-    return probe.rows[0]?.ok ? "available" : "unavailable"
+    return Boolean(probe.rows[0]?.ok)
+  }
+
+  private async sectionHasCitationLinks(client: pg.PoolClient, sectionId: string): Promise<boolean> {
+    const probe = await client.query<{ ok: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM public.v_judgment j
+          WHERE EXISTS (
+            SELECT 1 FROM jsonb_array_elements(COALESCE(j.statutes_cited, '[]'::jsonb)) elem
+             WHERE elem->>'section_id' = $1 OR elem->>'sectionId' = $1
+          )
+       ) AS ok`,
+      [sectionId]
+    )
+    return Boolean(probe.rows[0]?.ok)
+  }
+
+  private async linkageForSection(
+    client: pg.PoolClient,
+    sectionId: string
+  ): Promise<"available" | "partial" | "unavailable"> {
+    const global = await this.corpusHasSectionCitationLinks(client)
+    if (!global) return "unavailable"
+    const forSection = await this.sectionHasCitationLinks(client, sectionId)
+    return forSection ? "available" : "partial"
   }
 
   async browse(query: LibraryBrowseQuery, clearance: Classification): Promise<LibraryBrowseResult> {
@@ -148,12 +171,14 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
     if (query.actId) where.push(`st.id = ${push(query.actId)}::uuid`)
     if (query.subject) {
       const p = push(`%${escapeLikePattern(query.subject)}%`)
-      where.push(`(st.name ILIKE ${p}${LIKE_ESCAPE} OR COALESCE(st.short_name, '') ILIKE ${p}${LIKE_ESCAPE})`)
+      where.push(
+        `(st.name ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE} OR COALESCE(st.short_name, '') ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE})`
+      )
     }
     if (query.q) {
       const p = push(`%${escapeLikePattern(query.q)}%`)
       where.push(
-        `(ss.section_number ILIKE ${p}${LIKE_ESCAPE} OR COALESCE(ss.current_title, '') ILIKE ${p}${LIKE_ESCAPE} OR st.name ILIKE ${p}${LIKE_ESCAPE})`
+        `(ss.section_number ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE} OR COALESCE(ss.current_title, '') ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE} OR st.name ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE})`
       )
     }
     if (query.cursor) {
@@ -241,7 +266,6 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
     const maxRank = clearanceMaxRank(clearance)
     const limit = query.limit ?? LIBRARY_DEFAULT_LIMIT
     return this.withClient(async (client) => {
-      const linkage = await this.sectionCitationLinkage(client)
       if (!/^[0-9a-f-]{36}$/i.test(query.sectionId)) {
         throw new PublicError("not_found", "not_found", 404)
       }
@@ -251,13 +275,14 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
       if (!sectionHit.rowCount) {
         throw new PublicError("not_found", "not_found", 404)
       }
-      if (linkage === "unavailable") {
+      const linkage = await this.linkageForSection(client, query.sectionId)
+      if (linkage === "unavailable" || linkage === "partial") {
         return {
           sectionId: query.sectionId,
           statuteHref: statuteHref(query.sectionId),
           items: [],
           nextCursor: null,
-          sectionCitationLinkage: "unavailable",
+          sectionCitationLinkage: linkage,
         }
       }
       const params: unknown[] = [query.sectionId, maxRank]
@@ -277,14 +302,14 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
         const escaped = escapeLikePattern(query.courtId)
         const p = push(`%${escaped}%`)
         where.push(
-          `(c.abbreviation ILIKE ${p}${LIKE_ESCAPE} OR c.full_name ILIKE ${p}${LIKE_ESCAPE} OR c.id::text = ${push(query.courtId)})`
+          `(c.abbreviation ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE} OR c.full_name ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE} OR c.id::text = ${push(query.courtId)})`
         )
       }
       if (query.year) where.push(`EXTRACT(YEAR FROM j.decision_date)::int = ${push(query.year)}`)
       if (query.q) {
         const p = push(`%${escapeLikePattern(query.q)}%`)
-        where.push(`(j.case_title ILIKE ${p}${LIKE_ESCAPE} OR EXISTS (
-          SELECT 1 FROM public.v_citation cit WHERE cit.judgment_id = j.id AND cit.citation_text ILIKE ${p}${LIKE_ESCAPE}
+        where.push(`(j.case_title ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE} OR EXISTS (
+          SELECT 1 FROM public.v_citation cit WHERE cit.judgment_id = j.id AND cit.citation_text ILIKE ${p}${SQL_LIKE_ESCAPE_CLAUSE}
         ))`)
       }
       if (query.cursor) {

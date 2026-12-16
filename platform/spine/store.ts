@@ -416,18 +416,12 @@ export type TenancyExternalSessionIdentityBridgeRow = {
   notes: string[]
   updatedAt: number
 }
-
 export interface StatuteSectionVersion {
   sectionId: string
   versionNo: number
   effectiveFrom: string
   effectiveTo: string | null
   text: string
-  /** Optional display metadata for Module 34 memory corpus (synthetic fixtures only). */
-  actName?: string
-  statuteId?: string
-  jurisdiction?: string
-  sectionTitle?: string
 }
 
 export type Judgment = {

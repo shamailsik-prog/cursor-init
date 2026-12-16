@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
-import { registerLawLibraryLinks } from "@/services/d5-2/lawLibrary"
+import { registerLawLibraryLinks, type MemoryStatuteSectionVersion } from "@/services/d5-2/lawLibrary"
 import { resetLawLibrarySourceForTests } from "@/services/d5-2/lawLibraryCorpus"
 import { apiCall, viaApi } from "./api"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
@@ -22,7 +22,7 @@ describeEmu("D5 law library (Module 34)", () => {
     judgmentId = randomUUID()
     privilegedJudgmentId = randomUUID()
     const store = getRuntimeStore()
-    store.sectionVersions.push({
+    const sectionRow: MemoryStatuteSectionVersion = {
       sectionId,
       versionNo: 1,
       effectiveFrom: "2099-01-01",
@@ -32,7 +32,8 @@ describeEmu("D5 law library (Module 34)", () => {
       statuteId: randomUUID(),
       jurisdiction: "Fixture-Annex",
       sectionTitle: "§ 99 fixture",
-    })
+    }
+    store.sectionVersions.push(sectionRow)
     store.judgments.set(judgmentId, {
       id: judgmentId,
       title: "Synthetic appeal 2099-A",
@@ -159,7 +160,7 @@ describeEmu("D5 law library (Module 34)", () => {
     const { token } = await mintIdToken({ firmId, role: "associate", clearanceLevel: "public" })
     const bookmark = viaApi("bookmarkAuthority")
     const base = { firmId, authorityKind: "citation" as const }
-    await expect(bookmark(apiCall(token, { ...base, authorityId: "ppc/s302" }))).rejects.toMatchObject({
+    await expect(bookmark(apiCall(token, { ...base, authorityId: "synthetic-invalid/slug-2099" }))).rejects.toMatchObject({
       status: 404,
       code: "not_found",
     })

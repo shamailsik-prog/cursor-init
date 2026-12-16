@@ -26,7 +26,7 @@ type BrowseBody = {
 }
 
 type RelatedBody = {
-  sectionCitationLinkage?: "available" | "unavailable"
+  sectionCitationLinkage?: "available" | "partial" | "unavailable"
   items?: Array<{
     judgmentId: string
     caseTitle: string
@@ -255,6 +255,12 @@ export default function LawLibraryPage() {
               <p className="text-sm text-muted-foreground">
                 Related judgments are unavailable: the published corpus does not link judgments to statute section ids
                 yet (publication does not populate <code>statutes_cited</code>). This is not an empty docket.
+              </p>
+            ) : null}
+            {relatedLinkage === "partial" ? (
+              <p className="text-sm text-muted-foreground">
+                No published judgments cite this section id in the corpus yet. Other sections do have citation links; this
+                is not proof of an empty docket for this provision.
               </p>
             ) : null}
             <Table>

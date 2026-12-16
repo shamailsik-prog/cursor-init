@@ -1,13 +1,21 @@
 import type { Classification } from "@/platform/p1/types"
 import { CLASSIFICATION_RANKS, classificationRank, isClassification } from "@/platform/p1/types"
 import { PublicError } from "@/platform/http/publicError"
-import type { SpineStore } from "@/platform/spine/store"
+import type { SpineStore, StatuteSectionVersion } from "@/platform/spine/store"
 import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
 
 /**
  * Module 34 — Law Library Viewer (D5-2). Browse promoted statutes from the corpus reader and list judgments
  * that cite or interpret a section, respecting the caller's clearance for judgment classification labels.
  */
+
+/** Optional browse metadata on memory-corpus section rows (kept off platform/spine/store.ts for the spine budget). */
+export type MemoryStatuteSectionVersion = StatuteSectionVersion & {
+  actName?: string
+  statuteId?: string
+  jurisdiction?: string
+  sectionTitle?: string
+}
 
 export const LIBRARY_DEFAULT_LIMIT = 25
 export const LIBRARY_MAX_LIMIT = 100
@@ -70,8 +78,8 @@ export type RelatedJudgmentsResult = {
   statuteHref: string
   items: RelatedJudgmentItem[]
   nextCursor: string | null
-  /** When false, the corpus never links judgments to section ids (statutes_cited is unpopulated in publication). */
-  sectionCitationLinkage: "available" | "unavailable"
+  /** Corpus section→judgment link state for this section (not an empty docket). */
+  sectionCitationLinkage: "available" | "partial" | "unavailable"
 }
 
 export type BookmarkAuthorityRef = {
@@ -103,10 +111,18 @@ export function classificationsAtOrBelow(maxRank: number): Classification[] {
   return (Object.keys(CLASSIFICATION_RANKS) as Classification[]).filter((label) => classificationRank(label) <= maxRank)
 }
 
-/** Escape `%`, `_`, and `\` for SQL `LIKE` / `ILIKE` with `ESCAPE '\\'`. */
+const LIKE_ESCAPE_CHAR = "!"
+
+/** Escape `%`, `_`, `\`, and `!` for SQL `ILIKE … ESCAPE '!'. */
 export function escapeLikePattern(raw: string): string {
-  return raw.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")
+  return raw
+    .replace(/!/g, "!!")
+    .replace(/\\/g, "!\\")
+    .replace(/%/g, "!%")
+    .replace(/_/g, "!_")
 }
+
+export const SQL_LIKE_ESCAPE_CLAUSE = ` ESCAPE '${LIKE_ESCAPE_CHAR}'`
 
 function parseStrictPositiveInt(value: unknown, min: number, max: number): number {
   if (typeof value === "number") {
@@ -236,7 +252,7 @@ function subjectOf(actName: string, shortName: string | null): string {
 
 function memorySections(store: SpineStore): LibrarySectionItem[] {
   const bySection = new Map<string, LibrarySectionItem>()
-  for (const row of store.sectionVersions) {
+  for (const row of store.sectionVersions as MemoryStatuteSectionVersion[]) {
     const sectionId = row.sectionId
     if (bySection.has(sectionId)) continue
     const actName = row.actName
@@ -302,7 +318,30 @@ export function memoryLawLibrarySource(store: SpineStore): LawLibrarySource {
       const maxRank = clearanceMaxRank(clearance)
       const limit = query.limit ?? LIBRARY_DEFAULT_LIMIT
       const linkMap = sectionJudgmentLinks.get(store) ?? new Map()
-      const linked = [...(linkMap.get(query.sectionId) ?? [])]
+      let corpusHasLinks = false
+      for (const ids of linkMap.values()) {
+        if (ids.size > 0) {
+          corpusHasLinks = true
+          break
+        }
+      }
+      const linkedSet = linkMap.get(query.sectionId)
+      const sectionHasLinks = Boolean(linkedSet && linkedSet.size > 0)
+      const linkage: RelatedJudgmentsResult["sectionCitationLinkage"] = !corpusHasLinks
+        ? "unavailable"
+        : sectionHasLinks
+          ? "available"
+          : "partial"
+      if (linkage !== "available") {
+        return {
+          sectionId: query.sectionId,
+          statuteHref: statuteHref(query.sectionId),
+          items: [],
+          nextCursor: null,
+          sectionCitationLinkage: linkage,
+        }
+      }
+      const linked = [...(linkedSet ?? [])]
       let items: RelatedJudgmentItem[] = []
       for (const judgmentId of linked) {
         const j = store.judgments.get(judgmentId)
@@ -338,7 +377,7 @@ export function memoryLawLibrarySource(store: SpineStore): LawLibrarySource {
         statuteHref: statuteHref(query.sectionId),
         items: page,
         nextCursor,
-        sectionCitationLinkage: "available",
+        sectionCitationLinkage: linkage,
       }
     },
     async sectionExists(sectionId) {
