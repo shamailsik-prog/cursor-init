@@ -13,6 +13,38 @@ test("court presence: geofence, appearance, check-in and the daily report", asyn
   if (!email || !password || !matterId) {
     throw new Error("E2E_CONSOLE_EMAIL, E2E_CONSOLE_PASSWORD and E2E_MATTER_ID must be set")
   }
+  await page.addInitScript(() => {
+    const position = {
+      coords: {
+        latitude: 24.856,
+        longitude: 67.011,
+        accuracy: 10,
+        altitude: null,
+        altitudeAccuracy: null,
+        heading: null,
+        speed: null,
+        toJSON() {
+          return this
+        },
+      },
+      timestamp: Date.now(),
+      toJSON() {
+        return this
+      },
+    }
+    Object.defineProperty(navigator, "geolocation", {
+      configurable: true,
+      value: {
+        getCurrentPosition(success: (pos: GeolocationPosition) => void) {
+          success(position as GeolocationPosition)
+        },
+        watchPosition() {
+          return 0
+        },
+        clearWatch() {},
+      },
+    })
+  })
   const leaked: string[] = []
   page.on("request", (req) => {
     const url = req.url().toLowerCase()

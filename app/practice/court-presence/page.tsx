@@ -37,7 +37,7 @@ function readPosition(): Promise<Point> {
           accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 0,
         }),
       () => reject(new Error("unavailable")),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60_000 }
     )
   })
 }
