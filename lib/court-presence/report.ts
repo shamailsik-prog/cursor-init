@@ -34,6 +34,8 @@ export type VisitRow = {
   outMs: number | null
   durationMins: number | null
   source: AttendanceSource
+  /** How the visit was closed. Null while it is still open. */
+  checkOutSource: AttendanceSource | null
   flagged: boolean
   casesAttended: string[]
   corrected: boolean
@@ -71,14 +73,22 @@ function visitFrom(checkIn: EffectiveFact, checkOut: EffectiveFact | null): Visi
     outMs,
     durationMins: outMs === null ? null : durationMins(inMs, outMs),
     source: checkIn.source,
+    checkOutSource: checkOut ? checkOut.source : null,
     flagged: checkIn.flagged || (checkOut?.flagged ?? false),
     casesAttended: [...cases],
     corrected: checkIn.corrected || (checkOut?.corrected ?? false),
   }
 }
 
+function kindRank(kind: AttendanceKind): number {
+  if (kind === "check_in") return 0
+  if (kind === "check_out") return 1
+  return 2
+}
+
+/** Same-millisecond rows stay in one order: check-in, then check-out, then log id. */
 function byTime(a: EffectiveFact, b: EffectiveFact): number {
-  return a.atMs - b.atMs || a.logId.localeCompare(b.logId)
+  return a.atMs - b.atMs || kindRank(a.kind) - kindRank(b.kind) || a.logId.localeCompare(b.logId)
 }
 
 /** Logs with no visit id, paired in time for one advocate at one court. */
@@ -135,7 +145,13 @@ export function visitsFromLogs(logs: readonly AttendanceFact[]): VisitRow[] {
     visits.push(visitFrom(checkIn, checkOut))
   }
   visits.push(...pairLoose(loose))
-  visits.sort((a, b) => (a.inMs ?? 0) - (b.inMs ?? 0) || a.advocateId.localeCompare(b.advocateId) || a.courtKey.localeCompare(b.courtKey))
+  visits.sort(
+    (a, b) =>
+      (a.inMs ?? 0) - (b.inMs ?? 0) ||
+      a.advocateId.localeCompare(b.advocateId) ||
+      a.courtKey.localeCompare(b.courtKey) ||
+      (a.visitId ?? "").localeCompare(b.visitId ?? "")
+  )
   return visits
 }
 

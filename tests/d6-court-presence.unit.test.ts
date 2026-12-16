@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { COURT_LOCATION_RETENTION_DAYS } from "@/lib/court-presence/retention"
 import { describe, expect, it } from "vitest"
 import { evaluateFence, haversineMeters } from "@/lib/court-presence/geo"
 import { COURT_PRESENCE_TRANSPORT } from "@/lib/court-presence/collections"
@@ -73,6 +74,37 @@ describe("court presence geometry and diary", () => {
     expect(evaluateFence({ ...fence, outOfFence: "flag" })).toMatchObject({ ok: true, disposition: "flagged", flagged: true })
     expect(evaluateFence({ ...fence, lat: 24.856, lng: 67.011 })).toMatchObject({ ok: true, disposition: "accepted", flagged: false })
     expect(evaluateFence({ ...fence, lat: 91 })).toMatchObject({ code: "invalid_location" })
+    expect(evaluateFence({ ...fence, lat: 24.856, lng: 67.011, accuracyMeters: 0 })).toMatchObject({ ok: false, code: "invalid_location" })
+  })
+
+  it("accepts a fix sitting on the accuracy threshold and on the fence radius", () => {
+    const center = { lat: 24.856, lng: 67.011 }
+    const point = { lat: center.lat + 0.001, lng: center.lng }
+    const distance = haversineMeters(center, point)
+    const onTheLine = evaluateFence({
+      lat: point.lat,
+      lng: point.lng,
+      accuracyMeters: 50,
+      centerLat: center.lat,
+      centerLng: center.lng,
+      radiusMeters: distance,
+      accuracyMaxMeters: 50,
+      outOfFence: "reject",
+    })
+    expect(distance).toBeGreaterThan(0)
+    expect(onTheLine).toMatchObject({ ok: true, disposition: "accepted", flagged: false })
+    expect(
+      evaluateFence({
+        lat: center.lat,
+        lng: center.lng,
+        accuracyMeters: 50,
+        centerLat: center.lat,
+        centerLng: center.lng,
+        radiusMeters: 200,
+        accuracyMaxMeters: 50,
+        outOfFence: "reject",
+      }).ok
+    ).toBe(true)
   })
 
   it("keeps the Pakistan civil day and floors duration", () => {
@@ -123,6 +155,15 @@ describe("court presence geometry and diary", () => {
     expect(visits.find((row) => row.visitId === "B")).toMatchObject({ inMs: 30 * 60_000, outMs: 40 * 60_000 })
   })
 
+  it("pairs a same-millisecond check-in before a check-out whose id sorts first", () => {
+    const visits = visitsFromLogs([
+      fact({ logId: "m-out", kind: "check_out", atMs: 1_000, visitId: null, source: "manual" }),
+      fact({ logId: "z-in", kind: "check_in", atMs: 1_000, visitId: null }),
+    ])
+    expect(visits).toHaveLength(1)
+    expect(visits[0]).toMatchObject({ outMs: 1_000, checkOutSource: "manual" })
+  })
+
   it("counts brief-holder coverage separately from who appeared", () => {
     const rows = [
       hearing({ appearanceId: "a", appearedById: null }),
@@ -163,5 +204,31 @@ describe("court presence source bounds", () => {
     expect(source).not.toMatch(/COURT_ATTENDANCE_LOGS_COLLECTION\)[\s\S]{0,80}\.(update|delete|set)\(/)
     expect(source).toContain("tx.create")
     expect(COURT_PRESENCE_TRANSPORT).toBe("none")
+  })
+
+  it("keeps location fixes on their own expiring class and deletes appearances with the matter", () => {
+    const policy = JSON.parse(readFileSync("infra/retention/policy.json", "utf8")) as {
+      classes: Record<string, { periodDays: number | null; basis: string; onMatterDeletion: string; periodicAction: string }>
+    }
+    const inventory = JSON.parse(readFileSync("infra/retention/inventory.json", "utf8")) as {
+      profiles: Record<string, { classification: string; retentionClass: string }>
+      stores: Array<{ name: string; profile: string; key: { kind: string; field?: string }; ageField?: { field: string } }>
+    }
+    expect(COURT_LOCATION_RETENTION_DAYS).toBe(90)
+    expect(policy.classes.court_location_fix.periodDays).toBe(COURT_LOCATION_RETENTION_DAYS)
+    expect(policy.classes.court_location_fix.periodicAction).toBe("purge")
+    expect(policy.classes.court_location_fix.basis).toContain("[REQUIRES VERIFICATION]")
+    expect(inventory.profiles.court_location_fix.classification).toContain("[REQUIRES VERIFICATION]")
+    expect(inventory.profiles.court_location_fix.classification).toContain(String(COURT_LOCATION_RETENTION_DAYS))
+    expect(policy.classes.court_presence_record.onMatterDeletion).toBe("purge")
+    const store = (name: string) => inventory.stores.find((row) => row.name === name)
+    expect(store("court_appearances")).toMatchObject({ profile: "court_presence_record", key: { kind: "field", field: "matterId" } })
+    expect(store("court_visits")).toMatchObject({ profile: "court_presence_record", key: { kind: "field", field: "matterId" } })
+    expect(store("court_attendance_locations")).toMatchObject({
+      profile: "court_location_fix",
+      key: { kind: "field", field: "matterId" },
+      ageField: { field: "recordedAt" },
+    })
+    expect(store("court_attendance_logs")?.profile).toBe("audit_trail")
   })
 })

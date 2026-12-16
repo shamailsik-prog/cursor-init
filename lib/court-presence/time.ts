@@ -1,6 +1,12 @@
 /** Pakistan Standard Time is UTC+5 and does not observe daylight saving. */
 export const PKT_OFFSET_MS = 5 * 60 * 60 * 1000
 
+/**
+ * An open visit stops blocking the next check-in after this long.
+ * Operational timeout, not a limitation period.
+ */
+export const OPEN_VISIT_MAX_MS = 18 * 60 * 60 * 1000
+
 export function pktDayKey(ms: number): string {
   const pkt = new Date(ms + PKT_OFFSET_MS)
   const y = pkt.getUTCFullYear()

@@ -96,5 +96,7 @@ test("court presence: geofence, appearance, check-in and the daily report", asyn
   await expect(page.getByTestId("outcome-checkIn")).toHaveAttribute("data-outcome", "recorded", { timeout: 20_000 })
   await page.getByTestId("manual-check-out").click()
   await expect(page.getByTestId("outcome-checkOut")).toHaveAttribute("data-outcome", "recorded", { timeout: 20_000 })
+  await page.getByTestId("load-report").click()
+  await expect(page.getByTestId("visit-row").filter({ hasText: "manual" })).toBeVisible()
   expect(leaked).toEqual([])
 })

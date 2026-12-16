@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { Timestamp, type DocumentData, type Transaction } from "firebase-admin/firestore"
+import { decide } from "@/platform/p5/permissionDecision"
+import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
 import {
   COURT_APPEARANCES_COLLECTION,
   COURT_ATTENDANCE_LOCATIONS_COLLECTION,
@@ -11,8 +13,8 @@ import {
   COURT_VISITS_COLLECTION,
 } from "@/lib/court-presence/collections"
 import { evaluateFence, type FencePolicy } from "@/lib/court-presence/geo"
-import { calendarOf, coverageOf, visitsFromLogs, type AppearanceFact, type AttendanceFact } from "@/lib/court-presence/report"
-import { daySpan, durationMins, isDayKey, pktDayEndMs, pktDayKey, pktDayStartMs } from "@/lib/court-presence/time"
+import { applyCorrections, calendarOf, coverageOf, visitsFromLogs, type AppearanceFact, type AttendanceFact } from "@/lib/court-presence/report"
+import { OPEN_VISIT_MAX_MS, daySpan, durationMins, isDayKey, pktDayEndMs, pktDayKey, pktDayStartMs } from "@/lib/court-presence/time"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Data, FirmOperation, Session } from "../../p5/common"
@@ -22,8 +24,9 @@ import { requirePermission } from "../../p5/permission"
 /**
  * Module 41 Court Presence Tracker and L2.1 time-log, on the HTTP `api` router.
  *
- * Location is written only for a consented geofence check-in or check-out, into
- * `court_attendance_locations`, and no route returns those coordinates.
+ * A location fix is written only for a consented geofence check-in or check-out that
+ * is accepted or flagged, into `court_attendance_locations`. A refused attempt keeps
+ * distance, accuracy and reason, and no coordinates. No route returns coordinates.
  * Attendance logs are created and never updated or deleted; a correction is a new log.
  * Events stay inside the firm (`transmit` is `none`): nothing is sent onward to a phone network or a court.
  */
@@ -60,10 +63,19 @@ function courtKeyOf(value: unknown): string {
   return key
 }
 
-function initialsOf(value: unknown): string {
-  const raw = text(value, 1, 6)
-  if (!raw || !/^[A-Za-z]{1,6}$/.test(raw)) throw bad()
+function profileInitials(user: DocumentData): string {
+  const raw = user.initials
+  if (typeof raw !== "string" || !/^[A-Za-z]{1,6}$/.test(raw)) throw new HttpError(422, "initials_not_on_profile")
   return raw.toUpperCase()
+}
+
+/** A civil timestamp must name its zone (`Z` or a numeric offset). */
+function zonedMs(value: unknown): number {
+  const raw = text(value, 16, 40)
+  if (!raw || !/(?:Z|[+-]\d{2}:\d{2})$/.test(raw)) throw bad()
+  const ms = Date.parse(raw)
+  if (!Number.isFinite(ms)) throw bad()
+  return ms
 }
 
 function finite(value: unknown, min: number, max: number): number {
@@ -120,7 +132,25 @@ async function advocateOf(caller: Session["caller"], data: Data): Promise<{ advo
   const user = (await usersRef().doc(advocateId).get()).data()
   if (!user || user.firmId !== caller.firmId || user.active !== true) throw notFound()
   if (typeof user.role !== "string" || !STAFF.has(user.role)) throw new HttpError(403, "role_not_permitted")
-  return { advocateId, initials: initialsOf(data.initials) }
+  return { advocateId, initials: profileInitials(user) }
+}
+
+/**
+ * A geofence fix is the caller's own position. An entry for someone else is manual,
+ * flagged, and stored with no coordinates. The actor is the caller, not the subject.
+ */
+function asSelfOrProxy(callerUid: string, advocateId: string, decision: MoveDecision): MoveDecision {
+  if (advocateId === callerUid) return decision
+  if (decision.source !== "manual") throw new HttpError(422, "proxy_requires_manual")
+  return {
+    source: "manual",
+    disposition: "flagged",
+    flagged: true,
+    distanceMeters: null,
+    accuracyMeters: null,
+    location: null,
+    code: null,
+  }
 }
 
 type GeofenceRow = {
@@ -170,6 +200,7 @@ type MoveDecision = {
   disposition: "accepted" | "flagged" | "rejected"
   flagged: boolean
   distanceMeters: number | null
+  accuracyMeters: number | null
   location: { lat: number; lng: number; accuracyMeters: number } | null
   code: string | null
 }
@@ -178,14 +209,15 @@ function decideMove(data: Data, fence: GeofenceRow | null): MoveDecision {
   if (data.locationConsent !== true) throw new HttpError(422, "location_consent_required")
   const source = data.source
   if (source !== "geofence" && source !== "manual") throw bad()
+  // A manual entry, including one at a court with no fence, is flagged and stores no coordinates.
   if (source === "manual") {
     if (data.gpsUnavailable !== true) throw new HttpError(422, "manual_requires_gps_unavailable")
-    return { source, disposition: "flagged", flagged: true, distanceMeters: null, location: null, code: null }
+    return { source, disposition: "flagged", flagged: true, distanceMeters: null, accuracyMeters: null, location: null, code: null }
   }
   if (!fence) throw new HttpError(422, "geofence_inactive")
   const lat = finite(data.lat, -90, 90)
   const lng = finite(data.lng, -180, 180)
-  const accuracyMeters = finite(data.accuracyMeters, 0, 100_000)
+  const accuracyMeters = finite(data.accuracyMeters, Number.MIN_VALUE, 100_000)
   const verdict = evaluateFence({
     lat,
     lng,
@@ -198,7 +230,15 @@ function decideMove(data: Data, fence: GeofenceRow | null): MoveDecision {
   })
   if (!verdict.ok && verdict.code === "invalid_location") throw bad()
   if (!verdict.ok && verdict.code === "location_inaccurate") {
-    return { source, disposition: "rejected", flagged: true, distanceMeters: null, location: { lat, lng, accuracyMeters }, code: "location_inaccurate" }
+    return {
+      source,
+      disposition: "rejected",
+      flagged: true,
+      distanceMeters: null,
+      accuracyMeters,
+      location: null,
+      code: "location_inaccurate",
+    }
   }
   if (!verdict.ok) {
     return {
@@ -206,7 +246,8 @@ function decideMove(data: Data, fence: GeofenceRow | null): MoveDecision {
       disposition: "rejected",
       flagged: true,
       distanceMeters: verdict.distanceMeters,
-      location: { lat, lng, accuracyMeters },
+      accuracyMeters,
+      location: null,
       code: "outside_geofence",
     }
   }
@@ -215,6 +256,7 @@ function decideMove(data: Data, fence: GeofenceRow | null): MoveDecision {
     disposition: verdict.disposition,
     flagged: verdict.flagged,
     distanceMeters: verdict.distanceMeters,
+    accuracyMeters,
     location: { lat, lng, accuracyMeters },
     code: null,
   }
@@ -237,10 +279,14 @@ function logDoc(input: {
   at: Timestamp
   dayKey: string
   distanceMeters: number | null
+  accuracyMeters: number | null
+  reason: string | null
   correctsLogId: string | null
   correctedAt: Timestamp | null
   note: string | null
   actorId: string
+  /** Present only when a location fix is stored. */
+  fix: { lat: number; lng: number; accuracyMeters: number } | null
 }) {
   return {
     firmId: input.firmId,
@@ -259,12 +305,17 @@ function logDoc(input: {
     at: input.at,
     dayKey: input.dayKey,
     distanceMeters: input.distanceMeters,
+    accuracyMeters: input.accuracyMeters,
+    reason: input.reason,
     correctsLogId: input.correctsLogId,
     correctedAt: input.correctedAt,
     note: input.note,
-    consent: { granted: true, purpose: CONSENT_PURPOSE, at: input.at },
+    ...(input.fix
+      ? { consent: { granted: true, purpose: CONSENT_PURPOSE, at: input.at, grantedBy: input.actorId } }
+      : {}),
     immutable: true,
     classification: CLASSIFICATION,
+    actorId: input.actorId,
     createdBy: input.actorId,
     createdAt: input.at,
   }
@@ -322,6 +373,7 @@ function visitView(row: ReturnType<typeof visitsFromLogs>[number]) {
     flagged: row.flagged,
     casesAttended: row.casesAttended,
     corrected: row.corrected,
+    checkOutSource: row.checkOutSource,
   }
 }
 
@@ -361,6 +413,91 @@ async function logsForVisit(firmId: string, visitId: string): Promise<Attendance
     .limit(MAX_ROWS)
     .get()
   return snap.docs.map((doc) => factOf(doc.id, doc.data()))
+}
+
+/** Check-outs that fall after the civil day, still scoped to this firm. */
+async function logsForVisits(firmId: string, visitIds: readonly string[]): Promise<AttendanceFact[]> {
+  const ids = [...new Set(visitIds.filter((id) => id !== ""))]
+  const found: AttendanceFact[] = []
+  for (let i = 0; i < ids.length; i += IN_QUERY) {
+    const chunk = ids.slice(i, i + IN_QUERY)
+    const snap = await col(COURT_ATTENDANCE_LOGS_COLLECTION)
+      .where("firmId", "==", firmId)
+      .where("visitId", "in", chunk)
+      .limit(MAX_ROWS)
+      .get()
+    for (const doc of snap.docs) found.push(factOf(doc.id, doc.data()))
+  }
+  return found
+}
+
+function stillOpen(facts: readonly AttendanceFact[]): string[] {
+  const kinds = new Map<string, Set<string>>()
+  for (const fact of facts) {
+    if (!fact.visitId || fact.disposition === "rejected" || fact.kind === "correction") continue
+    const set = kinds.get(fact.visitId) ?? new Set<string>()
+    set.add(fact.kind)
+    kinds.set(fact.visitId, set)
+  }
+  return [...kinds.entries()].filter(([, set]) => set.has("check_in") && !set.has("check_out")).map(([id]) => id)
+}
+
+const READ_CHUNK = 30
+
+/**
+ * The same matter wall as `decide("court.appearance.read")`: same firm, a member,
+ * cleared for the classification, and not tombstoned. A missing or deleted matter is not visible.
+ */
+async function readableMatters(caller: Session["caller"], ids: readonly string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids.filter((id) => id !== ""))]
+  const visible = new Set<string>()
+  const db = adminDb()
+  for (let i = 0; i < unique.length; i += READ_CHUNK) {
+    const chunk = unique.slice(i, i + READ_CHUNK)
+    const [matters, tombs, members] = await Promise.all([
+      db.getAll(...chunk.map((id) => db.collection("matters").doc(id))),
+      db.getAll(...chunk.map((id) => db.collection(MATTER_TOMBSTONES).doc(id))),
+      db.getAll(...chunk.map((id) => db.collection("matter_members").doc(`${id}_${caller.uid}`))),
+    ])
+    chunk.forEach((id, index) => {
+      const data = matters[index].data()
+      const deleted = isTombstoneFor(tombs[index].data(), caller.firmId, id)
+      const matter = data
+        ? { firmId: String(data.firmId ?? ""), classification: data.classification, deleted }
+        : deleted
+          ? { firmId: caller.firmId, classification: tombs[index].data()?.classification, deleted: true }
+          : null
+      const isMember = Boolean(matter && matter.firmId === caller.firmId && !deleted && members[index].exists)
+      const decision = decide(
+        { role: caller.role, firmId: caller.firmId, clearanceLevel: caller.clearanceLevel },
+        "court.appearance.read",
+        matter,
+        isMember
+      )
+      if (decision.allow) visible.add(id)
+    })
+  }
+  return visible
+}
+
+async function visibleAppearances(caller: Session["caller"], items: AppearanceFact[]): Promise<AppearanceFact[]> {
+  const visible = await readableMatters(caller, items.map((item) => item.matterId))
+  return items.filter((item) => visible.has(item.matterId))
+}
+
+async function visibleVisits<T extends { casesAttended: readonly string[] }>(caller: Session["caller"], visits: T[]): Promise<T[]> {
+  const visible = await readableMatters(caller, visits.flatMap((visit) => visit.casesAttended))
+  const kept: T[] = []
+  for (const visit of visits) {
+    if (visit.casesAttended.length === 0) {
+      kept.push(visit)
+      continue
+    }
+    const cases = visit.casesAttended.filter((id) => visible.has(id))
+    if (cases.length === 0) continue
+    kept.push({ ...visit, casesAttended: cases })
+  }
+  return kept
 }
 
 function mergeFacts(groups: readonly (readonly AttendanceFact[])[]): AttendanceFact[] {
@@ -463,8 +600,7 @@ export const assignAppearanceOp: FirmOperation = {
     const bench = text(data.bench, 1, 80)
     const scheduledRaw = text(data.scheduledAt, 10, 40)
     if (!court || !bench || !scheduledRaw) throw bad()
-    const scheduledMs = Date.parse(scheduledRaw)
-    if (!Number.isFinite(scheduledMs)) throw bad()
+    const scheduledMs = zonedMs(scheduledRaw)
     await requirePermission(caller, "court.appearance.write", matterId)
     const holder = await advocateOf(caller, { ...data, advocateId: data.briefHolderId ?? caller.uid, initials: data.briefHolderInitials ?? data.initials })
     const matter = (await adminDb().collection("matters").doc(matterId).get()).data()
@@ -566,7 +702,12 @@ export const recordHearingOutcomeOp: FirmOperation = {
       const fresh = (await tx.get(col(COURT_APPEARANCES_COLLECTION).doc(appearanceId))).data()
       if (!fresh || fresh.firmId !== caller.firmId) throw notFound()
       await audit.stage(tx, "allow", "ok")
+      const prior = Array.isArray(fresh.outcomes) ? fresh.outcomes : []
       tx.update(col(COURT_APPEARANCES_COLLECTION).doc(appearanceId), {
+        outcomes: [
+          ...prior,
+          { outcome, appearedById: appeared.advocateId, appearedByInitials: appeared.initials, at, actorId: caller.uid },
+        ],
         outcome,
         appearedById: appeared.advocateId,
         appearedByInitials: appeared.initials,
@@ -607,7 +748,7 @@ export const listAppearancesOp: FirmOperation = {
     audit.target = COURT_APPEARANCES_COLLECTION
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
-    const items = await appearancesInRange(caller.firmId, range.start, range.end)
+    const items = await visibleAppearances(caller, await appearancesInRange(caller.firmId, range.start, range.end))
     await audit.allow()
     return { from: range.from, to: range.to, days: calendarOf(items), truncated: items.length >= MAX_ROWS }
   },
@@ -624,7 +765,7 @@ export const getCoverageStatsOp: FirmOperation = {
     audit.target = COURT_APPEARANCES_COLLECTION
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
-    const items = await appearancesInRange(caller.firmId, range.start, range.end)
+    const items = await visibleAppearances(caller, await appearancesInRange(caller.firmId, range.start, range.end))
     await audit.allow()
     return { from: range.from, to: range.to, ...coverageOf(items), truncated: items.length >= MAX_ROWS }
   },
@@ -636,11 +777,20 @@ async function loadFence(firmId: string, courtKey: string): Promise<GeofenceRow 
   return readFence(row)
 }
 
-function stageLocation(tx: Transaction, logId: string, firmId: string, at: Timestamp, point: { lat: number; lng: number; accuracyMeters: number }, kind: Move) {
+function stageLocation(
+  tx: Transaction,
+  logId: string,
+  firmId: string,
+  at: Timestamp,
+  point: { lat: number; lng: number; accuracyMeters: number },
+  kind: Move,
+  matterId: string | null
+) {
   tx.create(col(COURT_ATTENDANCE_LOCATIONS_COLLECTION).doc(logId), {
     firmId,
     logId,
     kind,
+    matterId,
     lat: point.lat,
     lng: point.lng,
     accuracyMeters: point.accuracyMeters,
@@ -683,21 +833,75 @@ export const checkInOp: FirmOperation = {
     await requireMatters(caller.firmId, caller, matterIds)
     const advocate = await advocateOf(caller, data)
     const fence = await loadFence(caller.firmId, courtKey)
-    const decision = decideMove(data, fence)
+    const decision = asSelfOrProxy(caller.uid, advocate.advocateId, decideMove(data, fence))
     const atMs = nowOf(session)
     const at = Timestamp.fromMillis(atMs)
     const logId = randomUUID()
     const visitId = decision.disposition === "rejected" ? null : randomUUID()
     const court = fence?.name ?? courtKey
+    const matterId = matterIds[0] ?? null
     audit.target = `${COURT_ATTENDANCE_LOGS_COLLECTION}/${logId}`
     const pointer = col(COURT_OPEN_VISITS_COLLECTION).doc(openId(caller.firmId, advocate.advocateId, courtKey))
     await adminDb().runTransaction(async (tx) => {
       const open = await tx.get(pointer)
-      if (decision.disposition !== "rejected" && open.exists) throw new HttpError(409, "already_checked_in")
+      let expiredVisitId: string | null = null
+      let expiredIn: Timestamp | null = null
+      let expiredCases: string[] = []
+      if (decision.disposition !== "rejected" && open.exists) {
+        const oldVisitId = open.get("visitId")
+        const oldRef = typeof oldVisitId === "string" ? col(COURT_VISITS_COLLECTION).doc(oldVisitId) : null
+        const oldVisit = oldRef ? (await tx.get(oldRef)).data() : undefined
+        const inMs = oldVisit?.inTime instanceof Timestamp ? oldVisit.inTime.toMillis() : null
+        if (inMs === null || atMs - inMs < OPEN_VISIT_MAX_MS) throw new HttpError(409, "already_checked_in")
+        expiredVisitId = oldVisitId as string
+        expiredIn = oldVisit?.inTime as Timestamp
+        expiredCases = Array.isArray(oldVisit?.casesAttended)
+          ? oldVisit.casesAttended.filter((item: unknown): item is string => typeof item === "string")
+          : []
+      }
       const reason = decision.code ?? "ok"
       await audit.stage(tx, decision.disposition === "rejected" ? "deny" : "allow", reason, {
         effect: true,
       })
+      if (expiredVisitId && expiredIn) {
+        const expiryMs = expiredIn.toMillis() + OPEN_VISIT_MAX_MS
+        const expiryAt = Timestamp.fromMillis(expiryMs)
+        const expiryLogId = randomUUID()
+        tx.create(
+          col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(expiryLogId),
+          logDoc({
+            firmId: caller.firmId,
+            logId: expiryLogId,
+            visitId: expiredVisitId,
+            advocateId: advocate.advocateId,
+            initials: advocate.initials,
+            courtKey,
+            court,
+            matterId: expiredCases[0] ?? null,
+            casesAttended: expiredCases,
+            kind: "check_out",
+            source: "manual",
+            disposition: "flagged",
+            flagged: true,
+            at: expiryAt,
+            dayKey: pktDayKey(expiryMs),
+            distanceMeters: null,
+            accuracyMeters: null,
+            reason: "open_visit_expired",
+            correctsLogId: null,
+            correctedAt: null,
+            note: null,
+            actorId: caller.uid,
+            fix: null,
+          })
+        )
+        tx.update(col(COURT_VISITS_COLLECTION).doc(expiredVisitId), {
+          outTime: expiryAt,
+          durationMins: durationMins(expiredIn.toMillis(), expiryMs),
+          checkOutLogId: expiryLogId,
+          flagged: true,
+        })
+      }
       tx.create(
         col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(logId),
         logDoc({
@@ -708,7 +912,7 @@ export const checkInOp: FirmOperation = {
           initials: advocate.initials,
           courtKey,
           court,
-          matterId: matterIds[0] ?? null,
+          matterId,
           casesAttended: matterIds,
           kind: "check_in",
           source: decision.source,
@@ -717,13 +921,18 @@ export const checkInOp: FirmOperation = {
           at,
           dayKey: pktDayKey(atMs),
           distanceMeters: decision.distanceMeters,
+          accuracyMeters: decision.accuracyMeters,
+          reason: decision.code,
           correctsLogId: null,
           correctedAt: null,
           note: null,
           actorId: caller.uid,
+          fix: decision.location,
         })
       )
-      if (decision.location) stageLocation(tx, logId, caller.firmId, at, decision.location, "check_in")
+      if (decision.disposition !== "rejected" && decision.location) {
+        stageLocation(tx, logId, caller.firmId, at, decision.location, "check_in", matterId)
+      }
       if (visitId) {
         tx.create(col(COURT_VISITS_COLLECTION).doc(visitId), {
           firmId: caller.firmId,
@@ -745,13 +954,15 @@ export const checkInOp: FirmOperation = {
           classification: CLASSIFICATION,
           createdAt: at,
         })
-        tx.create(pointer, {
+        const pointerRow = {
           firmId: caller.firmId,
           advocateId: advocate.advocateId,
           courtKey,
           visitId,
           classification: CLASSIFICATION,
-        })
+        }
+        if (expiredVisitId) tx.set(pointer, pointerRow)
+        else tx.create(pointer, pointerRow)
         stageEvent(tx, caller.firmId, "court.checkin", at, {
           advocateId: advocate.advocateId,
           courtKey,
@@ -790,7 +1001,7 @@ export const checkOutOp: FirmOperation = {
     await requireMatters(caller.firmId, caller, matterIds)
     const advocate = await advocateOf(caller, data)
     const fence = await loadFence(caller.firmId, courtKey)
-    const decision = decideMove(data, fence)
+    const decision = asSelfOrProxy(caller.uid, advocate.advocateId, decideMove(data, fence))
     const atMs = nowOf(session)
     const at = Timestamp.fromMillis(atMs)
     const logId = randomUUID()
@@ -809,6 +1020,7 @@ export const checkOutOp: FirmOperation = {
         throw new HttpError(409, "not_checked_in")
       }
       const inMs = visit?.inTime instanceof Timestamp ? visit.inTime.toMillis() : atMs
+      if (decision.disposition !== "rejected" && atMs < inMs) throw new HttpError(422, "time_order")
       const mins = durationMins(inMs, atMs)
       const cases = matterIds.length > 0 ? matterIds : Array.isArray(visit?.casesAttended) ? (visit.casesAttended as string[]) : []
       await audit.stage(tx, decision.disposition === "rejected" ? "deny" : "allow", decision.code ?? "ok", { effect: true })
@@ -831,13 +1043,18 @@ export const checkOutOp: FirmOperation = {
           at,
           dayKey: pktDayKey(atMs),
           distanceMeters: decision.distanceMeters,
+          accuracyMeters: decision.accuracyMeters,
+          reason: decision.code,
           correctsLogId: null,
           correctedAt: null,
           note: null,
           actorId: caller.uid,
+          fix: decision.location,
         })
       )
-      if (decision.location) stageLocation(tx, logId, caller.firmId, at, decision.location, "check_out")
+      if (decision.disposition !== "rejected" && decision.location) {
+        stageLocation(tx, logId, caller.firmId, at, decision.location, "check_out", cases[0] ?? null)
+      }
       if (decision.disposition !== "rejected" && visitRef) {
         tx.update(visitRef, {
           outTime: at,
@@ -890,9 +1107,8 @@ export const correctAttendanceOp: FirmOperation = {
     if (!note) throw bad()
     let correctedAt: Timestamp | null = null
     if (data.correctedAt !== undefined) {
-      const raw = text(data.correctedAt, 10, 40)
-      const ms = raw ? Date.parse(raw) : Number.NaN
-      if (!Number.isFinite(ms)) throw bad()
+      const ms = zonedMs(data.correctedAt)
+      if (ms > nowOf(session)) throw new HttpError(422, "corrected_at_in_future")
       correctedAt = Timestamp.fromMillis(ms)
     }
     await requirePermission(caller, "court.attendance.correct")
@@ -905,6 +1121,21 @@ export const correctAttendanceOp: FirmOperation = {
       const original = (await tx.get(originalRef)).data()
       if (!original || original.firmId !== caller.firmId) throw notFound()
       if (original.kind === "correction") throw new HttpError(422, "cannot_correct_correction")
+      if (correctedAt && typeof original.visitId === "string") {
+        const siblings = await tx.get(
+          col(COURT_ATTENDANCE_LOGS_COLLECTION).where("firmId", "==", caller.firmId).where("visitId", "==", original.visitId).limit(MAX_ROWS)
+        )
+        const effective = applyCorrections(siblings.docs.map((doc) => factOf(doc.id, doc.data())))
+        const newMs = correctedAt.toMillis()
+        if (original.kind === "check_out") {
+          const arrived = effective.find((row) => row.kind === "check_in")
+          if (arrived && newMs < arrived.atMs) throw new HttpError(422, "time_order")
+        }
+        if (original.kind === "check_in") {
+          const left = effective.find((row) => row.kind === "check_out")
+          if (left && newMs > left.atMs) throw new HttpError(422, "time_order")
+        }
+      }
       await audit.stage(tx, "allow", "ok")
       const row = logDoc({
         firmId: caller.firmId,
@@ -923,10 +1154,13 @@ export const correctAttendanceOp: FirmOperation = {
         at,
         dayKey: pktDayKey(at.toMillis()),
         distanceMeters: null,
+        accuracyMeters: null,
+        reason: null,
         correctsLogId: originalLogId,
         correctedAt,
         note,
         actorId: caller.uid,
+        fix: null,
       })
       tx.create(col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(logId), row)
       return row
@@ -951,25 +1185,34 @@ export const getVisitReportOp: FirmOperation = {
     audit.target = `${COURT_VISITS_COLLECTION}/${data.visitId}`
     const facts = await logsForVisit(caller.firmId, data.visitId)
     const row = visitsFromLogs(facts).find((item) => item.visitId === data.visitId)
-    await audit.allow()
     const inMs = visit.inTime instanceof Timestamp ? visit.inTime.toMillis() : null
     const outMs = visit.outTime instanceof Timestamp ? visit.outTime.toMillis() : null
-    return (
-      row ? visitView(row) : {
-        visitId: data.visitId,
-        advocateId: visit.advocateId ?? null,
-        initials: visit.initials ?? "",
-        courtKey: visit.courtKey ?? "",
-        court: visit.court ?? "",
-        inTime: inMs === null ? null : iso(inMs),
-        outTime: outMs === null ? null : iso(outMs),
-        durationMins: typeof visit.durationMins === "number" ? visit.durationMins : null,
-        source: visit.source === "manual" ? "manual" : "geofence",
-        flagged: visit.flagged === true,
-        casesAttended: Array.isArray(visit.casesAttended) ? visit.casesAttended : [],
-        corrected: false,
-      }
-    )
+    const named = row
+      ? [...row.casesAttended]
+      : Array.isArray(visit.casesAttended)
+        ? visit.casesAttended.filter((item): item is string => typeof item === "string")
+        : []
+    if (typeof visit.matterId === "string" && visit.matterId !== "" && !named.includes(visit.matterId)) named.push(visit.matterId)
+    const [kept] = await visibleVisits(caller, [{ casesAttended: named }])
+    if (named.length > 0 && !kept) throw notFound()
+    await audit.allow()
+    const cases = kept ? [...kept.casesAttended] : []
+    if (row) return { ...visitView(row), casesAttended: cases }
+    return {
+      visitId: data.visitId,
+      advocateId: visit.advocateId ?? null,
+      initials: visit.initials ?? "",
+      courtKey: visit.courtKey ?? "",
+      court: visit.court ?? "",
+      inTime: inMs === null ? null : iso(inMs),
+      outTime: outMs === null ? null : iso(outMs),
+      durationMins: typeof visit.durationMins === "number" ? visit.durationMins : null,
+      source: visit.source === "manual" ? "manual" : "geofence",
+      checkOutSource: null,
+      flagged: visit.flagged === true,
+      casesAttended: cases,
+      corrected: false,
+    }
   },
 }
 
@@ -984,17 +1227,26 @@ export const getAttendanceReportOp: FirmOperation = {
     audit.target = COURT_ATTENDANCE_LOGS_COLLECTION
     await requirePermission(caller, "court.attendance.read")
     const date = dayOf(data.date)
-    const start = Timestamp.fromMillis(pktDayStartMs(date))
-    const end = Timestamp.fromMillis(pktDayEndMs(date) + 18 * 60 * 60 * 1000)
+    const dayStart = pktDayStartMs(date)
+    const dayEnd = pktDayEndMs(date)
+    const start = Timestamp.fromMillis(dayStart)
+    const end = Timestamp.fromMillis(dayEnd)
     const movements = await logsInRange(caller.firmId, start, end)
     const corrections = await correctionsFor(
       caller.firmId,
       movements.filter((fact) => fact.kind !== "correction").map((fact) => fact.logId)
     )
-    const facts = mergeFacts([movements, corrections])
-    const dayStart = pktDayStartMs(date)
-    const dayEnd = pktDayEndMs(date)
-    const visits = visitsFromLogs(facts).filter((visit) => visit.inMs !== null && visit.inMs >= dayStart && visit.inMs < dayEnd)
+    let facts = mergeFacts([movements, corrections])
+    const later = await logsForVisits(caller.firmId, stillOpen(facts))
+    const laterCorrections = await correctionsFor(
+      caller.firmId,
+      later.filter((fact) => fact.kind !== "correction").map((fact) => fact.logId)
+    )
+    facts = mergeFacts([facts, later, laterCorrections])
+    const visits = await visibleVisits(
+      caller,
+      visitsFromLogs(facts).filter((visit) => visit.inMs !== null && visit.inMs >= dayStart && visit.inMs < dayEnd)
+    )
     const byAdvocate = new Map<string, { advocateId: string; initials: string; visits: ReturnType<typeof visitView>[] }>()
     for (const visit of visits) {
       const bucket = byAdvocate.get(visit.advocateId) ?? { advocateId: visit.advocateId, initials: visit.initials, visits: [] }

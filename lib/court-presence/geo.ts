@@ -44,7 +44,7 @@ export function evaluateFence(input: FenceInput): FenceResult {
   if (!finiteIn(lat, -90, 90) || !finiteIn(lng, -180, 180) || !finiteIn(centerLat, -90, 90) || !finiteIn(centerLng, -180, 180)) {
     return { ok: false, code: "invalid_location", distanceMeters: null }
   }
-  if (!Number.isFinite(accuracyMeters) || accuracyMeters < 0 || !Number.isFinite(radiusMeters) || radiusMeters <= 0) {
+  if (!Number.isFinite(accuracyMeters) || accuracyMeters <= 0 || !Number.isFinite(radiusMeters) || radiusMeters <= 0) {
     return { ok: false, code: "invalid_location", distanceMeters: null }
   }
   if (!Number.isFinite(accuracyMaxMeters) || accuracyMaxMeters <= 0) {

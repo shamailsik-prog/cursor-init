@@ -17,27 +17,45 @@ function readCode(body: unknown): string | null {
   return error && typeof error.code === "string" ? error.code : null
 }
 
+function visitRows(body: string): Array<{ courtKey: string; inTime: string | null; outTime: string | null; checkOutSource: string | null }> {
+  try {
+    const parsed = JSON.parse(body) as { rows?: Array<{ visits?: Array<Record<string, unknown>> }> }
+    return (parsed.rows ?? []).flatMap((row) =>
+      (row.visits ?? []).map((visit) => ({
+        courtKey: typeof visit.courtKey === "string" ? visit.courtKey : "",
+        inTime: typeof visit.inTime === "string" ? visit.inTime : null,
+        outTime: typeof visit.outTime === "string" ? visit.outTime : null,
+        checkOutSource: typeof visit.checkOutSource === "string" ? visit.checkOutSource : null,
+      }))
+    )
+  } catch {
+    return []
+  }
+}
+
 function idOf(body: unknown, key: string): string | null {
   if (!body || typeof body !== "object") return null
   const value = (body as Record<string, unknown>)[key]
   return typeof value === "string" && value !== "" ? value : null
 }
 
-function readPosition(): Promise<Point> {
+function readPosition(accuracyMaxMeters: number): Promise<Point> {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
       reject(new Error("unavailable"))
       return
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracyMeters: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 0,
-        }),
+      (pos) => {
+        const accuracyMeters = pos.coords.accuracy
+        if (!Number.isFinite(accuracyMeters) || accuracyMeters <= 0 || accuracyMeters > accuracyMaxMeters) {
+          reject(new Error("coarse"))
+          return
+        }
+        resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracyMeters })
+      },
       () => reject(new Error("unavailable")),
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60_000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     )
   })
 }
@@ -53,7 +71,6 @@ export default function CourtPresencePage() {
   const [matterId, setMatterId] = useState("")
   const [bench, setBench] = useState("SB-I")
   const [when, setWhen] = useState("2026-07-07T09:30")
-  const [initials, setInitials] = useState("SS")
   const [appearanceId, setAppearanceId] = useState("")
   const [outcome, setOutcome] = useState("")
   const [consent, setConsent] = useState(false)
@@ -99,7 +116,6 @@ export default function CourtPresencePage() {
         courtKey,
         bench,
         scheduledAt: new Date(`${when}:00+05:00`).toISOString(),
-        briefHolderInitials: initials,
       })
     )
     const id = idOf(result.body, "appearanceId")
@@ -112,7 +128,6 @@ export default function CourtPresencePage() {
       postFunction(auth, `${BASE}/recordHearingOutcome`, {
         appearanceId,
         outcome,
-        appearedByInitials: initials,
       })
     )
   }
@@ -121,9 +136,10 @@ export default function CourtPresencePage() {
     let point: Point | null = null
     if (!manual) {
       try {
-        point = await readPosition()
-      } catch {
-        setCall({ ok: false, status: 422, body: { error: { code: "gps_unavailable" } } })
+        point = await readPosition(Number(accuracyMax) || 50)
+      } catch (err) {
+        const coarse = err instanceof Error && err.message === "coarse"
+        setCall({ ok: false, status: 422, body: { error: { code: coarse ? "location_inaccurate" : "gps_unavailable" } } })
         setStep(kind)
         return
       }
@@ -131,7 +147,6 @@ export default function CourtPresencePage() {
     const matterIds = matterId.trim() ? [matterId.trim()] : []
     const body: Record<string, unknown> = {
       courtKey,
-      initials,
       locationConsent: true,
       matterIds,
       source: manual ? "manual" : "geofence",
@@ -219,10 +234,6 @@ export default function CourtPresencePage() {
           Hearing time
           <Input data-testid="hearing-time" type="datetime-local" value={when} onChange={(event) => setWhen(event.target.value)} required />
         </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Initials
-          <Input data-testid="initials" value={initials} onChange={(event) => setInitials(event.target.value)} required />
-        </label>
         <Button type="submit" data-testid="assign-appearance" disabled={!signedIn || busy}>
           Assign appearance
         </Button>
@@ -284,9 +295,19 @@ export default function CourtPresencePage() {
           </Button>
         </div>
         {report ? (
-          <pre data-testid="attendance-report" className="overflow-auto text-xs">
-            {report}
-          </pre>
+          <>
+            <ul className="flex flex-col gap-1 text-sm">
+              {visitRows(report).map((row) => (
+                <li key={`${row.courtKey}-${row.inTime ?? ""}`} data-testid="visit-row">
+                  {row.courtKey}
+                  {row.outTime ? ` checked out (${row.checkOutSource ?? "unknown"})` : " open"}
+                </li>
+              ))}
+            </ul>
+            <pre data-testid="attendance-report" className="overflow-auto text-xs">
+              {report}
+            </pre>
+          </>
         ) : null}
       </section>
 

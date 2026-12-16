@@ -28,6 +28,7 @@ await db.collection("users").doc(user.uid).set({
   clearanceLevel,
   mfaEnabled: false,
   active: true,
+  initials: "SS",
   createdAt: FieldValue.serverTimestamp(),
 })
 await db.collection("firms").doc(firmId).set({
