@@ -21,6 +21,17 @@ const D4_ROUTES = [
   "GET /api/d4/intelligence/getTypeProfile general",
   "POST /api/d4/intelligence/gateDraft general",
   "GET /api/d4/intelligence/getVerificationReport general",
+  "POST /api/d4/contracts/createContract general",
+  "GET /api/d4/contracts/listContractTypes general",
+  "POST /api/d4/contracts/insertClause general",
+  "GET /api/d4/contracts/exportContract general",
+  "GET /api/d4/contracts/getContract general",
+  "GET /api/d4/contracts/listContracts general",
+  "POST /api/d4/templates/createTemplate general",
+  "POST /api/d4/templates/updateTemplate general",
+  "GET /api/d4/templates/listTemplates general",
+  "GET /api/d4/templates/getTemplate general",
+  "POST /api/d4/templates/applyTemplate general",
   "GET /api/d4/drafts general",
   "POST /api/d4/drafts general",
   "GET /api/d4/filings general",
@@ -66,7 +77,20 @@ describe("D4 boot (P4-3, P4-10)", () => {
       fieldOverrides: Array<{ collectionGroup: string; fieldPath: string; indexes: unknown[] }>
     }
     const exempt = indexes.fieldOverrides.filter((o) => Array.isArray(o.indexes) && o.indexes.length === 0).map((o) => `${o.collectionGroup}.${o.fieldPath}`)
-    for (const field of ["draft_versions.body", "draft_gate_results.citations", "draft_gate_results.temporal", "draft_gate_overrides.cleared", "draft_gate_overrides.reason", "drafts.reviewChecklist"]) {
+    for (const field of [
+      "draft_versions.body",
+      "draft_gate_results.citations",
+      "draft_gate_results.temporal",
+      "draft_gate_overrides.cleared",
+      "draft_gate_overrides.reason",
+      "drafts.reviewChecklist",
+      "contracts.assembledBody",
+      "contracts.clauses",
+      "contract_versions.assembledBody",
+      "contract_versions.clauses",
+      "firm_template_versions.body",
+      "firm_template_versions.variables",
+    ]) {
       expect(exempt).toContain(field)
     }
   })

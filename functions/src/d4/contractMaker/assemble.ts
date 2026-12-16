@@ -1,0 +1,40 @@
+/**
+ * Deterministic assembly of a contract from rendered clause slots.
+ * No model is called. Clause text is already sourced (firm template or labelled
+ * synthetic seed) before this function runs.
+ */
+
+import { SYNTHETIC_SAMPLE_BANNER, type ClauseProvenanceKind, type ClauseTypeId, getClauseType } from "./clauseLibrary"
+
+export type AssembledClause = {
+  clauseTypeId: ClauseTypeId
+  heading: string
+  body: string
+  provenance: {
+    kind: ClauseProvenanceKind
+    templateId: string | null
+    templateVersion: number | null
+  }
+}
+
+export function assembleContract(title: string, clauses: readonly AssembledClause[]): string {
+  const parts: string[] = [title, "", SYNTHETIC_SAMPLE_BANNER, ""]
+  clauses.forEach((clause, index) => {
+    const n = index + 1
+    const type = getClauseType(clause.clauseTypeId)
+    const heading = clause.heading || type?.name || clause.clauseTypeId
+    const source =
+      clause.provenance.kind === "firm_template"
+        ? `Source: firm template ${clause.provenance.templateId ?? "unknown"} v${clause.provenance.templateVersion ?? "?"}.`
+        : "Source: labelled synthetic seed (style only)."
+    parts.push(`${n}. ${heading}`)
+    parts.push(source)
+    parts.push(clause.body.trim())
+    parts.push("")
+  })
+  parts.push("IN WITNESS WHEREOF the Parties have executed this Agreement on the date first written above.")
+  parts.push("")
+  parts.push("_____________________________          _____________________________")
+  parts.push("For the First Party                    For the Second Party")
+  return parts.join("\n").trim() + "\n"
+}

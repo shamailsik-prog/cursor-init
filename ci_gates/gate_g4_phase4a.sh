@@ -536,6 +536,10 @@ python3 ci_gates/check_route_coverage.py --domain d4/drafting functions/src/http
 grep -q "d4/drafting routes found: 8; d4/drafting entries in the route table: 8" "$routes_out" || { echo "expected 8 d4/drafting routes (createDraft, saveDraftVersion, restoreDraftVersion, getDraft, listDrafts, listDraftVersions, overrideGate, approveDraft)"; exit 1; }
 python3 ci_gates/check_route_coverage.py --domain d4/intelligence functions/src/http/routes.ts functions/test | tee "$routes_out"
 grep -q "d4/intelligence routes found: 4; d4/intelligence entries in the route table: 4" "$routes_out" || { echo "expected 4 d4/intelligence routes (listDocumentTypes, getTypeProfile, gateDraft, getVerificationReport)"; exit 1; }
+python3 ci_gates/check_route_coverage.py --domain d4/contracts functions/src/http/routes.ts functions/test | tee "$routes_out"
+grep -q "d4/contracts routes found: 6; d4/contracts entries in the route table: 6" "$routes_out" || { echo "expected 6 d4/contracts routes (createContract, listContractTypes, insertClause, exportContract, getContract, listContracts)"; exit 1; }
+python3 ci_gates/check_route_coverage.py --domain d4/templates functions/src/http/routes.ts functions/test | tee "$routes_out"
+grep -q "d4/templates routes found: 5; d4/templates entries in the route table: 5" "$routes_out" || { echo "expected 5 d4/templates routes (createTemplate, updateTemplate, listTemplates, getTemplate, applyTemplate)"; exit 1; }
 
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
 export no_proxy="$NO_PROXY"

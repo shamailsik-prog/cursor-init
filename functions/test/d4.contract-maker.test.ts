@@ -1,0 +1,143 @@
+import { inflateRawSync } from "node:zlib"
+import { describe, expect, it } from "vitest"
+import { assembleContract } from "../src/d4/contractMaker/assemble"
+import {
+  CLAUSE_TYPES,
+  CONTRACT_TYPES,
+  SYNTHETIC_SAMPLE_BANNER,
+  getClauseType,
+  getContractType,
+} from "../src/d4/contractMaker/clauseLibrary"
+import { buildDocx, buildPdf, exportBytes } from "../src/d4/contractMaker/exportBinary"
+import { parseVariableMap, renderTemplate } from "../src/d4/templatesEngine/render"
+
+const COMMON = {
+  partyA: "Alpha (Pvt) Ltd",
+  partyB: "Beta Traders",
+  effectiveDate: "1 January 2026",
+  governingCity: "Karachi",
+}
+
+describe("clause library catalogue", () => {
+  it("lists more than 30 clause types and 30 contract types with unique ids", () => {
+    expect(CLAUSE_TYPES.length).toBeGreaterThanOrEqual(30)
+    expect(CONTRACT_TYPES.length).toBe(30)
+    expect(new Set(CLAUSE_TYPES.map((c) => c.id)).size).toBe(CLAUSE_TYPES.length)
+    expect(new Set(CONTRACT_TYPES.map((c) => c.id)).size).toBe(CONTRACT_TYPES.length)
+    expect(getClauseType("parties")?.name).toBe("Parties")
+    expect(getContractType("nda")?.id).toBe("nda")
+    expect(getClauseType("constructor")).toBeNull()
+    expect(getContractType("nda")?.defaultClauseTypeIds.length).toBeGreaterThan(4)
+  })
+
+  it("labels every seed body as a synthetic sample and marks Pakistani-law references", () => {
+    for (const clause of CLAUSE_TYPES) {
+      expect(clause.syntheticBody.startsWith(SYNTHETIC_SAMPLE_BANNER)).toBe(true)
+      expect(clause.syntheticBody).not.toMatch(/\{\{#unless\}\}/)
+      const lawHits = clause.syntheticBody.match(
+        /Contract Act 1872|Stamp Act 1899|Arbitration Act 1940|Companies Act 2017|Income Tax Ordinance 2001|Prevention of Corruption Act 1947|National Accountability Ordinance 1999/g
+      )
+      if (lawHits) {
+        const markers = clause.syntheticBody.split("[REQUIRES VERIFICATION]").length - 1
+        expect(markers, clause.id).toBeGreaterThanOrEqual(lawHits.length)
+      }
+    }
+  })
+
+  it("renders every seed body against its schema with common facts plus empty optionals", () => {
+    for (const clause of CLAUSE_TYPES) {
+      const values: Record<string, string> = { ...COMMON }
+      for (const v of clause.variables) {
+        if (v.required && values[v.name] === undefined) values[v.name] = `recorded-${v.name}`
+      }
+      const result = renderTemplate(clause.syntheticBody, clause.variables, values)
+      expect(result.ok, `${clause.id} ${!result.ok ? result.error.detail : ""}`).toBe(true)
+      if (result.ok) {
+        expect(result.text).toContain(SYNTHETIC_SAMPLE_BANNER)
+        expect(result.text).not.toMatch(/\{\{/)
+      }
+    }
+  })
+})
+
+describe("templates engine renderer", () => {
+  const schema = [
+    { name: "partyA", required: true, description: "A" },
+    { name: "flag", required: false, description: "flag" },
+  ]
+
+  it("substitutes variables and keeps or drops if/unless blocks", () => {
+    const source = "Hello {{partyA}}.{{#if flag}} yes{{/if}}{{#unless flag}} no{{/unless}}"
+    expect(renderTemplate(source, schema, { partyA: "Alpha", flag: "1" })).toEqual({ ok: true, text: "Hello Alpha. yes" })
+    expect(renderTemplate(source, schema, { partyA: "Alpha" })).toEqual({ ok: true, text: "Hello Alpha. no" })
+    expect(renderTemplate(source, schema, { partyA: "Alpha", flag: "false" })).toEqual({ ok: true, text: "Hello Alpha. no" })
+  })
+
+  it("fails closed on missing required, unknown, or malformed tags", () => {
+    expect(renderTemplate("{{partyA}}", schema, {})).toEqual({
+      ok: false,
+      error: { code: "missing_variable", detail: "partyA" },
+    })
+    expect(renderTemplate("{{unknown}}", schema, { partyA: "A" })).toEqual({
+      ok: false,
+      error: { code: "unknown_variable", detail: "unknown" },
+    })
+    expect(renderTemplate("{{#if flag}}x{{/unless}}", schema, { partyA: "A" }).ok).toBe(false)
+    expect(renderTemplate("{{#if flag}}x", schema, { partyA: "A" }).ok).toBe(false)
+  })
+
+  it("refuses a non-object variables map", () => {
+    expect(parseVariableMap(null)).toEqual({ error: "invalid_variables" })
+    expect(parseVariableMap(["a"])).toEqual({ error: "invalid_variables" })
+    expect(parseVariableMap({ partyA: 1 })).toEqual({ error: "invalid_variables" })
+    expect(parseVariableMap({ partyA: "Alpha" })).toEqual({ partyA: "Alpha" })
+  })
+})
+
+describe("assembly and export", () => {
+  it("numbers clauses and records provenance", () => {
+    const text = assembleContract("NDA", [
+      {
+        clauseTypeId: "parties",
+        heading: "Parties",
+        body: "THIS AGREEMENT is made.",
+        provenance: { kind: "synthetic_seed", templateId: null, templateVersion: null },
+      },
+      {
+        clauseTypeId: "confidentiality",
+        heading: "Confidentiality",
+        body: "Keep secrets.",
+        provenance: { kind: "firm_template", templateId: "tmpl1", templateVersion: 2 },
+      },
+    ])
+    expect(text).toContain("NDA")
+    expect(text).toContain(SYNTHETIC_SAMPLE_BANNER)
+    expect(text).toContain("1. Parties")
+    expect(text).toContain("Source: labelled synthetic seed (style only).")
+    expect(text).toContain("2. Confidentiality")
+    expect(text).toContain("Source: firm template tmpl1 v2.")
+    expect(text).toContain("IN WITNESS WHEREOF")
+  })
+
+  it("writes a ZIP DOCX and a PDF 1.4", () => {
+    const docx = buildDocx("Title", "Body line")
+    expect(docx.subarray(0, 4).toString("binary")).toBe("PK\u0003\u0004")
+    const localNameLen = docx.readUInt16LE(26)
+    const name = docx.subarray(30, 30 + localNameLen).toString("utf8")
+    expect(name).toBe("[Content_Types].xml")
+    const compSize = docx.readUInt32LE(18)
+    const dataStart = 30 + localNameLen
+    const inflated = inflateRawSync(docx.subarray(dataStart, dataStart + compSize)).toString("utf8")
+    expect(inflated).toContain("word/document.xml")
+
+    const pdf = buildPdf("Title", "Body line")
+    expect(pdf.toString("utf8").startsWith("%PDF-1.4")).toBe(true)
+    expect(pdf.toString("utf8")).toContain("%%EOF")
+    expect(pdf.toString("utf8")).toContain("(Title) Tj")
+
+    const exported = exportBytes("docx", "T", "B")
+    expect(exported.extension).toBe("docx")
+    expect(exported.mediaType).toContain("wordprocessingml")
+    expect(exportBytes("pdf", "T", "B").extension).toBe("pdf")
+  })
+})

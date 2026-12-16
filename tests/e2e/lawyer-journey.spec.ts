@@ -321,6 +321,47 @@ test("lawyer journey: document upload ingests the chosen file", async ({ page })
   await expect(page.getByTestId("outcome-ingest")).toHaveAttribute("data-http-status", "200")
 })
 
+test("lawyer journey: contract maker assembles and exports a contract", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  const listed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contracts/listContracts") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
+  )
+  await page.goto(`/practice/matters/${matterId}/contracts`)
+  await listed
+  await expect(page.getByRole("heading", { name: "Contract Maker" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Maker" })).toBeVisible()
+  await page.getByLabel("Title").fill("Mutual NDA")
+  await page.getByLabel("First party").fill("Alpha (Pvt) Ltd")
+  await page.getByLabel("Second party").fill("Beta Traders")
+  await page.getByLabel("Effective date").fill("1 January 2026")
+  await page.getByLabel("Governing city").fill("Karachi")
+  const created = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contracts/createContract") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Assemble contract" }).click()
+  const createRes = await created
+  expect(createRes.status()).toBe(200)
+  const json = (await createRes.json()) as { contractId?: string; assembledBody?: string }
+  expect(json.contractId).toBeTruthy()
+  expect(json.assembledBody).toContain("[SYNTHETIC SAMPLE")
+  expect(json.assembledBody).toContain("[REQUIRES VERIFICATION]")
+  await expect(page.getByTestId("contract-id")).toHaveText(json.contractId!)
+  await expect(page.getByTestId("outcome-createContract")).toHaveAttribute("data-outcome", "recorded")
+  const exported = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contracts/exportContract") && res.request().method() === "GET"
+  )
+  await page.getByRole("button", { name: "Export DOCX" }).click()
+  const exportRes = await exported
+  expect(exportRes.status()).toBe(200)
+  const exportedJson = (await exportRes.json()) as { bytesBase64?: string; filename?: string; mediaType?: string }
+  expect(exportedJson.filename).toMatch(/\.docx$/)
+  expect(exportedJson.bytesBase64).toBeTruthy()
+  expect(Buffer.from(exportedJson.bytesBase64!, "base64").subarray(0, 2).toString()).toBe("PK")
+})
+
 test("lawyer journey: draft editor creates a functions draft", async ({ page }) => {
   const token = await idToken()
   const matterId = await seedOpenedMatter(token)
