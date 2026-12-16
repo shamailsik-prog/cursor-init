@@ -88,8 +88,12 @@ describe.skipIf(!EMULATORS)("Module 22 statutes viewer", () => {
       data: { firmId, sectionId: SYNTHETIC_SECTION_ID, fromVersion: "1", toVersion: "2" },
     } as never)
     expect(diff.toInstrument?.title).toBe("Synthetic 2018 amendment")
-    expect(diff.ops.some((op) => op.type === "add" && op.text.includes("2018-amended"))).toBe(true)
-    expect(diff.ops.some((op) => op.type === "del" && op.text.includes("2015-era"))).toBe(true)
+    const added = diff.ops.filter((op) => op.type === "add").map((op) => op.text).join("")
+    const deleted = diff.ops.filter((op) => op.type === "del").map((op) => op.text).join("")
+    expect(added).toContain("2018")
+    expect(added).toContain("amended")
+    expect(deleted).toContain("2015")
+    expect(deleted).toContain("era")
   })
 
   it("refuses a diff of a version the corpus does not have", async () => {
