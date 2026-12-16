@@ -58,6 +58,14 @@ export type ClauseTypeId =
   | "costs"
   | "relationship_of_parties"
   | "third_party_rights"
+  | "board_meeting_heading"
+  | "shareholder_meeting_heading"
+  | "resolution_quorum"
+  | "resolution_operative"
+  | "resolution_certification"
+  | "guarantee_parties"
+  | "escrow_parties"
+  | "novation_parties"
 
 export type ContractTypeId =
   | "share_purchase_agreement"
@@ -233,7 +241,7 @@ export const CLAUSE_TYPES: readonly ClauseType[] = [
     description: "Personal data handling",
     variables: [...COMMON, v("dataRole", false, "Controller/processor description from the matter")],
     syntheticBody: sample([
-      "Each Party shall handle personal data only for the purpose of this Agreement and in accordance with applicable data-protection law of Pakistan [REQUIRES VERIFICATION], including any applicable provisions of the Personal Data Protection Bill / successor statute [REQUIRES VERIFICATION].",
+      "Each Party shall handle personal data only for the purpose of this Agreement and in accordance with applicable data-protection law of Pakistan [REQUIRES VERIFICATION], including any applicable provisions of the Personal Data Protection Bill / PDPA [REQUIRES VERIFICATION] or successor statute [REQUIRES VERIFICATION].",
       "{{#if dataRole}}For this engagement: {{dataRole}}.{{/if}}",
     ]),
   },
@@ -443,6 +451,114 @@ export const CLAUSE_TYPES: readonly ClauseType[] = [
       "A person who is not a Party has no right to enforce this Agreement. Whether any exception arises under the Contract Act 1872 [REQUIRES VERIFICATION] is for counsel on the facts.",
     ]),
   },
+  {
+    id: "board_meeting_heading",
+    name: "Board meeting heading",
+    description: "Company, meeting type, date and place for a board resolution",
+    variables: [...COMMON, v("meetingType", false, "Meeting type recorded on the matter"), v("meetingPlace", false, "Place of meeting")],
+    syntheticBody: sample([
+      "{{partyA}}",
+      "{{#if meetingType}}{{meetingType}}{{/if}}{{#unless meetingType}}Meeting of the Board of Directors{{/unless}}",
+      "Held on {{effectiveDate}} at {{#if meetingPlace}}{{meetingPlace}}{{/if}}{{#unless meetingPlace}}{{governingCity}}{{/unless}}.",
+      "This is a synthetic style sample of a company resolution. It is not an agreement.",
+    ]),
+  },
+  {
+    id: "shareholder_meeting_heading",
+    name: "Shareholder meeting heading",
+    description: "Company, meeting type, date and place for a shareholder resolution",
+    variables: [...COMMON, v("meetingType", false, "Meeting type recorded on the matter"), v("meetingPlace", false, "Place of meeting")],
+    syntheticBody: sample([
+      "{{partyA}}",
+      "{{#if meetingType}}{{meetingType}}{{/if}}{{#unless meetingType}}General meeting of the members{{/unless}}",
+      "Held on {{effectiveDate}} at {{#if meetingPlace}}{{meetingPlace}}{{/if}}{{#unless meetingPlace}}{{governingCity}}{{/unless}}.",
+      "This is a synthetic style sample of a company resolution. It is not an agreement.",
+    ]),
+  },
+  {
+    id: "resolution_quorum",
+    name: "Quorum and attendance",
+    description: "Quorum and persons present (directors or members)",
+    variables: [...COMMON, v("attendees", false, "Directors or members present, from the matter")],
+    syntheticBody: sample([
+      "The following directors or members were present and, as recorded on the matter, constituted a quorum:",
+      "{{#if attendees}}{{attendees}}{{/if}}{{#unless attendees}}the directors or members recorded on the matter{{/unless}}.",
+      "Whether that attendance meets the quorum required by the Companies Act 2017 [REQUIRES VERIFICATION], or by the company's articles, is for counsel. No section is stated.",
+    ]),
+  },
+  {
+    id: "resolution_operative",
+    name: "Operative resolutions",
+    description: "RESOLVED THAT ... operative text from the matter",
+    variables: [...COMMON, v("operativeResolutions", false, "Operative resolution text from the matter")],
+    syntheticBody: sample([
+      "RESOLVED THAT:",
+      "{{#if operativeResolutions}}{{operativeResolutions}}{{/if}}{{#unless operativeResolutions}}the decision recorded on the matter is adopted in the terms recorded there.{{/unless}}",
+    ]),
+  },
+  {
+    id: "resolution_certification",
+    name: "Certification",
+    description: "Certification by the chair, a director or the company secretary",
+    variables: [
+      ...COMMON,
+      v("certifierName", false, "Name of the certifying officer"),
+      v("certifierOffice", false, "Chair, director or company secretary"),
+    ],
+    syntheticBody: sample([
+      "Certified as a true copy of the resolution passed at the meeting recorded above.",
+      "_____________________________",
+      "{{#if certifierOffice}}{{certifierOffice}}{{/if}}{{#unless certifierOffice}}Chair / Director / Company Secretary{{/unless}}",
+      "Name: {{#if certifierName}}{{certifierName}}{{/if}}{{#unless certifierName}}as recorded on the matter{{/unless}}",
+      "Whether any filing or form under the Companies Act 2017 [REQUIRES VERIFICATION] is required is for counsel. No section is stated.",
+    ]),
+  },
+  {
+    id: "guarantee_parties",
+    name: "Guarantee parties",
+    description: "Guarantor, creditor and principal debtor",
+    variables: [
+      ...COMMON,
+      v("guarantor", false, "Guarantor legal name"),
+      v("creditor", false, "Creditor legal name"),
+      v("principalDebtor", false, "Principal debtor legal name"),
+    ],
+    syntheticBody: sample([
+      "THIS GUARANTEE is made on {{effectiveDate}} BETWEEN:",
+      "(1) {{#if guarantor}}{{guarantor}}{{/if}}{{#unless guarantor}}{{partyA}}{{/unless}} (the \"Guarantor\");",
+      "(2) {{#if creditor}}{{creditor}}{{/if}}{{#unless creditor}}{{partyB}}{{/unless}} (the \"Creditor\"); and",
+      "(3) {{#if principalDebtor}}{{principalDebtor}}{{/if}}{{#unless principalDebtor}}the principal debtor recorded on the matter{{/unless}} (the \"Principal Debtor\").",
+    ]),
+  },
+  {
+    id: "escrow_parties",
+    name: "Escrow parties",
+    description: "Escrow agent and the two parties",
+    variables: [...COMMON, v("escrowAgent", false, "Escrow agent legal name")],
+    syntheticBody: sample([
+      "THIS ESCROW AGREEMENT is made on {{effectiveDate}} BETWEEN:",
+      "(1) {{partyA}} (the \"First Party\");",
+      "(2) {{partyB}} (the \"Second Party\"); and",
+      "(3) {{#if escrowAgent}}{{escrowAgent}}{{/if}}{{#unless escrowAgent}}the escrow agent recorded on the matter{{/unless}} (the \"Escrow Agent\").",
+    ]),
+  },
+  {
+    id: "novation_parties",
+    name: "Novation parties",
+    description: "Outgoing, incoming and continuing parties",
+    variables: [
+      ...COMMON,
+      v("outgoingParty", false, "Outgoing party legal name"),
+      v("incomingParty", false, "Incoming party legal name"),
+      v("continuingParty", false, "Continuing party legal name"),
+    ],
+    syntheticBody: sample([
+      "THIS DEED OF NOVATION is made on {{effectiveDate}} BETWEEN:",
+      "(1) {{#if outgoingParty}}{{outgoingParty}}{{/if}}{{#unless outgoingParty}}{{partyA}}{{/unless}} (the \"Outgoing Party\");",
+      "(2) {{#if incomingParty}}{{incomingParty}}{{/if}}{{#unless incomingParty}}{{partyB}}{{/unless}} (the \"Incoming Party\"); and",
+      "(3) {{#if continuingParty}}{{continuingParty}}{{/if}}{{#unless continuingParty}}the continuing party recorded on the matter{{/unless}} (the \"Continuing Party\").",
+    ]),
+  },
 ]
 
 const CORE_CLOSE: readonly ClauseTypeId[] = [
@@ -599,7 +715,7 @@ export const CONTRACT_TYPES: readonly ContractType[] = [
     id: "guarantee_agreement",
     name: "Guarantee",
     description: "Guarantee skeleton",
-    defaultClauseTypeIds: [...CORE_OPEN, "consideration", "indemnity", "limitation_of_liability", "notices", ...CORE_CLOSE],
+    defaultClauseTypeIds: ["guarantee_parties", "recitals", "definitions", "interpretation", "consideration", "indemnity", "limitation_of_liability", "notices", ...CORE_CLOSE],
   },
   {
     id: "services_agreement",
@@ -668,14 +784,14 @@ export const CONTRACT_TYPES: readonly ContractType[] = [
   {
     id: "board_resolution",
     name: "Board resolution",
-    description: "Board resolution skeleton — Companies Act 2017 points unverified",
-    defaultClauseTypeIds: ["parties", "recitals", "consideration", "governing_law"],
+    description: "Board resolution skeleton — Companies Act 2017 points unverified; no section is stated",
+    defaultClauseTypeIds: ["board_meeting_heading", "resolution_quorum", "resolution_operative", "resolution_certification"],
   },
   {
     id: "shareholder_resolution",
     name: "Shareholder resolution",
-    description: "Shareholder resolution skeleton — Companies Act 2017 points unverified",
-    defaultClauseTypeIds: ["parties", "recitals", "consideration", "governing_law"],
+    description: "Shareholder resolution skeleton — Companies Act 2017 points unverified; no section is stated",
+    defaultClauseTypeIds: ["shareholder_meeting_heading", "resolution_quorum", "resolution_operative", "resolution_certification"],
   },
   {
     id: "supply_agreement",
@@ -718,7 +834,7 @@ export const CONTRACT_TYPES: readonly ContractType[] = [
     id: "escrow_agreement",
     name: "Escrow agreement",
     description: "Escrow skeleton",
-    defaultClauseTypeIds: [...CORE_OPEN, "consideration", "payment", "term", "notices", ...CORE_CLOSE],
+    defaultClauseTypeIds: ["escrow_parties", "recitals", "definitions", "interpretation", "consideration", "payment", "term", "notices", ...CORE_CLOSE],
   },
   {
     id: "pledge_agreement",
@@ -771,7 +887,7 @@ export const CONTRACT_TYPES: readonly ContractType[] = [
     id: "deed_of_novation",
     name: "Deed of novation",
     description: "Novation skeleton",
-    defaultClauseTypeIds: [...CORE_OPEN, "consideration", "assignment", "further_assurance", ...CORE_CLOSE],
+    defaultClauseTypeIds: ["novation_parties", "recitals", "definitions", "interpretation", "consideration", "assignment", "further_assurance", ...CORE_CLOSE],
   },
   {
     id: "deed_of_assignment",

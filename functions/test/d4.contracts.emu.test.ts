@@ -349,4 +349,113 @@ describe.skipIf(!EMULATORS)("Module 25/30 contract maker and templates engine", 
     expectErr(await apiErrorOf(send(getContractApi, b, b.P, { contractId: created.contractId })), 404, "not_found")
     expectErr(await apiErrorOf(send(createContractApi, a, a.P, { matterId: b.matterId, contractTypeId: "nda", title: "Cross", variables: VARS })), 404, "not_found")
   })
+
+  it("raises on insert/apply of a privileged template and 404s a low-clearance member on get, export and list", async () => {
+    const f = await newFirm()
+    const lowMint = await mintIdToken(claims(f.firmId, "associate", "internal"))
+    await addMember(f.firmId, f.matterId, lowMint.uid)
+    const low = { uid: lowMint.uid, token: lowMint.token }
+    const partiesVars = [
+      { name: "partyA", required: true, description: "A" },
+      { name: "partyB", required: true, description: "B" },
+    ]
+    const taxesVars = [{ name: "partyA", required: true, description: "A" }]
+
+    const privilegedParties = await send(createTemplateApi, f, f.P, {
+      name: "Privileged parties",
+      clauseTypeId: "parties",
+      classification: "privileged",
+      body: "PRIVILEGED PARTIES. {{partyA}} and {{partyB}}.",
+      variables: partiesVars,
+    })
+    await send(approveTemplateApi, f, f.P, { templateId: privilegedParties.templateId })
+    const privilegedTaxes = await send(createTemplateApi, f, f.P, {
+      name: "Privileged taxes",
+      clauseTypeId: "taxes",
+      classification: "privileged",
+      body: "PRIVILEGED TAXES. {{partyA}}.",
+      variables: taxesVars,
+    })
+    await send(approveTemplateApi, f, f.P, { templateId: privilegedTaxes.templateId })
+
+    const applied = await send(createContractApi, f, f.P, {
+      matterId: f.matterId,
+      contractTypeId: "nda",
+      title: "Apply escalation NDA",
+      variables: VARS,
+    })
+    expect(applied.classification).toBe("internal")
+    const afterApply = await send(applyTemplateApi, f, f.P, {
+      contractId: applied.contractId,
+      templateId: privilegedParties.templateId,
+      baseVersion: 1,
+    })
+    expect(afterApply.classification).toBe("privileged")
+    expect(afterApply.assembledBody).toContain("PRIVILEGED PARTIES")
+    expect(afterApply.clauses.find((c) => c.clauseTypeId === "parties")?.provenanceKind).toBe("firm_template")
+
+    expectErr(await apiErrorOf(send(getContractApi, f, low, { contractId: applied.contractId })), 404, "not_found")
+    expectErr(await apiErrorOf(send(exportApi, f, low, { contractId: applied.contractId, format: "pdf" })), 404, "not_found")
+    expectErr(
+      await apiErrorOf(send(insertClauseApi, f, low, { contractId: applied.contractId, baseVersion: 2, clauseTypeId: "taxes" })),
+      404,
+      "not_found"
+    )
+    expectErr(
+      await apiErrorOf(
+        send(applyTemplateApi, f, low, { contractId: applied.contractId, templateId: privilegedTaxes.templateId, baseVersion: 2 })
+      ),
+      404,
+      "not_found"
+    )
+    const listedAfterApply = await send(listContractsApi, f, low, { matterId: f.matterId })
+    expect(listedAfterApply.items.map((i) => i.contractId)).not.toContain(applied.contractId)
+    const partnerStillSees = await send(getContractApi, f, f.P, { contractId: applied.contractId })
+    expect(partnerStillSees.classification).toBe("privileged")
+
+    const inserted = await send(createContractApi, f, f.P, {
+      matterId: f.matterId,
+      contractTypeId: "nda",
+      title: "Insert escalation NDA",
+      variables: VARS,
+    })
+    expect(inserted.classification).toBe("internal")
+    const afterInsert = await send(insertClauseApi, f, f.P, {
+      contractId: inserted.contractId,
+      baseVersion: 1,
+      clauseTypeId: "taxes",
+      templateId: privilegedTaxes.templateId,
+    })
+    expect(afterInsert.classification).toBe("privileged")
+    expect(afterInsert.assembledBody).toContain("PRIVILEGED TAXES")
+    expectErr(await apiErrorOf(send(getContractApi, f, low, { contractId: inserted.contractId })), 404, "not_found")
+    expectErr(await apiErrorOf(send(exportApi, f, low, { contractId: inserted.contractId, format: "docx" })), 404, "not_found")
+    expectErr(
+      await apiErrorOf(
+        send(applyTemplateApi, f, low, { contractId: inserted.contractId, templateId: privilegedParties.templateId, baseVersion: 2 })
+      ),
+      404,
+      "not_found"
+    )
+    const listedAfterInsert = await send(listContractsApi, f, low, { matterId: f.matterId })
+    expect(listedAfterInsert.items.map((i) => i.contractId)).not.toContain(inserted.contractId)
+    expect(listedAfterInsert.items.map((i) => i.contractId)).not.toContain(applied.contractId)
+  })
+
+  it("assembles board and shareholder resolutions without agreement-form BETWEEN or party blocks", async () => {
+    const f = await newFirm()
+    for (const contractTypeId of ["board_resolution", "shareholder_resolution"]) {
+      const created = await send(createContractApi, f, f.P, {
+        matterId: f.matterId,
+        contractTypeId,
+        title: contractTypeId === "board_resolution" ? "Board resolution" : "Shareholder resolution",
+        variables: VARS,
+      })
+      expect(created.assembledBody).not.toMatch(/\bBETWEEN\b/)
+      expect(created.assembledBody).not.toMatch(/consideration/i)
+      expect(created.assembledBody).not.toMatch(/First Party|Second Party/)
+      expect(created.assembledBody).toContain("RESOLVED THAT")
+      expect(created.assembledBody).toContain("[REQUIRES VERIFICATION]")
+    }
+  })
 })

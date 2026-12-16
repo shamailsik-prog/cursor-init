@@ -32,7 +32,7 @@ import {
   CLAUSE_TYPES,
   CONTRACT_TYPES,
 } from "./clauseLibrary"
-import { assembleContract, type AssembledClause } from "./assemble"
+import { assembleContract, instrumentFormOf, type AssembledClause } from "./assemble"
 import { exportBytes, type ExportFormat } from "./exportBinary"
 import { latestFirmClauseTemplate, loadFirmTemplateVersion } from "../templatesEngine/ops"
 import { parseVariableMap, renderTemplate, type TemplateVariable } from "../templatesEngine/render"
@@ -247,16 +247,21 @@ async function renderSlot(
   return finishSlot(clauseTypeId, type.name, seed.text, "synthetic_seed", null, null, null)
 }
 
-function assembledOf(title: string, slots: readonly ContractClauseSlot[]): string {
+function assembledOf(title: string, slots: readonly ContractClauseSlot[], contractTypeId: ContractTypeId): string {
   const clauses: AssembledClause[] = slots.map((s) => ({
     clauseTypeId: s.clauseTypeId,
     heading: s.heading,
     body: s.body,
     provenance: { kind: s.provenanceKind, templateId: s.templateId, templateVersion: s.templateVersion },
   }))
-  const text = assembleContract(title, clauses)
+  const text = assembleContract(title, clauses, instrumentFormOf(contractTypeId))
   if (Buffer.byteLength(text, "utf8") > MAX_CONTRACT_BODY_BYTES) throw new HttpError(422, "draft_too_large")
   return text
+}
+
+function contractTypeOf(raw: unknown): ContractTypeId {
+  if (typeof raw !== "string" || !isContractTypeId(raw)) throw bad("invalid_contract_type")
+  return raw
 }
 
 async function loadContractForCaller(
@@ -341,7 +346,7 @@ export const createContractOp: FirmOperation<ContractRead> = {
     for (const id of clauseIds) {
       slots.push(await renderSlot(caller, id, parsedVars, undefined, accessCeiling))
     }
-    const assembledBody = assembledOf(title, slots)
+    const assembledBody = assembledOf(title, slots, contractType.id)
     const bodySha256 = sha256Hex(assembledBody)
     const ref = contracts().doc()
     const contractId = ref.id
@@ -415,10 +420,11 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
     if ("error" in extra) throw bad("invalid_variables")
     const merged = { ...values, ...extra }
     const accessCeiling = isKnownClassification(loaded.data.classification) ? loaded.data.classification : FREE_TEXT_FLOOR
-    const slot = await renderSlot(caller, data.clauseTypeId, merged, preferred, accessCeiling)
+    const loadCeiling = preferred !== undefined ? caller.clearanceLevel : accessCeiling
+    const slot = await renderSlot(caller, data.clauseTypeId, merged, preferred, loadCeiling)
     const nextSlots = [...existing, slot]
     const title = loaded.data.title as string
-    const assembledBody = assembledOf(title, nextSlots)
+    const assembledBody = assembledOf(title, nextSlots, contractTypeOf(loaded.data.contractTypeId))
     const bodySha256 = sha256Hex(assembledBody)
     try {
       const read = await adminDb().runTransaction(async (tx) => {
@@ -428,6 +434,7 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
         await requireStillPermitted(tx, caller, "draft.edit", current.matterId as string)
         if (current.currentVersion !== baseVersion) throw new HttpError(409, "contract_changed")
         if (!isKnownClassification(current.classification)) throw new HttpError(403, "clearance")
+        if (!withinClearance(current.classification, caller.clearanceLevel)) throw notFound()
         const classification = raiseClassification(caller, current.classification, labelsOf(nextSlots))
         const stamp = Timestamp.now()
         const version = baseVersion + 1
@@ -485,18 +492,17 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
     audit.target = `contracts/${contractId}`
     const loaded = await loadContractForCaller(caller, contractId, "draft.edit")
     if (loaded.data.currentVersion !== baseVersion) throw new HttpError(409, "contract_changed")
-    const accessCeiling = isKnownClassification(loaded.data.classification) ? loaded.data.classification : FREE_TEXT_FLOOR
-    const firm = await loadFirmTemplateVersion(caller.firmId, templateId, accessCeiling)
+    const firm = await loadFirmTemplateVersion(caller.firmId, templateId, caller.clearanceLevel)
     if (!firm || !firm.clauseTypeId || !isClauseTypeId(firm.clauseTypeId)) throw notFound()
     const extra = parseVariableMap(data.variables)
     if ("error" in extra) throw bad("invalid_variables")
     const merged = { ...((loaded.data.variables as Record<string, string>) ?? {}), ...extra }
-    const slot = await renderSlot(caller, firm.clauseTypeId, merged, templateId, accessCeiling)
+    const slot = await renderSlot(caller, firm.clauseTypeId, merged, templateId, caller.clearanceLevel)
     const existing = slotsOf(loaded.data.clauses)
     const idx = existing.findIndex((s) => s.clauseTypeId === firm.clauseTypeId)
     const nextSlots = idx >= 0 ? existing.map((s, i) => (i === idx ? slot : s)) : [...existing, slot]
     const title = loaded.data.title as string
-    const assembledBody = assembledOf(title, nextSlots)
+    const assembledBody = assembledOf(title, nextSlots, contractTypeOf(loaded.data.contractTypeId))
     const bodySha256 = sha256Hex(assembledBody)
     try {
       const read = await adminDb().runTransaction(async (tx) => {
@@ -506,6 +512,7 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
         await requireStillPermitted(tx, caller, "draft.edit", current.matterId as string)
         if (current.currentVersion !== baseVersion) throw new HttpError(409, "contract_changed")
         if (!isKnownClassification(current.classification)) throw new HttpError(403, "clearance")
+        if (!withinClearance(current.classification, caller.clearanceLevel)) throw notFound()
         const classification = raiseClassification(caller, current.classification, labelsOf(nextSlots))
         const stamp = Timestamp.now()
         const version = baseVersion + 1

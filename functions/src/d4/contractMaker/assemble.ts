@@ -17,8 +17,22 @@ export type AssembledClause = {
   }
 }
 
-export function assembleContract(title: string, clauses: readonly AssembledClause[]): string {
-  const parts: string[] = [title, "", SYNTHETIC_SAMPLE_BANNER, ""]
+export type InstrumentForm = "agreement" | "resolution"
+
+export function instrumentFormOf(contractTypeId: string): InstrumentForm {
+  return contractTypeId === "board_resolution" || contractTypeId === "shareholder_resolution" ? "resolution" : "agreement"
+}
+
+export function assembleContract(
+  title: string,
+  clauses: readonly AssembledClause[],
+  form: InstrumentForm = "agreement"
+): string {
+  const allFirmTemplates = clauses.length > 0 && clauses.every((c) => c.provenance.kind === "firm_template")
+  const parts: string[] = [title, ""]
+  if (!allFirmTemplates) {
+    parts.push(SYNTHETIC_SAMPLE_BANNER, "")
+  }
   clauses.forEach((clause, index) => {
     const n = index + 1
     const type = getClauseType(clause.clauseTypeId)
@@ -32,9 +46,11 @@ export function assembleContract(title: string, clauses: readonly AssembledClaus
     parts.push(clause.body.trim())
     parts.push("")
   })
-  parts.push("IN WITNESS WHEREOF the Parties have executed this Agreement on the date first written above.")
-  parts.push("")
-  parts.push("_____________________________          _____________________________")
-  parts.push("For the First Party                    For the Second Party")
+  if (form === "agreement") {
+    parts.push("IN WITNESS WHEREOF the Parties have executed this Agreement on the date first written above.")
+    parts.push("")
+    parts.push("_____________________________          _____________________________")
+    parts.push("For the First Party                    For the Second Party")
+  }
   return parts.join("\n").trim() + "\n"
 }

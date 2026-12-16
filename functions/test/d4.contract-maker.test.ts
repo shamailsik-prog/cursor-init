@@ -1,6 +1,6 @@
 import { inflateRawSync } from "node:zlib"
 import { describe, expect, it } from "vitest"
-import { assembleContract } from "../src/d4/contractMaker/assemble"
+import { assembleContract, instrumentFormOf } from "../src/d4/contractMaker/assemble"
 import {
   CLAUSE_TYPES,
   CONTRACT_TYPES,
@@ -8,6 +8,8 @@ import {
   getClauseType,
   getContractType,
 } from "../src/d4/contractMaker/clauseLibrary"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { buildDocx, buildPdf, exportBytes, wrapPdfLines } from "../src/d4/contractMaker/exportBinary"
 import { parseVariableMap, renderTemplate, validateTemplateAgainstSchema } from "../src/d4/templatesEngine/render"
 
@@ -35,7 +37,7 @@ describe("clause library catalogue", () => {
       expect(clause.syntheticBody.startsWith(SYNTHETIC_SAMPLE_BANNER)).toBe(true)
       expect(clause.syntheticBody).not.toMatch(/\{\{#unless\}\}/)
       const lawHits = clause.syntheticBody.match(
-        /Contract Act 1872|Stamp Act 1899|Arbitration Act 1940|Companies Act 2017|Income Tax Ordinance 2001|Prevention of Corruption Act 1947|National Accountability Ordinance 1999/g
+        /Contract Act 1872|Stamp Act 1899|Arbitration Act 1940|Companies Act 2017|Income Tax Ordinance 2001|Prevention of Corruption Act 1947|National Accountability Ordinance 1999|\bPDPA\b/g
       )
       if (lawHits) {
         const markers = clause.syntheticBody.split("[REQUIRES VERIFICATION]").length - 1
@@ -134,6 +136,94 @@ describe("assembly and export", () => {
     expect(text).toContain("2. Confidentiality")
     expect(text).toContain("Source: firm template tmpl1 v2. [REQUIRES VERIFICATION]")
     expect(text).toContain("IN WITNESS WHEREOF")
+  })
+
+  it("drops the synthetic banner only when every clause is a partner-approved firm template", () => {
+    const firm = {
+      clauseTypeId: "parties" as const,
+      heading: "Parties",
+      body: "FIRM STYLE. [REQUIRES VERIFICATION]",
+      provenance: { kind: "firm_template" as const, templateId: "tmpl1", templateVersion: 1 },
+    }
+    const seed = {
+      clauseTypeId: "confidentiality" as const,
+      heading: "Confidentiality",
+      body: "Keep secrets.",
+      provenance: { kind: "synthetic_seed" as const, templateId: null, templateVersion: null },
+    }
+    expect(assembleContract("All firm", [firm, { ...firm, clauseTypeId: "confidentiality" }])).not.toContain(SYNTHETIC_SAMPLE_BANNER)
+    expect(assembleContract("Mixed", [firm, seed])).toContain(SYNTHETIC_SAMPLE_BANNER)
+    expect(assembleContract("Empty", [])).toContain(SYNTHETIC_SAMPLE_BANNER)
+  })
+
+  it("renders board and shareholder resolutions in resolution form, not as two-party agreements", () => {
+    for (const typeId of ["board_resolution", "shareholder_resolution"] as const) {
+      const type = getContractType(typeId)
+      expect(type, typeId).not.toBeNull()
+      const assembled = assembleContract(
+        type!.name,
+        type!.defaultClauseTypeIds.map((id) => {
+          const clause = getClauseType(id)!
+          const rendered = renderTemplate(clause.syntheticBody, clause.variables, COMMON)
+          expect(rendered.ok, `${typeId}.${id}`).toBe(true)
+          return {
+            clauseTypeId: id,
+            heading: clause.name,
+            body: rendered.ok ? rendered.text : "",
+            provenance: { kind: "synthetic_seed" as const, templateId: null, templateVersion: null },
+          }
+        }),
+        instrumentFormOf(typeId)
+      )
+      expect(assembled, typeId).not.toMatch(/\bBETWEEN\b/)
+      expect(assembled, typeId).not.toMatch(/consideration/i)
+      expect(assembled, typeId).not.toMatch(/First Party|Second Party/)
+      expect(assembled, typeId).toContain("RESOLVED THAT")
+      expect(assembled, typeId).toMatch(/Chair \/ Director \/ Company Secretary/)
+      expect(assembled, typeId).toContain("[REQUIRES VERIFICATION]")
+      expect(assembled, typeId).toContain("Companies Act 2017")
+      expect(assembled, typeId).not.toMatch(/Companies Act 2017(?! \[REQUIRES VERIFICATION\])/)
+      expect(assembled, typeId).not.toContain("IN WITNESS WHEREOF")
+    }
+  })
+
+  it("names guarantor/creditor/debtor, escrow agent, and novation outgoing/incoming/continuing parties", () => {
+    const guarantee = getClauseType("guarantee_parties")!.syntheticBody
+    expect(guarantee).toContain("Guarantor")
+    expect(guarantee).toContain("Creditor")
+    expect(guarantee).toContain("Principal Debtor")
+    const escrow = getClauseType("escrow_parties")!.syntheticBody
+    expect(escrow).toContain("Escrow Agent")
+    expect(escrow).toContain("First Party")
+    expect(escrow).toContain("Second Party")
+    const novation = getClauseType("novation_parties")!.syntheticBody
+    expect(novation).toContain("Outgoing Party")
+    expect(novation).toContain("Incoming Party")
+    expect(novation).toContain("Continuing Party")
+    expect(getContractType("guarantee_agreement")!.defaultClauseTypeIds[0]).toBe("guarantee_parties")
+    expect(getContractType("escrow_agreement")!.defaultClauseTypeIds[0]).toBe("escrow_parties")
+    expect(getContractType("deed_of_novation")!.defaultClauseTypeIds[0]).toBe("novation_parties")
+  })
+
+  it("keeps the PDPA reference labelled [REQUIRES VERIFICATION]", () => {
+    const body = getClauseType("data_protection")!.syntheticBody
+    expect(body).toMatch(/PDPA \[REQUIRES VERIFICATION\]/)
+    expect(body).toContain("Personal Data Protection Bill")
+  })
+
+  it("insertClause and applyTemplate re-check caller clearance and raise on a privileged template", () => {
+    const src = readFileSync(resolve(__dirname, "../src/d4/contractMaker/ops.ts"), "utf8")
+    const insert = src.slice(src.indexOf("export const insertClauseOp"), src.indexOf("export const applyTemplateOp"))
+    const apply = src.slice(src.indexOf("export const applyTemplateOp"), src.indexOf("export const getContractOp"))
+    expect(insert).toContain("loadContractForCaller")
+    expect(insert).toContain("raiseClassification")
+    expect(insert).toContain("caller.clearanceLevel")
+    expect(insert).toContain("withinClearance(current.classification, caller.clearanceLevel)")
+    expect(apply).toContain("loadContractForCaller")
+    expect(apply).toContain("raiseClassification")
+    expect(apply).toContain("withinClearance(current.classification, caller.clearanceLevel)")
+    expect(apply).toMatch(/loadFirmTemplateVersion\(\s*caller\.firmId,\s*templateId,\s*caller\.clearanceLevel/)
+    expect(apply).toMatch(/renderSlot\([\s\S]*caller\.clearanceLevel/)
   })
 
   it("writes a ZIP DOCX and a PDF 1.4", () => {
