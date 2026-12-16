@@ -10,7 +10,8 @@ import {
   versionUsable,
   type SectionVersionRow,
 } from "@/services/d4-2/sectionInForce"
-import type { SectionRecord, SectionVersion, SectionVersionMeta, SectionView } from "./types"
+import { diffStatuteText, type StatuteDiffOp } from "./statuteDiff"
+import type { InstrumentSummary, SectionRecord, SectionVersion, SectionVersionMeta, SectionView } from "./types"
 
 export { MIN_VERSION_CONFIDENCE, versionUsable }
 
@@ -82,4 +83,51 @@ export function viewSection(record: SectionRecord, asAt: string | null, nowMs?: 
   }
   const current = version.effectiveTo === null
   return { status: "ok", current, asAt: asAt, ...base, version }
+}
+
+export type SectionDiffView =
+  | {
+      status: "ok"
+      sectionId: string
+      fromVersionNo: number
+      toVersionNo: number
+      fromInstrument: InstrumentSummary | null
+      toInstrument: InstrumentSummary | null
+      ops: StatuteDiffOp[]
+    }
+  | {
+      status: "missing"
+      reason: "version_missing" | "unusable_confidence"
+      sectionId: string
+      fromVersionNo: number
+      toVersionNo: number
+    }
+
+/**
+ * Diff two numbered versions of one section. A version `getSection` / `viewSection` would treat as
+ * missing (absent, or unusable confidence) is returned as missing with no text and no ops.
+ */
+export function diffSectionRecord(record: SectionRecord, fromVersionNo: number, toVersionNo: number): SectionDiffView {
+  const from = record.versions.find((v) => v.versionNo === fromVersionNo)
+  const to = record.versions.find((v) => v.versionNo === toVersionNo)
+  const missing = (reason: "version_missing" | "unusable_confidence"): SectionDiffView => ({
+    status: "missing",
+    reason,
+    sectionId: record.sectionId,
+    fromVersionNo,
+    toVersionNo,
+  })
+  if (!from || !to) return missing("version_missing")
+  if (!versionUsable(from.versionConfidence) || !versionUsable(to.versionConfidence)) {
+    return missing("unusable_confidence")
+  }
+  return {
+    status: "ok",
+    sectionId: record.sectionId,
+    fromVersionNo: from.versionNo,
+    toVersionNo: to.versionNo,
+    fromInstrument: from.amendingInstrument,
+    toInstrument: to.amendingInstrument,
+    ops: diffStatuteText(from.text, to.text),
+  }
 }

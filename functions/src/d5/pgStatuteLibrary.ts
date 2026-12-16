@@ -83,23 +83,26 @@ const GET_VERSIONS_SQL = `SELECT v.id::text AS version_id, v.version_no, v.effec
 const GET_INSTRUMENT_SQL = `SELECT id::text AS id, type, number, date::text AS date, title, gazette_ref
   FROM public.v_instrument WHERE id = $1::uuid`
 const SEARCH_ACT_SQL = `SELECT ${STATUTE_COLS} FROM public.v_statute
- WHERE name ILIKE $1 ESCAPE '\\' OR short_name ILIKE $1 ESCAPE '\\'
- ORDER BY name, id LIMIT $2`
+ WHERE (name ILIKE $1 ESCAPE '\\' OR short_name ILIKE $1 ESCAPE '\\')
+   AND ($2::text IS NULL OR jurisdiction = $2)
+ ORDER BY name, id LIMIT $3`
 const SEARCH_SECTION_SQL = `SELECT ss.id::text AS section_id, ss.section_number, ss.chapter, ss.current_title,
        st.id::text AS statute_id, st.name, st.short_name, st.year_enacted, st.jurisdiction, st.status
   FROM public.v_statute_section ss
   JOIN public.v_statute st ON st.id = ss.statute_id
- WHERE ss.section_number ILIKE $1 ESCAPE '\\' OR ss.current_title ILIKE $1 ESCAPE '\\'
+ WHERE (ss.section_number ILIKE $1 ESCAPE '\\' OR ss.current_title ILIKE $1 ESCAPE '\\')
+   AND ($2::text IS NULL OR st.jurisdiction = $2)
  ORDER BY st.name, ss.section_number, ss.id
- LIMIT $2`
+ LIMIT $3`
 const SEARCH_TEXT_SQL = `SELECT DISTINCT ON (ss.id) ss.id::text AS section_id, ss.section_number, ss.chapter, ss.current_title,
        st.id::text AS statute_id, st.name, st.short_name, st.year_enacted, st.jurisdiction, st.status
   FROM public.v_statute_section_version v
   JOIN public.v_statute_section ss ON ss.id = v.section_id
   JOIN public.v_statute st ON st.id = ss.statute_id
  WHERE v.text ILIKE $1 ESCAPE '\\'
+   AND ($2::text IS NULL OR st.jurisdiction = $2)
  ORDER BY ss.id, v.effective_from DESC NULLS LAST
- LIMIT $2`
+ LIMIT $3`
 
 const NO_BREAKER: ReadonlySet<StatuteLibraryUnavailableReason> = new Set(["inconsistent", "circuit_open", "busy"])
 
@@ -320,8 +323,9 @@ export class PgStatuteLibrary implements StatuteLibrary {
     })
   }
 
-  async search(q: { act?: string; section?: string; q?: string; limit: number }): Promise<SearchHit[]> {
+  async search(q: { act?: string; section?: string; q?: string; jurisdiction?: string; limit: number }): Promise<SearchHit[]> {
     const limit = Math.min(Math.max(q.limit, 1), SEARCH_ROW_CAP)
+    const jurisdiction = q.jurisdiction ?? null
     return this.guarded(async () => {
       const hits: SearchHit[] = []
       const seen = new Set<string>()
@@ -332,7 +336,7 @@ export class PgStatuteLibrary implements StatuteLibrary {
         hits.push(hit)
       }
       if (q.act) {
-        const rows = await this.query<Parameters<typeof asStatute>[0]>(SEARCH_ACT_SQL, [likeContains(q.act), limit])
+        const rows = await this.query<Parameters<typeof asStatute>[0]>(SEARCH_ACT_SQL, [likeContains(q.act), jurisdiction, limit])
         for (const row of rows) {
           const statute = asStatute(row)
           push({
@@ -357,7 +361,7 @@ export class PgStatuteLibrary implements StatuteLibrary {
           year_enacted: unknown
           jurisdiction: unknown
           status: unknown
-        }>(SEARCH_SECTION_SQL, [likeContains(q.section), limit])
+        }>(SEARCH_SECTION_SQL, [likeContains(q.section), jurisdiction, limit])
         for (const row of rows) {
           if (typeof row.section_id !== "string" || typeof row.section_number !== "string") throw unavailable("inconsistent")
           push({
@@ -389,7 +393,7 @@ export class PgStatuteLibrary implements StatuteLibrary {
           year_enacted: unknown
           jurisdiction: unknown
           status: unknown
-        }>(SEARCH_SECTION_SQL, [likeContains(q.q), limit])
+        }>(SEARCH_SECTION_SQL, [likeContains(q.q), jurisdiction, limit])
         for (const row of titleRows) {
           if (typeof row.section_id !== "string" || typeof row.section_number !== "string") throw unavailable("inconsistent")
           push({
@@ -419,7 +423,7 @@ export class PgStatuteLibrary implements StatuteLibrary {
           year_enacted: unknown
           jurisdiction: unknown
           status: unknown
-        }>(SEARCH_TEXT_SQL, [likeContains(q.q), limit])
+        }>(SEARCH_TEXT_SQL, [likeContains(q.q), jurisdiction, limit])
         for (const row of textRows) {
           if (typeof row.section_id !== "string" || typeof row.section_number !== "string") throw unavailable("inconsistent")
           push({

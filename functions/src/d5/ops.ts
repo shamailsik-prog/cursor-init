@@ -10,8 +10,7 @@ import { HttpError } from "../http/errors"
 import type { Caller } from "../p5/auth"
 import { checkPermission } from "../p5/permission"
 import { isSafeDocId, type CallAudit, type Data, type FirmOperation } from "../p5/common"
-import { isIsoDate, viewSection } from "./asAt"
-import { diffStatuteText } from "./statuteDiff"
+import { diffSectionRecord, isIsoDate, viewSection } from "./asAt"
 import { getStatuteLibrary, StatuteLibraryUnavailableError } from "./statuteLibrary"
 import { buildStatuteTree } from "./statuteTree"
 import { STATUTE_PINS, type SearchHit, type SectionView, type StatuteNode, type StatuteSummary } from "./types"
@@ -89,7 +88,7 @@ export const searchStatutesOp: FirmOperation<{ items: Array<StatuteSummary | Sea
     const after = cursor === null ? undefined : decodeCursor(cursor)
     const result = await (async () => {
       if (section || (q && (act || section))) {
-        const items = await withLibrary((lib) => lib.search({ act, section, q, limit }))
+        const items = await withLibrary((lib) => lib.search({ act, section, q, jurisdiction, limit }))
         return { items, nextCursor: null }
       }
       if (act && !q && !section) {
@@ -103,7 +102,7 @@ export const searchStatutesOp: FirmOperation<{ items: Array<StatuteSummary | Sea
             limit,
             after: after ? { name: after.sortKey, id: after.id } : undefined,
           })
-          const found = await lib.search({ q, limit })
+          const found = await lib.search({ q, jurisdiction, limit })
           return { items: [...listed.items, ...found], nextCursor: listed.nextCursor }
         })
       }
@@ -211,16 +210,10 @@ export const getAmendmentsOp: FirmOperation<{ sectionId: string; versions: Secti
 }
 
 /**
- * diffSectionVersions(?sectionId=&fromVersion=&toVersion=) — both versions must exist in the corpus.
+ * diffSectionVersions(?sectionId=&fromVersion=&toVersion=) — both versions must exist and be usable
+ * the way getSection is. Unusable confidence is a flagged missing result with no text.
  */
-export const diffSectionVersionsOp: FirmOperation<{
-  sectionId: string
-  fromVersionNo: number
-  toVersionNo: number
-  fromInstrument: SectionView["versions"][number]["amendingInstrument"]
-  toInstrument: SectionView["versions"][number]["amendingInstrument"]
-  ops: ReturnType<typeof diffStatuteText>
-}> = {
+export const diffSectionVersionsOp: FirmOperation<ReturnType<typeof diffSectionRecord>> = {
   auth: "firm",
   kind: "general",
   action: "research",
@@ -238,18 +231,10 @@ export const diffSectionVersionsOp: FirmOperation<{
     audit.target = `statute_sections/${sectionId}`
     const record = await withLibrary((lib) => lib.getSection(sectionId))
     if (!record) throw new HttpError(404, "not_found")
-    const from = record.versions.find((v) => v.versionNo === fromVersion)
-    const to = record.versions.find((v) => v.versionNo === toVersion)
-    if (!from || !to) throw new HttpError(404, "version_missing")
+    const diff = diffSectionRecord(record, fromVersion, toVersion)
+    if (diff.status === "missing" && diff.reason === "version_missing") throw new HttpError(404, "version_missing")
     await audit.allow()
-    return {
-      sectionId,
-      fromVersionNo: from.versionNo,
-      toVersionNo: to.versionNo,
-      fromInstrument: from.amendingInstrument,
-      toInstrument: to.amendingInstrument,
-      ops: diffStatuteText(from.text, to.text),
-    }
+    return diff
   },
 }
 

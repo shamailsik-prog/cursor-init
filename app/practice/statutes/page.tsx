@@ -5,7 +5,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
+import { searchHitTarget } from "@/app/practice/statutes/search-hit"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
+
+const ANNEX_A_JURISDICTIONS = ["Federal", "Sindh", "Punjab", "KP", "Balochistan", "ICT", "GB", "AJK"] as const
 
 type StatuteSummary = {
   id?: string
@@ -43,20 +46,11 @@ function asRecord(body: unknown): Record<string, unknown> | null {
   return body && typeof body === "object" ? (body as Record<string, unknown>) : null
 }
 
-function searchHitTarget(
-  item: Record<string, unknown>,
-  statute: StatuteSummary
-): { kind: "section"; id: string } | { kind: "act"; id: string } | null {
-  const sectionId = typeof item.sectionId === "string" ? item.sectionId.trim() : ""
-  if (sectionId) return { kind: "section", id: sectionId }
-  if (typeof statute.id === "string" && statute.id !== "") return { kind: "act", id: statute.id }
-  return null
-}
-
 export default function StatutesViewerPage() {
   const { auth, ready, signedIn } = useLawyerAuth()
   const [actQuery, setActQuery] = useState("")
   const [sectionQuery, setSectionQuery] = useState("")
+  const [jurisdiction, setJurisdiction] = useState("")
   const [asAt, setAsAt] = useState("")
   const [searchCall, setSearchCall] = useState<LawyerCall | null>(null)
   const [treeCall, setTreeCall] = useState<LawyerCall | null>(null)
@@ -79,7 +73,11 @@ export default function StatutesViewerPage() {
       ? String((sectionBody.version as { text?: unknown }).text ?? "")
       : ""
   const missingReason = sectionStatus === "missing" && typeof sectionBody?.reason === "string" ? sectionBody.reason : ""
-  const diffOps = Array.isArray(asRecord(diffCall?.body)?.ops) ? (asRecord(diffCall?.body)!.ops as DiffOp[]) : []
+  const diffBody = asRecord(diffCall?.body)
+  const diffStatus = typeof diffBody?.status === "string" ? diffBody.status : ""
+  const diffReason = diffStatus === "missing" && typeof diffBody?.reason === "string" ? diffBody.reason : ""
+  const diffOps =
+    diffStatus === "ok" && Array.isArray(diffBody?.ops) ? (diffBody.ops as DiffOp[]) : []
   const corpusDown = [searchCall, treeCall, sectionCall, diffCall, pinCall].some((call) => call && codeOf(call.body) === "corpus_unavailable")
 
   function renderNodes(parentId: string | null): ReactNode {
@@ -118,6 +116,7 @@ export default function StatutesViewerPage() {
     const result = await getFunction(auth, "/api/d5/library/searchStatutes", {
       act: actQuery.trim() || undefined,
       section: sectionQuery.trim() || undefined,
+      jurisdiction: jurisdiction.trim() || undefined,
     })
     setSearchCall(result)
     setBusy(false)
@@ -202,6 +201,22 @@ export default function StatutesViewerPage() {
           />
         </label>
         <label className="flex flex-col gap-1 text-sm">
+          Jurisdiction
+          <select
+            value={jurisdiction}
+            onChange={(event) => setJurisdiction(event.target.value)}
+            data-testid="statutes-jurisdiction"
+            className="border bg-background px-3 py-2 text-sm"
+          >
+            <option value="">Any</option>
+            {ANNEX_A_JURISDICTIONS.map((code) => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
           As at (YYYY-MM-DD)
           <Input value={asAt} onChange={(event) => setAsAt(event.target.value)} data-testid="statutes-as-at" placeholder="leave blank for current" />
         </label>
@@ -283,6 +298,11 @@ export default function StatutesViewerPage() {
             </Button>
           </form>
         </section>
+      ) : null}
+      {diffStatus === "missing" ? (
+        <p className="text-sm" data-testid="statute-diff-missing">
+          Missing version ({diffReason}). No text is shown.
+        </p>
       ) : null}
       {diffOps.length > 0 ? (
         <pre className="whitespace-pre-wrap border p-3 text-sm" data-testid="statute-diff">

@@ -27,6 +27,7 @@ test("statutes viewer searches the corpus route and does not invent text when th
   )
   await page.goto("/practice/statutes")
   await expect(page.getByRole("heading", { name: "Statutes" })).toBeVisible()
+  await expect(page.getByTestId("statutes-jurisdiction")).toBeVisible()
   await page.getByTestId("statutes-act-query").fill("Synthetic Penal")
   await page.getByTestId("statutes-section-query").fill("489-F")
   await page.getByRole("button", { name: "Search statutes" }).click()

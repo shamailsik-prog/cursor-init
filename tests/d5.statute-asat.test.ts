@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { viewSection } from "@/functions/src/d5/asAt"
+import { diffSectionRecord, viewSection } from "@/functions/src/d5/asAt"
 import type { SectionRecord, SectionVersion } from "@/functions/src/d5/types"
 
 const STATUTE = {
@@ -86,5 +86,61 @@ describe("viewSection (L17.1 / Layer 19 Test 16 shape)", () => {
     const weak = version({ ...v1, versionConfidence: 0.4 })
     const view = viewSection(record([weak]), "2015-03-01")
     expect(view).toMatchObject({ status: "missing", reason: "unusable_confidence" })
+  })
+})
+
+describe("diffSectionRecord (same missing rule as getSection)", () => {
+  const v1 = version({
+    versionNo: 1,
+    effectiveFrom: "2010-01-01",
+    effectiveTo: "2018-06-30",
+    text: "SYNTHETIC 2015-era text of s.489-F (test fixture, not an official extract).",
+    amendingInstrument: { id: "i1", type: "Act", number: "1", date: "2010-01-01", title: "Synthetic enactment", gazetteRef: null },
+  })
+  const v2 = version({
+    versionNo: 2,
+    effectiveFrom: "2018-06-30",
+    effectiveTo: null,
+    text: "SYNTHETIC 2018-amended text of s.489-F (test fixture, not an official extract).",
+    amendingInstrument: { id: "i2", type: "Act", number: "20", date: "2018-06-30", title: "Synthetic 2018 amendment", gazetteRef: "Gaz-2099-1" },
+  })
+
+  it("diffs two usable corpus versions without inventing text", () => {
+    const view = diffSectionRecord(record([v1, v2]), 1, 2)
+    expect(view.status).toBe("ok")
+    if (view.status !== "ok") return
+    const added = view.ops.filter((op) => op.type === "add").map((op) => op.text).join("")
+    const deleted = view.ops.filter((op) => op.type === "del").map((op) => op.text).join("")
+    expect(added).toContain("2018")
+    expect(deleted).toContain("2015")
+    expect(view.fromInstrument?.title).toBe("Synthetic enactment")
+    expect(view.toInstrument?.title).toBe("Synthetic 2018 amendment")
+  })
+
+  it("returns flagged missing with no text when a side has unusable confidence", () => {
+    const weak = version({ ...v1, versionConfidence: 0.4 })
+    const asAt = viewSection(record([weak, v2]), "2015-03-01")
+    expect(asAt).toMatchObject({ status: "missing", reason: "unusable_confidence" })
+    const view = diffSectionRecord(record([weak, v2]), 1, 2)
+    expect(view).toMatchObject({ status: "missing", reason: "unusable_confidence" })
+    expect(view).not.toHaveProperty("ops")
+    expect(JSON.stringify(view)).not.toContain(weak.text)
+    expect(JSON.stringify(view)).not.toContain(v2.text)
+  })
+
+  it("returns flagged missing with no text when the later version is unusable", () => {
+    const weak = version({ ...v2, versionConfidence: 0.4 })
+    const view = diffSectionRecord(record([v1, weak]), 1, 2)
+    expect(view).toMatchObject({ status: "missing", reason: "unusable_confidence" })
+    expect(JSON.stringify(view)).not.toContain(v1.text)
+    expect(JSON.stringify(view)).not.toContain(weak.text)
+  })
+
+  it("marks a version the corpus does not hold as version_missing with no text", () => {
+    const view = diffSectionRecord(record([v1, v2]), 1, 9)
+    expect(view).toMatchObject({ status: "missing", reason: "version_missing" })
+    expect(view).not.toHaveProperty("ops")
+    expect(JSON.stringify(view)).not.toContain(v1.text)
+    expect(JSON.stringify(view)).not.toContain(v2.text)
   })
 })

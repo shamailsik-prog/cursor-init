@@ -52,11 +52,13 @@ export class MemoryStatuteLibrary implements StatuteLibrary {
     return this.sections.find((s) => s.sectionId === sectionId) ?? null
   }
 
-  async search(q: { act?: string; section?: string; q?: string; limit: number }): Promise<SearchHit[]> {
+  async search(q: { act?: string; section?: string; q?: string; jurisdiction?: string; limit: number }): Promise<SearchHit[]> {
     const hits: SearchHit[] = []
+    const inJurisdiction = (statute: StatuteSummary) => !q.jurisdiction || statute.jurisdiction === q.jurisdiction
     if (q.act) {
       const needle = q.act.toLowerCase()
       for (const statute of this.statutes) {
+        if (!inJurisdiction(statute)) continue
         if (statute.name.toLowerCase().includes(needle) || (statute.shortName ?? "").toLowerCase().includes(needle)) {
           hits.push({ statute, sectionId: "", sectionNumber: "", chapter: null, currentTitle: null, match: "act" })
         }
@@ -65,6 +67,7 @@ export class MemoryStatuteLibrary implements StatuteLibrary {
     if (q.section) {
       const needle = q.section.toLowerCase()
       for (const section of this.sections) {
+        if (!inJurisdiction(section.statute)) continue
         if (section.sectionNumber.toLowerCase().includes(needle) || (section.currentTitle ?? "").toLowerCase().includes(needle)) {
           hits.push({
             statute: section.statute,
@@ -80,6 +83,7 @@ export class MemoryStatuteLibrary implements StatuteLibrary {
     if (q.q) {
       const needle = q.q.toLowerCase()
       for (const section of this.sections) {
+        if (!inJurisdiction(section.statute)) continue
         if ((section.currentTitle ?? "").toLowerCase().includes(needle)) {
           hits.push({
             statute: section.statute,

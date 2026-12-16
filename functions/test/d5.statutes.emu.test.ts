@@ -4,6 +4,7 @@ import { STATUTE_PINS } from "../src/d5/types"
 import { resetStatuteLibraryForTests, setStatuteLibraryForTests } from "../src/d5/statuteLibrary"
 import { ApiError, apiErrorOf, viaApi } from "./api"
 import {
+  MemoryStatuteLibrary,
   SYNTHETIC_SECTION_ID,
   SYNTHETIC_STATUTE,
   SYNTHETIC_V1_TEXT,
@@ -16,7 +17,12 @@ const searchApi = viaApi<{ items: Array<Record<string, unknown>>; nextCursor: st
 const getStatuteApi = viaApi<{ statute: { id: string; name: string }; tree: Array<{ kind: string; label: string; sectionId?: string }> }>("getStatute")
 const getSectionApi = viaApi<Record<string, unknown>>("getSection")
 const amendmentsApi = viaApi<{ sectionId: string; versions: Array<{ versionNo: number; amendingInstrument: { title: string | null } | null }> }>("getAmendments")
-const diffApi = viaApi<{ ops: Array<{ type: string; text: string }>; toInstrument: { title: string | null } | null }>("diffSectionVersions")
+const diffApi = viaApi<{
+  status?: string
+  reason?: string
+  ops?: Array<{ type: string; text: string }>
+  toInstrument?: { title: string | null } | null
+}>("diffSectionVersions")
 const pinApi = viaApi<{ pinId: string; sectionId: string; matterId: string }>("pinStatuteSection")
 
 const claims = (firmId: string, role: string, clearanceLevel = "privileged-restricted") => ({ firmId, role, clearanceLevel })
@@ -87,9 +93,10 @@ describe.skipIf(!EMULATORS)("Module 22 statutes viewer", () => {
       token: partner.token,
       data: { firmId, sectionId: SYNTHETIC_SECTION_ID, fromVersion: "1", toVersion: "2" },
     } as never)
+    expect(diff.status).toBe("ok")
     expect(diff.toInstrument?.title).toBe("Synthetic 2018 amendment")
-    const added = diff.ops.filter((op) => op.type === "add").map((op) => op.text).join("")
-    const deleted = diff.ops.filter((op) => op.type === "del").map((op) => op.text).join("")
+    const added = (diff.ops ?? []).filter((op) => op.type === "add").map((op) => op.text).join("")
+    const deleted = (diff.ops ?? []).filter((op) => op.type === "del").map((op) => op.text).join("")
     expect(added).toContain("2018")
     expect(added).toContain("amended")
     expect(deleted).toContain("2015")
@@ -103,6 +110,43 @@ describe.skipIf(!EMULATORS)("Module 22 statutes viewer", () => {
     )
     expect(err).toBeInstanceOf(ApiError)
     expect(err).toMatchObject({ status: 404, code: "version_missing" })
+  })
+
+  it("returns flagged missing with no text when a diff side is unusable the way getSection is", async () => {
+    const { firmId, partner } = await firm()
+    const base = syntheticLibrary()
+    const section = (await base.getSection(SYNTHETIC_SECTION_ID))!
+    const weak = {
+      ...section,
+      versions: section.versions.map((v) => (v.versionNo === 1 ? { ...v, versionConfidence: 0.4 } : v)),
+    }
+    setStatuteLibraryForTests(new MemoryStatuteLibrary([SYNTHETIC_STATUTE], [weak]))
+    const asAt = await getSectionApi({ token: partner.token, data: { firmId, sectionId: SYNTHETIC_SECTION_ID, asAt: "2015-03-01" } } as never)
+    expect(asAt).toMatchObject({ status: "missing", reason: "unusable_confidence" })
+    const diff = await diffApi({
+      token: partner.token,
+      data: { firmId, sectionId: SYNTHETIC_SECTION_ID, fromVersion: "1", toVersion: "2" },
+    } as never)
+    expect(diff).toMatchObject({ status: "missing", reason: "unusable_confidence" })
+    expect(diff).not.toHaveProperty("ops")
+    expect(JSON.stringify(diff)).not.toContain(SYNTHETIC_V1_TEXT)
+    expect(JSON.stringify(diff)).not.toContain(SYNTHETIC_V2_TEXT)
+  })
+
+  it("rejects a non-UUID section id as invalid_query", async () => {
+    const { firmId, partner } = await firm()
+    const err = await apiErrorOf(
+      getSectionApi({ token: partner.token, data: { firmId, sectionId: "not-a-uuid" } } as never)
+    )
+    expect(err).toMatchObject({ status: 400, code: "invalid_query" })
+  })
+
+  it("honours jurisdiction on section search", async () => {
+    const { firmId, partner } = await firm()
+    const punjab = await searchApi({ token: partner.token, data: { firmId, section: "489-F", jurisdiction: "Punjab" } } as never)
+    expect(punjab.items).toEqual([])
+    const federal = await searchApi({ token: partner.token, data: { firmId, section: "489-F", jurisdiction: "Federal" } } as never)
+    expect(federal.items.some((row) => row.sectionId === SYNTHETIC_SECTION_ID)).toBe(true)
   })
 
   it("pins a section to a matter without copying statute text, and denies an intern", async () => {

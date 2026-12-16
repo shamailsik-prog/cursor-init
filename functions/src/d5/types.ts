@@ -87,7 +87,7 @@ export type StatuteLibrary = {
   }): Promise<StatuteLibraryPage<StatuteSummary>>
   getStatute(statuteId: string): Promise<{ statute: StatuteSummary; sections: Array<Omit<SectionRecord, "versions" | "statute">> } | null>
   getSection(sectionId: string): Promise<SectionRecord | null>
-  search(q: { act?: string; section?: string; q?: string; limit: number }): Promise<SearchHit[]>
+  search(q: { act?: string; section?: string; q?: string; jurisdiction?: string; limit: number }): Promise<SearchHit[]>
 }
 
 export const STATUTE_PINS = "statute_pins"
