@@ -15,9 +15,11 @@ import * as d1MatterOps from "../src/d1/matter/ops"
 import * as d1MatterMembers from "../src/d1/matter/members"
 import * as d3VaultExport from "../src/d3/vault/generateExport"
 import * as d3VaultViewer from "../src/d3/vault/viewer"
+import * as d4ContractMaker from "../src/d4/contractMaker/ops"
 import * as d4DoctypeOps from "../src/d4/doctypeOps"
 import * as d4Drafts from "../src/d4/drafts"
 import * as d4GateOps from "../src/d4/gateOps"
+import * as d4TemplatesEngine from "../src/d4/templatesEngine/ops"
 import * as p1Ops from "../src/p1/ops"
 import * as p2Ops from "../src/p2/ops"
 import * as p5Gates from "../src/p5/gates"
@@ -53,9 +55,11 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d1/matter/members.ts", d1MatterMembers],
   ["d3/vault/generateExport.ts", d3VaultExport],
   ["d3/vault/viewer.ts", d3VaultViewer],
+  ["d4/contractMaker/ops.ts", d4ContractMaker],
   ["d4/doctypeOps.ts", d4DoctypeOps],
   ["d4/drafts.ts", d4Drafts],
   ["d4/gateOps.ts", d4GateOps],
+  ["d4/templatesEngine/ops.ts", d4TemplatesEngine],
   ["p1/ops.ts", p1Ops],
   ["p2/ops.ts", p2Ops],
   ["p5/gates.ts", p5Gates],
