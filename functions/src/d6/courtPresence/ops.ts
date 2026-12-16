@@ -860,9 +860,8 @@ export const checkInOp: FirmOperation = {
           : []
       }
       const reason = decision.code ?? "ok"
-      await audit.stage(tx, decision.disposition === "rejected" ? "deny" : "allow", reason, {
-        effect: true,
-      })
+      if (decision.disposition === "rejected") await audit.stage(tx, "deny", reason, { effect: true })
+      else await audit.stage(tx, "allow", reason, { effect: true })
       if (expiredVisitId && expiredIn) {
         const expiryMs = expiredIn.toMillis() + OPEN_VISIT_MAX_MS
         const expiryAt = Timestamp.fromMillis(expiryMs)
@@ -1023,7 +1022,8 @@ export const checkOutOp: FirmOperation = {
       if (decision.disposition !== "rejected" && atMs < inMs) throw new HttpError(422, "time_order")
       const mins = durationMins(inMs, atMs)
       const cases = matterIds.length > 0 ? matterIds : Array.isArray(visit?.casesAttended) ? (visit.casesAttended as string[]) : []
-      await audit.stage(tx, decision.disposition === "rejected" ? "deny" : "allow", decision.code ?? "ok", { effect: true })
+      if (decision.disposition === "rejected") await audit.stage(tx, "deny", decision.code ?? "ok", { effect: true })
+      else await audit.stage(tx, "allow", decision.code ?? "ok", { effect: true })
       tx.create(
         col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(logId),
         logDoc({

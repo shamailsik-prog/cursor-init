@@ -31,6 +31,7 @@ import * as doctypeOps from "../src/d4/doctypeOps"
 import * as gateOps from "../src/d4/gateOps"
 import * as retentionOps from "../src/retention/ops"
 import * as alertOps from "../src/alerts/ops"
+import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
 import { F02_NEXT_AUTHORITY_ROUTES } from "../src/http/f02NextAuthority"
@@ -175,6 +176,19 @@ const PROBES: Record<string, Probe> = {
   getDeletionRequest: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },
   placeLegalHold: { data: (a) => ({ matterId: a.matterId, reasonCode: "litigation_anticipated" }), target: true },
   releaseLegalHold: { data: (a) => ({ matterId: a.matterId }), target: true },
+  // Module 41. Firm-bound reads take no firm-A id. Writes that name a matter or a missing firm-A id are the cross-firm target.
+  upsertCourtGeofence: { data: () => ({ courtKey: "city-courts", name: "City Courts", lat: 24.86, lng: 67.01, radiusMeters: 200 }), target: false },
+  listCourtGeofences: { data: () => ({}), target: false },
+  assignAppearance: { data: (a) => ({ matterId: a.matterId, court: "City Courts", bench: "SB-I", scheduledAt: "2026-07-07T04:30:00.000Z" }), target: true },
+  recordBriefHolder: { data: (a) => ({ appearanceId: a.matterId, briefHolderId: a.victim }), target: true },
+  recordHearingOutcome: { data: (a) => ({ appearanceId: a.matterId, outcome: "G2 probe outcome" }), target: true },
+  listAppearances: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  getCoverageStats: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  checkIn: { data: (a) => ({ courtKey: "city-courts", matterIds: [a.matterId], source: "manual", gpsUnavailable: true, locationConsent: true }), target: true },
+  checkOut: { data: (a) => ({ courtKey: "city-courts", matterIds: [a.matterId], source: "manual", gpsUnavailable: true, locationConsent: true }), target: true },
+  correctAttendance: { data: (a) => ({ logId: a.matterId, note: "G2 probe correction note" }), target: true },
+  getVisitReport: { data: (a) => ({ visitId: a.matterId }), target: true },
+  getAttendanceReport: { data: () => ({ date: "2026-07-07" }), target: false },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -215,7 +229,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, alertOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, alertOps, courtPresenceOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined

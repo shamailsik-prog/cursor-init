@@ -127,10 +127,18 @@ describe("F42 units: treatments, plan and holds", () => {
     for (const misfit of ["retain", "expiry", "external", "lock"] as const) expect(treatmentOf(store({ kind: "docId" }), misfit)).toBe("retained")
   })
 
-  it("the shipped policy plans no purge, no anonymisation and no lock: it deletes nothing", () => {
+  it("the shipped policy plans no purge, no anonymisation and no lock, except court appearances, visits and location fixes", () => {
     const plan = planDeletion(shipped())
     expect(plan).toHaveLength(inventory().stores.length)
-    expect(plan.filter((p) => ["purge", "anonymise", "lock", "external"].includes(p.treatment))).toEqual([])
+    const destroying = plan.filter((p) => ["purge", "anonymise", "lock", "external"].includes(p.treatment))
+    expect(destroying.map((row) => row.key).sort()).toEqual([
+      "firestore_court_appearances",
+      "firestore_court_attendance_locations",
+      "firestore_court_visits",
+    ])
+    expect(destroying.every((row) => row.treatment === "purge")).toBe(true)
+    // Other matter-keyed classes still hold, so a deletion request stays refused.
+    expect(policyHolds(shipped(), plan)).toBe(true)
   })
 
   it("the shipped policy holds; a policy with every hold off does not; a hold on a class with no matter key does not", () => {
