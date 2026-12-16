@@ -3,18 +3,22 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { newStore } from "@/platform/spine/store"
 import { putImmutableDocumentObject, resetDocumentObjectStoreForTests } from "@/platform/documents/documentObjectStore"
 import { adminDb } from "../src/admin"
-import { ApiError, viaApi } from "./api"
+import { ApiError, apiCall, viaApi } from "./api"
+
+function asCall<T>(run: (call: never) => Promise<T>) {
+  return (input: { token: string; data: Record<string, unknown> }) => run(apiCall(input.token, input.data))
+}
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 
 const KEY = randomBytes(32).toString("hex")
 
 describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
-  const list = viaApi<{ items: { documentId: string }[] }>("listMatterDocuments")
-  const record = viaApi<Record<string, unknown>>("getVaultRecord")
-  const save = viaApi<{ version: number; versionId: string; contentHash: string }>("saveVersion")
-  const share = viaApi<{ shared: boolean; granteeId: string }>("shareDocument")
-  const revoke = viaApi<{ revoked: boolean }>("revokeShare")
-  const label = viaApi<{ labels: string[] }>("setDocumentLabels")
+  const list = asCall(viaApi<{ items: { documentId: string }[] }>("listMatterDocuments"))
+  const record = asCall(viaApi<Record<string, unknown>>("getVaultRecord"))
+  const save = asCall(viaApi<{ version: number; versionId: string; contentHash: string }>("saveVersion"))
+  const share = asCall(viaApi<{ shared: boolean; granteeId: string }>("shareDocument"))
+  const revoke = asCall(viaApi<{ revoked: boolean }>("revokeShare"))
+  const label = asCall(viaApi<{ labels: string[] }>("setDocumentLabels"))
 
   beforeAll(() => {
     process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY ??= KEY
@@ -303,6 +307,8 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
     const replaced = (await adminDb().collection("document_versions").doc(saved.versionId).get()).data()
     expect(replaced?.vaultAuthority).toBe("server")
     expect(replaced?.note).not.toBe(partnerNote)
+    const audits = await adminDb().collection("audit_log").where("target", "==", `documents/${seeded.documentId}`).get()
+    expect(audits.docs.some((row) => row.data().reason === "squatter-overwrite")).toBe(true)
   })
 
   it("returns 409 when the save is based on a stale version", async () => {
@@ -418,7 +424,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
             firmId: seeded.firmId,
             documentId: seeded.documentId,
             expectedVersion: 1,
-            contentBase64: Buffer.alloc(800 * 1024, 7).toString("base64"),
+            contentBase64: Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(800 * 1024, 0x20)]).toString("base64"),
             mimeType: "application/octet-stream",
           },
         })
@@ -429,6 +435,171 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
       if (previousEmulator === undefined) delete process.env.FUNCTIONS_EMULATOR
       else process.env.FUNCTIONS_EMULATOR = previousEmulator
     }
+  })
+
+  it("refuses a retired document on list, view, save, share, label and revoke", async () => {
+    const seeded = await seed()
+    await adminDb().collection("documents").doc(seeded.documentId).update({ deleted: true })
+    const listed = await list({ token: seeded.partner.token, data: { firmId: seeded.firmId, matterId: seeded.matterId } })
+    expect(listed.items.some((item) => item.documentId === seeded.documentId)).toBe(false)
+    const body = {
+      firmId: seeded.firmId,
+      documentId: seeded.documentId,
+    }
+    await expect(record({ token: seeded.partner.token, data: body })).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(
+      save({
+        token: seeded.partner.token,
+        data: { ...body, expectedVersion: 1, contentBase64: Buffer.from("still here").toString("base64") },
+      })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(
+      share({ token: seeded.partner.token, data: { ...body, granteeId: seeded.partner.uid } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(
+      label({ token: seeded.partner.token, data: { ...body, labels: ["Exhibit"], title: "Gone", filename: "gone.pdf" } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(
+      revoke({ token: seeded.partner.token, data: { ...body, granteeId: seeded.partner.uid } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("returns vault history only to a partner", async () => {
+    const seeded = await seed()
+    await record({ token: seeded.partner.token, data: { firmId: seeded.firmId, documentId: seeded.documentId } })
+    const associate = await mintIdToken({ firmId: seeded.firmId, role: "associate", clearanceLevel: "internal" })
+    await adminDb().collection("matter_members").doc(`${seeded.matterId}_${associate.uid}`).set({
+      firmId: seeded.firmId,
+      matterId: seeded.matterId,
+      userId: associate.uid,
+      active: true,
+    })
+    const seen = await record({ token: associate.token, data: { firmId: seeded.firmId, documentId: seeded.documentId } })
+    expect(seen.history).toEqual([])
+    const again = await record({ token: seeded.partner.token, data: { firmId: seeded.firmId, documentId: seeded.documentId } })
+    expect((again.history as unknown[]).length).toBeGreaterThan(0)
+  })
+
+  it("refuses a clerk revoking a partner grant", async () => {
+    const seeded = await seed()
+    const clerk = await mintIdToken({ firmId: seeded.firmId, role: "clerk", clearanceLevel: "internal" })
+    const colleague = await mintIdToken({ firmId: seeded.firmId, role: "associate", clearanceLevel: "internal" })
+    for (const uid of [clerk.uid, colleague.uid]) {
+      await adminDb().collection("matter_members").doc(`${seeded.matterId}_${uid}`).set({
+        firmId: seeded.firmId,
+        matterId: seeded.matterId,
+        userId: uid,
+        active: true,
+      })
+    }
+    await share({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: colleague.uid },
+    })
+    await expect(
+      revoke({
+        token: clerk.token,
+        data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: colleague.uid },
+      })
+    ).rejects.toMatchObject({ status: 403, code: "role_not_permitted" })
+  })
+
+  it("answers 404 when the matter is tombstoned", async () => {
+    const seeded = await seed()
+    await adminDb().collection("matter_tombstones").doc(seeded.matterId).set({
+      firmId: seeded.firmId,
+      matterId: seeded.matterId,
+    })
+    await expect(
+      list({ token: seeded.partner.token, data: { firmId: seeded.firmId, matterId: seeded.matterId } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(
+      record({ token: seeded.partner.token, data: { firmId: seeded.firmId, documentId: seeded.documentId } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("does not return metadata to someone who is not a member of the matter", async () => {
+    const seeded = await seed()
+    await label({
+      token: seeded.partner.token,
+      data: {
+        firmId: seeded.firmId,
+        documentId: seeded.documentId,
+        labels: ["Exhibit"],
+        title: "Secret caption",
+        filename: "secret.pdf",
+      },
+    })
+    const bystander = await mintIdToken({ firmId: seeded.firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    await expect(
+      record({ token: bystander.token, data: { firmId: seeded.firmId, documentId: seeded.documentId } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("refuses a share to a member below the document clearance", async () => {
+    const seeded = await seed()
+    await adminDb().collection("documents").doc(seeded.documentId).update({ classification: "privileged" })
+    const low = await mintIdToken({ firmId: seeded.firmId, role: "associate", clearanceLevel: "internal" })
+    await adminDb().collection("matter_members").doc(`${seeded.matterId}_${low.uid}`).set({
+      firmId: seeded.firmId,
+      matterId: seeded.matterId,
+      userId: low.uid,
+      active: true,
+    })
+    await expect(
+      share({
+        token: seeded.partner.token,
+        data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: low.uid },
+      })
+    ).rejects.toMatchObject({ status: 403, code: "clearance" })
+  })
+
+  it("hides a title after the document label is raised", async () => {
+    const seeded = await seed()
+    await label({
+      token: seeded.partner.token,
+      data: {
+        firmId: seeded.firmId,
+        documentId: seeded.documentId,
+        labels: ["Exhibit"],
+        title: "Hidden title",
+        filename: "hidden.pdf",
+      },
+    })
+    await adminDb().collection("documents").doc(seeded.documentId).update({ classification: "privileged-restricted" })
+    const low = await mintIdToken({ firmId: seeded.firmId, role: "associate", clearanceLevel: "internal" })
+    await adminDb().collection("matter_members").doc(`${seeded.matterId}_${low.uid}`).set({
+      firmId: seeded.firmId,
+      matterId: seeded.matterId,
+      userId: low.uid,
+      active: true,
+    })
+    const listed = await list({ token: low.token, data: { firmId: seeded.firmId, matterId: seeded.matterId } })
+    expect(JSON.stringify(listed)).not.toContain("Hidden title")
+    await expect(
+      record({ token: low.token, data: { firmId: seeded.firmId, documentId: seeded.documentId } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    const partnerView = await record({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId },
+    })
+    expect(JSON.stringify(partnerView)).toContain("Hidden title")
+  })
+
+  it("rejects bytes whose type cannot be sniffed", async () => {
+    const seeded = await seed()
+    await expect(
+      save({
+        token: seeded.partner.token,
+        data: {
+          firmId: seeded.firmId,
+          documentId: seeded.documentId,
+          expectedVersion: 1,
+          contentBase64: Buffer.from([0, 1, 2, 3, 4]).toString("base64"),
+          mimeType: "application/pdf",
+        },
+      })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_body" })
   })
 
   it("does not echo a missing document id as a found row", async () => {

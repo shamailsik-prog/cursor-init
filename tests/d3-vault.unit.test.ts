@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { GET, POST } from "@/app/api/d1/documents/route"
 import { docxPlainText, inspectDocx } from "@/platform/d3/docxText"
 import {
+  acceptedVaultVersion,
   classifyVaultBytes,
   clearedForLabel,
   inlineVersionFits,
   parseVaultLabels,
   safeContentType,
   versionBelongsToDocument,
+  versionStorageId,
 } from "@/platform/d3/vaultModel"
 import { resetDocumentObjectStoreForTests } from "@/platform/documents/documentObjectStore"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
@@ -68,10 +70,12 @@ describe("vault helpers", () => {
   it("reads DOCX paragraph text and keeps the package bytes unread as a rewrite", () => {
     const bytes = docx("<w:document><w:p><w:r><w:t>Hello vault</w:t></w:r></w:p></w:document>")
     expect(docxPlainText(bytes)).toContain("Hello vault")
-    expect(classifyVaultBytes(bytes, "application/octet-stream")).toBe(
+    expect(classifyVaultBytes(bytes)).toBe(
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     )
-    expect(classifyVaultBytes(Buffer.from("%PDF-1.4\n"), "text/plain")).toBe("application/pdf")
+    expect(classifyVaultBytes(Buffer.from("%PDF-1.4\n"))).toBe("application/pdf")
+    expect(classifyVaultBytes(Buffer.from("hello vault"))).toBe("text/plain")
+    expect(classifyVaultBytes(Buffer.from([0, 1, 2, 3, 4]))).toBeNull()
     expect(safeContentType("text/plain\r\nX-Injected: 1")).toBe("application/octet-stream")
   })
 
@@ -86,7 +90,25 @@ describe("vault helpers", () => {
     expect(parseVaultLabels({ labels: ["same", "same"], title: "", filename: "" }).ok).toBe(false)
     expect(parseVaultLabels({ labels: ["ok"], title: "x", filename: "../secret" }).ok).toBe(false)
     expect(versionBelongsToDocument("doc_1_2", "doc_1")).toBe(true)
+    expect(versionBelongsToDocument("a_b_2", "a")).toBe(false)
     expect(versionBelongsToDocument("other_2", "doc_1")).toBe(false)
+    const hash = "a".repeat(64)
+    expect(versionStorageId("matter-a", hash)).not.toBe(versionStorageId("matter-b", hash))
+    expect(acceptedVaultVersion(
+      { firmId: "firm", vaultAuthority: "server", matterId: "matter", classification: "internal" },
+      "firm",
+      "matter"
+    )).toBe(true)
+    expect(acceptedVaultVersion(
+      { firmId: "firm", matterId: "matter", classification: "internal" },
+      "firm",
+      "matter"
+    )).toBe(false)
+    expect(acceptedVaultVersion(
+      { firmId: "firm", vaultAuthority: "client", matterId: "matter", classification: "internal" },
+      "firm",
+      "matter"
+    )).toBe(false)
     expect(clearedForLabel("internal", "internal")).toBe(true)
     expect(clearedForLabel("internal", "privileged")).toBe(false)
     expect(clearedForLabel("privileged-restricted", "privileged")).toBe(true)
@@ -135,6 +157,15 @@ describe("vault helpers", () => {
     )
     expect(inspectDocx(many)).toBe("bomb")
   })
+
+  it("reads a megabyte of angle brackets in under 100ms", () => {
+    const xml = "<".repeat(1024 * 1024)
+    const bytes = zip([{ name: "word/document.xml", data: Buffer.from(xml), method: 0 }])
+    expect(inspectDocx(bytes)).toBe("docx")
+    const started = Date.now()
+    expect(docxPlainText(bytes)).toBeNull()
+    expect(Date.now() - started).toBeLessThan(100)
+  })
 })
 
 describe("document byte stream", () => {
@@ -179,7 +210,13 @@ describe("document byte stream", () => {
     expect(streamedJson.mimeType).toBe("application/pdf")
     expect(JSON.stringify(streamedJson)).not.toContain("storagePath")
     expect(Buffer.from(streamedJson.contentBase64, "base64").equals(original)).toBe(true)
-    expect(store.audit.some((row) => row.action === "vault.view" && row.target === `documents/${docId}`)).toBe(true)
+    expect(store.audit.some((row) => row.action === "vault.view" && row.target === `documents/${docId}` && typeof row.occurredAt === "number")).toBe(true)
+
+    const sameFirm = await GET(
+      new Request(`http://127.0.0.1/api/d1/documents?userId=clerk_a&docId=${docId}&stream=true`)
+    )
+    expect(sameFirm.status).toBe(404)
+    expect(await sameFirm.json()).toEqual({ error: "unknown document" })
 
     const json = await GET(
       new Request(`http://127.0.0.1/api/d1/documents?userId=partner_a&docId=${docId}&includeContent=true`)

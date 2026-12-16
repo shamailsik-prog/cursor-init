@@ -45,19 +45,28 @@ async function idToken(): Promise<string> {
 }
 
 async function postFunctions(token: string, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const res = await fetch(`${functionsBase()}${path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      "X-Firm-Id": firmId(),
-      "Idempotency-Key": randomUUID(),
-    },
-    body: JSON.stringify(body),
-  })
-  const json = (await res.json()) as Record<string, unknown>
-  if (!res.ok) throw new Error(`${path} failed with ${res.status}`)
-  return json
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = await fetch(`${functionsBase()}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-Firm-Id": firmId(),
+        "Idempotency-Key": randomUUID(),
+      },
+      body: JSON.stringify(body),
+    })
+    if (res.status === 429 && attempt < 2) {
+      const retryAfter = Number(res.headers.get("retry-after") ?? "2")
+      const seconds = Number.isFinite(retryAfter) ? Math.min(Math.max(retryAfter, 1), 65) : 2
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+      continue
+    }
+    const json = (await res.json()) as Record<string, unknown>
+    if (!res.ok) throw new Error(`${path} failed with ${res.status}`)
+    return json
+  }
+  throw new Error(`${path} failed with 429`)
 }
 
 async function seedMatter(token: string): Promise<string> {

@@ -34,6 +34,10 @@ service cloud.firestore {
     function isPartner() { return role() == 'partner'; }
     function rank(c) { return {'public': 0, 'internal': 1, 'confidential': 2, 'privileged': 3, 'privileged-restricted': 4}[c]; }
     function cleared(c) { return rank(tok().clearanceLevel) >= rank(c); }
+    // Vault meta and shares copy a label at write time. A later raise lives on the document.
+    function currentDocumentLabel(documentId) {
+      return get(/databases/$(database)/documents/documents/$(documentId)).data.classification;
+    }
     function isMember(matterId) { return exists(/databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid)); }
     function firmIdUnchanged() { return request.resource.data.firmId == resource.data.firmId; }
     function monotonic() { return rank(request.resource.data.classification) >= rank(resource.data.classification); }
@@ -387,10 +391,10 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /document_vault_meta/{id} {
-      // Labels and title sit beside the immutable original. The row carries its own matter and label,
-      // so a read does not get() the document. Clients never write it.
+      // Labels and title sit beside the immutable original. Clearance is the document's current
+      // label, not the copy on this row. Clients never write it.
       allow read: if sameFirm() && role() in ['partner', 'associate', 'clerk']
-        && cleared(resource.data.classification)
+        && cleared(currentDocumentLabel(id))
         && canAccessScope(resource.data.matterId)
         && clearedForMatterNow(resource.data.matterId, resource.data.firmId)
         && (resource.data.matterId == null || notDeleted(resource.data.matterId));
@@ -399,7 +403,7 @@ service cloud.firestore {
     match /document_shares/{id} {
       // A firm-internal share record. No link, no token. Same read scope as the vault metadata.
       allow read: if sameFirm() && role() in ['partner', 'associate', 'clerk']
-        && cleared(resource.data.classification)
+        && cleared(currentDocumentLabel(resource.data.documentId))
         && canAccessScope(resource.data.matterId)
         && clearedForMatterNow(resource.data.matterId, resource.data.firmId)
         && (resource.data.matterId == null || notDeleted(resource.data.matterId));

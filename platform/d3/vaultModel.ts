@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { classificationRank, isClassification } from "@/platform/p1/types"
 import { inspectDocx } from "@/platform/d3/docxText"
 
@@ -108,11 +109,26 @@ function cleanLine(value: unknown): string | null {
 }
 
 export function versionBelongsToDocument(versionId: string, documentId: string): boolean {
-  return versionId.startsWith(`${documentId}_`) && versionId.length > documentId.length + 1
+  const prefix = `${documentId}_`
+  if (!versionId.startsWith(prefix)) return false
+  const rest = versionId.slice(prefix.length)
+  return /^[1-9]\d{0,8}$/.test(rest)
 }
 
-/** Prefer sniffed PDF and image bytes over a client-claimed type. A readable DOCX package is DOCX. */
-export function classifyVaultBytes(bytes: Buffer, claimed: string | undefined): string {
+/**
+ * Version bytes are stored per matter. The same hash in another matter is a different object,
+ * so retiring one matter cannot delete the other's bytes.
+ */
+export function versionStorageId(matterId: string, contentHash: string): string {
+  const matterKey = createHash("sha256").update(matterId).digest("hex").slice(0, 20)
+  return `h${matterKey}${contentHash.slice(0, 20)}`
+}
+
+/**
+ * The type the bytes actually are. A client-claimed type is not used.
+ * Null means the bytes matched no signature and are not plain text, so the save is refused.
+ */
+export function classifyVaultBytes(bytes: Buffer): string | null {
   if (bytes.length >= 5 && bytes.subarray(0, 5).toString("ascii") === "%PDF-") return "application/pdf"
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     return "image/png"
@@ -131,6 +147,27 @@ export function classifyVaultBytes(bytes: Buffer, claimed: string | undefined): 
   }
   const docx = inspectDocx(bytes)
   if (docx === "docx") return DOCX_MIME
-  if (claimed !== undefined && STREAM_MIME.has(claimed)) return claimed
-  return "application/octet-stream"
+  if (!isPlainText(bytes)) return null
+  const text = bytes.toString("utf8")
+  if ((text.startsWith("{") || text.startsWith("[")) && isJsonObject(text)) return "application/json"
+  return "text/plain"
+}
+
+function isPlainText(bytes: Buffer): boolean {
+  if (bytes.length === 0) return false
+  for (let i = 0; i < bytes.length; i += 1) {
+    const c = bytes[i] ?? 0
+    if (c === 0x09 || c === 0x0a || c === 0x0d) continue
+    if (c < 0x20 || c === 0x7f) return false
+  }
+  return true
+}
+
+function isJsonObject(text: string): boolean {
+  try {
+    const parsed = JSON.parse(text) as unknown
+    return parsed !== null && typeof parsed === "object"
+  } catch {
+    return false
+  }
 }

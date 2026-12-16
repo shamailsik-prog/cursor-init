@@ -48,8 +48,38 @@ describe.skipIf(!EMULATORS)("vault firestore rules", () => {
         clearanceLevel: "privileged-restricted",
         active: true,
       })
+      await setDoc(doc(db, "documents", "doc1"), { firmId: "firmA", matterId: "m1", classification: "internal" })
+      await setDoc(doc(db, "documents", "docHigh"), {
+        firmId: "firmA",
+        matterId: "m1",
+        classification: "privileged-restricted",
+      })
+      await setDoc(doc(db, "users", "partnerC"), {
+        firmId: "firmA",
+        role: "partner",
+        clearanceLevel: "privileged-restricted",
+        active: true,
+      })
+      await setDoc(doc(db, "users", "associateLow"), {
+        firmId: "firmA",
+        role: "associate",
+        clearanceLevel: "internal",
+        active: true,
+      })
+      await setDoc(doc(db, "matter_members", "m1_associateLow"), {
+        firmId: "firmA",
+        matterId: "m1",
+        userId: "associateLow",
+      })
       const row = { firmId: "firmA", matterId: "m1", classification: "internal", documentId: "doc1" }
       await setDoc(doc(db, "document_vault_meta", "doc1"), { ...row, labels: ["Exhibit"], title: "Memo", filename: "memo.pdf" })
+      await setDoc(doc(db, "document_vault_meta", "docHigh"), {
+        ...row,
+        documentId: "docHigh",
+        title: "Raised title",
+        filename: "raised.pdf",
+      })
+      await setDoc(doc(db, "document_shares", "shareHigh"), { ...row, documentId: "docHigh", granteeId: "partnerA", grantedBy: "partnerA" })
       await setDoc(doc(db, "document_shares", "share1"), { ...row, granteeId: "partnerA", grantedBy: "partnerA" })
       await setDoc(doc(db, "document_vault_heads", "doc1"), { ...row, latest: 1 })
     })
@@ -59,12 +89,12 @@ describe.skipIf(!EMULATORS)("vault firestore rules", () => {
     await env?.cleanup()
   })
 
-  function authed(uid: string, firmId: string, role: string) {
+  function authed(uid: string, firmId: string, role: string, clearanceLevel = "privileged-restricted") {
     return env
       .authenticatedContext(uid, {
         firmId,
         role,
-        clearanceLevel: "privileged-restricted",
+        clearanceLevel,
         firebase: { sign_in_provider: "password" },
       })
       .firestore()
@@ -120,5 +150,17 @@ describe.skipIf(!EMULATORS)("vault firestore rules", () => {
     await assertFails(setDoc(doc(partner, "document_vault_heads", "doc1"), { firmId: "firmA", latest: 9 }))
     await assertFails(deleteDoc(doc(partner, "document_shares", "share1")))
     await assertFails(deleteDoc(doc(partner, "document_vault_meta", "doc1")))
+  })
+
+  it("hides a raised document's title from the old clearance and from a non-member", async () => {
+    const partner = authed("partnerA", "firmA", "partner")
+    await assertSucceeds(getDoc(doc(partner, "document_vault_meta", "docHigh")))
+    await assertSucceeds(getDoc(doc(partner, "document_shares", "shareHigh")))
+    const low = authed("associateLow", "firmA", "associate", "internal")
+    await assertFails(getDoc(doc(low, "document_vault_meta", "docHigh")))
+    await assertFails(getDoc(doc(low, "document_shares", "shareHigh")))
+    const outsider = authed("partnerC", "firmA", "partner")
+    await assertFails(getDoc(doc(outsider, "document_vault_meta", "doc1")))
+    await assertFails(getDoc(doc(outsider, "document_shares", "share1")))
   })
 })

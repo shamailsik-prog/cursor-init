@@ -16,7 +16,7 @@ import { addMember, createMatter } from "@/services/d1-2/matters"
  * downloads its bytes. Then the matter is raised to `privileged-restricted` through the matter repository (no Next
  * route reclassifies a matter). Before the fix the document access check judged only the document's stored label, so the
  * clerk still listed the document with its job-derived `ocrJobs` count and downloaded the bytes (200). After the fix
- * the check also needs clearance for the matter's current label: the clerk's download is 403 and the document, with
+ * the check also needs clearance for the matter's current label: the clerk's download is 404 and the document, with
  * its `ocrJobs`, is left out of the list and of the workflow queue, and the matter's workflow timeline (which names
  * its documents) is refused; a member cleared for the raised label still reads all of it.
  */
@@ -85,7 +85,7 @@ async function raise(matterId: string, classification: "privileged" | "privilege
 }
 
 describe("F14 download door: the Next documents routes apply the matter's current label", () => {
-  it("after the matter is raised above the clerk's clearance, the clerk's download is 403 and the list and queue leave the document and its OCR job count out", async () => {
+  it("after the matter is raised above the clerk's clearance, the clerk's download is 404 and the list and queue leave the document and its OCR job count out", async () => {
     const matterId = openMatter()
     const ingested = await ingest(matterId, "f14f14f1-4f14-4f14-8f14-f14f14f14f01")
     expect(ingested.status).toBe(200)
@@ -102,9 +102,9 @@ describe("F14 download door: the Next documents routes apply the matter's curren
     // After: refused to every member below the matter's new label, whatever the document's own label says.
     for (const userId of ["clerk_a", "associate_a"]) {
       const res = await download(userId, docId)
-      expect([userId, res.status]).toEqual([userId, 403])
+      expect([userId, res.status]).toEqual([userId, 404])
       const body = (await res.json()) as Record<string, unknown>
-      expect(body).toEqual({ error: "document access denied" })
+      expect(body).toEqual({ error: "unknown document" })
       expect(JSON.stringify(await listed(userId, matterId))).not.toContain(docId)
       expect(await queued(userId, matterId)).not.toContain(docId)
       // The matter's workflow timeline names its documents: refused too (the route's refusal is 400 with a public error).
@@ -151,7 +151,7 @@ describe("F14 download door: the Next documents routes apply the matter's curren
       courtOpsGet(new Request(`http://127.0.0.1/api/d2/court-ops?userId=${userId}&limit=50&cursor=0`))
 
     // The clerk (confidential) is a member of the internal matter but below the document's own label.
-    expect((await download("clerk_a", docId)).status).toBe(403)
+    expect((await download("clerk_a", docId)).status).toBe(404)
     const clerkTimeline = await timeline("clerk_a", matterId)
     expect(clerkTimeline.status).toBe(200)
     const clerkTimelineText = await clerkTimeline.text()

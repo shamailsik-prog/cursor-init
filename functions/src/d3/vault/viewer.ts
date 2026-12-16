@@ -3,6 +3,7 @@ import { FieldPath, FieldValue, Timestamp, type DocumentData, type Transaction }
 import type { Classification } from "@/platform/p1/types"
 import { docxPlainText } from "@/platform/d3/docxText"
 import { inspectDocx } from "@/platform/d3/docxText"
+import { isRetiredDocumentRow } from "@/platform/d1/matterExport"
 import {
   acceptedVaultVersion,
   classifyVaultBytes,
@@ -14,6 +15,7 @@ import {
   shareDocId,
   VAULT_SERVER_AUTHORITY,
   versionDocId,
+  versionStorageId,
   viewerKind,
   type ViewerKind,
 } from "@/platform/d3/vaultModel"
@@ -29,7 +31,7 @@ import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
 import { isKnownClassification, rankOf } from "../../p5/classification"
-import { isSafeDocId, type CallAudit, type Data, type FirmOperation } from "../../p5/common"
+import { isSafeDocId, type Data, type FirmOperation } from "../../p5/common"
 import { checkPermission } from "../../p5/permission"
 
 /**
@@ -41,6 +43,7 @@ import { checkPermission } from "../../p5/permission"
  */
 
 const VAULT_ROLES = new Set(["partner", "associate", "clerk"])
+const VAULT_ROLE_RANK: Record<string, number> = { clerk: 1, associate: 2, partner: 3 }
 const LIST_CAP = 100
 const VERSION_PAGE = 50
 const HISTORY_PAGE = 40
@@ -102,13 +105,13 @@ function parseExpectedVersion(value: unknown): number {
   return n
 }
 
-async function gateMatter(caller: Caller, matterId: string): Promise<Classification> {
+async function requireVaultMatter(caller: Caller, matterId: string): Promise<Classification> {
   const decision = await checkPermission(caller, "matter.read", matterId)
   if (!decision.allow) {
     if (decision.reason === "audit_unavailable" || decision.reason === "store-unavailable") {
       throw new HttpError(503, "audit_unavailable")
     }
-    if (decision.reason === "matter-deleted") throw new HttpError(403, "matter_deleted")
+    if (decision.reason === "matter-deleted") throw new HttpError(404, "not_found")
     // Missing, another firm, not a member, and above the caller's clearance are the same answer.
     if (
       decision.reason === "cross-firm" ||
@@ -131,7 +134,7 @@ function requireVaultRole(caller: Caller): void {
 }
 
 function readDoc(id: string, data: DocumentData | undefined, firmId: string): VaultDoc | null {
-  if (!data || data.firmId !== firmId) return null
+  if (!data || data.firmId !== firmId || isRetiredDocumentRow(data)) return null
   if (typeof data.matterId !== "string" || !isSafeDocId(data.matterId)) return null
   if (!isKnownClassification(data.classification)) return null
   const contentHashValue = typeof data.contentHash === "string" ? data.contentHash : ""
@@ -159,7 +162,7 @@ async function loadDoc(caller: Caller, documentId: string): Promise<{ doc: Vault
   const doc = readDoc(documentId, snap.data(), caller.firmId)
   if (!doc) throw new HttpError(404, "not_found")
   if (rankOf(caller.clearanceLevel) < rankOf(doc.classification)) throw new HttpError(404, "not_found")
-  const matterLabel = await gateMatter(caller, doc.matterId)
+  const matterLabel = await requireVaultMatter(caller, doc.matterId)
   return { doc, matterLabel }
 }
 
@@ -177,9 +180,15 @@ function publicDoc(doc: VaultDoc): Record<string, unknown> {
   }
 }
 
-async function readMeta(documentId: string, firmId: string, clearance: string): Promise<Record<string, unknown>> {
+async function readMeta(
+  documentId: string,
+  firmId: string,
+  clearance: string,
+  docLabel: Classification
+): Promise<Record<string, unknown>> {
   const data = (await adminDb().collection("document_vault_meta").doc(documentId).get()).data()
-  if (!data || data.firmId !== firmId || !clearedForLabel(clearance, data.classification)) {
+  // The copied label on the row is not the clearance. A raise on the document hides the title.
+  if (!data || data.firmId !== firmId || !clearedForLabel(clearance, docLabel)) {
     return { title: "", filename: "", labels: [] }
   }
   const labels = Array.isArray(data.labels) ? data.labels.filter((label) => typeof label === "string") : []
@@ -247,11 +256,16 @@ async function listVersions(
   }
 }
 
-async function listShares(documentId: string, firmId: string, clearance: string): Promise<Record<string, unknown>[]> {
+async function listShares(
+  documentId: string,
+  firmId: string,
+  clearance: string,
+  docLabel: Classification
+): Promise<Record<string, unknown>[]> {
   const snap = await adminDb().collection("document_shares").where("documentId", "==", documentId).limit(40).get()
   return snap.docs
     .map((row) => row.data())
-    .filter((data) => data.firmId === firmId && clearedForLabel(clearance, data.classification))
+    .filter((data) => data.firmId === firmId && clearedForLabel(clearance, docLabel))
     .map((data) => ({
       granteeId: typeof data.granteeId === "string" ? data.granteeId : "",
       grantedBy: typeof data.grantedBy === "string" ? data.grantedBy : "",
@@ -318,7 +332,7 @@ export const listMatterDocumentsOp: FirmOperation<Record<string, unknown>> = {
     const matterId = parseId(data.matterId, badQuery())
     audit.target = `matters/${matterId}`
     requireVaultRole(caller)
-    await gateMatter(caller, matterId)
+    await requireVaultMatter(caller, matterId)
     const snap = await adminDb()
       .collection("documents")
       .where("firmId", "==", caller.firmId)
@@ -331,7 +345,7 @@ export const listMatterDocumentsOp: FirmOperation<Record<string, unknown>> = {
     for (const row of snap.docs.slice(0, LIST_CAP)) {
       const doc = readDoc(row.id, row.data(), caller.firmId)
       if (!doc || rankOf(caller.clearanceLevel) < rankOf(doc.classification)) continue
-      const meta = await readMeta(doc.id, caller.firmId, caller.clearanceLevel)
+      const meta = await readMeta(doc.id, caller.firmId, caller.clearanceLevel, doc.classification)
       items.push({ ...publicDoc(doc), ...meta })
     }
     await audit.allow()
@@ -355,11 +369,15 @@ export const getVaultRecordOp: FirmOperation<Record<string, unknown>> = {
     audit.classification = doc.classification
     const head = (await adminDb().collection("document_vault_heads").doc(doc.id).get()).data()
     const latestVersion = head && head.firmId === doc.firmId && typeof head.latest === "number" ? head.latest : 1
+    const historyPromise =
+      caller.role === "partner"
+        ? listHistory(doc.id, caller.firmId, caller.clearanceLevel, historyCursor)
+        : Promise.resolve({ items: [] as Record<string, unknown>[], next: null as string | null })
     const [meta, versions, shares, history, preview] = await Promise.all([
-      readMeta(doc.id, caller.firmId, caller.clearanceLevel),
+      readMeta(doc.id, caller.firmId, caller.clearanceLevel, doc.classification),
       listVersions(doc, caller.clearanceLevel, versionsCursor),
-      listShares(doc.id, caller.firmId, caller.clearanceLevel),
-      listHistory(doc.id, caller.firmId, caller.clearanceLevel, historyCursor),
+      listShares(doc.id, caller.firmId, caller.clearanceLevel, doc.classification),
+      historyPromise,
       textPreview(doc),
     ])
     await audit.allow()
@@ -402,15 +420,15 @@ function isVaultConfigurationError(err: unknown): boolean {
 
 async function storeVersionObject(
   firmId: string,
+  matterId: string,
   bytes: Buffer,
   mimeType: string
 ): Promise<{ storagePath: string; hash: string; inlineBase64?: string }> {
   const hash = contentHash(firmId, bytes)
-  const objectId = `h${hash.slice(0, 40)}`
+  const objectId = versionStorageId(matterId, hash)
   // The deployed bundle folds NODE_ENV to production, so resolving a storage path throws
   // before put. That throw has to be inside this try: the emulator has no S3 bucket.
   try {
-    const storagePath = buildDocumentStoragePath(firmId, objectId, 1)
     const stored = await putImmutableDocumentObject({
       store: hashStore,
       firmId,
@@ -450,17 +468,15 @@ export const saveVersionOp: FirmOperation<Record<string, unknown>> = {
     requireVaultRole(caller)
     const bytes = decodeUpload(data.contentBase64)
     if (inspectDocx(bytes) === "bomb") throw new HttpError(413, "payload_too_large")
-    const claimed = typeof data.mimeType === "string" && data.mimeType.length <= 200 && !/[\r\n]/.test(data.mimeType)
-      ? data.mimeType
-      : undefined
-    const mimeType = classifyVaultBytes(bytes, claimed)
+    const mimeType = classifyVaultBytes(bytes)
+    if (!mimeType) throw badBody()
     const kind = data.kind === "annotation" ? "annotation" : data.kind === undefined || data.kind === "edit" ? "edit" : null
     if (!kind) throw badBody()
     const note = typeof data.note === "string" ? data.note.trim() : ""
     if (note.length > 200 || /[\u0000-\u001f]/.test(note)) throw badBody()
     const { doc } = await loadDoc(caller, documentId)
     audit.classification = doc.classification
-    const stored = await storeVersionObject(caller.firmId, bytes, mimeType)
+    const stored = await storeVersionObject(caller.firmId, doc.matterId, bytes, mimeType)
     const saved = await adminDb().runTransaction(async (tx) => {
       const headRef = adminDb().collection("document_vault_heads").doc(documentId)
       const head = await tx.get(headRef)
@@ -503,7 +519,7 @@ export const saveVersionOp: FirmOperation<Record<string, unknown>> = {
       }
       if (head.exists) tx.update(headRef, headRow)
       else tx.create(headRef, headRow)
-      await audit.stage(tx, "allow", "ok")
+      await audit.stage(tx, "allow", forged ? "squatter-overwrite" : "ok")
       return { version, versionId }
     })
     audit.committed()
@@ -591,6 +607,13 @@ export const revokeShareOp: FirmOperation<Record<string, unknown>> = {
       const row = existing.data()
       if (!existing.exists || row?.firmId !== caller.firmId || row?.matterId !== doc.matterId) {
         throw new HttpError(404, "not_found")
+      }
+      const grantorId = typeof row.grantedBy === "string" ? row.grantedBy : ""
+      const grantor = grantorId ? (await tx.get(adminDb().collection("users").doc(grantorId))).data() : undefined
+      const grantorRank = VAULT_ROLE_RANK[String(grantor?.role)]
+      const callerRank = VAULT_ROLE_RANK[caller.role] ?? 0
+      if (!grantor || grantorRank === undefined || callerRank < grantorRank) {
+        throw new HttpError(403, "role_not_permitted")
       }
       tx.delete(ref)
       await audit.stage(tx, "allow", "ok")

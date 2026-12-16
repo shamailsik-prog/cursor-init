@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
-import { docxPlainText } from "@/platform/d3/docxText"
+import { docxPlainText, VAULT_PREVIEW_CHARS } from "@/platform/d3/docxText"
 import { acceptedVaultVersion, clearedForLabel, safeContentType, versionBelongsToDocument, viewerKind } from "@/platform/d3/vaultModel"
 import { readRuntimeDocument } from "@/platform/persistence/runtimeRepositories"
 import { parseLimit, parseCursor } from "@/platform/http/pagination"
@@ -135,11 +135,16 @@ async function streamDocumentBytes(
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     const row = await readRuntimeDocument("document_versions", versionId)
-    if (!row || !acceptedVaultVersion(row, doc.firmId, doc.matterId)) {
+    if (
+      !doc.matterId ||
+      !row ||
+      row.documentId !== doc.id ||
+      !acceptedVaultVersion(row, doc.firmId, doc.matterId)
+    ) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     // The version's own label, not the original's. A higher label is absent, matching the rules.
-    if (!clearedForLabel(clearance, row.classification)) {
+    if (!isClassification(row.classification) || !clearedForLabel(clearance, row.classification)) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     auditLabel = row.classification
@@ -186,6 +191,7 @@ async function streamDocumentBytes(
     return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
   }
   try {
+    const viewedAt = Date.now()
     await repos.audit.append({
       id: `vault_${randomUUID()}`,
       firmId: doc.firmId,
@@ -194,7 +200,8 @@ async function streamDocumentBytes(
       target: `documents/${doc.id}`,
       classification: auditLabel,
       reason: versionId ? "version-bytes" : "bytes",
-      at: Date.now(),
+      at: viewedAt,
+      occurredAt: viewedAt,
     })
   } catch {
     return NextResponse.json({ error: "audit unavailable" }, { status: 503 })
@@ -202,10 +209,12 @@ async function streamDocumentBytes(
   const type = safeContentType(mime)
   const kind = viewerKind(type)
   let textPreview: string | null = null
-  if (kind === "docx") textPreview = docxPlainText(bytes)
-  else if (kind === "text") {
+  if (kind === "docx") {
+    const preview = docxPlainText(bytes)
+    textPreview = preview && preview.length > VAULT_PREVIEW_CHARS ? preview.slice(0, VAULT_PREVIEW_CHARS) : preview
+  } else if (kind === "text") {
     const text = bytes.toString("utf8")
-    textPreview = text.length > 20_000 ? text.slice(0, 20_000) : text
+    textPreview = text.length > VAULT_PREVIEW_CHARS ? text.slice(0, VAULT_PREVIEW_CHARS) : text
   }
   // The authority frame returns JSON. The bytes stay in this response, not on a URL.
   return NextResponse.json(
@@ -288,7 +297,7 @@ async function handleGet(request: Request) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     if (!canViewDocument(store, userId, doc)) {
-      return NextResponse.json({ error: "document access denied" }, { status: 403 })
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     if (stream === "true") {
       return streamDocumentBytes(store, repos, doc, userId, versionId, user.clearanceLevel)

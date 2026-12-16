@@ -3,7 +3,9 @@ import { inflateRawSync } from "node:zlib"
 const LOCAL_HEADER = 0x04034b50
 const CENTRAL_HEADER = 0x02014b50
 const EOCD = 0x06054b50
-const PREVIEW_CHARS = 20_000
+/** Download and record previews stop here, and the tag scan never walks past a small multiple of it. */
+export const VAULT_PREVIEW_CHARS = 20_000
+const PREVIEW_SCAN = VAULT_PREVIEW_CHARS * 4
 /** About 4 MB. One entry and the package as a whole both stop here. */
 const MAX_OUTPUT = 4 * 1024 * 1024
 const MAX_ENTRIES = 128
@@ -63,20 +65,63 @@ export function docxPlainText(bytes: Buffer): string | null {
   if (inspectDocx(bytes) !== "docx") return null
   const xml = zipEntry(bytes, "word/document.xml")
   if (!xml) return null
-  const text = xml
-    .replace(/<w:tab\/>/g, "\t")
-    .replace(/<w:br\/>/g, "\n")
-    .replace(/<\/w:p>/g, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-  if (!text) return null
-  return text.length > PREVIEW_CHARS ? text.slice(0, PREVIEW_CHARS) : text
+  // Truncate before the scan. A long run of `<` with no `>` is linear in this prefix, not in the package.
+  const text = documentXmlText(xml.length > PREVIEW_SCAN ? xml.slice(0, PREVIEW_SCAN) : xml)
+  const collapsed = collapseBlankLines(text).trim()
+  if (!collapsed) return null
+  return collapsed.length > VAULT_PREVIEW_CHARS ? collapsed.slice(0, VAULT_PREVIEW_CHARS) : collapsed
+}
+
+/** One forward pass over tags. No backtracking expression over the package. */
+function documentXmlText(xml: string): string {
+  let i = 0
+  let inText = false
+  let count = 0
+  const parts: string[] = []
+  while (i < xml.length && count < VAULT_PREVIEW_CHARS) {
+    if (xml.charCodeAt(i) !== 60) {
+      if (inText) {
+        parts.push(xml[i] ?? "")
+        count += 1
+      }
+      i += 1
+      continue
+    }
+    const close = xml.indexOf(">", i + 1)
+    if (close < 0) break
+    const raw = xml.slice(i + 1, close)
+    const closing = raw.startsWith("/")
+    const body = closing ? raw.slice(1) : raw
+    let name = ""
+    for (let c = 0; c < body.length && c < 64; c += 1) {
+      const code = body.charCodeAt(c)
+      if (code === 32 || code === 9 || code === 10 || code === 13 || code === 47) break
+      name += body[c] ?? ""
+    }
+    if (name === "w:t") inText = !closing && !raw.endsWith("/")
+    else if (closing && name === "w:p") {
+      parts.push("\n")
+      count += 1
+    }
+    i = close + 1
+  }
+  return parts.join("")
+}
+
+function collapseBlankLines(value: string): string {
+  let out = ""
+  let breaks = 0
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]
+    if (ch !== "\n") {
+      breaks = 0
+      out += ch
+      continue
+    }
+    breaks += 1
+    if (breaks <= 2) out += ch
+  }
+  return out
 }
 
 function findEocd(bytes: Buffer): number | null {
