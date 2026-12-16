@@ -77,6 +77,11 @@ function send(res: Response, result: HttpResult, headers: Record<string, string>
   res.json(result.body)
 }
 
+/** Court routes name who is in court. None of them may be stored by a browser or a shared cache. */
+function courtCacheHeaders(path: string): Record<string, string> {
+  return path.startsWith("/api/d6/court-presence") ? { "Cache-Control": "no-store" } : {}
+}
+
 function normalisePath(path: string): string {
   const trimmed = path.length > 1 ? path.replace(/\/+$/, "") : path
   return trimmed.startsWith("/api/") ? trimmed : `/api${trimmed}`
@@ -204,13 +209,16 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
     if (handleConsoleCors(req, res)) return
     // The real clock, never the injectable one: an operation bounds its pre-work against it (re-audit R3-D2).
     const startedAtMs = Date.now()
+    let courtHeaders: Record<string, string> = {}
+    const reply = (result: HttpResult, headers: Record<string, string> = {}) => send(res, result, { ...courtHeaders, ...headers })
     try {
       const path = normalisePath(req.path)
+      courtHeaders = courtCacheHeaders(path)
       const byMethod = table.get(path)
-      if (!byMethod) return send(res, { status: 404, body: errorBody("route_not_found") })
+      if (!byMethod) return reply({ status: 404, body: errorBody("route_not_found") })
       const route = byMethod.get(req.method.toUpperCase() as Method)
       if (!route) {
-        return send(res, { status: 405, body: errorBody("method_not_allowed") }, { Allow: [...byMethod.keys()].join(", ") })
+        return reply({ status: 405, body: errorBody("method_not_allowed") }, { Allow: [...byMethod.keys()].join(", ") })
       }
       const headers = req.headers as Headers
       const hasBody = route.method !== "GET"
@@ -220,10 +228,10 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
         const size = req.rawBody?.length ?? Buffer.byteLength(JSON.stringify(req.body ?? {}))
         const limit = bodyLimitBytes(route)
         if (declared > limit || size > limit) {
-          return send(res, { status: 413, body: errorBody("payload_too_large") })
+          return reply({ status: 413, body: errorBody("payload_too_large") })
         }
-        if (!isJson(header(headers, "content-type"))) return send(res, { status: 415, body: errorBody("unsupported_media_type") })
-        if (!isObject(req.body)) return send(res, { status: 400, body: errorBody("invalid_body") })
+        if (!isJson(header(headers, "content-type"))) return reply({ status: 415, body: errorBody("unsupported_media_type") })
+        if (!isObject(req.body)) return reply({ status: 400, body: errorBody("invalid_body") })
         body = req.body
       } else {
         body = queryData(req.query)
@@ -248,15 +256,15 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))
         : await run()
-      send(res, result)
+      reply(result)
     } catch (err) {
       if (err instanceof RateLimitedError) {
-        return send(res, { status: 429, body: httpErrorBody(err) }, { "Retry-After": String(err.retryAfter) })
+        return reply({ status: 429, body: httpErrorBody(err) }, { "Retry-After": String(err.retryAfter) })
       }
-      if (err instanceof CommittedEffectError) return send(res, committedEffectResult(err))
-      if (err instanceof HttpError) return send(res, { status: err.status, body: httpErrorBody(err) })
+      if (err instanceof CommittedEffectError) return reply(committedEffectResult(err))
+      if (err instanceof HttpError) return reply({ status: err.status, body: httpErrorBody(err) })
       logFailure("api request failed", err)
-      send(res, { status: 500, body: errorBody("internal") })
+      reply({ status: 500, body: errorBody("internal") })
     }
   }
 }

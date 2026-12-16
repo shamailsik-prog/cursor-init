@@ -10,6 +10,11 @@ const RULES = readFileSync("firestore.rules", "utf8")
 const FIRM = "d6-firm"
 const OTHER = "d6-firm-b"
 const MATTER = "d6-matter"
+const MATTER_B = "d6-matter-b"
+const MATTER_C = "d6-matter-c"
+const MATTER_GAP = "d6-matter-gap"
+const MATTER_SEALED = "d6-matter-sealed"
+const MATTER_TOMB = "d6-matter-tomb"
 
 type Caller = { uid: string; claims: Record<string, unknown> }
 const caller = (uid: string, firmId: string, role: string): Caller => ({
@@ -18,6 +23,10 @@ const caller = (uid: string, firmId: string, role: string): Caller => ({
 })
 
 const PARTNER = caller("d6-partner", FIRM, "partner")
+const LOW = {
+  uid: "d6-low",
+  claims: { firmId: FIRM, role: "partner", clearanceLevel: "internal" },
+}
 const INTERN = caller("d6-intern", FIRM, "intern")
 const CLIENT = caller("d6-client", FIRM, "client")
 const OUTSIDER = caller("d6-outsider", FIRM, "partner")
@@ -39,8 +48,27 @@ beforeAll(async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore()
     await setDoc(doc(db, "matters", MATTER), { firmId: FIRM, classification: "internal", status: "open" })
-    await setDoc(doc(db, "matter_members", `${MATTER}_${PARTNER.uid}`), { firmId: FIRM, matterId: MATTER, userId: PARTNER.uid })
+    await setDoc(doc(db, "matters", MATTER_B), { firmId: FIRM, classification: "internal", status: "open" })
+    await setDoc(doc(db, "matters", MATTER_C), { firmId: FIRM, classification: "internal", status: "open" })
+    await setDoc(doc(db, "matters", MATTER_GAP), { firmId: FIRM, classification: "internal", status: "open" })
+    await setDoc(doc(db, "matters", MATTER_SEALED), { firmId: FIRM, classification: "privileged-restricted", status: "open" })
+    await setDoc(doc(db, "matters", MATTER_TOMB), { firmId: FIRM, classification: "internal", status: "open" })
+    await setDoc(doc(db, "matter_tombstones", MATTER_TOMB), { firmId: FIRM, matterId: MATTER_TOMB, classification: "internal" })
+    for (const matterId of [MATTER, MATTER_B, MATTER_C, MATTER_SEALED, MATTER_TOMB]) {
+      await setDoc(doc(db, "matter_members", `${matterId}_${PARTNER.uid}`), { firmId: FIRM, matterId, userId: PARTNER.uid })
+    }
     await setDoc(doc(db, "matter_members", `${MATTER}_${INTERN.uid}`), { firmId: FIRM, matterId: MATTER, userId: INTERN.uid })
+    await setDoc(doc(db, "matter_members", `${MATTER}_${LOW.uid}`), { firmId: FIRM, matterId: MATTER, userId: LOW.uid })
+    await setDoc(doc(db, "matter_members", `${MATTER_SEALED}_${LOW.uid}`), { firmId: FIRM, matterId: MATTER_SEALED, userId: LOW.uid })
+    const linked = (matterId: string, ids: string[]) => ({ firmId: FIRM, matterId, casesAttended: ids, classification: "internal" })
+    await setDoc(doc(db, "court_visits", "visit-both"), linked(MATTER, [MATTER, MATTER_B]))
+    await setDoc(doc(db, "court_attendance_logs", "log-both"), linked(MATTER, [MATTER, MATTER_B]))
+    await setDoc(doc(db, "court_visits", "visit-gap"), linked(MATTER, [MATTER, MATTER_GAP]))
+    await setDoc(doc(db, "court_attendance_logs", "log-gap"), linked(MATTER, [MATTER, MATTER_GAP]))
+    await setDoc(doc(db, "court_visits", "visit-long"), linked(MATTER, [MATTER, MATTER_B, MATTER_C]))
+    await setDoc(doc(db, "court_visits", "visit-sealed"), linked(MATTER, [MATTER, MATTER_SEALED]))
+    await setDoc(doc(db, "court_visits", "visit-tomb"), linked(MATTER, [MATTER, MATTER_TOMB]))
+    await setDoc(doc(db, "court_visits", "visit-null-gap"), { firmId: FIRM, matterId: null, casesAttended: [MATTER_GAP], classification: "internal" })
     await setDoc(doc(db, "court_geofences", "fence"), { firmId: FIRM, classification: "internal", courtKey: "city-courts" })
     await setDoc(doc(db, "court_appearances", "app"), { firmId: FIRM, matterId: MATTER, classification: "internal" })
     await setDoc(doc(db, "court_attendance_logs", "log"), {
@@ -96,5 +124,20 @@ describe("court presence rules", () => {
     await assertFails(getDoc(doc(partner, "court_open_visits", "open")))
     const client = await as(CLIENT)
     await assertFails(getDoc(doc(client, "court_attendance_logs", "firm-log")))
+  })
+
+  it("allows a visit and a log only when every linked matter is readable", async () => {
+    const partner = await as(PARTNER)
+    await assertSucceeds(getDoc(doc(partner, "court_visits", "visit-both")))
+    await assertSucceeds(getDoc(doc(partner, "court_attendance_logs", "log-both")))
+    await assertSucceeds(getDoc(doc(partner, "court_visits", "visit-sealed")))
+    await assertFails(getDoc(doc(partner, "court_visits", "visit-gap")))
+    await assertFails(getDoc(doc(partner, "court_attendance_logs", "log-gap")))
+    await assertFails(getDoc(doc(partner, "court_visits", "visit-long")))
+    await assertFails(getDoc(doc(partner, "court_visits", "visit-tomb")))
+    await assertFails(getDoc(doc(partner, "court_visits", "visit-null-gap")))
+    const low = await as(LOW)
+    await assertFails(getDoc(doc(low, "court_visits", "visit-sealed")))
+    await assertSucceeds(getDoc(doc(low, "court_visits", "visit")))
   })
 })

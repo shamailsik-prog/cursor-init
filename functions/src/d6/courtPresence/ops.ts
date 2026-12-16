@@ -36,15 +36,24 @@ const CLASSIFICATION = "internal"
 const MAX_RANGE_DAYS = 62
 const MAX_ROWS = 500
 
-/** Tests lower the page size. Production always uses MAX_ROWS. */
+/** Tests lower the page size. It applies only when this process is the Firestore emulator. */
 export const courtPresenceTestSeam: { maxRows?: number } = {}
 
-function rowLimit(): number {
-  if (process.env.NODE_ENV !== "production") {
-    const n = courtPresenceTestSeam.maxRows
-    if (typeof n === "number" && Number.isInteger(n) && n > 0 && n <= MAX_ROWS) return n
-  }
+/** Page size. The seam is ignored in production and whenever the emulator host is unset. */
+export function courtRowLimit(
+  env: { nodeEnv: string | undefined; emulatorHost: string | undefined },
+  seam: number | undefined
+): number {
+  const emulator = env.nodeEnv !== "production" && typeof env.emulatorHost === "string" && env.emulatorHost !== ""
+  if (emulator && typeof seam === "number" && Number.isInteger(seam) && seam > 0 && seam <= MAX_ROWS) return seam
   return MAX_ROWS
+}
+
+function rowLimit(): number {
+  return courtRowLimit(
+    { nodeEnv: process.env.NODE_ENV, emulatorHost: process.env.FIRESTORE_EMULATOR_HOST },
+    courtPresenceTestSeam.maxRows
+  )
 }
 const MAX_MATTERS = 20
 const MIN_RADIUS_M = 25
@@ -776,8 +785,8 @@ export const listAppearancesOp: FirmOperation = {
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
     const loaded = await appearancesInRange(caller.firmId, range.start, range.end)
-    const truncated = loaded.length >= rowLimit()
     const items = await visibleAppearances(caller, loaded)
+    const truncated = items.length >= rowLimit()
     await audit.allow()
     return { from: range.from, to: range.to, days: calendarOf(items), truncated }
   },
@@ -795,8 +804,8 @@ export const getCoverageStatsOp: FirmOperation = {
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
     const loaded = await appearancesInRange(caller.firmId, range.start, range.end)
-    const truncated = loaded.length >= rowLimit()
     const items = await visibleAppearances(caller, loaded)
+    const truncated = items.length >= rowLimit()
     await audit.allow()
     return { from: range.from, to: range.to, ...coverageOf(items), truncated }
   },
@@ -1059,7 +1068,9 @@ export const checkOutOp: FirmOperation = {
         // The pointer names a visit that is gone or already closed. Clear it, then refuse the check-out.
         if (pointer.exists) {
           tx.delete(pointerRef)
-          await audit.stage(tx, "deny", "not_checked_in", { effect: true })
+          // The delete commits, then the route answers not_checked_in. An effect marker would
+          // replace that answer with idempotency_effect_committed.
+          await audit.stage(tx, "deny", "not_checked_in")
           return { missing: true as const }
         }
         throw new HttpError(409, "not_checked_in")
@@ -1320,7 +1331,7 @@ export const getAttendanceReportOp: FirmOperation = {
     return {
       date,
       rows: [...byAdvocate.values()].sort((a, b) => a.advocateId.localeCompare(b.advocateId)),
-      truncated: facts.length >= MAX_ROWS,
+      truncated: visits.length >= rowLimit(),
     }
   },
 }

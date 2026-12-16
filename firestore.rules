@@ -983,11 +983,29 @@ service cloud.firestore {
     function courtStaffRead() {
       return sameFirm() && isStaff() && cleared(resource.data.classification);
     }
+    // A visit or a log can name more than one matter. The client may read it only when every
+    // named matter is readable. Rules cannot loop. A get has ten access calls and two of them
+    // are the caller and the firm, and each matter costs a membership exists, a tombstone
+    // exists and a matter get. Two matters is the cap that fits. A longer list fails closed.
+    // A repeated get of the same matter is cached, so matterId and casesAttended[0] share a call
+    // when the writer set them to the same id. A null id is firm-level. A missing list is not a list.
+    function courtMatterOne(matterId) {
+      return matterId == null
+        || (matterId is string
+          && memberReader(matterId)
+          && notDeleted(matterId)
+          && clearedForMatterNow(matterId, resource.data.firmId));
+    }
+    function courtIdList(ids) {
+      return !(ids is list)
+        || (ids.size() <= 2
+          && (ids.size() < 1 || courtMatterOne(ids[0]))
+          && (ids.size() < 2 || courtMatterOne(ids[1])));
+    }
     function courtMatterReadable() {
-      return resource.data.matterId == null
-        || (memberReader(resource.data.matterId)
-          && notDeleted(resource.data.matterId)
-          && clearedForMatterNow(resource.data.matterId, resource.data.firmId));
+      return courtMatterOne(resource.data.matterId)
+        && courtIdList(resource.data.get('casesAttended', null))
+        && courtIdList(resource.data.get('matterIds', null));
     }
     match /court_geofences/{id} {
       allow get, list: if sameFirm() && courtStaffRead();

@@ -57,7 +57,6 @@ export async function checkPermission(
       target: matterId !== undefined ? `matters/${matterId}` : `firms/${caller.firmId}`,
       classification: evaluation.classification,
       decision: evaluation.allow ? "allow" : "deny",
-      // Court routes speak one reason spelling. The HTTP code already uses underscores.
       reason: action.startsWith("court.") ? evaluation.reason.replaceAll("-", "_") : evaluation.reason,
     })
   } catch {

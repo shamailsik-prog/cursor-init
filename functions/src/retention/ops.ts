@@ -10,20 +10,30 @@ import { stageAudit } from "../p5/audit"
 import { isSafeDocId, type CallAudit, type Data, type FirmOperation } from "../p5/common"
 import { requirePermission } from "../p5/permission"
 import { enqueueJob } from "../p2/enqueue"
-import { RetentionConfigError, activePolicy, holdRefusal, inventory, planDeletion, type PlannedStore, type RetentionPolicy } from "./config"
+import { RetentionConfigError, activePolicy, holdRefusal, inventory, planDeletion, policyRatified, type PlannedStore, type RetentionPolicy } from "./config"
 import { instructionsIn, moveInstructions } from "./instructions"
 import { refusePartnerAttestationLinks, requireIndependentPartnerRegistration } from "./partnerIndependence"
 import { refusePartnerLineage } from "./partnerLineage"
-import { PREPARE_JOB_TYPE, acksRef, holdsRef, requestsRef, type HoldRefusal } from "./model"
+import {
+  HELD_PENDING_RETENTION_MESSAGE,
+  HELD_PENDING_RETENTION_RATIFICATION,
+  PREPARE_JOB_TYPE,
+  acksRef,
+  holdsRef,
+  requestsRef,
+  type HoldRefusal,
+} from "./model"
 
 /**
  * Audit F42: the deletion protocol's routes (spec R4, R5, R9; `/api/platform/retention/*`).
  *
  * - requestMatterDeletion({ matterId, reasonCode }): a partner whose clearance reaches the matter's label opens a request.
- *   A legal hold (the matter's own, then the policy's) refuses it: the refusal is recorded on a `refused` request and in
- *   the audit log, and the answer is 200 with `status: "refused"`. One open request per matter: an in-progress one, or
- *   a pending one within its approval window, refuses a new one (409 `deletion_request_open`); a pending one past its
- *   window is expired in the same transaction (with its own audit row) and no longer blocks.
+ *   A matter legal hold refuses it: the refusal is recorded on a `refused` request and in the audit log, and the
+ *   answer is 200 with `status: "refused"`. The shipped policy is still proposed. A deletion under that policy hold
+ *   is `held_pending_retention_ratification`, with a message the requester and the approver both read. Nothing is
+ *   purged. One open request per matter: a held one, an in-progress one, or a pending one within its approval window,
+ *   refuses a new one (409 `deletion_request_open`); a pending one past its window is expired in the same transaction
+ *   (with its own audit row) and no longer blocks.
  * - approveMatterDeletion({ requestId }): a second partner (not the requester), within the approval window, approves.
  *   One transaction re-checks the holds, writes the tombstone, deletes every membership of the matter, fixes the plan on
  *   the request (`expected`, `plan`, `ackDeadlineAt`) and enqueues the saga's prepare job. Past the window the request
@@ -149,7 +159,20 @@ async function stageRefusalAudit(tx: Transaction, audit: CallAudit, code: HoldRe
   await audit.stage(tx, "deny", code, { effect: true })
 }
 
-export type RequestResult = { requestId: string; status: string; refusal: { code: string } | null; jobId?: string }
+export type RequestResult = {
+  requestId: string
+  status: string
+  refusal: { code: string } | null
+  message?: string | null
+  jobId?: string
+}
+
+const OPEN_REQUEST_STATUSES = ["pending_approval", "in_progress", HELD_PENDING_RETENTION_RATIFICATION] as const
+
+/** The policy hold of an unratified policy is a held request, not a refusal and not a purge. */
+function unratifiedPolicyHold(policy: RetentionPolicy, refusal: HoldRefusal | null): boolean {
+  return refusal === "legal_hold_policy" && !policyRatified(policy)
+}
 
 export const requestMatterDeletionOp: FirmOperation<RequestResult> = {
   auth: "firm",
@@ -169,7 +192,7 @@ export const requestMatterDeletionOp: FirmOperation<RequestResult> = {
     const result = await db().runTransaction(async (tx) => {
       const [matterSnap, tombSnap, holdSnap] = await tx.getAll(matterRef(matterId), tombRef(matterId), holdsRef().doc(matterId))
       const open = await tx.get(
-        requestsRef().where("firmId", "==", caller.firmId).where("matterId", "==", matterId).where("status", "in", ["pending_approval", "in_progress"]).limit(OPEN_SCAN)
+        requestsRef().where("firmId", "==", caller.firmId).where("matterId", "==", matterId).where("status", "in", [...OPEN_REQUEST_STATUSES]).limit(OPEN_SCAN)
       )
       if (isTombstoneFor(tombSnap.data(), caller.firmId, matterId)) throw new HttpError(409, "matter_deleted")
       const matter = readMatterDocument(matterSnap.data())
@@ -178,6 +201,8 @@ export const requestMatterDeletionOp: FirmOperation<RequestResult> = {
       const expired = open.docs.filter((d) => lapsed(d.data(), nowMs, policy))
       if (expired.length < open.size) throw new HttpError(409, "deletion_request_open")
       const refusal = holdRefusal(policy, plan, holdSnap.data(), caller.firmId)
+      const held = unratifiedPolicyHold(policy, refusal)
+      const status = held ? HELD_PENDING_RETENTION_RATIFICATION : refusal ? "refused" : "pending_approval"
       const ref = requestsRef().doc()
       // Writes only from here. A lapsed request ends before the new one opens, each expiry with its own audit row.
       for (const d of expired) {
@@ -198,13 +223,14 @@ export const requestMatterDeletionOp: FirmOperation<RequestResult> = {
         firmId: caller.firmId,
         matterId,
         classification,
-        status: refusal ? "refused" : "pending_approval",
+        status,
         reasonCode,
         requestedBy: caller.uid,
         requestedAt: at,
         approvedBy: null,
         approvedAt: null,
-        refusal: refusal ? refusalOf(refusal, at, caller.uid) : null,
+        refusal: refusal && !held ? refusalOf(refusal, at, caller.uid) : null,
+        holdMessage: held ? HELD_PENDING_RETENTION_MESSAGE : null,
         halted: null,
         policyVersion: policy.policyVersion,
         expected: [],
@@ -215,9 +241,15 @@ export const requestMatterDeletionOp: FirmOperation<RequestResult> = {
         completedAt: null,
         updatedAt: at,
       })
-      if (refusal) await stageRefusalAudit(tx, audit, refusal)
+      if (held) await audit.stage(tx, "deny", "pending_retention_ratification", { effect: true })
+      else if (refusal) await stageRefusalAudit(tx, audit, refusal)
       else await audit.stage(tx, "allow", "ok")
-      return { requestId: ref.id, status: refusal ? "refused" : "pending_approval", refusal: refusal ? { code: refusal } : null }
+      return {
+        requestId: ref.id,
+        status,
+        refusal: refusal && !held ? { code: refusal } : null,
+        message: held ? HELD_PENDING_RETENTION_MESSAGE : null,
+      }
     })
     audit.committed()
     return result
@@ -242,6 +274,11 @@ export const approveMatterDeletionOp: FirmOperation<RequestResult> = {
       const reqRef = requestsRef().doc(requestId)
       const req = (await tx.get(reqRef)).data()
       if (!req || req.firmId !== caller.firmId || typeof req.matterId !== "string") throw new HttpError(404, "not_found")
+      if (req.status === HELD_PENDING_RETENTION_RATIFICATION) {
+        const message = typeof req.holdMessage === "string" && req.holdMessage !== "" ? req.holdMessage : HELD_PENDING_RETENTION_MESSAGE
+        await audit.stage(tx, "deny", "pending_retention_ratification", { effect: false })
+        return { requestId, status: HELD_PENDING_RETENTION_RATIFICATION, refusal: null, message }
+      }
       const matterId = req.matterId
       const requester = typeof req.requestedBy === "string" && isSafeDocId(req.requestedBy) && req.requestedBy !== caller.uid ? req.requestedBy : null
       const [matterSnap, tombSnap, holdSnap, approverSnap, requesterSnap] = await tx.getAll(
@@ -277,6 +314,16 @@ export const approveMatterDeletionOp: FirmOperation<RequestResult> = {
       if (!matter || matter.firmId !== caller.firmId) throw new HttpError(409, "matter_missing")
       if (members.size > limit) throw new HttpError(409, "matter_members_over_limit")
       const refusal = holdRefusal(policy, plan, holdSnap.data(), caller.firmId)
+      if (unratifiedPolicyHold(policy, refusal)) {
+        tx.update(reqRef, {
+          status: HELD_PENDING_RETENTION_RATIFICATION,
+          refusal: null,
+          holdMessage: HELD_PENDING_RETENTION_MESSAGE,
+          updatedAt: at,
+        })
+        await audit.stage(tx, "deny", "pending_retention_ratification", { effect: true })
+        return { requestId, status: HELD_PENDING_RETENTION_RATIFICATION, refusal: null, message: HELD_PENDING_RETENTION_MESSAGE }
+      }
       if (refusal) {
         tx.update(reqRef, { status: "refused", refusal: refusalOf(refusal, at, caller.uid), updatedAt: at })
         await stageRefusalAudit(tx, audit, refusal)
@@ -363,6 +410,7 @@ export const getDeletionRequestOp: FirmOperation<Record<string, unknown>> = {
       approvedBy: req.approvedBy ?? null,
       approvedAt: iso(req.approvedAt),
       refusal: req.refusal ? { code: req.refusal.code, by: req.refusal.by, at: iso(req.refusal.at) } : null,
+      message: typeof req.holdMessage === "string" ? req.holdMessage : null,
       halted: req.halted ? { code: req.halted.code, at: iso(req.halted.at) } : null,
       policyVersion: req.policyVersion,
       expected: Array.isArray(req.expected) ? req.expected : [],

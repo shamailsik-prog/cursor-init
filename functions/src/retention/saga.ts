@@ -508,43 +508,39 @@ async function purgeChunk(
     let objects = 0
     let refused = 0
     const clearingPointers = store.name === COURT_VISITS_COLLECTION && treatment !== "anonymise"
-    const pointers = clearingPointers
-      ? await Promise.all(
-          treated.map(async (snap) => {
-            const data = snap.data()
-            if (!data || typeof data.firmId !== "string" || typeof data.advocateId !== "string" || typeof data.courtKey !== "string") return null
-            return tx.get(adminDb().collection(COURT_OPEN_VISITS_COLLECTION).doc(openVisitDocId(data.firmId, data.advocateId, data.courtKey)))
-          })
-        )
-      : []
-    treated.forEach((snap, index) => {
-      const data = snap.data()!
-      if (treatment === "anonymise") {
-        tx.update(snap.ref, { ...(store.anonymise ?? {}), anonymisedBy: ctx.payload.requestId })
-      } else {
-        const path = data.storagePath
-        if (writeVault && typeof path === "string" && path !== "") {
-          const documentId = documentIdOf(snap, data)
-          const kept = vaultPathOf(path, firmId, documentId)
-          const tombId = vaultTombId(path)
-          tx.set(adminDb().collection(VAULT_OBJECT_TOMBSTONES_COLLECTION).doc(tombId), {
-            firmId,
-            requestId: ctx.payload.requestId,
-            documentId,
-            storagePath: kept,
-            ...(kept === null ? { storagePathSha256: tombId, pathShape: "refused" } : {}),
-            lockUntil,
-            at: Timestamp.fromMillis(nowMs(ctx as JobContext<unknown>)),
-          })
-          objects += 1
-          if (kept === null) refused += 1
+    if (clearingPointers) {
+      // The same pointer clear as a direct purge. A visit delete that skips this leaves the advocate locked out.
+      await purgeCourtVisits(tx, treated)
+      n += treated.length
+    }
+    if (!clearingPointers) {
+      treated.forEach((snap) => {
+        const data = snap.data()!
+        if (treatment === "anonymise") {
+          tx.update(snap.ref, { ...(store.anonymise ?? {}), anonymisedBy: ctx.payload.requestId })
+        } else {
+          const path = data.storagePath
+          if (writeVault && typeof path === "string" && path !== "") {
+            const documentId = documentIdOf(snap, data)
+            const kept = vaultPathOf(path, firmId, documentId)
+            const tombId = vaultTombId(path)
+            tx.set(adminDb().collection(VAULT_OBJECT_TOMBSTONES_COLLECTION).doc(tombId), {
+              firmId,
+              requestId: ctx.payload.requestId,
+              documentId,
+              storagePath: kept,
+              ...(kept === null ? { storagePathSha256: tombId, pathShape: "refused" } : {}),
+              lockUntil,
+              at: Timestamp.fromMillis(nowMs(ctx as JobContext<unknown>)),
+            })
+            objects += 1
+            if (kept === null) refused += 1
+          }
+          tx.delete(snap.ref)
         }
-        tx.delete(snap.ref)
-        const pointer = pointers[index]
-        if (pointer?.exists && pointer.get("visitId") === snap.id) tx.delete(pointer.ref)
-      }
-      n += 1
-    })
+        n += 1
+      })
+    }
     // A write to a collection the conflict screen reads (the matter row) moves the firm's registry version with it.
     if (n > 0 && Object.hasOwn(REGISTRY_SCOPE, store.name)) bumpRegistryVersion(tx, firmId)
     // A store's first acknowledgement stands (spec R7): rows purged after it (rows that reappeared) are counted apart,

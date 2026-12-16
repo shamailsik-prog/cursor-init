@@ -30,7 +30,7 @@ vi.setConfig({ testTimeout: 120_000 })
 
 type Member = { uid: string; token: string }
 type Firm = { firmId: string; P: Member; Q: Member; A: Member; C: Member; outsider: Member; matterId: string; otherMatterId: string }
-type RequestView = { requestId: string; status: string; refusal?: { code: string } | null; jobId?: string }
+type RequestView = { requestId: string; status: string; refusal?: { code: string } | null; message?: string | null; jobId?: string }
 type Ack = { storeId: string; outcome: string; count: number | null; idsSha256: string | null; detail: Record<string, unknown> }
 type DeletionView = {
   requestId: string
@@ -39,6 +39,7 @@ type DeletionView = {
   expected: string[]
   acked: Record<string, string>
   halted: { code: string } | null
+  message?: string | null
   acks: Ack[]
 }
 
@@ -281,20 +282,39 @@ afterEach(() => {
 const SMALL = { chunk: 10, chunkStepBudget: 5 } as const
 
 describe.skipIf(!EMULATORS)("F42: matter deletion through tombstone, saga and acknowledgements", () => {
-  it("the shipped policy refuses every deletion by legal hold, records the refusal and deletes nothing", async () => {
+  it("the shipped policy holds a deletion until ratification, and approval does not purge", async () => {
     const f = await newFirm()
     const ids = await seedStores(f.firmId, f.matterId, "def")
+    const heldMessage = "Deletion is held until the owner ratifies the retention policy. No purge runs while the policy stays proposed."
     const req = await send(requestApi, f, f.P, { matterId: f.matterId, reasonCode: "client_instruction" })
-    expect(req.status).toBe("refused")
-    expect(req.refusal?.code).toBe("legal_hold_policy")
+    expect(req.status).toBe("held_pending_retention_ratification")
+    expect(req.refusal).toBeNull()
+    expect(req.message).toBe(heldMessage)
     const stored = (await adminDb().collection("deletion_requests").doc(req.requestId).get()).data()
-    expect(stored).toMatchObject({ firmId: f.firmId, matterId: f.matterId, status: "refused", refusal: { code: "legal_hold_policy", by: f.P.uid } })
+    expect(stored).toMatchObject({
+      firmId: f.firmId,
+      matterId: f.matterId,
+      status: "held_pending_retention_ratification",
+      refusal: null,
+      holdMessage: heldMessage,
+    })
+    expect(stored?.ratifiedBy).toBeUndefined()
+    const requesterView = await send(statusApi, f, f.P, { requestId: req.requestId })
+    const approverView = await send(statusApi, f, f.Q, { requestId: req.requestId })
+    expect(requesterView).toMatchObject({ status: "held_pending_retention_ratification", message: heldMessage })
+    expect(approverView).toMatchObject({ status: "held_pending_retention_ratification", message: heldMessage })
+    const approved = await send(approveApi, f, f.Q, { requestId: req.requestId })
+    expect(approved).toMatchObject({ status: "held_pending_retention_ratification", refusal: null, message: heldMessage })
+    const requesterApprove = await send(approveApi, f, f.P, { requestId: req.requestId })
+    expect(requesterApprove.status).toBe("held_pending_retention_ratification")
+    expect((await apiErrorOf(send(requestApi, f, f.P, { matterId: f.matterId, reasonCode: "client_instruction" }))).code).toBe("deletion_request_open")
     expect(await exists("matter_tombstones", f.matterId)).toBe(false)
     for (const c of PURGED) expect(await exists(c, ids[c]), c).toBe(true)
     expect(await exists("matters", f.matterId)).toBe(true)
     expect(await exists("matter_members", `${f.matterId}_${f.A.uid}`)).toBe(true)
-    const refusalAudit = await adminDb().collection("audit_log").where("firmId", "==", f.firmId).where("action", "==", "retention.request_deletion").get()
-    expect(refusalAudit.docs.map((d) => d.get("reason"))).toContain("legal_hold_policy")
+    const holdAudit = await adminDb().collection("audit_log").where("firmId", "==", f.firmId).where("action", "==", "retention.request_deletion").get()
+    expect(holdAudit.docs.map((d) => d.get("reason"))).toContain("pending_retention_ratification")
+    expect(holdAudit.docs.map((d) => d.get("decision"))).toContain("deny")
   })
 
   it("purges upload-staging for the deleted matter and leaves another matter's chunks", async () => {
