@@ -11,8 +11,8 @@ import { readCorpusReaderConfig } from "../d4/corpusReaderConfig"
 import { PgResearchCorpus, type ResearchCitationOpen, type ResearchCitationRow } from "@/platform/corpus/pgResearchCorpus"
 import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
 import {
-  citationMatchesReporter,
   partsFromCitation,
+  recordedTreatment,
   type CitationDetail,
   type CitationHit,
   type CitationPage,
@@ -64,10 +64,12 @@ export async function resetCitationCorpusForTests(): Promise<void> {
 }
 
 function viewerTreatment(row: ResearchCitationOpen): CitationTreatment {
-  if (row.treatment === "OVERRULED") return "OVERRULED"
-  if (row.pending) return "PENDING"
-  if (row.treatment === "VERIFIED") return "OK"
-  return "UNVERIFIED"
+  return recordedTreatment({
+    verdict: row.treatment,
+    pending: row.pending,
+    isOverruled: null,
+    overruledBy: null,
+  })
 }
 
 function researchHit(row: ResearchCitationRow): CitationHit {
@@ -109,6 +111,8 @@ function researchDetail(row: ResearchCitationOpen): CitationDetail {
     textAvailable: false,
     citingAvailable: false,
     statutesAvailable: false,
+    linksAvailable: true,
+    citingTruncated: false,
     textCaution: "none",
     confidence: null,
     sourceTrust: null,
@@ -147,8 +151,6 @@ class ResearchCitationCorpus implements CitationCorpus {
   }
 }
 
-const EMPTY_PAGE_CAP = 50
-
 function rejected(err: PublicCorpusRejected, citation: boolean): HttpError {
   if (err.status === 409) return new HttpError(409, "citation_ambiguous")
   if (err.status === 400) return new HttpError(400, "invalid_cursor")
@@ -162,7 +164,7 @@ export class PublicCitationCorpus implements CitationCorpus {
 
   async search(input: CitationSearch): Promise<CitationPage> {
     this.checkCursor(input.cursor)
-    const page = await this.walk((cursor) => this.client.search(input.q, input.limit, cursor), input.reporter, input.limit, input.cursor, false)
+    const page = await this.call(() => this.client.search(input.q, input.limit, input.cursor, input.reporter), false)
     return { source: this.source, items: page.items, nextCursor: page.nextCursor }
   }
 
@@ -178,13 +180,7 @@ export class PublicCitationCorpus implements CitationCorpus {
 
   async landmarks(input: { q: string | null; reporter: CitationReporter | null; limit: number; cursor: string | null }): Promise<LandmarkPage> {
     this.checkCursor(input.cursor)
-    const page = await this.walk(
-      (cursor) => this.client.landmarks(input.q, input.limit, cursor),
-      input.reporter,
-      input.limit,
-      input.cursor,
-      false
-    )
+    const page = await this.call(() => this.client.landmarks(input.q, input.limit, input.cursor, input.reporter), false)
     return { source: this.source, items: page.items, nextCursor: page.nextCursor, landmarkFlag: "available" }
   }
 
@@ -201,30 +197,6 @@ export class PublicCitationCorpus implements CitationCorpus {
     }
   }
 
-  /** Walks past pages a reporter filter empties. A finished corpus returns no cursor. */
-  private async walk(
-    load: (cursor: string | null) => Promise<{ items: CitationHit[]; nextCursor: string | null }>,
-    reporter: CitationReporter | null,
-    limit: number,
-    cursor: string | null,
-    citation: boolean
-  ): Promise<{ items: CitationHit[]; nextCursor: string | null }> {
-    let page = await this.call(() => load(cursor), citation)
-    let items = this.filter(page.items, reporter)
-    let hops = 0
-    while (items.length === 0 && page.nextCursor !== null && hops < EMPTY_PAGE_CAP) {
-      hops += 1
-      page = await this.call(() => load(page.nextCursor), citation)
-      items = this.filter(page.items, reporter)
-    }
-    if (items.length === 0) return { items: [], nextCursor: hops >= EMPTY_PAGE_CAP ? page.nextCursor : null }
-    return { items: items.slice(0, limit), nextCursor: page.nextCursor }
-  }
-
-  private filter(items: CitationHit[], reporter: CitationReporter | null): CitationHit[] {
-    if (reporter === null) return items
-    return items.filter((item) => citationMatchesReporter(item.citation, reporter))
-  }
 }
 
 function configured(): CitationCorpus {

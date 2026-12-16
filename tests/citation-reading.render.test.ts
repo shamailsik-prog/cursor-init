@@ -5,7 +5,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import { CitationReading } from "@/app/practice/library/citations/reading"
+import { CitationLinks, CitationReading } from "@/app/practice/library/citations/reading"
 import type { CitationDetail } from "@/platform/library/citationView"
 
 function row(caution: CitationDetail["textCaution"], treatment: CitationDetail["treatment"]): CitationDetail {
@@ -37,6 +37,8 @@ function row(caution: CitationDetail["textCaution"], treatment: CitationDetail["
     textAvailable: true,
     citingAvailable: true,
     statutesAvailable: true,
+    linksAvailable: true,
+    citingTruncated: false,
     textCaution: caution,
     confidence: caution === "low_confidence" ? 0.1 : 0.9,
     sourceTrust: caution === "review" ? "review" : "trusted",
@@ -61,5 +63,24 @@ describe("citation reading label", () => {
     const html = renderToStaticMarkup(createElement(CitationReading, { detail: row("none", "OK") }))
     expect(html).toContain("Treatment OK")
     expect(html).not.toContain("verify against source")
+  })
+
+  it("shows an error when links are unavailable and names a truncated citing list", () => {
+    const down = row("none", "UNVERIFIED")
+    down.linksAvailable = false
+    const missing = renderToStaticMarkup(createElement(CitationLinks, { detail: down }))
+    expect(missing).toContain("Cited authorities could not be loaded.")
+    expect(missing).toContain("Citing authorities could not be loaded.")
+    expect(missing).toContain("Related statutes could not be loaded.")
+    expect(missing).not.toContain("None on this row.")
+    const empty = row("none", "UNVERIFIED")
+    const none = renderToStaticMarkup(createElement(CitationLinks, { detail: empty }))
+    expect(none).toContain("None on this row.")
+    expect(none).toContain("No published citing authority on this row.")
+    const cut = row("none", "UNVERIFIED")
+    cut.citingTruncated = true
+    cut.citing = [{ ...cut, id: "22222222-2222-4222-8222-222222222222", citation: "2099 SCMR 2" }]
+    const truncated = renderToStaticMarkup(createElement(CitationLinks, { detail: cut }))
+    expect(truncated).toContain("Further citing authorities were not included.")
   })
 })

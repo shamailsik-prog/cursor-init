@@ -7,7 +7,9 @@ import {
   mapPublicSummary,
   parseReporter,
   parseSearchText,
+  presentTreatment,
   projectHits,
+  recordedTreatment,
   visibleTo,
   type CitationHit,
 } from "@/platform/library/citationView"
@@ -90,8 +92,9 @@ describe("citation viewer clearance", () => {
       { cases_cited: [], statutes_cited: [], citing: [] },
       { confidence_score: 0.9, source_trust: "trusted", text_caution: "none" }
     )
-    expect(trusted?.treatment).toBe("OK")
+    expect(trusted?.treatment).toBe("UNVERIFIED")
     expect(trusted?.textCaution).toBe("none")
+    expect(trusted?.linksAvailable).toBe(true)
     const low = mapPublicDetail(
       {
         id: "11111111-1111-4111-8111-111111111111",
@@ -105,5 +108,50 @@ describe("citation viewer clearance", () => {
     expect(low?.textCaution).toBe("low_confidence")
     expect(low?.treatment).toBe("UNVERIFIED")
     expect(mapPublicSummary({ id: "11111111-1111-4111-8111-111111111111", citation: "2099 SCMR 1001", classification: "nope" })).toBeNull()
+  })
+
+  it("M4 M4b M5: OK is a recorded verdict, and 0.5 is the confidence floor", () => {
+    const base = {
+      id: "11111111-1111-4111-8111-111111111111",
+      citation: "2099 SCMR 1001",
+      full_text: "Synthetic text.",
+    }
+    const links = { cases_cited: [], statutes_cited: [], citing: [] }
+    const trusted = { confidence_score: 0.9, source_trust: "trusted", text_caution: "none" }
+    const overruled = mapPublicDetail({ ...base, is_overruled: true }, links, trusted)
+    expect(overruled?.treatment).toBe("OVERRULED")
+    const byAnother = mapPublicDetail({ ...base, is_overruled: false, overruled_by: "2099 SCMR 1" }, links, trusted)
+    expect(byAnother?.treatment).toBe("OVERRULED")
+    expect(recordedTreatment({ verdict: "VERIFIED", pending: false, isOverruled: null, overruledBy: null })).toBe("OK")
+    expect(recordedTreatment({ verdict: "VERIFIED", pending: true, isOverruled: null, overruledBy: null })).toBe("PENDING")
+    expect(presentTreatment("OK", "none")).toBe("OK")
+    expect(presentTreatment("OK", "low_confidence")).toBe("UNVERIFIED")
+    expect(presentTreatment("OK", "review")).toBe("UNVERIFIED")
+    const atFloor = mapPublicDetail({ ...base, is_overruled: false }, links, { confidence_score: 0.5, source_trust: "trusted", text_caution: "none" })
+    expect(atFloor?.textCaution).toBe("none")
+    expect(atFloor?.treatment).toBe("UNVERIFIED")
+    const below = mapPublicDetail({ ...base, is_overruled: false }, links, { confidence_score: 0.49, source_trust: "trusted", text_caution: "none" })
+    expect(below?.textCaution).toBe("low_confidence")
+    expect(below?.treatment).toBe("UNVERIFIED")
+    const missing = mapPublicDetail({ ...base, is_overruled: false }, links, null)
+    expect(missing?.textCaution).toBe("low_confidence")
+    expect(missing?.treatment).toBe("UNVERIFIED")
+  })
+
+  it("a links 404 is an error and citing_truncated is kept", () => {
+    const row = {
+      id: "11111111-1111-4111-8111-111111111111",
+      citation: "2099 SCMR 1001",
+      is_overruled: false,
+      full_text: "Synthetic text.",
+    }
+    const assurance = { confidence_score: 0.9, source_trust: "trusted", text_caution: "none" }
+    const down = mapPublicDetail(row, { unavailable: true }, assurance)
+    expect(down?.linksAvailable).toBe(false)
+    expect(down?.casesCited).toEqual([])
+    expect(down?.citingTruncated).toBe(false)
+    const cut = mapPublicDetail(row, { cases_cited: [], statutes_cited: [], citing: [], citing_truncated: true }, assurance)
+    expect(cut?.linksAvailable).toBe(true)
+    expect(cut?.citingTruncated).toBe(true)
   })
 })

@@ -244,11 +244,28 @@ def test_landmark_and_link_sql_do_not_read_the_embedding_or_full_text():
 
 def test_exact_citation_sql_is_equality_and_assurance_has_no_text():
     key = pc.exact_citation_or_422("  2099   scmr   5 ")
-    assert key == "2099 SCMR 5"
+    assert key == "2099 scmr 5"
+    assert pc.citation_match_key("2099 PLC(CS) 45") == pc.citation_match_key("2099 PLC (C.S.) 45")
+    assert pc.citation_match_key("2099 plc(cs) 45") == "2099 PLC(CS) 45"
+    assert pc.citation_match_key("PLD 2099 Karachi 5") == pc.citation_match_key("PLD 2099 Sindh 5")
+    assert pc.citation_match_key("pld 2099 kar. 5") == pc.citation_match_key("PLD 2099 Sindh 5")
+    assert pc.citation_match_key("2099 SCMR 5") != pc.citation_match_key("2099 SC 5")
     sql = compiled(pc.case_by_citation_stmt(key))
-    assert "citation = " in sql or "citation =" in sql
-    assert "ILIKE" not in sql and "LIKE" not in sql
+    assert sql.lower().count("regexp_replace") >= 2
+    assert "KARACHI" in sql and "SINDH" in sql
+    assert "citation =" not in sql
+    assert "ILIKE" not in sql
     assert "LIMIT 2" in sql
+    filtered = compiled(pc.search_cases_stmt("2099", None, 1, "PLD"))
+    assert "LIKE 'PLD %'" in filtered or 'LIKE \'PLD %\'' in filtered
+    assert filtered.index("PLD") < filtered.index("LIMIT")
+    assert "LIMIT 2" in filtered
+    spaced = compiled(pc.search_cases_stmt("2099", None, 1, "SCMR"))
+    assert "SCMR" in spaced and spaced.index("SCMR") < spaced.index("LIMIT")
+    marks = compiled(pc.landmarks_stmt("2099", None, 1, "YLR"))
+    assert "YLR" in marks and marks.index("YLR") < marks.index("LIMIT")
+    with pytest.raises(Exception):
+        pc.checked_reporter("PCrLJ")
     assert "full_text" in sql  # the detail row, so the open can return the text
     assurance = compiled(pc.case_assurance_stmt(uuid.uuid4()))
     assert "confidence_score" in assurance and "trust_level" in assurance

@@ -1,13 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 import { CITATION_REPORTERS, type CitationDetail, type CitationHit, type CitationReporter } from "@/platform/library/citationView"
-import { CitationReading } from "@/app/practice/library/citations/reading"
+import { CitationLinks, CitationReading } from "@/app/practice/library/citations/reading"
 
 type PinItem = {
   id?: string
@@ -37,16 +37,14 @@ export default function CitationViewerPage() {
   const [pinCall, setPinCall] = useState<LawyerCall | null>(null)
   const [pinsCall, setPinsCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
+  const [searchBound, setSearchBound] = useState<{ q: string; reporter: string } | null>(null)
+  const [landmarkBound, setLandmarkBound] = useState<{ q: string; reporter: string } | null>(null)
 
-  const loadPins = useCallback(async () => {
+  async function loadPins() {
     if (!signedIn) return
     const next = await getFunction(auth, "/api/d5/library/listCitationPins", {})
     setPinsCall(next)
-  }, [auth, signedIn])
-
-  useEffect(() => {
-    void loadPins()
-  }, [loadPins])
+  }
 
   async function runSearch(cursor: string | null) {
     setBusy(true)
@@ -61,6 +59,7 @@ export default function CitationViewerPage() {
       cursor: cursor ?? undefined,
     })
     setSearchCall(next)
+    setSearchBound({ q: q.trim(), reporter })
     setBusy(false)
   }
 
@@ -96,6 +95,7 @@ export default function CitationViewerPage() {
       cursor: cursor ?? undefined,
     })
     setLandmarkCall(next)
+    setLandmarkBound({ q: q.trim(), reporter })
     setBusy(false)
   }
 
@@ -114,10 +114,12 @@ export default function CitationViewerPage() {
   }
 
   const hits = hitsOf(searchCall)
-  const searchCursor = cursorOf(searchCall)
+  const searchMatches = searchBound !== null && searchBound.q === q.trim() && searchBound.reporter === reporter
+  const searchCursor = searchMatches ? cursorOf(searchCall) : null
   const detail = detailOf(detailCall)
   const landmarks = landmarkPage(landmarkCall)
-  const landmarkCursor = cursorOf(landmarkCall)
+  const landmarkMatches = landmarkBound !== null && landmarkBound.q === q.trim() && landmarkBound.reporter === reporter
+  const landmarkCursor = landmarkMatches ? cursorOf(landmarkCall) : null
   const pins = itemsOf(pinsCall?.body ?? null)
 
   return (
@@ -281,6 +283,9 @@ export default function CitationViewerPage() {
       ) : null}
       <section className="flex flex-col gap-2">
         <h2 className="text-lg">Firm pins</h2>
+        <Button type="button" size="sm" variant="outline" disabled={busy || !signedIn} onClick={() => void loadPins()} data-testid="citation-load-pins">
+          Load firm pins
+        </Button>
         {pinsCall && pins === null ? (
           <ApiOutcome step="listCitationPins" status={pinsCall.status} body={pinsCall.body} identifier={null} />
         ) : null}
@@ -351,35 +356,7 @@ function Detail({ detail }: { detail: CitationDetail }) {
       <h3 className="font-medium">Judgment text</h3>
       {detail.textAvailable && detail.fullText ? <p className="whitespace-pre-wrap">{detail.fullText}</p> : null}
       {detail.textAvailable && !detail.fullText ? <p>No full text on this row.</p> : null}
-      <h3 className="font-medium">Cited authorities</h3>
-      {detail.casesCited.length === 0 ? <p>None on this row.</p> : null}
-      {detail.casesCited.length > 0 ? (
-        <ul>
-          {detail.casesCited.map((citation) => (
-            <li key={citation}>{citation}</li>
-          ))}
-        </ul>
-      ) : null}
-      <h3 className="font-medium">Citing authorities</h3>
-      {!detail.citingAvailable ? <p>Citing authorities are not on this reader.</p> : null}
-      {detail.citingAvailable && detail.citing.length === 0 ? <p>No published citing authority on this row.</p> : null}
-      {detail.citing.length > 0 ? (
-        <ul>
-          {detail.citing.map((hit) => (
-            <li key={hit.id}>{hit.citation}</li>
-          ))}
-        </ul>
-      ) : null}
-      <h3 className="font-medium">Related statutes</h3>
-      {!detail.statutesAvailable ? <p>Related statutes are not on this reader.</p> : null}
-      {detail.statutesAvailable && detail.statutes.length === 0 ? <p>None on this row.</p> : null}
-      {detail.statutes.length > 0 ? (
-        <ul>
-          {detail.statutes.map((statute) => (
-            <li key={statute.label}>{statute.label}</li>
-          ))}
-        </ul>
-      ) : null}
+      <CitationLinks detail={detail} />
       <p className="text-xs">Source {detail.source}</p>
     </article>
   )

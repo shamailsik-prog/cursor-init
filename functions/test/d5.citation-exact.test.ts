@@ -46,6 +46,8 @@ function detail(row: CitationHit, caution: CitationDetail["textCaution"]): Citat
     textAvailable: true,
     citingAvailable: true,
     statutesAvailable: true,
+    linksAvailable: true,
+    citingTruncated: false,
     textCaution: caution,
     confidence: caution === "low_confidence" ? 0.1 : 0.9,
     sourceTrust: caution === "review" ? "review" : "trusted",
@@ -81,26 +83,26 @@ describe("exact citation lookup", () => {
     expect(await corpus.get({ id: EXACT_ID })).toMatchObject({ citation: EXACT })
   })
 
-  it("skips reporter pages that do not match and reports no further rows when the corpus ends", async () => {
-    const pages: CitationHit[][] = [
-      [hit("2099 PLD SC 1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1")],
-      [hit("2099 YLR 2", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2")],
-      [hit("2099 SCMR 9", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3")],
-    ]
+  it("M2 M3: a reporter page is one corpus call and is not empty when a later row matches", async () => {
     let searches = 0
+    let landmarks = 0
     const corpus = new PublicCitationCorpus({
-      async search(_q, _limit, cursor) {
-        const index = cursor === null ? 0 : Number(cursor)
+      async search(_q, limit, cursor, reporter) {
         searches += 1
-        const items = pages[index] ?? []
-        const next = index + 1 < pages.length ? String(index + 1) : null
-        return { items, nextCursor: next }
-      },
-      async landmarks() {
-        return {
-          items: [hit("2099 PLD SC 1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"), hit("2099 SCMR 9", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3")],
-          nextCursor: null,
+        expect(limit).toBe(1)
+        if (reporter !== "PLD") {
+          const index = cursor === null ? 0 : Number(cursor)
+          if (index < 60) return { items: [hit(`2099 SCMR ${1000 + index}`, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2")], nextCursor: String(index + 1) }
         }
+        return {
+          items: [hit("PLD 2099 SC 1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1")],
+          nextCursor: "morepld",
+        }
+      },
+      async landmarks(_q, _limit, _cursor, reporter) {
+        landmarks += 1
+        expect(reporter).toBe("SCMR")
+        return { items: [hit("2099 SCMR 9", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3")], nextCursor: null }
       },
       async detail() {
         return null
@@ -109,13 +111,32 @@ describe("exact citation lookup", () => {
         return null
       },
     })
-    const page = await corpus.search({ q: "2099", reporter: "SCMR", limit: 20, cursor: null })
-    expect(page.items.map((row) => row.citation)).toEqual(["2099 SCMR 9"])
-    expect(page.nextCursor).toBeNull()
-    expect(searches).toBe(3)
-    const landmarks = await corpus.landmarks({ q: "2099", reporter: "SCMR", limit: 20, cursor: null })
-    expect(landmarks.items.map((row) => row.citation)).toEqual(["2099 SCMR 9"])
-    expect(landmarks.landmarkFlag).toBe("available")
+    const page = await corpus.search({ q: "2099", reporter: "PLD", limit: 1, cursor: null })
+    expect(page.items.map((row) => row.citation)).toEqual(["PLD 2099 SC 1"])
+    expect(page.nextCursor).toBe("morepld")
+    expect(searches).toBe(1)
+    const marks = await corpus.landmarks({ q: "2099", reporter: "SCMR", limit: 1, cursor: null })
+    expect(marks.items.map((row) => row.citation)).toEqual(["2099 SCMR 9"])
+    expect(marks.landmarkFlag).toBe("available")
+    expect(landmarks).toBe(1)
+  })
+
+  it("M14: two stored rows for one citation are 409, not the first row", async () => {
+    const corpus = new PublicCitationCorpus({
+      async search() {
+        return { items: [], nextCursor: null }
+      },
+      async landmarks() {
+        return { items: [], nextCursor: null }
+      },
+      async detail() {
+        return null
+      },
+      async openCitation() {
+        throw new PublicCorpusRejected(409)
+      },
+    })
+    await expect(corpus.get({ citation: "2099 SCMR 5" })).rejects.toMatchObject({ status: 409, code: "citation_ambiguous" })
   })
 
   it("maps a refused cursor to 400 and a long citation to 400", async () => {

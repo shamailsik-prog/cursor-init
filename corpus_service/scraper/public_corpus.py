@@ -60,7 +60,7 @@ from typing import AsyncIterator, Callable, Final, List, Literal, Optional, Sequ
 
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Select, and_, exists, or_, select, text
+from sqlalchemy import Select, and_, exists, func, literal, or_, select, text
 from sqlalchemy import exc as sa_exc
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,8 +68,45 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from scraper import database
 from scraper.config import settings
 from scraper.models import CaseLawMaster, ScraperSource, StatutesMaster
-from scraper.parsers.citation_extractor import normalise_citation
 from scraper.trust import PROMOTION_MIN_CONFIDENCE, REVIEW, TRUSTED
+
+# One match key for the exact lookup. Applied in SQL to the query and to the stored
+# citation, so a raw extracted string and the TypeScript canonical form compare equal.
+# Longer court phrases come first. Karachi and Sindh are one court, as in the
+# TypeScript normaliser (services/d4-2/citations.ts). The key is uppercase.
+_MATCH_COURTS: Final = (
+    ("SUPREME COURT OF PAKISTAN", "SC"),
+    ("FEDERAL SHARIAT COURT", "FSC"),
+    ("AZAD JAMMU AND KASHMIR", "AJ&K"),
+    ("AZAD JAMMU & KASHMIR", "AJ&K"),
+    ("GILGIT-BALTISTAN", "GB"),
+    ("GILGIT BALTISTAN", "GB"),
+    ("BALOCHISTAN HIGH COURT", "QUETTA"),
+    ("PESHAWAR HIGH COURT", "PESHAWAR"),
+    ("ISLAMABAD HIGH COURT", "ISLAMABAD"),
+    ("LAHORE HIGH COURT", "LAHORE"),
+    ("SINDH HIGH COURT", "SINDH"),
+    ("BALOCHISTAN", "QUETTA"),
+    ("KARACHI", "SINDH"),
+    ("ISLAMABAD", "ISLAMABAD"),
+    ("PESHAWAR", "PESHAWAR"),
+    ("LAHORE", "LAHORE"),
+    ("QUETTA", "QUETTA"),
+    ("SINDH", "SINDH"),
+    ("PESH", "PESHAWAR"),
+    ("LAH", "LAHORE"),
+    ("KAR", "SINDH"),
+    ("BAL", "QUETTA"),
+    ("SHC", "SINDH"),
+    ("LHC", "LAHORE"),
+    ("PHC", "PESHAWAR"),
+    ("BHC", "QUETTA"),
+    ("IHC", "ISLAMABAD"),
+    ("FSC", "FSC"),
+    ("AJK", "AJ&K"),
+    ("GB", "GB"),
+    ("SC", "SC"),
+)
 
 # -- contract constants (ruling 10: the API's contract, not operator settings) ---------------------
 MAX_PAGE_SIZE: Final = 100
@@ -235,21 +272,45 @@ def like_contains(value: str) -> str:
     return f"%{escape_like(value)}%"
 
 
-def exact_citation_or_422(raw: str) -> str:
-    """The canonical citation for an equality lookup, or 422. Not a LIKE search.
+def citation_match_key(raw: str) -> str:
+    """The match key for one citation string. The SQL expression uses the same steps.
 
-    Whitespace is collapsed and the reporter is canonicalised. The result must
-    still fit the public length bound. A value this function refuses never
-    becomes a query.
+    Whitespace is collapsed, dots are removed, and court aliases are folded.
+    ``2019 PLC(CS) 45`` and ``2019 PLC (C.S.) 45`` share a key. ``Karachi`` and
+    ``Sindh`` share a key. This does not call the extractor's normaliser.
+    """
+    if not isinstance(raw, str):
+        return ""
+    folded = re.sub(r"\s+", " ", raw.strip()).upper().replace(".", "")
+    for source, canonical in _MATCH_COURTS:
+        folded = re.sub(rf"\b{re.escape(source)}\b", canonical, folded)
+    folded = re.sub(r"\s*\(\s*", "(", folded)
+    folded = re.sub(r"\s*\)", ")", folded)
+    return re.sub(r"\s+", " ", folded).strip()
+
+
+def citation_match_expr(value):
+    """SQL for ``citation_match_key``. The subject may be the column or the bound query."""
+    expr = func.replace(func.upper(func.regexp_replace(func.btrim(value), r"\s+", " ", "g")), ".", "")
+    for source, canonical in _MATCH_COURTS:
+        expr = func.regexp_replace(expr, rf"\y{re.escape(source)}\y", canonical, "g")
+    expr = func.regexp_replace(expr, r"\s*\(\s*", "(", "g")
+    expr = func.regexp_replace(expr, r"\s*\)", ")", "g")
+    return func.btrim(func.regexp_replace(expr, r"\s+", " ", "g"))
+
+
+def exact_citation_or_422(raw: str) -> str:
+    """The citation text for an exact lookup, or 422. Not a LIKE search.
+
+    Whitespace is collapsed. Court and reporter folding happens in the SQL match
+    key, on this string and on the stored citation together. A value this
+    function refuses never becomes a query.
     """
     if not isinstance(raw, str):
         raise HTTPException(status_code=422, detail="citation must be text")
     if any(unicodedata.category(ch) == "Cc" for ch in raw):
         raise HTTPException(status_code=422, detail="citation must contain no control characters")
-    citation = normalise_citation(raw)
-    if not isinstance(citation, str):
-        citation = ""
-    citation = citation.strip()
+    citation = re.sub(r"\s+", " ", raw.strip())
     if not MIN_QUERY_CHARS <= len(citation) <= MAX_QUERY_CHARS:
         raise HTTPException(
             status_code=422,
@@ -384,22 +445,47 @@ def include_repealed_param(
 
 
 # -- statements -----------------------------------------------------------------------------------------
-def search_cases_stmt(query_text: str, after: Optional[uuid.UUID], limit: int) -> Select:
+_PAGE_REPORTERS: Final = frozenset({"PLD", "SCMR", "CLC", "YLR"})
+
+
+def checked_reporter(raw: Optional[str]) -> Optional[str]:
+    """A page reporter, or None. Anything else is 422 and never reaches SQL."""
+    if raw is None:
+        return None
+    token = raw.strip().upper()
+    if token not in _PAGE_REPORTERS:
+        raise HTTPException(status_code=422, detail="reporter must be PLD, SCMR, CLC or YLR")
+    return token
+
+
+def _reporter_clause(reporter: str):
+    """PLD is a prefix. The other reporters are a spaced token. Applied before LIMIT.
+
+    Same shape as the research citation page, so a reporter page is not a walk
+    through rows the caller will discard.
+    """
+    if reporter == "PLD":
+        return CaseLawMaster.citation.like("PLD %")
+    return CaseLawMaster.citation.like(f"% {reporter} %")
+
+
+def search_cases_stmt(query_text: str, after: Optional[uuid.UUID], limit: int, reporter: Optional[str] = None) -> Select:
     """Published case-law summaries whose citation or title contains ``query_text`` literally, in id
-    order after ``after``; ``limit + 1`` rows so the caller can tell whether a next page exists."""
+    order after ``after``; ``limit + 1`` rows so the caller can tell whether a next page exists.
+
+    ``reporter``, when set, is part of the WHERE, before ORDER BY and LIMIT.
+    """
     pattern = like_contains(query_text)
-    stmt = (
-        select(*CASE_SUMMARY_COLUMNS)
-        .where(
-            published_case_law(),
-            or_(
-                CaseLawMaster.citation.ilike(pattern, escape=LIKE_ESCAPE),
-                CaseLawMaster.case_title.ilike(pattern, escape=LIKE_ESCAPE),
-            ),
-        )
-        .order_by(CaseLawMaster.id)
-        .limit(limit + 1)
-    )
+    clauses = [
+        published_case_law(),
+        or_(
+            CaseLawMaster.citation.ilike(pattern, escape=LIKE_ESCAPE),
+            CaseLawMaster.case_title.ilike(pattern, escape=LIKE_ESCAPE),
+        ),
+    ]
+    if reporter is not None:
+        clauses.append(_reporter_clause(reporter))
+    stmt = select(*CASE_SUMMARY_COLUMNS).where(*clauses).order_by(CaseLawMaster.id).limit(limit + 1)
     if after is not None:
         stmt = stmt.where(CaseLawMaster.id > after)
     return stmt
@@ -434,11 +520,15 @@ def case_detail_stmt(case_id: uuid.UUID) -> Select:
 
 
 def case_by_citation_stmt(citation: str) -> Select:
-    """One published case whose stored citation equals ``citation``. Equality, not LIKE.
-    ``limit`` 2 so two rows are visible and the caller can refuse to guess."""
+    """Published cases whose match key equals the query's match key. Not LIKE.
+
+    The same expression folds the stored citation and the bound query, so a raw
+    extracted string matches the canonical form. ``limit`` 2 so two rows are
+    visible and the caller can refuse to guess.
+    """
     return (
         select(*CASE_DETAIL_COLUMNS)
-        .where(published_case_law(), CaseLawMaster.citation == citation)
+        .where(published_case_law(), citation_match_expr(CaseLawMaster.citation) == citation_match_expr(literal(citation)))
         .limit(2)
     )
 
@@ -463,9 +553,14 @@ def case_assurance_stmt(case_id: uuid.UUID) -> Select:
     )
 
 
-def landmarks_stmt(query_text: Optional[str], after: Optional[uuid.UUID], limit: int) -> Select:
-    """Published landmark summaries, optionally filtered by a literal in the citation or title."""
+def landmarks_stmt(query_text: Optional[str], after: Optional[uuid.UUID], limit: int, reporter: Optional[str] = None) -> Select:
+    """Published landmark summaries, optionally filtered by a literal in the citation or title.
+
+    ``reporter``, when set, is part of the WHERE, before ORDER BY and LIMIT.
+    """
     stmt = select(*CASE_SUMMARY_COLUMNS).where(published_case_law(), CaseLawMaster.is_landmark.is_(True))
+    if reporter is not None:
+        stmt = stmt.where(_reporter_clause(reporter))
     if query_text is not None:
         pattern = like_contains(query_text)
         stmt = stmt.where(
@@ -678,8 +773,15 @@ async def fetch_rows(stmt: Select, *, timeout_ms: int) -> list:
 
 
 # -- the routers' API (L5: routers use nothing else from this module) --------------------------------
-async def search_cases(query_text: str, after: Optional[uuid.UUID], limit: int, *, timeout_ms: int) -> CasePage:
-    rows = await fetch_rows(search_cases_stmt(query_text, after, limit), timeout_ms=timeout_ms)
+async def search_cases(
+    query_text: str,
+    after: Optional[uuid.UUID],
+    limit: int,
+    *,
+    timeout_ms: int,
+    reporter: Optional[str] = None,
+) -> CasePage:
+    rows = await fetch_rows(search_cases_stmt(query_text, after, limit, checked_reporter(reporter)), timeout_ms=timeout_ms)
     return page_of(rows, limit, CASE_CURSOR, CaseSummary, CasePage)
 
 
@@ -713,8 +815,9 @@ async def list_landmarks(
     limit: int,
     *,
     timeout_ms: int,
+    reporter: Optional[str] = None,
 ) -> CasePage:
-    rows = await fetch_rows(landmarks_stmt(query_text, after, limit), timeout_ms=timeout_ms)
+    rows = await fetch_rows(landmarks_stmt(query_text, after, limit, checked_reporter(reporter)), timeout_ms=timeout_ms)
     return page_of(rows, limit, LANDMARK_CURSOR, CaseSummary, CasePage)
 
 

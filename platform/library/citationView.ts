@@ -53,6 +53,9 @@ export type CitationDetail = CitationHit & {
   textAvailable: boolean
   citingAvailable: boolean
   statutesAvailable: boolean
+  /** False when the links request came back 404. Empty lists are then an error, not "none". */
+  linksAvailable: boolean
+  citingTruncated: boolean
   /** Present on every text and treatment. A missing assurance fails closed to low_confidence. */
   textCaution: TextCaution
   confidence: number | null
@@ -195,10 +198,26 @@ export function mapPublicPage(body: unknown): { items: CitationHit[]; nextCursor
   return { items, nextCursor: typeof next === "string" && next !== "" ? next : null }
 }
 
-function treatmentOf(isOverruled: boolean | null, overruledBy: string | null): CitationTreatment {
-  if (isOverruled === true || (overruledBy !== null && overruledBy !== "")) return "OVERRULED"
-  if (isOverruled === false) return "OK"
+/**
+ * OK only when a stored verdict says VERIFIED. `is_overruled: false` is the column
+ * default and is not an assessment. A recorded overruling is OVERRULED.
+ */
+export function recordedTreatment(input: {
+  verdict?: string | null
+  pending?: boolean
+  isOverruled: boolean | null
+  overruledBy: string | null
+}): CitationTreatment {
+  if (input.verdict === "OVERRULED" || input.isOverruled === true || (input.overruledBy !== null && input.overruledBy !== "")) {
+    return "OVERRULED"
+  }
+  if (input.pending) return "PENDING"
+  if (input.verdict === "VERIFIED") return "OK"
   return "UNVERIFIED"
+}
+
+function treatmentOf(isOverruled: boolean | null, overruledBy: string | null): CitationTreatment {
+  return recordedTreatment({ isOverruled, overruledBy })
 }
 
 const PROMOTION_FLOOR = 0.5
@@ -244,12 +263,13 @@ export function mapPublicDetail(detail: unknown, links: unknown, assurance?: unk
   const hit = mapPublicSummary(detail)
   if (hit === null || detail === null || typeof detail !== "object" || Array.isArray(detail)) return null
   const row = detail as Record<string, unknown>
-  const linkRecord = links !== null && typeof links === "object" && !Array.isArray(links) ? (links as Record<string, unknown>) : {}
-  const cases = asStringList(linkRecord.cases_cited, 100)
-  const citedAlso = asStringList(linkRecord.citations_cited, 100)
-  const statutes = asStringList(linkRecord.statutes_cited, 100)
+  const linkRecord = links !== null && typeof links === "object" && !Array.isArray(links) ? (links as Record<string, unknown>) : null
+  const linksAvailable = linkRecord !== null && linkRecord.unavailable !== true
+  const cases = asStringList(linkRecord?.cases_cited, 100)
+  const citedAlso = asStringList(linkRecord?.citations_cited, 100)
+  const statutes = asStringList(linkRecord?.statutes_cited, 100)
   const citing: CitationHit[] = []
-  if (Array.isArray(linkRecord.citing)) {
+  if (linkRecord && Array.isArray(linkRecord.citing)) {
     for (const item of linkRecord.citing) {
       const mapped = mapPublicSummary(item)
       if (mapped && mapped.id !== hit.id) citing.push(mapped)
@@ -277,8 +297,10 @@ export function mapPublicDetail(detail: unknown, links: unknown, assurance?: unk
     overruledBy,
     source: "public_corpus",
     textAvailable: true,
-    citingAvailable: true,
-    statutesAvailable: true,
+    citingAvailable: linksAvailable,
+    statutesAvailable: linksAvailable,
+    linksAvailable,
+    citingTruncated: linksAvailable && linkRecord?.citing_truncated === true,
     textCaution: reading.textCaution,
     confidence: reading.confidence,
     sourceTrust: reading.sourceTrust,

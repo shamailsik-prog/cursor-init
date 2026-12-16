@@ -3,12 +3,45 @@ import { openCitationCursor, sealCitationCursor } from "../src/d5/citationCursor
 import { HttpError } from "../src/http/errors"
 
 describe("citation cursors", () => {
-  it("rejects a cursor that was sealed for a different query or kind", () => {
+  it("M12: a bad mac or kind is 400, and an edited query resets", () => {
     const token = sealCitationCursor({ kind: "search", q: "2099 SCMR", reporter: "SCMR", inner: "more" })
-    expect(openCitationCursor(token, { kind: "search", q: "2099 SCMR", reporter: "SCMR" })).toBe("more")
-    expect(() => openCitationCursor(token, { kind: "search", q: "2099 YLR", reporter: "SCMR" })).toThrow(HttpError)
+    const same = { kind: "search" as const, q: "2099 SCMR", reporter: "SCMR" }
+    expect(openCitationCursor(token, same)).toBe("more")
+    expect(openCitationCursor(token, { kind: "search", q: "2099 YLR", reporter: "SCMR" })).toBeNull()
+    expect(openCitationCursor(token, { kind: "search", q: "2099 SCMR", reporter: "PLD" })).toBeNull()
     expect(() => openCitationCursor(token, { kind: "landmarks", q: "2099 SCMR", reporter: "SCMR" })).toThrow(HttpError)
-    expect(() => openCitationCursor(`${token.slice(0, -1)}x`, { kind: "search", q: "2099 SCMR", reporter: "SCMR" })).toThrow(HttpError)
+    expect(() => openCitationCursor(`${token.slice(0, -1)}x`, same)).toThrow(HttpError)
     expect(() => openCitationCursor("more", { kind: "search", q: "2099 SCMR", reporter: "" })).toThrow(HttpError)
+  })
+
+  it("fails closed in production when the cursor key is unset", () => {
+    const saved = {
+      NODE_ENV: process.env.NODE_ENV,
+      VITEST: process.env.VITEST,
+      FUNCTIONS_EMULATOR: process.env.FUNCTIONS_EMULATOR,
+      FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST,
+      SIKANDER_CITATION_CURSOR_KEY: process.env.SIKANDER_CITATION_CURSOR_KEY,
+    }
+    const restore = () => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+    try {
+      process.env.NODE_ENV = "production"
+      delete process.env.VITEST
+      delete process.env.FUNCTIONS_EMULATOR
+      delete process.env.FIRESTORE_EMULATOR_HOST
+      delete process.env.SIKANDER_CITATION_CURSOR_KEY
+      expect(() => sealCitationCursor({ kind: "search", q: "2099 SCMR", reporter: "", inner: "more" })).toThrow(HttpError)
+      process.env.NODE_ENV = "development"
+      expect(() => sealCitationCursor({ kind: "search", q: "2099 SCMR", reporter: "", inner: "more" })).toThrow(HttpError)
+      process.env.FUNCTIONS_EMULATOR = "true"
+      const token = sealCitationCursor({ kind: "search", q: "2099 SCMR", reporter: "", inner: "more" })
+      expect(openCitationCursor(token, { kind: "search", q: "2099 SCMR", reporter: "" })).toBe("more")
+    } finally {
+      restore()
+    }
   })
 })

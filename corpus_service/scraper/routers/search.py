@@ -33,10 +33,11 @@ async def search(
     q: str = Query(..., description="2-200 characters; matched literally in the citation or title"),
     limit: int = Depends(pc.limit_param(pc.SEARCH_DEFAULT_LIMIT)),
     cursor: Optional[str] = Query(None, description="next_cursor from the previous page"),
+    reporter: Optional[str] = Query(None, description="PLD, SCMR, CLC or YLR. Filtered in SQL before the page limit."),
 ):
     query_text = pc.query_text_or_422("q", q)
     after = pc.cursor_or_400(pc.CASE_CURSOR, cursor)
-    return await pc.search_cases(query_text, after, limit, timeout_ms=_timeout_ms())
+    return await pc.search_cases(query_text, after, limit, timeout_ms=_timeout_ms(), reporter=reporter)
 
 
 @router.get("/landmarks", response_model=pc.CasePage)
@@ -44,10 +45,11 @@ async def landmarks(
     q: Optional[str] = Query(None, description="Optional 2-200 character literal matched in the citation or title"),
     limit: int = Depends(pc.limit_param(pc.SEARCH_DEFAULT_LIMIT)),
     cursor: Optional[str] = Query(None, description="next_cursor from the previous landmark page"),
+    reporter: Optional[str] = Query(None, description="PLD, SCMR, CLC or YLR. Filtered in SQL before the page limit."),
 ):
     query_text = pc.query_text_or_422("q", q) if q is not None else None
     after = pc.cursor_or_400(pc.LANDMARK_CURSOR, cursor)
-    return await pc.list_landmarks(query_text, after, limit, timeout_ms=_timeout_ms())
+    return await pc.list_landmarks(query_text, after, limit, timeout_ms=_timeout_ms(), reporter=reporter)
 
 
 @router.get("/cases/by-citation", response_model=pc.CaseDetail)

@@ -237,11 +237,13 @@ export const listCitationPinsOp: FirmOperation<{ items: PinView[]; truncated: bo
     audit.target = `firms/${caller.firmId}`
     const matterId = optionalMatter(data)
     await requireResearch(caller, matterId ?? undefined)
-    const snap = await adminDb().collection(PINS).where("firmId", "==", caller.firmId).limit(PIN_READ).get()
+    const scoped = adminDb().collection(PINS).where("firmId", "==", caller.firmId)
+    const snap = await (matterId === null ? scoped.where("matterId", "==", null) : scoped.where("matterId", "==", matterId))
+      .limit(PIN_READ)
+      .get()
     const items = snap.docs
       .map((doc) => pinView(doc.id, doc.data()))
       .filter((row): row is PinView => row !== null)
-      .filter((row) => (matterId === null ? row.matterId === null : row.matterId === matterId))
       .filter((row) => visibleTo(caller.clearanceLevel, row.classification))
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? -1 : 1))
     await audit.allow()

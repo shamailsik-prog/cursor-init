@@ -18,10 +18,18 @@ type Sealed = {
 
 const DOMAIN = "sikander.citation-viewer.cursor.v1"
 
+function cursorFallbackAllowed(): boolean {
+  if (process.env.FUNCTIONS_EMULATOR === "true") return true
+  if (typeof process.env.FIRESTORE_EMULATOR_HOST === "string" && process.env.FIRESTORE_EMULATOR_HOST !== "") return true
+  if (process.env.NODE_ENV === "test" || process.env.VITEST === "true") return true
+  return false
+}
+
 function cursorKey(): Buffer {
   const fromEnv = process.env.SIKANDER_CITATION_CURSOR_KEY
-  const material = typeof fromEnv === "string" && fromEnv.trim().length >= 16 ? fromEnv.trim() : DOMAIN
-  return createHash("sha256").update(material).digest()
+  const configured = typeof fromEnv === "string" && fromEnv.trim().length >= 16 ? fromEnv.trim() : null
+  if (configured === null && !cursorFallbackAllowed()) throw new HttpError(503, "citation_cursor_unconfigured")
+  return createHash("sha256").update(configured ?? DOMAIN).digest()
 }
 
 function b64url(bytes: Buffer): string {
@@ -46,7 +54,7 @@ export function sealCitationCursor(input: { kind: CitationCursorKind; q: string;
 export function openCitationCursor(
   token: string,
   expected: { kind: CitationCursorKind; q: string; reporter: string }
-): string {
+): string | null {
   const refused = (): never => {
     throw new HttpError(400, "invalid_cursor")
   }
@@ -64,7 +72,8 @@ export function openCitationCursor(
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) refused()
   const row = parsed as Partial<Sealed>
-  if (row.k !== expected.kind || row.q !== expected.q || row.r !== expected.reporter) refused()
+  if (row.k !== expected.kind) refused()
+  if (row.q !== expected.q || row.r !== expected.reporter) return null
   const inner = typeof row.c === "string" ? row.c : ""
   if (inner.length === 0) refused()
   return inner

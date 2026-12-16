@@ -97,16 +97,31 @@ export class PublicCorpusRejected extends Error {
 export class PublicCorpusClient {
   constructor(private readonly base: string) {}
 
-  async search(q: string, limit: number, cursor: string | null): Promise<{ items: CitationHit[]; nextCursor: string | null }> {
-    const page = await readJson(this.base, "search", { q, limit: String(limit), cursor: cursor ?? undefined })
+  async search(
+    q: string,
+    limit: number,
+    cursor: string | null,
+    reporter: string | null
+  ): Promise<{ items: CitationHit[]; nextCursor: string | null }> {
+    const page = await readJson(this.base, "search", { q, limit: String(limit), cursor: cursor ?? undefined, reporter: reporter ?? undefined })
     const mapped = mapPublicPage(page.json)
     if (mapped === null) throw new CorpusUnavailableError("error")
     if (mapped.nextCursor !== null && !isPublicCursor(mapped.nextCursor)) throw new CorpusUnavailableError("error")
     return mapped
   }
 
-  async landmarks(q: string | null, limit: number, cursor: string | null): Promise<{ items: CitationHit[]; nextCursor: string | null }> {
-    const page = await readJson(this.base, "landmarks", { q: q ?? undefined, limit: String(limit), cursor: cursor ?? undefined })
+  async landmarks(
+    q: string | null,
+    limit: number,
+    cursor: string | null,
+    reporter: string | null
+  ): Promise<{ items: CitationHit[]; nextCursor: string | null }> {
+    const page = await readJson(this.base, "landmarks", {
+      q: q ?? undefined,
+      limit: String(limit),
+      cursor: cursor ?? undefined,
+      reporter: reporter ?? undefined,
+    })
     const mapped = mapPublicPage(page.json)
     if (mapped === null) throw new CorpusUnavailableError("error")
     if (mapped.nextCursor !== null && !isPublicCursor(mapped.nextCursor)) throw new CorpusUnavailableError("error")
@@ -120,7 +135,7 @@ export class PublicCorpusClient {
       readJson(this.base, `cases/${id}/assurance`, {}),
     ])
     if (one.status === 404) return null
-    return mapPublicDetail(one.json, links.status === 404 ? null : links.json, assurance.status === 404 ? null : assurance.json)
+    return mapPublicDetail(one.json, links.status === 404 || links.json === null ? { unavailable: true } : links.json, assurance.status === 404 ? null : assurance.json)
   }
 
   /** Equality on the canonical citation. 404 is a miss. Two stored rows is 409. */
@@ -137,6 +152,6 @@ export class PublicCorpusClient {
       readJson(this.base, `cases/${id}/links`, {}),
       readJson(this.base, `cases/${id}/assurance`, {}),
     ])
-    return mapPublicDetail(found.json, links.status === 404 ? null : links.json, assurance.status === 404 ? null : assurance.json)
+    return mapPublicDetail(found.json, links.status === 404 || links.json === null ? { unavailable: true } : links.json, assurance.status === 404 ? null : assurance.json)
   }
 }

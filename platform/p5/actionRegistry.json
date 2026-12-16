@@ -2835,7 +2835,7 @@
     },
     {
       "file": "functions/src/d5/citationOps.ts",
-      "line": 29,
+      "line": 38,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",

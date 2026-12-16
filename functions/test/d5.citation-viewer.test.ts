@@ -3,7 +3,9 @@
  * A privileged row is absent from search and 404 on open for a caller who is not cleared.
  */
 import { randomUUID } from "node:crypto"
+import { Timestamp } from "firebase-admin/firestore"
 import { afterEach, describe, expect, it } from "vitest"
+import { adminDb } from "../src/admin"
 import type { CitationCorpus, CitationLookup, CitationSearch } from "../src/d5/citationCorpus"
 import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
 import type { CitationDetail, CitationHit, CitationPage, LandmarkPage } from "@/platform/library/citationView"
@@ -48,6 +50,8 @@ function detail(row: CitationHit, headnotes: string): CitationDetail {
     textAvailable: true,
     citingAvailable: true,
     statutesAvailable: true,
+    linksAvailable: true,
+    citingTruncated: false,
     textCaution: "none",
     confidence: 0.9,
     sourceTrust: "trusted",
@@ -126,8 +130,8 @@ describe.skipIf(!EMULATORS)("citation viewer", () => {
       q: "2099 SCMR 1001",
       cursor: hiddenBody.nextCursor ?? "",
     })
-    expect(reused.status).toBe(400)
-    expect(reused.body).toEqual({ error: { code: "invalid_cursor" } })
+    expect(reused.status).toBe(200)
+    expect((reused.body as { items: { citation: string }[] }).items.map((row) => row.citation)).toEqual(["2099 SCMR 1001"])
     const nextPage = await call(associate.token, firmId, "GET", "/api/d5/library/searchCitations", {
       q: "2099 SCMR",
       cursor: hiddenBody.nextCursor ?? "",
@@ -211,6 +215,41 @@ describe.skipIf(!EMULATORS)("citation viewer", () => {
     const treated = await call(partner.token, firmId, "GET", "/api/d5/library/getTreatment", { id: SECRET_ID })
     expect(treated.status).toBe(200)
     expect(treated.body).toMatchObject({ treatment: "UNVERIFIED", textCaution: "review", sourceTrust: "review", confidence: 0.9 })
+  })
+
+  it("applies the matter filter before the 100-pin cap", async () => {
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "public" })
+    const matterId = uniq("matter")
+    const batch = adminDb().batch()
+    for (let index = 0; index < 100; index += 1) {
+      batch.set(adminDb().collection("citation_pins").doc(`pin_a${String(index).padStart(3, "0")}`), {
+        firmId,
+        matterId,
+        citation: `2099 SCMR ${2000 + index}`,
+        judgmentId: PUBLIC_ID,
+        caseTitle: "Synthetic",
+        reporter: "SCMR",
+        classification: "public",
+        createdBy: "test",
+        createdAt: Timestamp.fromMillis(1_700_000_000_000 + index),
+      })
+    }
+    batch.set(adminDb().collection("citation_pins").doc("pin_z_firm"), {
+      firmId,
+      matterId: null,
+      citation: "2099 SCMR 5",
+      judgmentId: PUBLIC_ID,
+      caseTitle: "Synthetic",
+      reporter: "SCMR",
+      classification: "public",
+      createdBy: "test",
+      createdAt: Timestamp.fromMillis(1_700_000_000_000),
+    })
+    await batch.commit()
+    const listed = await call(partner.token, firmId, "GET", "/api/d5/library/listCitationPins", {})
+    expect(listed.status).toBe(200)
+    expect((listed.body as { items: { citation: string }[] }).items.map((row) => row.citation)).toEqual(["2099 SCMR 5"])
   })
 
   it("refuses a citation longer than 200 characters with 400", async () => {
