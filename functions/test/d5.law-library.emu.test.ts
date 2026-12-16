@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { registerLawLibraryLinks, type MemoryStatuteSectionVersion } from "@/services/d5-2/lawLibrary"
 import { resetLawLibrarySourceForTests } from "@/services/d5-2/lawLibraryCorpus"
+import { adminDb } from "../src/admin"
 import { apiCall, viaApi } from "./api"
-import { EMULATORS, mintIdToken, uniq } from "./emu"
+import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
+import { ROUTES, createRouter } from "../src/http/router"
 
 const describeEmu = describe.skipIf(!EMULATORS)
 
@@ -88,11 +90,115 @@ describeEmu("D5 law library (Module 34)", () => {
     expect(body.bookmarkId).toMatch(/^[0-9a-f-]{36}$/i)
   })
 
-  it("intern cannot browse the library", async () => {
+  it("intern cannot browse, load related judgments, or bookmark (M06/M07)", async () => {
     const firmId = uniq("firm")
     const { token } = await mintIdToken({ firmId, role: "intern", clearanceLevel: "internal" })
     const browse = viaApi("browseLibrary")
     await expect(browse(apiCall(token, { firmId }))).rejects.toMatchObject({ status: 403 })
+    const related = viaApi("getRelatedJudgments")
+    await expect(related(apiCall(token, { firmId, sectionId }))).rejects.toMatchObject({ status: 403 })
+    const bookmark = viaApi("bookmarkAuthority")
+    await expect(
+      bookmark(
+        apiCall(token, {
+          firmId,
+          authorityKind: "statute_section",
+          authorityId: sectionId,
+        })
+      )
+    ).rejects.toMatchObject({ status: 403 })
+  })
+
+  it("public caller gets partial linkage when the only linker is above clearance", async () => {
+    const firmId = uniq("firm")
+    const { token } = await mintIdToken({ firmId, role: "associate", clearanceLevel: "public" })
+    const related = viaApi<{ sectionCitationLinkage: string; items: unknown[] }>("getRelatedJudgments")
+    const body = await related(apiCall(token, { firmId, sectionId, limit: "10" }))
+    expect(body.sectionCitationLinkage).toBe("partial")
+    expect(body.items).toHaveLength(0)
+  })
+
+  it("bookmarkAuthority ignores forged firmId/userId in the body (M10/M11)", async () => {
+    const firmId = uniq("firm")
+    const otherFirm = uniq("firm")
+    const { token, uid } = await mintIdToken({ firmId, role: "clerk", clearanceLevel: "internal" })
+    const bookmark = viaApi<{ bookmarkId: string }>("bookmarkAuthority")
+    const { bookmarkId } = await bookmark(
+      apiCall(token, {
+        firmId,
+        userId: "attacker",
+        authorityKind: "statute_section",
+        authorityId: sectionId,
+        note: "pin",
+        extraFirmId: otherFirm,
+      } as Record<string, unknown>)
+    )
+    const snap = await adminDb().collection("library_bookmarks").doc(bookmarkId).get()
+    expect(snap.data()?.firmId).toBe(firmId)
+    expect(snap.data()?.userId).toBe(uid)
+    expect(snap.data()?.firmId).not.toBe(otherFirm)
+  })
+
+  it("bookmarkAuthority rejects notes longer than 500 characters (M14)", async () => {
+    const firmId = uniq("firm")
+    const { token } = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const bookmark = viaApi("bookmarkAuthority")
+    await expect(
+      bookmark(
+        apiCall(token, {
+          firmId,
+          authorityKind: "statute_section",
+          authorityId: sectionId,
+          note: "n".repeat(501),
+        })
+      )
+    ).rejects.toMatchObject({ status: 400, code: "invalid_query" })
+  })
+
+  it("library routes answer Cache-Control: no-store (MED-R3-2)", async () => {
+    const firmId = uniq("firm")
+    const { token } = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const router = createRouter(ROUTES)
+    const paths = [
+      { method: "GET" as const, path: "/api/d5/library/browseLibrary", query: { firmId, limit: "5" } },
+      { method: "GET" as const, path: "/api/d5/library/getRelatedJudgments", query: { firmId, sectionId, limit: "5" } },
+      {
+        method: "POST" as const,
+        path: "/api/d5/library/bookmarkAuthority",
+        body: { firmId, authorityKind: "statute_section", authorityId: sectionId },
+      },
+    ]
+    for (const spec of paths) {
+      const { res, out } = mockRes()
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${token}`,
+        "x-firm-id": firmId,
+        "x-forwarded-for": uniq("ip"),
+      }
+      if (spec.method === "POST") {
+        headers["content-type"] = "application/json"
+        headers["idempotency-key"] = randomUUID()
+        await router(
+          {
+            method: spec.method,
+            path: spec.path,
+            headers,
+            body: spec.body,
+            rawBody: Buffer.from(JSON.stringify(spec.body)),
+            ip: "127.0.0.1",
+          } as never,
+          res as never
+        )
+      } else {
+        await router(
+          { method: spec.method, path: spec.path, headers, body: {}, query: spec.query, ip: "127.0.0.1" } as never,
+          res as never
+        )
+      }
+      expect(out.status).toBeGreaterThanOrEqual(200)
+      expect(out.status).toBeLessThan(300)
+      expect(out.headers["cache-control"]).toBe("no-store")
+    }
   })
 
   it("browseLibrary rejects a cross-firm X-Firm-Id", async () => {

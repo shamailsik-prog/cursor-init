@@ -39,6 +39,35 @@ describe("law library (Module 34)", () => {
     expect(judgmentVisible("confidential", 2)).toBe(true)
   })
 
+  it("memory linkage is partial when only uncleared judgments cite the section (clearance probes)", async () => {
+    const store = newStore()
+    const sectionId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+    const judgmentId = "cccccccc-dddd-eeee-ffff-000000000001"
+    store.sectionVersions.push({
+      sectionId,
+      versionNo: 1,
+      effectiveFrom: "2099-01-01",
+      effectiveTo: null,
+      text: "x",
+      actName: "Act",
+      statuteId: "dddddddd-eeee-ffff-0000-111111111111",
+      jurisdiction: "J",
+      sectionTitle: "§1",
+    })
+    store.judgments.set(judgmentId, {
+      id: judgmentId,
+      title: "Hidden",
+      benchType: "division",
+      citation: "2099 X 1",
+      classification: "confidential",
+    })
+    registerLawLibraryLinks(store, [{ sectionId, judgmentId }])
+    const source = memoryLawLibrarySource(store)
+    const related = await source.relatedJudgments({ sectionId, limit: 10 }, "public")
+    expect(related.sectionCitationLinkage).toBe("partial")
+    expect(related.items).toHaveLength(0)
+  })
+
   it("memory source lists sections and related judgments", async () => {
     const store = newStore()
     const sectionId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"

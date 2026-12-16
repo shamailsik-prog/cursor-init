@@ -108,10 +108,33 @@ describe("PgLawLibraryCorpus (Module 34, F05 harness)", () => {
   it("relatedJudgments omits judgments above the caller clearance without breaking paging", async () => {
     await db.admin.query(`UPDATE public.judgment SET classification = 'privileged-restricted' WHERE id = $1::uuid`, [judgmentId])
     const low = await corpus().relatedJudgments({ sectionId, limit: 10 }, "public")
+    expect(low.sectionCitationLinkage).toBe("partial")
+    expect(low.items).toHaveLength(0)
     expect(low.items.some((i) => i.judgmentId === judgmentId)).toBe(false)
     expect(low.nextCursor).toBeNull()
     const high = await corpus().relatedJudgments({ sectionId, limit: 10 }, "privileged-restricted")
     expect(high.items.some((i) => i.judgmentId === judgmentId)).toBe(true)
+    await db.admin.query(`SELECT declassify($1::uuid, 'public', $2, $3)`, [
+      judgmentId,
+      "f05-law-library-fixture",
+      "Synthetic F05 fixture classification reset.",
+    ])
+  })
+
+  it("resolveBookmarkAuthority refuses judgments the caller cannot clear (M29)", async () => {
+    await db.admin.query(`UPDATE public.judgment SET classification = 'confidential' WHERE id = $1::uuid`, [judgmentId])
+    const c = corpus()
+    await expect(
+      c.resolveBookmarkAuthority(
+        { authorityKind: "citation", authorityId: judgmentId, classification: "public" },
+        "public"
+      )
+    ).rejects.toMatchObject({ code: "not_found" })
+    const ok = await c.resolveBookmarkAuthority(
+      { authorityKind: "citation", authorityId: judgmentId, classification: "public" },
+      "confidential"
+    )
+    expect(ok.classification).toBe("confidential")
     await db.admin.query(`SELECT declassify($1::uuid, 'public', $2, $3)`, [
       judgmentId,
       "f05-law-library-fixture",

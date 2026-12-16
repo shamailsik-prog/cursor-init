@@ -31,6 +31,8 @@ export type Route = {
    * (audit F02); a function is read per request so SIKANDER_MAX_UPLOAD_BYTES stays live.
    */
   maxBodyBytes?: number | (() => number)
+  /** Applied to every response for this route (success and handled errors). */
+  cacheControl?: string
 }
 
 export const MAX_BODY_BYTES = 1024 * 1024
@@ -204,6 +206,7 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
     if (handleConsoleCors(req, res)) return
     // The real clock, never the injectable one: an operation bounds its pre-work against it (re-audit R3-D2).
     const startedAtMs = Date.now()
+    let cacheHeaders: Record<string, string> = {}
     try {
       const path = normalisePath(req.path)
       const byMethod = table.get(path)
@@ -212,6 +215,7 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
       if (!route) {
         return send(res, { status: 405, body: errorBody("method_not_allowed") }, { Allow: [...byMethod.keys()].join(", ") })
       }
+      if (route.cacheControl) cacheHeaders = { "Cache-Control": route.cacheControl }
       const headers = req.headers as Headers
       const hasBody = route.method !== "GET"
       let body: Data = {}
@@ -220,10 +224,12 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
         const size = req.rawBody?.length ?? Buffer.byteLength(JSON.stringify(req.body ?? {}))
         const limit = bodyLimitBytes(route)
         if (declared > limit || size > limit) {
-          return send(res, { status: 413, body: errorBody("payload_too_large") })
+          return send(res, { status: 413, body: errorBody("payload_too_large") }, cacheHeaders)
         }
-        if (!isJson(header(headers, "content-type"))) return send(res, { status: 415, body: errorBody("unsupported_media_type") })
-        if (!isObject(req.body)) return send(res, { status: 400, body: errorBody("invalid_body") })
+        if (!isJson(header(headers, "content-type"))) {
+          return send(res, { status: 415, body: errorBody("unsupported_media_type") }, cacheHeaders)
+        }
+        if (!isObject(req.body)) return send(res, { status: 400, body: errorBody("invalid_body") }, cacheHeaders)
         body = req.body
       } else {
         body = queryData(req.query)
@@ -248,15 +254,15 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))
         : await run()
-      send(res, result)
+      send(res, result, cacheHeaders)
     } catch (err) {
       if (err instanceof RateLimitedError) {
-        return send(res, { status: 429, body: httpErrorBody(err) }, { "Retry-After": String(err.retryAfter) })
+        return send(res, { status: 429, body: httpErrorBody(err) }, { "Retry-After": String(err.retryAfter), ...cacheHeaders })
       }
-      if (err instanceof CommittedEffectError) return send(res, committedEffectResult(err))
-      if (err instanceof HttpError) return send(res, { status: err.status, body: httpErrorBody(err) })
+      if (err instanceof CommittedEffectError) return send(res, committedEffectResult(err), cacheHeaders)
+      if (err instanceof HttpError) return send(res, { status: err.status, body: httpErrorBody(err) }, cacheHeaders)
       logFailure("api request failed", err)
-      send(res, { status: 500, body: errorBody("internal") })
+      send(res, { status: 500, body: errorBody("internal") }, cacheHeaders)
     }
   }
 }

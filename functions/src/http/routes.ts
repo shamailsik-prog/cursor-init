@@ -77,6 +77,25 @@ const post = (path: string, handler: Operation, extra: Pick<Route, "redactReplay
 /** A GET route; its data is the query string. */
 const get = (path: string, handler: Operation): Route => ({ method: "GET", path, handler, kind: handler.kind })
 
+const LAW_LIBRARY_CACHE = "no-store" as const
+
+const libraryGet = (path: string, handler: Operation): Route => ({
+  method: "GET",
+  path,
+  handler,
+  kind: handler.kind,
+  cacheControl: LAW_LIBRARY_CACHE,
+})
+
+const libraryPost = (path: string, handler: Operation, extra: Pick<Route, "redactReplay" | "idempotency"> = {}): Route => ({
+  method: "POST",
+  path,
+  handler,
+  kind: handler.kind,
+  cacheControl: LAW_LIBRARY_CACHE,
+  ...extra,
+})
+
 /**
  * Audit F09 (spec §4): the identity operations whose post-commit Auth step a same-key retry is designed to heal, each
  * idempotent by construction: onboardFirm resumes its firm (FN-1), createFirmUser is deduplicated by the Auth email,
@@ -161,9 +180,9 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_RETENTION}/getDeletionRequest`, getDeletionRequestOp),
   post(`${PLATFORM_RETENTION}/placeLegalHold`, placeLegalHoldOp),
   post(`${PLATFORM_RETENTION}/releaseLegalHold`, releaseLegalHoldOp),
-  get(`${D5_LIBRARY}/browseLibrary`, browseLibraryOp),
-  get(`${D5_LIBRARY}/getRelatedJudgments`, getRelatedJudgmentsOp),
-  post(`${D5_LIBRARY}/bookmarkAuthority`, bookmarkAuthorityOp),
+  libraryGet(`${D5_LIBRARY}/browseLibrary`, browseLibraryOp),
+  libraryGet(`${D5_LIBRARY}/getRelatedJudgments`, getRelatedJudgmentsOp),
+  libraryPost(`${D5_LIBRARY}/bookmarkAuthority`, bookmarkAuthorityOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]

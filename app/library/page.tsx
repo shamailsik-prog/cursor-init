@@ -268,8 +268,8 @@ export default function LawLibraryPage() {
                 <TableRow>
                   <TableHead>Case</TableHead>
                   <TableHead>Citation</TableHead>
-                  <TableHead>Court</TableHead>
-                  <TableHead>Year</TableHead>
+                  <TableHead>Court [REQUIRES VERIFICATION]</TableHead>
+                  <TableHead>Year [REQUIRES VERIFICATION]</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

@@ -540,10 +540,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /library_bookmarks/{id} {
-      allow get: if sameFirm() && isStaff() && cleared(resource.data.classification)
-        && resource.data.userId == request.auth.uid;
-      allow list: if sameFirm() && isStaff() && cleared(resource.data.classification)
-        && resource.data.userId == request.auth.uid;
+      allow get: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid
+        && (cleared(resource.data.classification)
+          || rank(resource.data.classification) <= rank('internal'));
+      allow list: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid
+        && (cleared(resource.data.classification)
+          || rank(resource.data.classification) <= rank('internal'));
       allow create, update, delete: if false;
     }
     match /draft_versions/{id} {

@@ -2837,7 +2837,7 @@
     },
     {
       "file": "functions/src/d5/library/ops.ts",
-      "line": 53,
+      "line": 69,
       "via": "requirePermission",
       "binding": "literal",
       "action": "library.read",
@@ -2848,7 +2848,7 @@
     },
     {
       "file": "functions/src/d5/library/ops.ts",
-      "line": 70,
+      "line": 86,
       "via": "requirePermission",
       "binding": "literal",
       "action": "library.read",
@@ -2859,7 +2859,7 @@
     },
     {
       "file": "functions/src/d5/library/ops.ts",
-      "line": 99,
+      "line": 113,
       "via": "requirePermission",
       "binding": "literal",
       "action": "library.bookmark",

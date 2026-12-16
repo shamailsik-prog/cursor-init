@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing"
-import { doc, getDoc, setDoc, setLogLevel } from "firebase/firestore"
+import { collection, doc, getDoc, getDocs, query, setDoc, setLogLevel, where } from "firebase/firestore"
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
@@ -35,6 +35,21 @@ describe("library_bookmarks rules (Module 34)", () => {
   })
   afterAll(async () => {
     await testEnv.cleanup()
+  })
+
+  it("public-clearance owner can read their own internal-classified bookmark (MED-R3-1)", async () => {
+    const id = "mark-public-owner"
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", id), {
+        firmId: FIRM,
+        userId: "owner-public",
+        authorityKind: "statute_section",
+        authorityId: "s-pub",
+        classification: "internal",
+      })
+    })
+    const owner = await authed("owner-public", { firmId: FIRM, role: "associate", clearanceLevel: "public" })
+    await assertSucceeds(getDoc(doc(owner.firestore(), "library_bookmarks", id)))
   })
 
   it("staff can read their own bookmark; clients cannot", async () => {
@@ -68,6 +83,28 @@ describe("library_bookmarks rules (Module 34)", () => {
     })
     const clerk = await authed("clerk-uid", { firmId: FIRM, role: "clerk", clearanceLevel: "privileged" })
     await assertFails(getDoc(doc(clerk.firestore(), "library_bookmarks", id)))
+  })
+
+  it("list returns only the owner's bookmarks (M13)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", "mine"), {
+        firmId: FIRM,
+        userId: "lister",
+        authorityKind: "statute_section",
+        authorityId: "s-mine",
+        classification: "public",
+      })
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", "theirs"), {
+        firmId: FIRM,
+        userId: "other",
+        authorityKind: "statute_section",
+        authorityId: "s-other",
+        classification: "public",
+      })
+    })
+    const lister = await authed("lister", { firmId: FIRM, role: "clerk", clearanceLevel: "internal" })
+    const snap = await assertSucceeds(getDocs(query(collection(lister.firestore(), "library_bookmarks"), where("userId", "==", "lister"))))
+    expect(snap.docs.map((d) => d.id).sort()).toEqual(["mine"])
   })
 
   it("list denies when the bookmark belongs to another user", async () => {

@@ -7,6 +7,8 @@ import { adminDb } from "../src/admin"
 import { higherClassification } from "@/platform/p1/types"
 import { resetLawLibrarySourceForTests } from "@/services/d5-2/lawLibraryCorpus"
 import { ApiError, apiCall, viaApi } from "./api"
+import { mockRes } from "./emu"
+import { ROUTES, createRouter } from "../src/http/router"
 import { type CorpusDb, createCorpusDb, withCorpusReaderEnv } from "./corpusPg"
 import { seedLawLibraryPgCorpus } from "./d5.law-library.pg-fixture"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
@@ -112,6 +114,42 @@ describe("Law library PG via HTTP (Module 34)", () => {
     )
     const citeSnap = await adminDb().collection("library_bookmarks").doc(cite.bookmarkId).get()
     expect(citeSnap.data()?.classification).toBe(higherClassification("public", "internal"))
+  })
+
+  it("getRelatedJudgments is partial not available when the linker is above clearance", async () => {
+    await db!.admin.query(`UPDATE public.judgment SET classification = 'privileged-restricted' WHERE id = $1::uuid`, [
+      judgmentId,
+    ])
+    const firmId = uniq("firm")
+    const { token } = await mintIdToken({ firmId, role: "associate", clearanceLevel: "public" })
+    const related = viaApi<{ sectionCitationLinkage: string; items: unknown[] }>("getRelatedJudgments")
+    const body = await related(apiCall(token, { firmId, sectionId, limit: "10" }))
+    expect(body.sectionCitationLinkage).toBe("partial")
+    expect(body.items).toHaveLength(0)
+    await db!.admin.query(`SELECT declassify($1::uuid, 'public', $2, $3)`, [
+      judgmentId,
+      "f05-law-library-fixture",
+      "Synthetic F05 fixture classification reset.",
+    ])
+  })
+
+  it("library HTTP responses carry Cache-Control: no-store", async () => {
+    const firmId = uniq("firm")
+    const { token } = await mintIdToken({ firmId, role: "partner", clearanceLevel: "public" })
+    const router = createRouter(ROUTES)
+    const { res, out } = mockRes()
+    await router(
+      {
+        method: "GET",
+        path: "/api/d5/library/browseLibrary",
+        headers: { authorization: `Bearer ${token}`, "x-firm-id": firmId, "x-forwarded-for": uniq("ip") },
+        body: {},
+        query: { firmId, limit: "5", q: "Synthetic" },
+        ip: "127.0.0.1",
+      } as never,
+      res as never
+    )
+    expect(out.headers["cache-control"]).toBe("no-store")
   })
 
   it("intern cannot call browseLibrary (403)", async () => {

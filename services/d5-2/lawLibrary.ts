@@ -318,15 +318,23 @@ export function memoryLawLibrarySource(store: SpineStore): LawLibrarySource {
       const maxRank = clearanceMaxRank(clearance)
       const limit = query.limit ?? LIBRARY_DEFAULT_LIMIT
       const linkMap = sectionJudgmentLinks.get(store) ?? new Map()
+      const sectionHasVisibleLinks = (sectionKey: string): boolean => {
+        const linkedSet = linkMap.get(sectionKey)
+        if (!linkedSet?.size) return false
+        for (const judgmentId of linkedSet) {
+          const j = store.judgments.get(judgmentId)
+          if (j?.classification && judgmentVisible(j.classification, maxRank)) return true
+        }
+        return false
+      }
       let corpusHasLinks = false
-      for (const ids of linkMap.values()) {
-        if (ids.size > 0) {
+      for (const sectionKey of linkMap.keys()) {
+        if (sectionHasVisibleLinks(sectionKey)) {
           corpusHasLinks = true
           break
         }
       }
-      const linkedSet = linkMap.get(query.sectionId)
-      const sectionHasLinks = Boolean(linkedSet && linkedSet.size > 0)
+      const sectionHasLinks = sectionHasVisibleLinks(query.sectionId)
       const linkage: RelatedJudgmentsResult["sectionCitationLinkage"] = !corpusHasLinks
         ? "unavailable"
         : sectionHasLinks
@@ -341,7 +349,7 @@ export function memoryLawLibrarySource(store: SpineStore): LawLibrarySource {
           sectionCitationLinkage: linkage,
         }
       }
-      const linked = [...(linkedSet ?? [])]
+      const linked = [...(linkMap.get(query.sectionId) ?? [])]
       let items: RelatedJudgmentItem[] = []
       for (const judgmentId of linked) {
         const j = store.judgments.get(judgmentId)
