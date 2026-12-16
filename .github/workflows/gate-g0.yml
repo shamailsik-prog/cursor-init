@@ -40,8 +40,8 @@ env:
   # public.ecr.aws/docker/library has official Postgres, not this image, and
   # ghcr.io/pgvector/pgvector refuses an anonymous pull. mirror.gcr.io returns this
   # digest. The service image is pulled before any step, so a step cannot add another
-  # retry around it.
-  PGVECTOR_IMAGE: mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30
+  # retry around it. `services.*.image` cannot read the env context, so the reference
+  # is repeated on each job.
 
 jobs:
   # Which path-gated jobs a PR needs, from `git diff --name-only` against the PR base (no third-party action). On a
@@ -590,7 +590,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: ${{ env.PGVECTOR_IMAGE }}
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -687,7 +687,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: ${{ env.PGVECTOR_IMAGE }}
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -760,7 +760,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: ${{ env.PGVECTOR_IMAGE }}
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -813,7 +813,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: ${{ env.PGVECTOR_IMAGE }}
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -852,7 +852,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: ${{ env.PGVECTOR_IMAGE }}
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
