@@ -2,7 +2,7 @@ import { deflateRawSync } from "node:zlib"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { GET, POST } from "@/app/api/d1/documents/route"
 import { docxPlainText } from "@/platform/d3/docxText"
-import { classifyVaultBytes, parseVaultLabels, safeContentType, versionBelongsToDocument } from "@/platform/d3/vaultModel"
+import { classifyVaultBytes, clearedForLabel, parseVaultLabels, safeContentType, versionBelongsToDocument } from "@/platform/d3/vaultModel"
 import { resetDocumentObjectStoreForTests } from "@/platform/documents/documentObjectStore"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
@@ -47,6 +47,11 @@ describe("vault helpers", () => {
     expect(parseVaultLabels({ labels: ["ok"], title: "x", filename: "../secret" }).ok).toBe(false)
     expect(versionBelongsToDocument("doc_1_2", "doc_1")).toBe(true)
     expect(versionBelongsToDocument("other_2", "doc_1")).toBe(false)
+    expect(clearedForLabel("internal", "internal")).toBe(true)
+    expect(clearedForLabel("internal", "privileged")).toBe(false)
+    expect(clearedForLabel("privileged-restricted", "privileged")).toBe(true)
+    expect(clearedForLabel("privileged-restricted", "not-a-label")).toBe(false)
+    expect(clearedForLabel("privileged-restricted", undefined)).toBe(false)
   })
 })
 

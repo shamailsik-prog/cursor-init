@@ -4,6 +4,7 @@ import type { Classification } from "@/platform/p1/types"
 import { docxPlainText } from "@/platform/d3/docxText"
 import {
   classifyVaultBytes,
+  clearedForLabel,
   nextVersionNumber,
   parseVaultLabels,
   safeContentType,
@@ -139,9 +140,11 @@ function publicDoc(doc: VaultDoc): Record<string, unknown> {
   }
 }
 
-async function readMeta(documentId: string, firmId: string): Promise<Record<string, unknown>> {
+async function readMeta(documentId: string, firmId: string, clearance: string): Promise<Record<string, unknown>> {
   const data = (await adminDb().collection("document_vault_meta").doc(documentId).get()).data()
-  if (!data || data.firmId !== firmId) return { title: "", filename: "", labels: [] }
+  if (!data || data.firmId !== firmId || !clearedForLabel(clearance, data.classification)) {
+    return { title: "", filename: "", labels: [] }
+  }
   const labels = Array.isArray(data.labels) ? data.labels.filter((label) => typeof label === "string") : []
   return {
     title: typeof data.title === "string" ? data.title : "",
@@ -150,7 +153,7 @@ async function readMeta(documentId: string, firmId: string): Promise<Record<stri
   }
 }
 
-async function listVersions(doc: VaultDoc): Promise<Record<string, unknown>[]> {
+async function listVersions(doc: VaultDoc, clearance: string): Promise<Record<string, unknown>[]> {
   const snap = await adminDb()
     .collection("document_versions")
     .where("documentId", "==", doc.id)
@@ -158,7 +161,12 @@ async function listVersions(doc: VaultDoc): Promise<Record<string, unknown>[]> {
     .get()
   const stored = snap.docs
     .map((row) => row.data())
-    .filter((data) => data.firmId === doc.firmId && typeof data.version === "number")
+    .filter(
+      (data) =>
+        data.firmId === doc.firmId &&
+        typeof data.version === "number" &&
+        clearedForLabel(clearance, data.classification)
+    )
     .sort((a, b) => Number(a.version) - Number(b.version))
     .map((data) => ({
       version: data.version,
@@ -187,11 +195,11 @@ async function listVersions(doc: VaultDoc): Promise<Record<string, unknown>[]> {
   ]
 }
 
-async function listShares(documentId: string, firmId: string): Promise<Record<string, unknown>[]> {
+async function listShares(documentId: string, firmId: string, clearance: string): Promise<Record<string, unknown>[]> {
   const snap = await adminDb().collection("document_shares").where("documentId", "==", documentId).limit(40).get()
   return snap.docs
     .map((row) => row.data())
-    .filter((data) => data.firmId === firmId)
+    .filter((data) => data.firmId === firmId && clearedForLabel(clearance, data.classification))
     .map((data) => ({
       granteeId: typeof data.granteeId === "string" ? data.granteeId : "",
       grantedBy: typeof data.grantedBy === "string" ? data.grantedBy : "",
@@ -250,7 +258,7 @@ export const listMatterDocumentsOp: FirmOperation<Record<string, unknown>> = {
     for (const row of snap.docs.slice(0, LIST_CAP)) {
       const doc = readDoc(row.id, row.data(), caller.firmId)
       if (!doc || rankOf(caller.clearanceLevel) < rankOf(doc.classification)) continue
-      const meta = await readMeta(doc.id, caller.firmId)
+      const meta = await readMeta(doc.id, caller.firmId, caller.clearanceLevel)
       items.push({ ...publicDoc(doc), ...meta })
     }
     await audit.allow()
@@ -271,9 +279,9 @@ export const getVaultRecordOp: FirmOperation<Record<string, unknown>> = {
     const { doc } = await loadDoc(caller, documentId)
     audit.classification = doc.classification
     const [meta, versions, shares, history, preview] = await Promise.all([
-      readMeta(doc.id, caller.firmId),
-      listVersions(doc),
-      listShares(doc.id, caller.firmId),
+      readMeta(doc.id, caller.firmId, caller.clearanceLevel),
+      listVersions(doc, caller.clearanceLevel),
+      listShares(doc.id, caller.firmId, caller.clearanceLevel),
       listHistory(doc.id, caller.firmId),
       textPreview(doc),
     ])

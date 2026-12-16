@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
-import { safeContentType, versionBelongsToDocument } from "@/platform/d3/vaultModel"
+import { docxPlainText } from "@/platform/d3/docxText"
+import { clearedForLabel, safeContentType, versionBelongsToDocument, viewerKind } from "@/platform/d3/vaultModel"
 import { readRuntimeDocument } from "@/platform/persistence/runtimeRepositories"
 import { parseLimit, parseCursor } from "@/platform/http/pagination"
 import { BodySchema, DOCUMENTS_SURFACE } from "./surface"
@@ -114,7 +115,8 @@ async function streamDocumentBytes(
   repos: SpineRepositories,
   doc: DocumentRecord,
   userId: string,
-  versionId: string | null
+  versionId: string | null,
+  clearance: string
 ): Promise<NextResponse> {
   if (versionId && !isSafeDocumentObjectId(versionId)) {
     return NextResponse.json({ error: "invalid document id" }, { status: 400 })
@@ -126,6 +128,7 @@ async function streamDocumentBytes(
   let hash = doc.contentHash
   let mime = doc.mimeType
   let bytes: Buffer | null = null
+  let auditLabel = doc.classification
   const missing = doc.objectBytesStatus === "missing"
   if (versionId) {
     if (resolvePersistenceMode() !== "firestore") {
@@ -135,6 +138,11 @@ async function streamDocumentBytes(
     if (!row || row.firmId !== doc.firmId || row.documentId !== doc.id) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
+    // The version's own label, not the original's. A higher label is absent, matching the rules.
+    if (!clearedForLabel(clearance, row.classification) || !isClassification(row.classification)) {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    auditLabel = row.classification
     if (typeof row.contentHash !== "string") {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
@@ -179,7 +187,7 @@ async function streamDocumentBytes(
       action: "vault.view",
       actorId: userId,
       target: `documents/${doc.id}`,
-      classification: doc.classification,
+      classification: auditLabel,
       reason: versionId ? "version-bytes" : "bytes",
       at: Date.now(),
     })
@@ -187,6 +195,13 @@ async function streamDocumentBytes(
     return NextResponse.json({ error: "audit unavailable" }, { status: 503 })
   }
   const type = safeContentType(mime)
+  const kind = viewerKind(type)
+  let textPreview: string | null = null
+  if (kind === "docx") textPreview = docxPlainText(bytes)
+  else if (kind === "text") {
+    const text = bytes.toString("utf8")
+    textPreview = text.length > 20_000 ? text.slice(0, 20_000) : text
+  }
   // The authority frame returns JSON. The bytes stay in this response, not on a URL.
   return NextResponse.json(
     {
@@ -194,6 +209,7 @@ async function streamDocumentBytes(
       mimeType: type,
       byteSize: bytes.length,
       contentHash: hash,
+      ...(textPreview !== null ? { textPreview } : {}),
     },
     {
       status: 200,
@@ -270,7 +286,7 @@ async function handleGet(request: Request) {
       return NextResponse.json({ error: "document access denied" }, { status: 403 })
     }
     if (stream === "true") {
-      return streamDocumentBytes(store, repos, doc, userId, versionId)
+      return streamDocumentBytes(store, repos, doc, userId, versionId, user.clearanceLevel)
     }
     if (versionId) {
       return NextResponse.json({ error: "stream=true is required to read a version" }, { status: 400 })

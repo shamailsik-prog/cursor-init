@@ -190,6 +190,45 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
     ).rejects.toMatchObject({ status: 404, code: "not_found" })
   })
 
+  it("omits a version whose label is above the caller's clearance", async () => {
+    const seeded = await seed()
+    await adminDb().collection("document_versions").doc(`${seeded.documentId}_9`).set({
+      firmId: seeded.firmId,
+      documentId: seeded.documentId,
+      matterId: seeded.matterId,
+      classification: "privileged-restricted",
+      version: 9,
+      storagePath: "inline",
+      contentBase64: Buffer.from("restricted version").toString("base64"),
+      contentHash: "abc",
+      byteSize: 18,
+      mimeType: "text/plain",
+      kind: "edit",
+      note: "restricted note",
+      createdBy: seeded.partner.uid,
+    })
+    const reader = await mintIdToken({ firmId: seeded.firmId, role: "associate", clearanceLevel: "internal" })
+    await adminDb().collection("matter_members").doc(`${seeded.matterId}_${reader.uid}`).set({
+      firmId: seeded.firmId,
+      matterId: seeded.matterId,
+      userId: reader.uid,
+      active: true,
+    })
+    const opened = await record({
+      token: reader.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId },
+    })
+    const versions = opened.versions as { version: number }[]
+    expect(versions.some((version) => version.version === 9)).toBe(false)
+    expect(JSON.stringify(opened)).not.toContain("restricted note")
+    const partnerView = await record({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId },
+    })
+    const partnerVersions = partnerView.versions as { version: number }[]
+    expect(partnerVersions.some((version) => version.version === 9)).toBe(true)
+  })
+
   it("does not echo a missing document id as a found row", async () => {
     const seeded = await seed()
     try {

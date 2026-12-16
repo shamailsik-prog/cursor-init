@@ -41,6 +41,14 @@ type VaultRecord = {
   textPreview: string | null
 }
 
+function kindOf(mime: string): "pdf" | "image" | "docx" | "text" | "other" {
+  if (mime === "application/pdf") return "pdf"
+  if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return "docx"
+  if (mime === "text/plain" || mime === "application/json") return "text"
+  if (mime.startsWith("image/")) return "image"
+  return "other"
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null
 }
@@ -174,8 +182,10 @@ export default function VaultPage() {
       const body = asRecord(result.body)
       const encoded = typeof body?.contentBase64 === "string" ? body.contentBase64 : ""
       const type = typeof body?.mimeType === "string" ? body.mimeType : ""
+      const preview = typeof body?.textPreview === "string" ? body.textPreview : ""
       if (!result.ok || encoded === "" || body?.storagePath !== undefined) {
         setStreamText("")
+        setStreamType("")
         setBlobUrl(null)
         setCall(result.ok ? { ok: false, status: result.status, body: { error: { code: "stream_refused" } } } : result)
         return
@@ -186,7 +196,7 @@ export default function VaultPage() {
       currentUrl = URL.createObjectURL(blob)
       setBlobUrl(currentUrl)
       if (type.startsWith("text/") || type === "application/json") setStreamText(new TextDecoder().decode(binary))
-      else setStreamText("")
+      else setStreamText(preview)
     })
     return () => {
       cancelled = true
@@ -305,8 +315,10 @@ export default function VaultPage() {
     setBusy(false)
   }
 
-  const kind = record?.viewerKind ?? "other"
-  const showingText = streamType.startsWith("text/") || streamType === "application/json" || kind === "docx"
+  const selected = record?.versions.find((version) => (versionId ? version.versionId === versionId : version.kind === "original"))
+  const kind = kindOf(streamType || selected?.mimeType || record?.mimeType || "")
+  const showingText = kind === "text" || kind === "docx"
+  const previewText = streamText || (versionId ? "" : record?.textPreview || "")
 
   return (
     <main className="flex flex-col gap-4">
@@ -337,9 +349,9 @@ export default function VaultPage() {
             <iframe className="h-96 w-full border" data-testid="vault-viewer" title="Document" src={blobUrl} />
           ) : null}
           {kind === "image" && blobUrl ? <img className="max-h-96" data-testid="vault-viewer" alt="" src={blobUrl} /> : null}
-          {showingText && kind !== "pdf" && kind !== "image" ? (
+          {showingText ? (
             <pre className="max-h-96 overflow-auto border p-3 text-sm" data-testid="vault-viewer">
-              {streamText || record.textPreview || ""}
+              {previewText}
             </pre>
           ) : null}
           {kind === "other" ? (

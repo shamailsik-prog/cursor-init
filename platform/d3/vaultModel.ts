@@ -1,3 +1,4 @@
+import { classificationRank, isClassification } from "@/platform/p1/types"
 import { docxPlainText } from "@/platform/d3/docxText"
 
 const LABEL_RE = /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,39}$/u
@@ -18,6 +19,15 @@ const STREAM_MIME = new Set([
 ])
 
 export type ViewerKind = "pdf" | "image" | "docx" | "text" | "other"
+
+/**
+ * A version, label row, or share is readable only when its own label is known and at or below
+ * the caller's clearance. A missing or unknown label is refused, matching the rules' `cleared()`.
+ */
+export function clearedForLabel(clearance: string, label: unknown): boolean {
+  if (!isClassification(clearance) || !isClassification(label)) return false
+  return classificationRank(clearance) >= classificationRank(label)
+}
 
 export function viewerKind(mimeType: string): ViewerKind {
   if (mimeType === "application/pdf") return "pdf"
