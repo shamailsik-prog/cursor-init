@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
 import { safeContentType, versionBelongsToDocument } from "@/platform/d3/vaultModel"
 import { readRuntimeDocument } from "@/platform/persistence/runtimeRepositories"
@@ -125,6 +125,7 @@ async function streamDocumentBytes(
   let storagePath = doc.storagePath
   let hash = doc.contentHash
   let mime = doc.mimeType
+  let bytes: Buffer | null = null
   const missing = doc.objectBytesStatus === "missing"
   if (versionId) {
     if (resolvePersistenceMode() !== "firestore") {
@@ -134,26 +135,41 @@ async function streamDocumentBytes(
     if (!row || row.firmId !== doc.firmId || row.documentId !== doc.id) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
-    if (typeof row.storagePath !== "string" || typeof row.contentHash !== "string") {
+    if (typeof row.contentHash !== "string") {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
-    storagePath = row.storagePath
     hash = row.contentHash
     mime = typeof row.mimeType === "string" ? row.mimeType : "application/octet-stream"
+    if (row.storagePath === "inline" && typeof row.contentBase64 === "string") {
+      const inline = Buffer.from(row.contentBase64, "base64")
+      const actual = createHash("sha256").update(doc.firmId).update(inline).digest("hex")
+      if (actual !== hash) {
+        return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+      }
+      bytes = inline
+    } else if (typeof row.storagePath !== "string") {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    } else {
+      storagePath = row.storagePath
+    }
   } else if (missing || !storagePath) {
     return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
   }
-  if (!storagePath) {
+  if (!bytes && !storagePath) {
     return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
   }
-  let bytes: Buffer
-  try {
-    bytes = await getImmutableDocumentObject(store, doc.firmId, storagePath, hash)
-  } catch (err) {
-    console.error(
-      `[api] document bytes unavailable for ${doc.id}:`,
-      err instanceof Error ? `${err.name}: ${err.message}` : "unknown error"
-    )
+  if (!bytes) {
+    try {
+      bytes = await getImmutableDocumentObject(store, doc.firmId, storagePath, hash)
+    } catch (err) {
+      console.error(
+        `[api] document bytes unavailable for ${doc.id}:`,
+        err instanceof Error ? `${err.name}: ${err.message}` : "unknown error"
+      )
+      return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+    }
+  }
+  if (!bytes) {
     return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
   }
   try {
@@ -171,16 +187,22 @@ async function streamDocumentBytes(
     return NextResponse.json({ error: "audit unavailable" }, { status: 503 })
   }
   const type = safeContentType(mime)
-  return new NextResponse(new Uint8Array(bytes), {
-    status: 200,
-    headers: {
-      "Content-Type": type === "text/plain" ? "text/plain; charset=utf-8" : type,
-      "Content-Length": String(bytes.length),
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Disposition": 'inline; filename="document"',
+  // The authority frame returns JSON. The bytes stay in this response, not on a URL.
+  return NextResponse.json(
+    {
+      contentBase64: bytes.toString("base64"),
+      mimeType: type,
+      byteSize: bytes.length,
+      contentHash: hash,
     },
-  })
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    }
+  )
 }
 
 export async function GET(request: Request) {

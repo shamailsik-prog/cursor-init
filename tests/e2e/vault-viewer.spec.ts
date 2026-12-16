@@ -114,8 +114,16 @@ test("vault screen streams a file, saves a version, and shares inside the firm",
   await page.goto(`/practice/matters/${matterId}/vault`)
   await expect(page.getByRole("link", { name: "Vault" })).toBeVisible()
   const opened = page.waitForResponse((res) => res.url().includes("/api/d3/vault/getVaultRecord") && res.ok())
+  const streamed = page.waitForResponse(
+    (res) => res.url().includes("/api/d1/documents") && res.url().includes("stream=true") && res.status() === 200
+  )
   await page.getByRole("button", { name: documentId! }).click()
   await opened
+  const stream = await streamed
+  const streamJson = (await stream.json()) as { contentBase64?: string; storagePath?: string }
+  expect(streamJson.storagePath).toBeUndefined()
+  expect(JSON.stringify(streamJson)).not.toMatch(/https?:\/\//)
+  expect(Buffer.from(streamJson.contentBase64 ?? "", "base64").toString("utf8")).toBe(payload)
   const viewer = page.getByTestId("vault-viewer")
   await expect(viewer).toContainText(payload)
   const src = await viewer.getAttribute("src")
@@ -123,12 +131,27 @@ test("vault screen streams a file, saves a version, and shares inside the firm",
   await expect(viewer).not.toContainText("https://")
 
   await page.getByLabel("New version text").fill(revised)
-  const saved = page.waitForResponse((res) => res.url().includes("/api/d3/vault/saveVersion") && res.ok())
+  const saved = page.waitForResponse((res) => res.url().includes("/api/d3/vault/saveVersion"))
+  const reloaded = page.waitForResponse((res) => res.url().includes("/api/d3/vault/getVaultRecord") && res.ok())
   await page.getByRole("button", { name: "Save new version" }).click()
-  await saved
+  const savedResponse = await saved
+  expect(savedResponse.status(), await savedResponse.text()).toBe(200)
+  await reloaded
   await expect(page.getByTestId("vault-versions")).toContainText("Version 2")
   await expect(page.getByTestId("vault-history")).toContainText("vault.version")
+  const versionStream = page.waitForResponse(
+    (res) => res.url().includes("stream=true") && res.url().includes("versionId=") && res.status() === 200
+  )
+  await page.getByRole("button", { name: "Version 2" }).click()
+  const versionJson = (await (await versionStream).json()) as { contentBase64?: string }
+  expect(Buffer.from(versionJson.contentBase64 ?? "", "base64").toString("utf8")).toBe(revised)
+  await expect(viewer).toContainText(revised)
+  const originalStream = page.waitForResponse(
+    (res) => res.url().includes("stream=true") && !res.url().includes("versionId=") && res.status() === 200
+  )
   await page.getByRole("button", { name: "Original" }).click()
+  const originalJson = (await (await originalStream).json()) as { contentBase64?: string }
+  expect(Buffer.from(originalJson.contentBase64 ?? "", "base64").toString("utf8")).toBe(payload)
   await expect(viewer).toContainText(payload)
   await expect(viewer).not.toContainText(revised)
 

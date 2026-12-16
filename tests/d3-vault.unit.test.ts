@@ -85,10 +85,13 @@ describe("document byte stream", () => {
       new Request(`http://127.0.0.1/api/d1/documents?userId=partner_a&docId=${docId}&stream=true`)
     )
     expect(streamed.status).toBe(200)
-    expect(streamed.headers.get("content-type")).toBe("application/pdf")
+    expect(streamed.headers.get("content-type")).toContain("application/json")
     expect(streamed.headers.get("cache-control")).toBe("private, no-store")
     expect(streamed.headers.get("location")).toBeNull()
-    expect(Buffer.from(await streamed.arrayBuffer()).equals(original)).toBe(true)
+    const streamedJson = (await streamed.json()) as { contentBase64: string; mimeType: string }
+    expect(streamedJson.mimeType).toBe("application/pdf")
+    expect(JSON.stringify(streamedJson)).not.toContain("storagePath")
+    expect(Buffer.from(streamedJson.contentBase64, "base64").equals(original)).toBe(true)
     expect(store.audit.some((row) => row.action === "vault.view" && row.target === `documents/${docId}`)).toBe(true)
 
     const json = await GET(

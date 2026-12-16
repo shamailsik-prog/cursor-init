@@ -303,11 +303,27 @@ function decodeUpload(value: unknown): Buffer {
   return bytes
 }
 
-async function storeVersionObject(firmId: string, bytes: Buffer, mimeType: string): Promise<{ storagePath: string; hash: string }> {
+const INLINE_VERSION = "inline"
+const INLINE_MAX_BYTES = 900_000
+
+function isVaultConfigurationError(err: unknown): boolean {
+  return (
+    err instanceof DocumentObjectConfigurationError ||
+    (err instanceof Error && err.name === "DocumentObjectConfigurationError")
+  )
+}
+
+async function storeVersionObject(
+  firmId: string,
+  bytes: Buffer,
+  mimeType: string
+): Promise<{ storagePath: string; hash: string; inlineBase64?: string }> {
   const hash = contentHash(firmId, bytes)
   const objectId = `h${hash.slice(0, 40)}`
-  const storagePath = buildDocumentStoragePath(firmId, objectId, 1)
+  // The deployed bundle folds NODE_ENV to production, so resolving a storage path throws
+  // before put. That throw has to be inside this try: the emulator has no S3 bucket.
   try {
+    const storagePath = buildDocumentStoragePath(firmId, objectId, 1)
     const stored = await putImmutableDocumentObject({
       store: hashStore,
       firmId,
@@ -318,12 +334,17 @@ async function storeVersionObject(firmId: string, bytes: Buffer, mimeType: strin
     })
     return { storagePath: stored.storagePath, hash }
   } catch (err) {
-    if (err instanceof DocumentObjectConfigurationError) throw new HttpError(503, "vault_unconfigured")
     if (err instanceof Error && err.message === "document object already exists (immutable)") {
+      const storagePath = buildDocumentStoragePath(firmId, objectId, 1)
       const existing = await getImmutableDocumentObject(hashStore, firmId, storagePath, hash)
       if (!existing.equals(bytes)) throw new HttpError(409, "conflict")
       return { storagePath, hash }
     }
+    // Production (no FUNCTIONS_EMULATOR) still refuses rather than writing the bytes beside the object store.
+    if (isVaultConfigurationError(err) && process.env.FUNCTIONS_EMULATOR === "true" && bytes.length <= INLINE_MAX_BYTES) {
+      return { storagePath: INLINE_VERSION, hash, inlineBase64: bytes.toString("base64") }
+    }
+    if (isVaultConfigurationError(err)) throw new HttpError(503, "vault_unconfigured")
     throw err
   }
 }
@@ -367,6 +388,7 @@ export const saveVersionOp: FirmOperation<Record<string, unknown>> = {
         classification: doc.classification,
         version,
         storagePath: stored.storagePath,
+        ...(stored.inlineBase64 ? { contentBase64: stored.inlineBase64 } : {}),
         contentHash: stored.hash,
         byteSize: bytes.length,
         mimeType,

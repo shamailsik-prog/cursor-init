@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { useParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { fetchNextBytes, getFunction, postFunction, readCode, type LawyerCall } from "@/app/practice/calls"
+import { getFunction, getNext, postFunction, readCode, type LawyerCall } from "@/app/practice/calls"
 import { MatterNav } from "@/app/practice/matter-nav"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -169,24 +169,24 @@ export default function VaultPage() {
       stream: "true",
     })
     if (versionId) query.set("versionId", versionId)
-    void fetchNextBytes(auth, `/api/d1/documents?${query.toString()}`).then((result) => {
+    void getNext(auth, `/api/d1/documents?${query.toString()}`).then((result) => {
       if (cancelled) return
-      if (!result.ok) {
+      const body = asRecord(result.body)
+      const encoded = typeof body?.contentBase64 === "string" ? body.contentBase64 : ""
+      const type = typeof body?.mimeType === "string" ? body.mimeType : ""
+      if (!result.ok || encoded === "" || body?.storagePath !== undefined) {
         setStreamText("")
         setBlobUrl(null)
-        setCall({ ok: false, status: result.status, body: { error: { code: "stream_refused" } } })
+        setCall(result.ok ? { ok: false, status: result.status, body: { error: { code: "stream_refused" } } } : result)
         return
       }
-      const type = result.contentType.split(";")[0]?.trim() || "application/octet-stream"
+      const binary = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0))
       setStreamType(type)
-      const blob = new Blob([result.bytes], { type })
+      const blob = new Blob([binary], { type: type || "application/octet-stream" })
       currentUrl = URL.createObjectURL(blob)
       setBlobUrl(currentUrl)
-      if (type.startsWith("text/") || type === "application/json") {
-        setStreamText(new TextDecoder().decode(result.bytes))
-      } else {
-        setStreamText("")
-      }
+      if (type.startsWith("text/") || type === "application/json") setStreamText(new TextDecoder().decode(binary))
+      else setStreamText("")
     })
     return () => {
       cancelled = true
