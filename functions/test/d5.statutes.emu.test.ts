@@ -141,12 +141,71 @@ describe.skipIf(!EMULATORS)("Module 22 statutes viewer", () => {
     expect(err).toMatchObject({ status: 400, code: "invalid_query" })
   })
 
-  it("honours jurisdiction on section search", async () => {
+  it("honours jurisdiction on section, act, q-only and text search", async () => {
     const { firmId, partner } = await firm()
-    const punjab = await searchApi({ token: partner.token, data: { firmId, section: "489-F", jurisdiction: "Punjab" } } as never)
-    expect(punjab.items).toEqual([])
-    const federal = await searchApi({ token: partner.token, data: { firmId, section: "489-F", jurisdiction: "Federal" } } as never)
-    expect(federal.items.some((row) => row.sectionId === SYNTHETIC_SECTION_ID)).toBe(true)
+    const punjabSection = await searchApi({ token: partner.token, data: { firmId, section: "489-F", jurisdiction: "Punjab" } } as never)
+    expect(punjabSection.items).toEqual([])
+    const federalSection = await searchApi({ token: partner.token, data: { firmId, section: "489-F", jurisdiction: "Federal" } } as never)
+    expect(federalSection.items.some((row) => row.sectionId === SYNTHETIC_SECTION_ID)).toBe(true)
+
+    const punjabAct = await searchApi({ token: partner.token, data: { firmId, act: "Synthetic Penal", jurisdiction: "Punjab" } } as never)
+    expect(punjabAct.items).toEqual([])
+    const federalAct = await searchApi({ token: partner.token, data: { firmId, act: "Synthetic Penal", jurisdiction: "Federal" } } as never)
+    expect(federalAct.items.some((row) => (row as { id?: string }).id === SYNTHETIC_STATUTE.id || (row.statute as { id?: string } | undefined)?.id === SYNTHETIC_STATUTE.id)).toBe(true)
+
+    const punjabQ = await searchApi({ token: partner.token, data: { firmId, q: "Synthetic Penal", jurisdiction: "Punjab" } } as never)
+    expect(punjabQ.items).toEqual([])
+    const federalQ = await searchApi({ token: partner.token, data: { firmId, q: "Synthetic Penal", jurisdiction: "Federal" } } as never)
+    expect(federalQ.items.length).toBeGreaterThan(0)
+
+    const punjabText = await searchApi({ token: partner.token, data: { firmId, q: "2015-era", jurisdiction: "Punjab" } } as never)
+    expect(punjabText.items).toEqual([])
+    const federalText = await searchApi({ token: partner.token, data: { firmId, q: "2015-era", jurisdiction: "Federal" } } as never)
+    expect(federalText.items.some((row) => row.sectionId === SYNTHETIC_SECTION_ID)).toBe(true)
+  })
+
+  it("rejects an impossible asAt and non-decimal version numbers with 400", async () => {
+    const { firmId, partner } = await firm()
+    const asAt = await apiErrorOf(
+      getSectionApi({ token: partner.token, data: { firmId, sectionId: SYNTHETIC_SECTION_ID, asAt: "2099-13-45" } } as never)
+    )
+    expect(asAt).toMatchObject({ status: 400, code: "invalid_query" })
+    const sci = await apiErrorOf(
+      diffApi({ token: partner.token, data: { firmId, sectionId: SYNTHETIC_SECTION_ID, fromVersion: "1e0", toVersion: "2" } } as never)
+    )
+    expect(sci).toMatchObject({ status: 400, code: "invalid_query" })
+    const hex = await apiErrorOf(
+      diffApi({ token: partner.token, data: { firmId, sectionId: SYNTHETIC_SECTION_ID, fromVersion: "1", toVersion: "0x2" } } as never)
+    )
+    expect(hex).toMatchObject({ status: 400, code: "invalid_query" })
+  })
+
+  it("does not match low-confidence version text in search", async () => {
+    const { firmId, partner } = await firm()
+    const hidden = "SYNTHETIC-LOWCONF-TOKEN-2099"
+    const section = (await syntheticLibrary().getSection(SYNTHETIC_SECTION_ID))!
+    setStatuteLibraryForTests(
+      new MemoryStatuteLibrary([SYNTHETIC_STATUTE], [
+        {
+          ...section,
+          versions: [
+            ...section.versions,
+            {
+              versionId: "aaaaaaaa-0000-4000-8000-000000000001",
+              versionNo: 3,
+              effectiveFrom: "2099-01-01",
+              effectiveTo: "2099-01-02",
+              title: null,
+              text: hidden,
+              versionConfidence: 0.4,
+              amendingInstrument: null,
+            },
+          ],
+        },
+      ])
+    )
+    const hits = await searchApi({ token: partner.token, data: { firmId, q: hidden } } as never)
+    expect(hits.items).toEqual([])
   })
 
   it("pins a section to a matter without copying statute text, and denies an intern", async () => {

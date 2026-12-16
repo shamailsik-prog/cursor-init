@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest"
 import { DIFF_TOKEN_CAP, diffStatuteText, tokenizeStatuteText } from "@/functions/src/d5/statuteDiff"
 
 describe("diffStatuteText", () => {
+  // Synthetic fixture only — not an official PPC extract.
   it("marks the inserted amending words and keeps the rest", () => {
-    const before = "Whoever issues a cheque."
-    const after = "Whoever dishonestly issues a cheque."
+    const before = "SYNTHETIC whoever issues a cheque (test fixture, not an official extract)."
+    const after = "SYNTHETIC whoever dishonestly issues a cheque (test fixture, not an official extract)."
     const ops = diffStatuteText(before, after)
     expect(ops.some((op) => op.type === "add" && op.text.includes("dishonestly"))).toBe(true)
     expect(ops.filter((op) => op.type === "del")).toEqual([])
-    expect(ops.filter((op) => op.type === "eq").map((op) => op.text).join("")).toContain("Whoever")
-    expect(ops.filter((op) => op.type === "eq").map((op) => op.text).join("")).toContain("issues a cheque.")
+    expect(ops.filter((op) => op.type === "eq").map((op) => op.text).join("")).toContain("whoever")
+    expect(ops.filter((op) => op.type === "eq").map((op) => op.text).join("")).toContain("issues a cheque")
   })
 
   it("returns equal when the corpus versions are identical", () => {

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
+import { pinIdOf, searchListMarker, sectionIdOf, statuteIdOf } from "@/app/practice/statutes/outcome-ids"
 import { searchHitTarget } from "@/app/practice/statutes/search-hit"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
@@ -225,7 +226,12 @@ export default function StatutesViewerPage() {
         </Button>
       </form>
       {searchCall ? (
-        <ApiOutcome step="searchStatutes" status={searchCall.status} body={searchCall.body} identifier="list" />
+        <ApiOutcome
+          step="searchStatutes"
+          status={searchCall.status}
+          body={searchCall.body}
+          identifier={searchListMarker(searchCall.body)}
+        />
       ) : null}
       {items.length > 0 ? (
         <ul className="flex flex-col gap-2 text-sm" data-testid="statutes-search-results">
@@ -260,7 +266,13 @@ export default function StatutesViewerPage() {
       {sectionStatus === "ok" ? (
         <article className="flex flex-col gap-2 text-sm" data-testid="statute-section-text">
           <h2 className="font-heading text-xl">Section {String(sectionBody?.sectionNumber ?? "")}</h2>
-          {sectionBody?.current === true ? <p>Current corpus version.</p> : <p>Version in force as at {String(sectionBody?.asAt ?? "")}.</p>}
+          {sectionBody?.current === true ? (
+            <p>Current corpus version.</p>
+          ) : typeof sectionBody?.asAt === "string" && sectionBody.asAt.trim() !== "" ? (
+            <p>Version in force as at {sectionBody.asAt}.</p>
+          ) : (
+            <p>Corpus version.</p>
+          )}
           <pre className="whitespace-pre-wrap border p-3">{versionText}</pre>
           <Button type="button" onClick={() => void onPin()} disabled={!signedIn || busy}>
             Pin to matter
@@ -313,10 +325,33 @@ export default function StatutesViewerPage() {
           ))}
         </pre>
       ) : null}
-      {treeCall ? <ApiOutcome step="getStatute" status={treeCall.status} body={treeCall.body} identifier={null} /> : null}
-      {sectionCall ? <ApiOutcome step="getSection" status={sectionCall.status} body={sectionCall.body} identifier={null} /> : null}
-      {diffCall ? <ApiOutcome step="diffSectionVersions" status={diffCall.status} body={diffCall.body} identifier={null} /> : null}
-      {pinCall ? <ApiOutcome step="pinStatuteSection" status={pinCall.status} body={pinCall.body} identifier={null} /> : null}
+      {treeCall ? (
+        <ApiOutcome step="getStatute" status={treeCall.status} body={treeCall.body} identifier={statuteIdOf(treeCall.body)} />
+      ) : null}
+      {sectionCall ? (
+        <ApiOutcome
+          step="getSection"
+          status={sectionCall.status}
+          body={sectionCall.body}
+          identifier={sectionIdOf(sectionCall.body)}
+        />
+      ) : null}
+      {diffCall ? (
+        <ApiOutcome
+          step="diffSectionVersions"
+          status={diffCall.status}
+          body={diffCall.body}
+          identifier={sectionIdOf(diffCall.body)}
+        />
+      ) : null}
+      {pinCall ? (
+        <ApiOutcome
+          step="pinStatuteSection"
+          status={pinCall.status}
+          body={pinCall.body}
+          identifier={pinIdOf(pinCall.body)}
+        />
+      ) : null}
     </main>
   )
 }

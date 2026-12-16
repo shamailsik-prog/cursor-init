@@ -39,6 +39,14 @@ function parseAsAt(value: unknown): string | null {
   return value
 }
 
+/** Decimal integers only. `1e0` and `0x2` are 400, not version 1 / 2. */
+function parseVersionNo(value: unknown): number {
+  if (typeof value !== "string" || !/^[1-9]\d{0,8}$/.test(value)) throw badQuery()
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < 1) throw badQuery()
+  return n
+}
+
 function parseJurisdiction(value: unknown): string | undefined {
   const raw = parseOptionalString(value, 32)
   if (raw === undefined) return undefined
@@ -210,8 +218,9 @@ export const getAmendmentsOp: FirmOperation<{ sectionId: string; versions: Secti
 }
 
 /**
- * diffSectionVersions(?sectionId=&fromVersion=&toVersion=) — both versions must exist and be usable
- * the way getSection is. Unusable confidence is a flagged missing result with no text.
+ * diffSectionVersions(?sectionId=&fromVersion=&toVersion=).
+ * Absent version → 404 version_missing. Unusable confidence → HTTP 200
+ * `{ status: "missing", reason: "unusable_confidence" }` with no text (same as getSection).
  */
 export const diffSectionVersionsOp: FirmOperation<ReturnType<typeof diffSectionRecord>> = {
   auth: "firm",
@@ -225,9 +234,8 @@ export const diffSectionVersionsOp: FirmOperation<ReturnType<typeof diffSectionR
     if (matterId !== undefined && !isSafeDocId(matterId)) throw badQuery()
     await requireResearch(caller, matterId)
     const sectionId = parseUuid(data.sectionId)
-    const fromVersion = Number(data.fromVersion)
-    const toVersion = Number(data.toVersion)
-    if (!Number.isInteger(fromVersion) || !Number.isInteger(toVersion) || fromVersion < 1 || toVersion < 1) throw badQuery()
+    const fromVersion = parseVersionNo(data.fromVersion)
+    const toVersion = parseVersionNo(data.toVersion)
     audit.target = `statute_sections/${sectionId}`
     const record = await withLibrary((lib) => lib.getSection(sectionId))
     if (!record) throw new HttpError(404, "not_found")

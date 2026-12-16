@@ -10,6 +10,7 @@ import path from "node:path"
 import pg from "pg"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 import { PgStatuteLibrary } from "../src/d5/pgStatuteLibrary"
+import { StatuteLibraryUnavailableError } from "../src/d5/unavailable"
 import { readCorpusReaderConfig, type CorpusReaderConfig } from "../src/d4/corpusReaderConfig"
 import { type CorpusDb, createCorpusDb } from "./corpusPg"
 
@@ -164,5 +165,34 @@ describe("PgStatuteLibrary (Module 22)", () => {
     const lib = library()
     expect(await lib.getStatute("not-a-uuid")).toBeNull()
     expect(await lib.getSection("not-a-uuid")).toBeNull()
+  })
+
+  it("refuses an extra SELECT grant on the library role (M20)", async () => {
+    const role = libraryConfig.user
+    await db.admin.query(`GRANT SELECT ON public.judgment TO "${role}"`)
+    try {
+      const lib = library()
+      await expect(lib.listStatutes({ limit: 10 })).rejects.toMatchObject({
+        name: "StatuteLibraryUnavailableError",
+        reason: "wrong_role",
+      })
+    } finally {
+      await db.admin.query(`REVOKE SELECT ON public.judgment FROM "${role}"`)
+    }
+  })
+
+  it("does not list a quarantined statute (promoted-only views)", async () => {
+    const heldId = randomUUID()
+    const heldName = `D5 Quarantined Held Act ${heldId.slice(0, 8)}`
+    await db.admin.query(
+      `INSERT INTO statute (id, name, jurisdiction, review_status) VALUES ($1, $2, 'Federal', 'quarantined')`,
+      [heldId, heldName]
+    )
+    const lib = library()
+    const listed = await lib.listStatutes({ q: "D5 Quarantined Held", limit: 20 })
+    expect(listed.items.some((row) => row.id === heldId || row.name === heldName)).toBe(false)
+    expect(await lib.getStatute(heldId)).toBeNull()
+    const search = await lib.search({ act: heldName, limit: 10 })
+    expect(search.some((hit) => hit.statute.id === heldId)).toBe(false)
   })
 })

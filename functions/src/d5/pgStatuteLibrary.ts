@@ -8,6 +8,7 @@ import pg from "pg"
 import { encodeCursor } from "../d1/pagination"
 import { classifyPgError, FUTURE_SKEW_MS, parseLastRefresh, PUBLICATION_CONTRACT } from "../d4/corpusAuthorityStore"
 import type { CorpusReaderConfig } from "../d4/corpusReaderConfig"
+import { MIN_VERSION_CONFIDENCE } from "@/services/d4-2/sectionInForce"
 import type { SearchHit, SectionRecord, SectionVersion, StatuteLibrary, StatuteLibraryPage, StatuteSummary } from "./types"
 import { StatuteLibraryUnavailableError, type StatuteLibraryUnavailableReason } from "./unavailable"
 
@@ -100,6 +101,8 @@ const SEARCH_TEXT_SQL = `SELECT DISTINCT ON (ss.id) ss.id::text AS section_id, s
   JOIN public.v_statute_section ss ON ss.id = v.section_id
   JOIN public.v_statute st ON st.id = ss.statute_id
  WHERE v.text ILIKE $1 ESCAPE '\\'
+   AND v.version_confidence > ${MIN_VERSION_CONFIDENCE}
+   AND v.version_confidence <= 1
    AND ($2::text IS NULL OR st.jurisdiction = $2)
  ORDER BY ss.id, v.effective_from DESC NULLS LAST
  LIMIT $3`

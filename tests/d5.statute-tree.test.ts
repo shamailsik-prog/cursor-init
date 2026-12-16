@@ -80,6 +80,59 @@ describe("buildStatuteTree", () => {
     expect(tree[1]?.label).toBe("489-F")
   })
 
+  it("keeps the same section number under two Parts as distinct openable nodes", () => {
+    const partI = "c1111111-c111-4111-8111-111111111111"
+    const partII = "c2222222-c222-4222-8222-222222222222"
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: partI,
+        statuteId: ACT.id,
+        sectionNumber: "1",
+        chapter: "Part I, Chapter I",
+        currentTitle: "Synthetic Part I s.1",
+      },
+      {
+        id: partII,
+        statuteId: ACT.id,
+        sectionNumber: "1",
+        chapter: "Part II, Chapter I",
+        currentTitle: "Synthetic Part II s.1",
+      },
+    ])
+    const sections = tree.filter((n) => n.kind === "section")
+    expect(sections).toHaveLength(2)
+    expect(sections[0]?.id).not.toBe(sections[1]?.id)
+    expect(sections[0]?.sectionId).toBe(partI)
+    expect(sections[1]?.sectionId).toBe(partII)
+    expect(sections[0]?.parentId).not.toBe(sections[1]?.parentId)
+  })
+
+  it("dedupes section 6 when only the free-text chapter heading differs", () => {
+    const first = "d1111111-d111-4111-8111-111111111111"
+    const second = "d2222222-d222-4222-8222-222222222222"
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: first,
+        statuteId: ACT.id,
+        sectionNumber: "6",
+        chapter: "Offences against property",
+        currentTitle: null,
+      },
+      {
+        id: second,
+        statuteId: ACT.id,
+        sectionNumber: "6",
+        chapter: "OF OFFENCES AGAINST PROPERTY",
+        currentTitle: "Synthetic later heading",
+      },
+    ])
+    const sections = tree.filter((n) => n.kind === "section")
+    expect(sections).toHaveLength(1)
+    expect(sections[0]?.label).toBe("6")
+    expect([first, second]).toContain(sections[0]?.sectionId)
+    expect(tree.filter((n) => n.kind === "chapter")).toEqual([])
+  })
+
   it("keeps identically labelled chapters under different Parts as distinct nodes", () => {
     const tree = buildStatuteTree(ACT, [
       {
@@ -165,6 +218,21 @@ describe("buildStatuteTree", () => {
     expect(clauses[0]?.id).not.toBe(clauses[1]?.id)
     expect(clauses[0]?.sectionId).toBe(scheduleI)
     expect(clauses[1]?.sectionId).toBe(scheduleII)
+  })
+
+  it("falls back to the section number when currentTitle is missing", () => {
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: "e1111111-e111-4111-8111-111111111111",
+        statuteId: ACT.id,
+        sectionNumber: "6",
+        chapter: null,
+        currentTitle: null,
+      },
+    ])
+    const section = tree.find((n) => n.kind === "section")
+    expect(section?.label).toBe("6")
+    expect(section?.title).toBe("6")
   })
 
   it("ignores sections of another statute", () => {

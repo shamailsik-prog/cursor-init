@@ -41,7 +41,7 @@ L19.10 / Test 16, and L17.1 `getSection(as_at)`.
 - `GET /api/d5/library/getStatute` — one act and its derived tree
 - `GET /api/d5/library/getSection` — section + versions; `asAt` selects the covering version
 - `GET /api/d5/library/getAmendments` — version trail with amending instrument
-- `GET /api/d5/library/diffSectionVersions` — word-level diff of two corpus versions
+- `GET /api/d5/library/diffSectionVersions` — word-level diff of two corpus versions. An absent version is 404 `version_missing`. A version that exists but is unusable (low confidence) is HTTP 200 `{ status: "missing", reason: "unusable_confidence" }` with no text, matching getSection.
 - `POST /api/d5/library/pinStatuteSection` — pin a corpus section id to a matter
 
 ## Tests

@@ -163,10 +163,12 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
       parentId = partId
     }
 
+    const structuredChapter =
+      parsedChapter.chapter && /^Chapter\s+/i.test(parsedChapter.chapter) ? parsedChapter.chapter : null
     const group = parsedChapter.schedule
       ? { kind: "schedule" as const, label: parsedChapter.schedule }
-      : parsedChapter.chapter
-        ? { kind: "chapter" as const, label: parsedChapter.chapter }
+      : structuredChapter
+        ? { kind: "chapter" as const, label: structuredChapter }
         : null
     if (group) {
       path += `/${group.label}`
@@ -188,7 +190,7 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
     const ancestors = [
       statute.id,
       parsedChapter.part ?? "",
-      parsedChapter.chapter ?? "",
+      structuredChapter ?? "",
       parsedChapter.schedule ?? "",
       "section",
       parsed.section,

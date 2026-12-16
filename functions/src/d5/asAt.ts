@@ -17,8 +17,14 @@ export { MIN_VERSION_CONFIDENCE, versionUsable }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
+/** Calendar date `YYYY-MM-DD` in UTC. `2099-13-45` is not a date. */
 export function isIsoDate(value: unknown): value is string {
-  return typeof value === "string" && ISO_DATE.test(value)
+  if (typeof value !== "string" || !ISO_DATE.test(value)) return false
+  const year = Number(value.slice(0, 4))
+  const month = Number(value.slice(5, 7))
+  const day = Number(value.slice(8, 10))
+  const dt = new Date(Date.UTC(year, month - 1, day))
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day
 }
 
 export function utcToday(nowMs: number = Date.now()): string {
@@ -106,6 +112,10 @@ export type SectionDiffView =
 /**
  * Diff two numbered versions of one section. A version `getSection` / `viewSection` would treat as
  * missing (absent, or unusable confidence) is returned as missing with no text and no ops.
+ *
+ * HTTP mapping (diffSectionVersions): an absent version is 404 `version_missing`. A version that
+ * exists but is unusable (`unusable_confidence`) is HTTP 200 `{ status: "missing" }` with no text,
+ * the same shape as getSection.
  */
 export function diffSectionRecord(record: SectionRecord, fromVersionNo: number, toVersionNo: number): SectionDiffView {
   const from = record.versions.find((v) => v.versionNo === fromVersionNo)

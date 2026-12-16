@@ -1,3 +1,4 @@
+import { versionUsable } from "../src/d5/asAt"
 import type { SearchHit, SectionRecord, StatuteLibrary, StatuteLibraryPage, StatuteSummary } from "../src/d5/types"
 
 /** Test-only in-memory corpus. Production never loads this module. */
@@ -93,7 +94,7 @@ export class MemoryStatuteLibrary implements StatuteLibrary {
             currentTitle: section.currentTitle,
             match: "title",
           })
-        } else if (section.versions.some((v) => v.text.toLowerCase().includes(needle))) {
+        } else if (section.versions.some((v) => versionUsable(v.versionConfidence) && v.text.toLowerCase().includes(needle))) {
           hits.push({
             statute: section.statute,
             sectionId: section.sectionId,

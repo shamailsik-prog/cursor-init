@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { diffSectionRecord, viewSection } from "@/functions/src/d5/asAt"
+import { diffSectionRecord, isIsoDate, viewSection } from "@/functions/src/d5/asAt"
 import type { SectionRecord, SectionVersion } from "@/functions/src/d5/types"
 
 const STATUTE = {
@@ -32,6 +32,15 @@ function record(versions: SectionVersion[]): SectionRecord {
     versions,
   }
 }
+
+describe("isIsoDate", () => {
+  it("accepts a real calendar day and refuses 2099-13-45", () => {
+    expect(isIsoDate("2015-03-01")).toBe(true)
+    expect(isIsoDate("2099-13-45")).toBe(false)
+    expect(isIsoDate("2099-02-30")).toBe(false)
+    expect(isIsoDate("2015-3-1")).toBe(false)
+  })
+})
 
 describe("viewSection (L17.1 / Layer 19 Test 16 shape)", () => {
   const v1 = version({
