@@ -43,6 +43,16 @@ function asRecord(body: unknown): Record<string, unknown> | null {
   return body && typeof body === "object" ? (body as Record<string, unknown>) : null
 }
 
+function searchHitTarget(
+  item: Record<string, unknown>,
+  statute: StatuteSummary
+): { kind: "section"; id: string } | { kind: "act"; id: string } | null {
+  const sectionId = typeof item.sectionId === "string" ? item.sectionId.trim() : ""
+  if (sectionId) return { kind: "section", id: sectionId }
+  if (typeof statute.id === "string" && statute.id !== "") return { kind: "act", id: statute.id }
+  return null
+}
+
 export default function StatutesViewerPage() {
   const { auth, ready, signedIn } = useLawyerAuth()
   const [actQuery, setActQuery] = useState("")
@@ -52,6 +62,7 @@ export default function StatutesViewerPage() {
   const [treeCall, setTreeCall] = useState<LawyerCall | null>(null)
   const [sectionCall, setSectionCall] = useState<LawyerCall | null>(null)
   const [diffCall, setDiffCall] = useState<LawyerCall | null>(null)
+  const [pinCall, setPinCall] = useState<LawyerCall | null>(null)
   const [fromVersion, setFromVersion] = useState("")
   const [toVersion, setToVersion] = useState("")
   const [busy, setBusy] = useState(false)
@@ -69,7 +80,7 @@ export default function StatutesViewerPage() {
       : ""
   const missingReason = sectionStatus === "missing" && typeof sectionBody?.reason === "string" ? sectionBody.reason : ""
   const diffOps = Array.isArray(asRecord(diffCall?.body)?.ops) ? (asRecord(diffCall?.body)!.ops as DiffOp[]) : []
-  const corpusDown = [searchCall, treeCall, sectionCall, diffCall].some((call) => call && codeOf(call.body) === "corpus_unavailable")
+  const corpusDown = [searchCall, treeCall, sectionCall, diffCall, pinCall].some((call) => call && codeOf(call.body) === "corpus_unavailable")
 
   function renderNodes(parentId: string | null): ReactNode {
     return tree
@@ -103,6 +114,7 @@ export default function StatutesViewerPage() {
     setTreeCall(null)
     setSectionCall(null)
     setDiffCall(null)
+    setPinCall(null)
     const result = await getFunction(auth, "/api/d5/library/searchStatutes", {
       act: actQuery.trim() || undefined,
       section: sectionQuery.trim() || undefined,
@@ -152,11 +164,13 @@ export default function StatutesViewerPage() {
     const matterId = window.prompt("Matter id to pin this section to")
     if (!sectionId || !matterId) return
     setBusy(true)
-    await postFunction(auth, "/api/d5/library/pinStatuteSection", {
+    setPinCall(null)
+    const result = await postFunction(auth, "/api/d5/library/pinStatuteSection", {
       matterId: matterId.trim(),
       sectionId,
       asAt: asAt.trim() || undefined,
     })
+    setPinCall(result)
     setBusy(false)
   }
 
@@ -202,16 +216,17 @@ export default function StatutesViewerPage() {
         <ul className="flex flex-col gap-2 text-sm" data-testid="statutes-search-results">
           {items.map((item, index) => {
             const statute = (item.statute as StatuteSummary | undefined) ?? (item as StatuteSummary)
-            const id = typeof statute.id === "string" ? statute.id : typeof item.sectionId === "string" ? String(item.sectionId) : `row-${index}`
+            const target = searchHitTarget(item, statute)
+            const id = target?.id ?? `row-${index}`
             const label = [statute.shortName || statute.name, item.sectionNumber].filter(Boolean).join(" s.")
             return (
-              <li key={id}>
-                {typeof statute.id === "string" ? (
-                  <button type="button" className="underline" onClick={() => void openAct(statute.id!)}>
+              <li key={`${target?.kind ?? "none"}-${id}-${index}`}>
+                {target?.kind === "section" ? (
+                  <button type="button" className="underline" data-testid="statutes-search-hit" data-open="section" onClick={() => void openSection(target.id)}>
                     {label || id}
                   </button>
-                ) : typeof item.sectionId === "string" ? (
-                  <button type="button" className="underline" onClick={() => void openSection(String(item.sectionId))}>
+                ) : target?.kind === "act" ? (
+                  <button type="button" className="underline" data-testid="statutes-search-hit" data-open="act" onClick={() => void openAct(target.id)}>
                     {label || id}
                   </button>
                 ) : (
@@ -278,9 +293,10 @@ export default function StatutesViewerPage() {
           ))}
         </pre>
       ) : null}
-      {treeCall ? <ApiOutcome step="getStatute" status={treeCall.status} body={treeCall.body} /> : null}
-      {sectionCall ? <ApiOutcome step="getSection" status={sectionCall.status} body={sectionCall.body} /> : null}
-      {diffCall ? <ApiOutcome step="diffSectionVersions" status={diffCall.status} body={diffCall.body} /> : null}
+      {treeCall ? <ApiOutcome step="getStatute" status={treeCall.status} body={treeCall.body} identifier={null} /> : null}
+      {sectionCall ? <ApiOutcome step="getSection" status={sectionCall.status} body={sectionCall.body} identifier={null} /> : null}
+      {diffCall ? <ApiOutcome step="diffSectionVersions" status={diffCall.status} body={diffCall.body} identifier={null} /> : null}
+      {pinCall ? <ApiOutcome step="pinStatuteSection" status={pinCall.status} body={pinCall.body} identifier={null} /> : null}
     </main>
   )
 }

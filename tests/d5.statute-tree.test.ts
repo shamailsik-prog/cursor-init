@@ -80,6 +80,36 @@ describe("buildStatuteTree", () => {
     expect(tree[1]?.label).toBe("489-F")
   })
 
+  it("keeps identically labelled chapters under different Parts as distinct nodes", () => {
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: "66666666-6666-4666-8666-666666666666",
+        statuteId: ACT.id,
+        sectionNumber: "1",
+        chapter: "Part I, Chapter I",
+        currentTitle: "Synthetic Part I Chapter I s.1",
+      },
+      {
+        id: "77777777-7777-4777-8777-777777777777",
+        statuteId: ACT.id,
+        sectionNumber: "100",
+        chapter: "Part II, Chapter I",
+        currentTitle: "Synthetic Part II Chapter I s.100",
+      },
+    ])
+    const parts = tree.filter((n) => n.kind === "part")
+    const chapters = tree.filter((n) => n.kind === "chapter")
+    expect(parts.map((n) => n.label)).toEqual(["Part I", "Part II"])
+    expect(chapters).toHaveLength(2)
+    expect(chapters[0]?.id).not.toBe(chapters[1]?.id)
+    expect(chapters[0]?.parentId).toBe(parts[0]?.id)
+    expect(chapters[1]?.parentId).toBe(parts[1]?.id)
+    const s1 = tree.find((n) => n.sectionId === "66666666-6666-4666-8666-666666666666")
+    const s100 = tree.find((n) => n.sectionId === "77777777-7777-4777-8777-777777777777")
+    expect(s1?.parentId).toBe(chapters[0]?.id)
+    expect(s100?.parentId).toBe(chapters[1]?.id)
+  })
+
   it("ignores sections of another statute", () => {
     const tree = buildStatuteTree(ACT, [
       {

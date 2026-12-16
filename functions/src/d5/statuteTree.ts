@@ -170,7 +170,7 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
         : null
     if (group) {
       path += `/${group.label}`
-      const groupId = NODE([statute.id, group.kind, group.label])
+      const groupId = NODE([statute.id, parsedChapter.part ?? "", group.kind, group.label])
       upsert(byId, order, {
         id: groupId,
         statuteId: statute.id,
@@ -185,7 +185,13 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
 
     const parsed = parseSectionNumber(row.sectionNumber)
     path += `/${parsed.section}`
-    const sectionNodeId = NODE([statute.id, "section", parsed.section])
+    const sectionNodeId = NODE([
+      statute.id,
+      parsedChapter.part ?? "",
+      parsedChapter.chapter ?? parsedChapter.schedule ?? "",
+      "section",
+      parsed.section,
+    ])
     const sectionIsLeaf = parsed.subsection === null
     upsert(byId, order, {
       id: sectionNodeId,
