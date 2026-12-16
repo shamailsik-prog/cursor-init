@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -98,10 +98,6 @@ export default function LawLibraryPage() {
     },
     [auth, courtFilter, relatedSearch, yearFilter]
   )
-
-  useEffect(() => {
-    if (signedIn) void loadBrowse()
-  }, [signedIn, loadBrowse])
 
   async function bookmark(section: SectionRow) {
     if (!auth.idToken) return
