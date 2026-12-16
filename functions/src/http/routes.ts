@@ -25,6 +25,7 @@ import {
   listMatterDocumentsOp,
   saveVersionOp,
   setDocumentLabelsOp,
+  revokeShareOp,
   shareDocumentOp,
 } from "../d3/vault/viewer"
 import { maxUploadRequestBytes } from "@/platform/http/validation"
@@ -134,6 +135,7 @@ export const ROUTES: readonly Route[] = [
   post(`${D3_VAULT}/saveVersion`, saveVersionOp, { maxBodyBytes: maxUploadRequestBytes }),
   post(`${D3_VAULT}/setDocumentLabels`, setDocumentLabelsOp),
   post(`${D3_VAULT}/shareDocument`, shareDocumentOp),
+  post(`${D3_VAULT}/revokeShare`, revokeShareOp),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),

@@ -7,7 +7,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing"
-import { doc, getDoc, setDoc } from "firebase/firestore"
+import { deleteDoc, doc, getDoc, setDoc, updateDoc } from "firebase/firestore"
 import { EMULATORS } from "./emu"
 
 describe.skipIf(!EMULATORS)("vault firestore rules", () => {
@@ -89,5 +89,36 @@ describe.skipIf(!EMULATORS)("vault firestore rules", () => {
     const other = authed("partnerB", "firmB", "partner")
     await assertFails(getDoc(doc(other, "document_vault_meta", "doc1")))
     await assertFails(getDoc(doc(other, "document_shares", "share1")))
+  })
+
+  it("refuses a member forging a version and a non-member planting one on their own matter", async () => {
+    const partner = authed("partnerA", "firmA", "partner")
+    const forged = {
+      firmId: "firmA",
+      documentId: "doc1",
+      matterId: "m1",
+      classification: "internal",
+      version: 2,
+      createdBy: "partnerA",
+      note: "Partner-approved final",
+      storagePath: "inline",
+      contentBase64: "Zm9yZ2Vk",
+    }
+    await assertFails(setDoc(doc(partner, "document_versions", "doc1_2"), forged))
+    await assertFails(updateDoc(doc(partner, "document_versions", "doc1_2"), { note: "rewritten" }))
+    await assertFails(deleteDoc(doc(partner, "document_versions", "doc1_2")))
+    const outsider = authed("partnerB", "firmB", "partner")
+    await assertFails(
+      setDoc(doc(outsider, "document_versions", "doc1_3"), {
+        ...forged,
+        firmId: "firmB",
+        matterId: "their-matter",
+        createdBy: "partnerB",
+        note: "planted",
+      })
+    )
+    await assertFails(setDoc(doc(partner, "document_vault_heads", "doc1"), { firmId: "firmA", latest: 9 }))
+    await assertFails(deleteDoc(doc(partner, "document_shares", "share1")))
+    await assertFails(deleteDoc(doc(partner, "document_vault_meta", "doc1")))
   })
 })

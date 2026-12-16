@@ -1,8 +1,15 @@
 import { deflateRawSync } from "node:zlib"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { GET, POST } from "@/app/api/d1/documents/route"
-import { docxPlainText } from "@/platform/d3/docxText"
-import { classifyVaultBytes, clearedForLabel, parseVaultLabels, safeContentType, versionBelongsToDocument } from "@/platform/d3/vaultModel"
+import { docxPlainText, inspectDocx } from "@/platform/d3/docxText"
+import {
+  classifyVaultBytes,
+  clearedForLabel,
+  inlineVersionFits,
+  parseVaultLabels,
+  safeContentType,
+  versionBelongsToDocument,
+} from "@/platform/d3/vaultModel"
 import { resetDocumentObjectStoreForTests } from "@/platform/documents/documentObjectStore"
 import { getRuntimeStore, resetRuntimeStoreForTests } from "@/platform/spine/runtimeStore"
 import { addMember, createMatter } from "@/services/d1-2/matters"
@@ -13,15 +20,48 @@ afterEach(() => {
   resetDocumentObjectStoreForTests()
 })
 
+function zip(entries: { name: string; data: Buffer; method: number; declared?: number }[]): Buffer {
+  const locals: Buffer[] = []
+  const centrals: Buffer[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name)
+    const compressed = entry.method === 0 ? entry.data : deflateRawSync(entry.data)
+    const declared = entry.declared ?? entry.data.length
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(entry.method, 8)
+    local.writeUInt32LE(compressed.length, 18)
+    local.writeUInt32LE(declared, 22)
+    local.writeUInt16LE(name.length, 26)
+    const localBytes = Buffer.concat([local, name, compressed])
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(entry.method, 10)
+    central.writeUInt32LE(compressed.length, 20)
+    central.writeUInt32LE(declared, 24)
+    central.writeUInt16LE(name.length, 28)
+    central.writeUInt32LE(offset, 42)
+    locals.push(localBytes)
+    centrals.push(Buffer.concat([central, name]))
+    offset += localBytes.length
+  }
+  const cd = Buffer.concat(centrals)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(entries.length, 8)
+  eocd.writeUInt16LE(entries.length, 10)
+  eocd.writeUInt32LE(cd.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, cd, eocd])
+}
+
 function docx(xml: string): Buffer {
-  const name = Buffer.from("word/document.xml")
-  const data = deflateRawSync(Buffer.from(xml))
-  const header = Buffer.alloc(30)
-  header.writeUInt32LE(0x04034b50, 0)
-  header.writeUInt16LE(8, 8)
-  header.writeUInt32LE(data.length, 18)
-  header.writeUInt16LE(name.length, 26)
-  return Buffer.concat([header, name, data])
+  const data = Buffer.from(xml)
+  return zip([{ name: "word/document.xml", data, method: 8 }])
 }
 
 describe("vault helpers", () => {
@@ -52,6 +92,48 @@ describe("vault helpers", () => {
     expect(clearedForLabel("privileged-restricted", "privileged")).toBe(true)
     expect(clearedForLabel("privileged-restricted", "not-a-label")).toBe(false)
     expect(clearedForLabel("privileged-restricted", undefined)).toBe(false)
+    expect(inlineVersionFits(1024)).toBe(true)
+    expect(inlineVersionFits(790 * 1024)).toBe(false)
+    expect(inlineVersionFits(900 * 1024)).toBe(false)
+  })
+
+  it("rejects a zip bomb from the central directory and aborts a lying inflate", () => {
+    const declared = zip([
+      {
+        name: "word/document.xml",
+        data: Buffer.from("x"),
+        method: 0,
+        declared: 256 * 1024 * 1024,
+      },
+    ])
+    expect(declared.length).toBeLessThan(256 * 1024)
+    expect(inspectDocx(declared)).toBe("bomb")
+    expect(docxPlainText(declared)).toBeNull()
+
+    const ratio = zip([
+      {
+        name: "word/document.xml",
+        data: Buffer.alloc(16, 0x41),
+        method: 0,
+        declared: 200 * 1024,
+      },
+    ])
+    expect(inspectDocx(ratio)).toBe("bomb")
+
+    const expanded = Buffer.alloc(5 * 1024 * 1024, 0x41)
+    const lying = zip([{ name: "word/document.xml", data: expanded, method: 8, declared: 1024 }])
+    expect(lying.length).toBeLessThan(64 * 1024)
+    expect(inspectDocx(lying)).toBe("docx")
+    expect(docxPlainText(lying)).toBeNull()
+
+    const many = zip(
+      Array.from({ length: 129 }, (_, index) => ({
+        name: index === 0 ? "word/document.xml" : `word/extra-${index}.xml`,
+        data: Buffer.from("a"),
+        method: 0 as const,
+      }))
+    )
+    expect(inspectDocx(many)).toBe("bomb")
   })
 })
 

@@ -383,8 +383,8 @@ service cloud.firestore {
         && canAccessScope(listedMatterId())
         && clearedForMatterNow(listedMatterId(), resource.data.firmId)
         && (listedMatterId() == null || notDeleted(listedMatterId()));
-      allow create: if authorNew() && atOrAboveMatter(request.resource.data.matterId) && clientSourcedFloor();
-      allow update, delete: if false; // append-only
+      // Versions are Admin SDK only. A client create can name another author and another matter.
+      allow create, update, delete: if false;
     }
     match /document_vault_meta/{id} {
       // Labels and title sit beside the immutable original. The row carries its own matter and label,

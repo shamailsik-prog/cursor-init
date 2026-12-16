@@ -13,6 +13,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
   const record = viaApi<Record<string, unknown>>("getVaultRecord")
   const save = viaApi<{ version: number; versionId: string; contentHash: string }>("saveVersion")
   const share = viaApi<{ shared: boolean; granteeId: string }>("shareDocument")
+  const revoke = viaApi<{ revoked: boolean }>("revokeShare")
   const label = viaApi<{ labels: string[] }>("setDocumentLabels")
 
   beforeAll(() => {
@@ -80,6 +81,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
       data: {
         firmId: seeded.firmId,
         documentId: seeded.documentId,
+        expectedVersion: 1,
         contentBase64: Buffer.from("second text").toString("base64"),
         mimeType: "text/plain",
       },
@@ -98,6 +100,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
       data: {
         firmId: seeded.firmId,
         documentId: seeded.documentId,
+        expectedVersion: 2,
         contentBase64: Buffer.from("third text").toString("base64"),
         mimeType: "text/plain",
       },
@@ -108,6 +111,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
       data: {
         firmId: seeded.firmId,
         documentId: seeded.documentId,
+        expectedVersion: 3,
         contentBase64: Buffer.from("third text").toString("base64"),
         mimeType: "text/plain",
       },
@@ -158,6 +162,17 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
     const actions = after.docs.map((row) => row.data().action)
     expect(actions).toContain("vault.share")
     expect(actions).toContain("vault.label")
+    const revoked = await revoke({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: colleague.uid },
+    })
+    expect(revoked.revoked).toBe(true)
+    const afterRevoke = await record({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId },
+    })
+    const shares = afterRevoke.shares as { granteeId: string }[]
+    expect(shares.some((row) => row.granteeId === colleague.uid)).toBe(false)
 
     const otherFirm = uniq("other")
     await adminDb().collection("firms").doc(otherFirm).set({ name: "Other", plan: "internal", dataResidency: "PK" })
@@ -197,6 +212,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
       documentId: seeded.documentId,
       matterId: seeded.matterId,
       classification: "privileged-restricted",
+      vaultAuthority: "server",
       version: 9,
       storagePath: "inline",
       contentBase64: Buffer.from("restricted version").toString("base64"),
@@ -227,6 +243,192 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
     })
     const partnerVersions = partnerView.versions as { version: number }[]
     expect(partnerVersions.some((version) => version.version === 9)).toBe(true)
+  })
+
+  it("ignores a forged version and still accepts the next real save", async () => {
+    const seeded = await seed()
+    const partnerNote = "Partner-approved final"
+    await adminDb().collection("document_versions").doc(`${seeded.documentId}_2`).set({
+      firmId: seeded.firmId,
+      documentId: seeded.documentId,
+      matterId: seeded.matterId,
+      classification: "internal",
+      version: 2,
+      storagePath: "inline",
+      contentBase64: Buffer.from("forged bytes").toString("base64"),
+      contentHash: "forged",
+      byteSize: 12,
+      mimeType: "text/plain",
+      kind: "edit",
+      note: partnerNote,
+      createdBy: seeded.partner.uid,
+    })
+    const otherMatter = uniq("matter")
+    await adminDb().collection("document_versions").doc(`${seeded.documentId}_3`).set({
+      firmId: seeded.firmId,
+      documentId: seeded.documentId,
+      matterId: otherMatter,
+      classification: "internal",
+      vaultAuthority: "server",
+      version: 3,
+      storagePath: "inline",
+      contentBase64: Buffer.from("planted").toString("base64"),
+      contentHash: "planted",
+      byteSize: 7,
+      mimeType: "text/plain",
+      kind: "edit",
+      note: "planted into a restricted document",
+      createdBy: "outsider",
+    })
+    const opened = await record({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId },
+    })
+    const wire = JSON.stringify(opened)
+    expect(wire).not.toContain(partnerNote)
+    expect(wire).not.toContain("planted into a restricted document")
+    const versions = opened.versions as { version: number }[]
+    expect(versions.some((version) => version.version === 2 || version.version === 3)).toBe(false)
+    const saved = await save({
+      token: seeded.partner.token,
+      data: {
+        firmId: seeded.firmId,
+        documentId: seeded.documentId,
+        expectedVersion: 1,
+        contentBase64: Buffer.from("real second").toString("base64"),
+        mimeType: "text/plain",
+      },
+    })
+    expect(saved.version).toBe(2)
+    const replaced = (await adminDb().collection("document_versions").doc(saved.versionId).get()).data()
+    expect(replaced?.vaultAuthority).toBe("server")
+    expect(replaced?.note).not.toBe(partnerNote)
+  })
+
+  it("returns 409 when the save is based on a stale version", async () => {
+    const seeded = await seed()
+    await save({
+      token: seeded.partner.token,
+      data: {
+        firmId: seeded.firmId,
+        documentId: seeded.documentId,
+        expectedVersion: 1,
+        contentBase64: Buffer.from("v2").toString("base64"),
+        mimeType: "text/plain",
+      },
+    })
+    await expect(
+      save({
+        token: seeded.partner.token,
+        data: {
+          firmId: seeded.firmId,
+          documentId: seeded.documentId,
+          expectedVersion: 1,
+          contentBase64: Buffer.from("also from v1").toString("base64"),
+          mimeType: "text/plain",
+        },
+      })
+    ).rejects.toMatchObject({ status: 409, code: "conflict" })
+  })
+
+  it("pages versions newest first past fifty rows", async () => {
+    const seeded = await seed()
+    for (let version = 2; version <= 56; version += 1) {
+      await adminDb().collection("document_versions").doc(`${seeded.documentId}_${version}`).set({
+        firmId: seeded.firmId,
+        documentId: seeded.documentId,
+        matterId: seeded.matterId,
+        classification: "internal",
+        vaultAuthority: "server",
+        version,
+        storagePath: seeded.row.storagePath,
+        contentHash: seeded.row.contentHash,
+        byteSize: 1,
+        mimeType: "text/plain",
+        kind: "edit",
+        note: `v${version}`,
+        createdBy: seeded.partner.uid,
+      })
+    }
+    await adminDb().collection("document_vault_heads").doc(seeded.documentId).set({
+      firmId: seeded.firmId,
+      documentId: seeded.documentId,
+      matterId: seeded.matterId,
+      classification: "internal",
+      latest: 56,
+    })
+    const first = await record({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId },
+    })
+    const page = first.versions as { version: number; kind: string }[]
+    expect(page.some((version) => version.version === 56)).toBe(true)
+    expect(page.some((version) => version.version === 2)).toBe(false)
+    expect(page.some((version) => version.kind === "original")).toBe(true)
+    expect(first.latestVersion).toBe(56)
+    const cursor = first.versionsCursor
+    expect(typeof cursor).toBe("number")
+    const older = await record({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId, versionsCursor: String(cursor) },
+    })
+    const rest = older.versions as { version: number }[]
+    expect(rest.some((version) => version.version === 2)).toBe(true)
+    expect(rest.some((version) => version.version === 56)).toBe(false)
+  })
+
+  it("answers 404 for a missing matter and for a matter above clearance", async () => {
+    const seeded = await seed()
+    await expect(
+      list({ token: seeded.partner.token, data: { firmId: seeded.firmId, matterId: uniq("missing") } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    const restricted = uniq("matter")
+    await adminDb().collection("matters").doc(restricted).set({
+      firmId: seeded.firmId,
+      title: "Restricted synthetic matter",
+      classification: "privileged-restricted",
+      status: "open",
+    })
+    const reader = await mintIdToken({ firmId: seeded.firmId, role: "associate", clearanceLevel: "internal" })
+    await adminDb().collection("matter_members").doc(`${restricted}_${reader.uid}`).set({
+      firmId: seeded.firmId,
+      matterId: restricted,
+      userId: reader.uid,
+      active: true,
+    })
+    await expect(
+      list({ token: reader.token, data: { firmId: seeded.firmId, matterId: restricted } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(
+      list({ token: reader.token, data: { firmId: seeded.firmId, matterId: uniq("absent") } })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("returns 413 when an emulator inline version would not fit a Firestore document", async () => {
+    const seeded = await seed()
+    const previousKey = process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+    const previousEmulator = process.env.FUNCTIONS_EMULATOR
+    delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+    process.env.FUNCTIONS_EMULATOR = "true"
+    try {
+      await expect(
+        save({
+          token: seeded.partner.token,
+          data: {
+            firmId: seeded.firmId,
+            documentId: seeded.documentId,
+            expectedVersion: 1,
+            contentBase64: Buffer.alloc(800 * 1024, 7).toString("base64"),
+            mimeType: "application/octet-stream",
+          },
+        })
+      ).rejects.toMatchObject({ status: 413, code: "payload_too_large" })
+    } finally {
+      if (previousKey === undefined) delete process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY
+      else process.env.SIKANDER_DOCUMENT_OBJECT_ENCRYPTION_KEY = previousKey
+      if (previousEmulator === undefined) delete process.env.FUNCTIONS_EMULATOR
+      else process.env.FUNCTIONS_EMULATOR = previousEmulator
+    }
   })
 
   it("does not echo a missing document id as a found row", async () => {

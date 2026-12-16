@@ -137,6 +137,7 @@ const PROBES: Record<string, Probe> = {
   saveVersion: { data: (a) => ({ documentId: a.matterId, contentBase64: "ZzI=" }), target: true },
   setDocumentLabels: { data: (a) => ({ documentId: a.matterId, labels: ["Exhibit"] }), target: true },
   shareDocument: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
+  revokeShare: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
   listReviewQueue: { data: () => ({}), target: false },
   getEntity: { data: (a) => ({ entityId: a.entityId }), target: true },
   listAliases: { data: (a) => ({ entityId: a.entityId }), target: true },

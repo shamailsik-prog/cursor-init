@@ -1,11 +1,24 @@
 import { classificationRank, isClassification } from "@/platform/p1/types"
-import { docxPlainText } from "@/platform/d3/docxText"
+import { inspectDocx } from "@/platform/d3/docxText"
 
 const LABEL_RE = /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,39}$/u
 const MAX_LABELS = 12
 const TITLE_MAX = 200
 
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+/** Written only by the Admin SDK. A client-created version row does not carry it. */
+export const VAULT_SERVER_AUTHORITY = "server"
+
+const FIRESTORE_DOC_MAX = 1_048_576
+const INLINE_ROW_OVERHEAD = 8_192
+
+/** Base64 expansion plus the rest of the version row, against the Firestore document limit. */
+export function inlineVersionFits(rawBytes: number): boolean {
+  if (!Number.isInteger(rawBytes) || rawBytes < 1) return false
+  const encoded = 4 * Math.ceil(rawBytes / 3)
+  return encoded + INLINE_ROW_OVERHEAD <= FIRESTORE_DOC_MAX
+}
 
 const STREAM_MIME = new Set([
   "application/pdf",
@@ -27,6 +40,20 @@ export type ViewerKind = "pdf" | "image" | "docx" | "text" | "other"
 export function clearedForLabel(clearance: string, label: unknown): boolean {
   if (!isClassification(clearance) || !isClassification(label)) return false
   return classificationRank(clearance) >= classificationRank(label)
+}
+
+/** A version row the server wrote for this document. Client forgeries lack the marker or the matter. */
+export function acceptedVaultVersion(
+  row: { vaultAuthority?: unknown; matterId?: unknown; classification?: unknown; firmId?: unknown },
+  firmId: string,
+  matterId: string
+): boolean {
+  return (
+    row.firmId === firmId &&
+    row.vaultAuthority === VAULT_SERVER_AUTHORITY &&
+    row.matterId === matterId &&
+    isClassification(row.classification)
+  )
 }
 
 export function viewerKind(mimeType: string): ViewerKind {
@@ -102,7 +129,8 @@ export function classifyVaultBytes(bytes: Buffer, claimed: string | undefined): 
   ) {
     return "image/webp"
   }
-  if (docxPlainText(bytes) !== null) return DOCX_MIME
+  const docx = inspectDocx(bytes)
+  if (docx === "docx") return DOCX_MIME
   if (claimed !== undefined && STREAM_MIME.has(claimed)) return claimed
   return "application/octet-stream"
 }

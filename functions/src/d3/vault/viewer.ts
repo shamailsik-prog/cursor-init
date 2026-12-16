@@ -1,14 +1,18 @@
 import { createHash } from "node:crypto"
-import { FieldPath, FieldValue, type DocumentData, type Transaction } from "firebase-admin/firestore"
+import { FieldPath, FieldValue, Timestamp, type DocumentData, type Transaction } from "firebase-admin/firestore"
 import type { Classification } from "@/platform/p1/types"
 import { docxPlainText } from "@/platform/d3/docxText"
+import { inspectDocx } from "@/platform/d3/docxText"
 import {
+  acceptedVaultVersion,
   classifyVaultBytes,
   clearedForLabel,
+  inlineVersionFits,
   nextVersionNumber,
   parseVaultLabels,
   safeContentType,
   shareDocId,
+  VAULT_SERVER_AUTHORITY,
   versionDocId,
   viewerKind,
   type ViewerKind,
@@ -38,6 +42,8 @@ import { checkPermission } from "../../p5/permission"
 
 const VAULT_ROLES = new Set(["partner", "associate", "clerk"])
 const LIST_CAP = 100
+const VERSION_PAGE = 50
+const HISTORY_PAGE = 40
 const PREVIEW_BYTES = 2_000_000
 const hashStore = newStore()
 
@@ -75,11 +81,42 @@ function parseId(value: unknown, error: HttpError): string {
   return value
 }
 
+function parseVersionCursor(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return null
+  const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,9}$/.test(value) ? Number(value) : NaN
+  if (!Number.isInteger(n) || n < 1) throw badQuery()
+  return n
+}
+
+function parseHistoryCursor(value: unknown): { at: number; id: string } | null {
+  if (value === undefined || value === null || value === "") return null
+  if (typeof value !== "string") throw badQuery()
+  const match = /^(\d{1,16})_([A-Za-z0-9]{1,128})$/.exec(value)
+  if (!match || !isSafeDocId(match[2])) throw badQuery()
+  return { at: Number(match[1]), id: match[2] }
+}
+
+function parseExpectedVersion(value: unknown): number {
+  const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,9}$/.test(value) ? Number(value) : NaN
+  if (!Number.isInteger(n) || n < 1) throw badBody()
+  return n
+}
+
 async function gateMatter(caller: Caller, matterId: string): Promise<Classification> {
   const decision = await checkPermission(caller, "matter.read", matterId)
   if (!decision.allow) {
-    if (decision.reason === "audit_unavailable") throw new HttpError(503, "audit_unavailable")
-    if (decision.reason === "cross-firm" || decision.reason === "clearance") throw new HttpError(404, "not_found")
+    if (decision.reason === "audit_unavailable" || decision.reason === "store-unavailable") {
+      throw new HttpError(503, "audit_unavailable")
+    }
+    if (decision.reason === "matter-deleted") throw new HttpError(403, "matter_deleted")
+    // Missing, another firm, not a member, and above the caller's clearance are the same answer.
+    if (
+      decision.reason === "cross-firm" ||
+      decision.reason === "clearance" ||
+      decision.reason === "not-member"
+    ) {
+      throw new HttpError(404, "not_found")
+    }
     throw new HttpError(403, decision.reason.replaceAll("-", "_"))
   }
   const matter = (await adminDb().collection("matters").doc(matterId).get()).data()
@@ -153,46 +190,61 @@ async function readMeta(documentId: string, firmId: string, clearance: string): 
   }
 }
 
-async function listVersions(doc: VaultDoc, clearance: string): Promise<Record<string, unknown>[]> {
-  const snap = await adminDb()
+function versionRow(doc: VaultDoc, data: DocumentData): Record<string, unknown> | null {
+  if (!acceptedVaultVersion(data, doc.firmId, doc.matterId) || typeof data.version !== "number") return null
+  return {
+    version: data.version,
+    versionId: versionDocId(doc.id, Number(data.version)),
+    mimeType: typeof data.mimeType === "string" ? safeContentType(data.mimeType) : "application/octet-stream",
+    byteSize: typeof data.byteSize === "number" ? data.byteSize : 0,
+    contentHash: typeof data.contentHash === "string" ? data.contentHash : "",
+    kind: data.kind === "annotation" ? "annotation" : "edit",
+    note: typeof data.note === "string" ? data.note : "",
+    createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
+    createdAt: millis(data.createdAt),
+  }
+}
+
+async function listVersions(
+  doc: VaultDoc,
+  clearance: string,
+  cursor: number | null
+): Promise<{ items: Record<string, unknown>[]; next: number | null }> {
+  let query = adminDb()
     .collection("document_versions")
     .where("documentId", "==", doc.id)
-    .limit(50)
-    .get()
-  const stored = snap.docs
-    .map((row) => row.data())
-    .filter(
-      (data) =>
-        data.firmId === doc.firmId &&
-        typeof data.version === "number" &&
-        clearedForLabel(clearance, data.classification)
-    )
-    .sort((a, b) => Number(a.version) - Number(b.version))
-    .map((data) => ({
-      version: data.version,
-      versionId: versionDocId(doc.id, Number(data.version)),
-      mimeType: typeof data.mimeType === "string" ? safeContentType(data.mimeType) : "application/octet-stream",
-      byteSize: typeof data.byteSize === "number" ? data.byteSize : 0,
-      contentHash: typeof data.contentHash === "string" ? data.contentHash : "",
-      kind: data.kind === "annotation" ? "annotation" : "edit",
-      note: typeof data.note === "string" ? data.note : "",
-      createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
-      createdAt: millis(data.createdAt),
-    }))
-  return [
-    {
-      version: 1,
-      versionId: null,
-      mimeType: doc.mimeType,
-      byteSize: doc.byteSize,
-      contentHash: doc.contentHash,
-      kind: "original",
-      note: "",
-      createdBy: doc.uploadedBy,
-      createdAt: null,
-    },
-    ...stored,
-  ]
+    .where("vaultAuthority", "==", VAULT_SERVER_AUTHORITY)
+    .orderBy("version", "desc")
+    .limit(VERSION_PAGE + 1)
+  if (cursor !== null) query = query.startAfter(cursor)
+  const snap = await query.get()
+  const page = snap.docs.slice(0, VERSION_PAGE)
+  const items = page.flatMap((row) => {
+    const data = row.data()
+    if (!clearedForLabel(clearance, data.classification)) return []
+    const item = versionRow(doc, data)
+    return item ? [item] : []
+  })
+  const tail = page[page.length - 1]?.data()?.version
+  const next = snap.size > VERSION_PAGE && typeof tail === "number" ? tail : null
+  if (cursor !== null) return { items, next }
+  return {
+    items: [
+      {
+        version: 1,
+        versionId: null,
+        mimeType: doc.mimeType,
+        byteSize: doc.byteSize,
+        contentHash: doc.contentHash,
+        kind: "original",
+        note: "",
+        createdBy: doc.uploadedBy,
+        createdAt: null,
+      },
+      ...items,
+    ],
+    next,
+  }
 }
 
 async function listShares(documentId: string, firmId: string, clearance: string): Promise<Record<string, unknown>[]> {
@@ -207,18 +259,39 @@ async function listShares(documentId: string, firmId: string, clearance: string)
     }))
 }
 
-async function listHistory(documentId: string, firmId: string): Promise<Record<string, unknown>[]> {
-  const snap = await adminDb().collection("audit_log").where("target", "==", `documents/${documentId}`).limit(40).get()
-  return snap.docs
-    .map((row) => row.data())
-    .filter((data) => data.firmId === firmId && typeof data.action === "string" && data.action.startsWith("vault."))
-    .map((data) => ({
-      action: data.action,
-      actorId: typeof data.actorId === "string" ? data.actorId : "",
-      decision: data.decision === "deny" ? "deny" : "allow",
-      reason: typeof data.reason === "string" ? data.reason : "",
-      occurredAt: millis(data.occurredAt),
-    }))
+async function listHistory(
+  documentId: string,
+  firmId: string,
+  clearance: string,
+  cursor: { at: number; id: string } | null
+): Promise<{ items: Record<string, unknown>[]; next: string | null }> {
+  let query = adminDb()
+    .collection("audit_log")
+    .where("target", "==", `documents/${documentId}`)
+    .orderBy("occurredAt", "desc")
+    .orderBy(FieldPath.documentId(), "desc")
+    .limit(HISTORY_PAGE + 1)
+  if (cursor) query = query.startAfter(Timestamp.fromMillis(cursor.at), cursor.id)
+  const snap = await query.get()
+  const page = snap.docs.slice(0, HISTORY_PAGE)
+  const items = page.flatMap((row) => {
+    const data = row.data()
+    if (data.firmId !== firmId || typeof data.action !== "string" || !data.action.startsWith("vault.")) return []
+    if (!clearedForLabel(clearance, data.classification)) return []
+    return [
+      {
+        action: data.action,
+        actorId: typeof data.actorId === "string" ? data.actorId : "",
+        decision: data.decision === "deny" ? "deny" : "allow",
+        reason: typeof data.reason === "string" ? data.reason : "",
+        occurredAt: millis(data.occurredAt),
+      },
+    ]
+  })
+  const last = page[page.length - 1]
+  const at = last ? millis(last.data().occurredAt) : null
+  const next = snap.size > HISTORY_PAGE && last && at !== null ? `${at}_${last.id}` : null
+  return { items, next }
 }
 
 async function textPreview(doc: VaultDoc): Promise<string | null> {
@@ -276,13 +349,17 @@ export const getVaultRecordOp: FirmOperation<Record<string, unknown>> = {
     const documentId = parseId(data.documentId, badQuery())
     audit.target = `documents/${documentId}`
     requireVaultRole(caller)
+    const versionsCursor = parseVersionCursor(data.versionsCursor)
+    const historyCursor = parseHistoryCursor(data.historyCursor)
     const { doc } = await loadDoc(caller, documentId)
     audit.classification = doc.classification
+    const head = (await adminDb().collection("document_vault_heads").doc(doc.id).get()).data()
+    const latestVersion = head && head.firmId === doc.firmId && typeof head.latest === "number" ? head.latest : 1
     const [meta, versions, shares, history, preview] = await Promise.all([
       readMeta(doc.id, caller.firmId, caller.clearanceLevel),
-      listVersions(doc, caller.clearanceLevel),
+      listVersions(doc, caller.clearanceLevel, versionsCursor),
       listShares(doc.id, caller.firmId, caller.clearanceLevel),
-      listHistory(doc.id, caller.firmId),
+      listHistory(doc.id, caller.firmId, caller.clearanceLevel, historyCursor),
       textPreview(doc),
     ])
     await audit.allow()
@@ -290,9 +367,12 @@ export const getVaultRecordOp: FirmOperation<Record<string, unknown>> = {
     return {
       document: publicDoc(doc),
       ...meta,
-      versions,
+      versions: versions.items,
+      versionsCursor: versions.next,
+      latestVersion,
       shares,
-      history,
+      history: history.items,
+      historyCursor: history.next,
       viewerKind: kind,
       textPreview: preview,
       stream: { path: "/api/d1/documents", query: { docId: doc.id, stream: "true" } },
@@ -312,7 +392,6 @@ function decodeUpload(value: unknown): Buffer {
 }
 
 const INLINE_VERSION = "inline"
-const INLINE_MAX_BYTES = 900_000
 
 function isVaultConfigurationError(err: unknown): boolean {
   return (
@@ -349,7 +428,8 @@ async function storeVersionObject(
       return { storagePath, hash }
     }
     // Production (no FUNCTIONS_EMULATOR) still refuses rather than writing the bytes beside the object store.
-    if (isVaultConfigurationError(err) && process.env.FUNCTIONS_EMULATOR === "true" && bytes.length <= INLINE_MAX_BYTES) {
+    if (isVaultConfigurationError(err) && process.env.FUNCTIONS_EMULATOR === "true") {
+      if (!inlineVersionFits(bytes.length)) throw new HttpError(413, "payload_too_large")
       return { storagePath: INLINE_VERSION, hash, inlineBase64: bytes.toString("base64") }
     }
     if (isVaultConfigurationError(err)) throw new HttpError(503, "vault_unconfigured")
@@ -365,9 +445,11 @@ export const saveVersionOp: FirmOperation<Record<string, unknown>> = {
   run: async ({ caller }, data: Data, audit) => {
     audit.firmId = caller.firmId
     const documentId = parseId(data.documentId, badBody())
+    const expectedVersion = parseExpectedVersion(data.expectedVersion)
     audit.target = `documents/${documentId}`
     requireVaultRole(caller)
     const bytes = decodeUpload(data.contentBase64)
+    if (inspectDocx(bytes) === "bomb") throw new HttpError(413, "payload_too_large")
     const claimed = typeof data.mimeType === "string" && data.mimeType.length <= 200 && !/[\r\n]/.test(data.mimeType)
       ? data.mimeType
       : undefined
@@ -382,18 +464,22 @@ export const saveVersionOp: FirmOperation<Record<string, unknown>> = {
     const saved = await adminDb().runTransaction(async (tx) => {
       const headRef = adminDb().collection("document_vault_heads").doc(documentId)
       const head = await tx.get(headRef)
-      const previous = head.exists ? head.data()?.latest : null
+      const previous = head.exists && head.data()?.firmId === caller.firmId ? head.data()?.latest : null
+      const current = typeof previous === "number" ? previous : 1
+      if (expectedVersion !== current) throw new HttpError(409, "conflict")
       const version = nextVersionNumber(typeof previous === "number" ? previous : null)
       const versionId = versionDocId(documentId, version)
       if (!isSafeDocId(versionId)) throw badBody()
       const versionRef = adminDb().collection("document_versions").doc(versionId)
       const existing = await tx.get(versionRef)
-      if (existing.exists) throw new HttpError(409, "conflict")
-      tx.create(versionRef, {
+      const forged = existing.exists && existing.data()?.vaultAuthority !== VAULT_SERVER_AUTHORITY
+      if (existing.exists && !forged) throw new HttpError(409, "conflict")
+      const versionRow = {
         firmId: caller.firmId,
         documentId,
         matterId: doc.matterId,
         classification: doc.classification,
+        vaultAuthority: VAULT_SERVER_AUTHORITY,
         version,
         storagePath: stored.storagePath,
         ...(stored.inlineBase64 ? { contentBase64: stored.inlineBase64 } : {}),
@@ -404,7 +490,9 @@ export const saveVersionOp: FirmOperation<Record<string, unknown>> = {
         note,
         createdBy: caller.uid,
         createdAt: FieldValue.serverTimestamp(),
-      })
+      }
+      if (forged) tx.set(versionRef, versionRow)
+      else tx.create(versionRef, versionRow)
       const headRow = {
         firmId: caller.firmId,
         documentId,
@@ -479,6 +567,36 @@ export const shareDocumentOp: FirmOperation<Record<string, unknown>> = {
     })
     audit.committed()
     return { shared: true, documentId, shareId, granteeId }
+  },
+}
+
+export const revokeShareOp: FirmOperation<Record<string, unknown>> = {
+  auth: "firm",
+  kind: "general",
+  action: "vault.revoke",
+  target: "documents",
+  run: async ({ caller }, data: Data, audit) => {
+    audit.firmId = caller.firmId
+    const documentId = parseId(data.documentId, badBody())
+    const granteeId = parseId(data.granteeId, badBody())
+    audit.target = `documents/${documentId}`
+    requireVaultRole(caller)
+    const { doc } = await loadDoc(caller, documentId)
+    audit.classification = doc.classification
+    const shareId = shareDocId(documentId, granteeId)
+    if (!isSafeDocId(shareId)) throw badBody()
+    await adminDb().runTransaction(async (tx) => {
+      const ref = adminDb().collection("document_shares").doc(shareId)
+      const existing = await tx.get(ref)
+      const row = existing.data()
+      if (!existing.exists || row?.firmId !== caller.firmId || row?.matterId !== doc.matterId) {
+        throw new HttpError(404, "not_found")
+      }
+      tx.delete(ref)
+      await audit.stage(tx, "allow", "ok")
+    })
+    audit.committed()
+    return { revoked: true, documentId, granteeId }
   },
 }
 

@@ -124,6 +124,7 @@ describe("route table", () => {
         "GET /api/d3/vault/getVaultRecord general",
         "GET /api/d3/vault/listMatterDocuments general",
         "POST /api/d3/vault/generateExport general",
+        "POST /api/d3/vault/revokeShare general",
         "POST /api/d3/vault/saveVersion general",
         "POST /api/d3/vault/setDocumentLabels general",
         "POST /api/d3/vault/shareDocument general",

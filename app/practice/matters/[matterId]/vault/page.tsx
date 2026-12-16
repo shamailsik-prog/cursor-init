@@ -36,6 +36,8 @@ type VaultRecord = {
   filename: string
   labels: string[]
   versions: VaultVersion[]
+  latestVersion: number
+  versionsCursor: number | null
   shares: { granteeId: string }[]
   history: { action: string; actorId: string; decision: string }[]
   textPreview: string | null
@@ -118,6 +120,8 @@ function asVaultRecord(body: unknown): VaultRecord | null {
     filename: typeof record.filename === "string" ? record.filename : "",
     labels: Array.isArray(record.labels) ? record.labels.filter((label) => typeof label === "string") : [],
     versions,
+    latestVersion: typeof record.latestVersion === "number" ? record.latestVersion : 1,
+    versionsCursor: typeof record.versionsCursor === "number" ? record.versionsCursor : null,
     shares,
     history,
     textPreview: typeof record.textPreview === "string" ? record.textPreview : null,
@@ -232,6 +236,7 @@ export default function VaultPage() {
     const contentBase64 = btoa(unescape(encodeURIComponent(note)))
     const result = await postFunction(auth, "/api/d3/vault/saveVersion", {
       documentId: record.documentId,
+      expectedVersion: record.latestVersion,
       contentBase64,
       mimeType: "text/plain",
       kind: "edit",
@@ -254,6 +259,7 @@ export default function VaultPage() {
     setBusy(true)
     const result = await postFunction(auth, "/api/d3/vault/saveVersion", {
       documentId: record.documentId,
+      expectedVersion: record.latestVersion,
       contentBase64: await fileToBase64(file),
       mimeType: file.type || "application/octet-stream",
       kind: "edit",
@@ -270,6 +276,7 @@ export default function VaultPage() {
     const contentBase64 = btoa(unescape(encodeURIComponent(JSON.stringify({ note }))))
     const result = await postFunction(auth, "/api/d3/vault/saveVersion", {
       documentId: record.documentId,
+      expectedVersion: record.latestVersion,
       contentBase64,
       mimeType: "application/json",
       kind: "annotation",
@@ -315,6 +322,37 @@ export default function VaultPage() {
     setBusy(false)
   }
 
+  async function revoke(grantee: string) {
+    if (!record) return
+    setBusy(true)
+    const result = await postFunction(auth, "/api/d3/vault/revokeShare", {
+      documentId: record.documentId,
+      granteeId: grantee,
+    })
+    setCall(result)
+    if (result.ok) await reload(record.documentId)
+    setBusy(false)
+  }
+
+  async function olderVersions() {
+    if (!record?.versionsCursor) return
+    setBusy(true)
+    const result = await getFunction(auth, "/api/d3/vault/getVaultRecord", {
+      documentId: record.documentId,
+      versionsCursor: String(record.versionsCursor),
+    })
+    setCall(result)
+    const next = result.ok ? asVaultRecord(result.body) : null
+    if (next) {
+      setRecord({
+        ...record,
+        versions: [...record.versions, ...next.versions.filter((version) => version.kind !== "original")],
+        versionsCursor: next.versionsCursor,
+      })
+    }
+    setBusy(false)
+  }
+
   const selected = record?.versions.find((version) => (versionId ? version.versionId === versionId : version.kind === "original"))
   const kind = kindOf(streamType || selected?.mimeType || record?.mimeType || "")
   const showingText = kind === "text" || kind === "docx"
@@ -346,7 +384,13 @@ export default function VaultPage() {
             {record.classification} · {record.byteSize} bytes · {record.labels.join(", ") || "no labels"} · {record.contentHash.slice(0, 12)}
           </p>
           {kind === "pdf" && blobUrl ? (
-            <iframe className="h-96 w-full border" data-testid="vault-viewer" title="Document" src={blobUrl} />
+            <iframe
+              className="h-96 w-full border"
+              data-testid="vault-viewer"
+              title="Document"
+              src={blobUrl}
+              sandbox=""
+            />
           ) : null}
           {kind === "image" && blobUrl ? <img className="max-h-96" data-testid="vault-viewer" alt="" src={blobUrl} /> : null}
           {showingText ? (
@@ -372,13 +416,18 @@ export default function VaultPage() {
           <div data-testid="vault-versions" className="flex flex-wrap gap-2">
             {record.versions.map((version) => (
               <Button
-                key={`${version.version}`}
+                key={`${version.version}-${version.kind}`}
                 type="button"
                 onClick={() => setVersionId(version.versionId)}
               >
                 {version.kind === "original" ? "Original" : `Version ${version.version}`}
               </Button>
             ))}
+            {record.versionsCursor ? (
+              <Button type="button" disabled={busy} onClick={() => void olderVersions()}>
+                Older versions
+              </Button>
+            ) : null}
           </div>
           <form className="flex flex-col gap-2" onSubmit={(event) => void saveText(event)}>
             <label className="flex flex-col gap-1 text-sm">
@@ -438,7 +487,12 @@ export default function VaultPage() {
           </form>
           <ul data-testid="vault-shares" className="text-sm">
             {record.shares.map((shareRow) => (
-              <li key={shareRow.granteeId}>{shareRow.granteeId}</li>
+              <li key={shareRow.granteeId}>
+                {shareRow.granteeId}{" "}
+                <button className="underline" type="button" disabled={busy} onClick={() => void revoke(shareRow.granteeId)}>
+                  Revoke
+                </button>
+              </li>
             ))}
           </ul>
           <ul data-testid="vault-history" className="text-sm">

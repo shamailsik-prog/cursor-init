@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
 import { docxPlainText } from "@/platform/d3/docxText"
-import { clearedForLabel, safeContentType, versionBelongsToDocument, viewerKind } from "@/platform/d3/vaultModel"
+import { acceptedVaultVersion, clearedForLabel, safeContentType, versionBelongsToDocument, viewerKind } from "@/platform/d3/vaultModel"
 import { readRuntimeDocument } from "@/platform/persistence/runtimeRepositories"
 import { parseLimit, parseCursor } from "@/platform/http/pagination"
 import { BodySchema, DOCUMENTS_SURFACE } from "./surface"
@@ -135,11 +135,11 @@ async function streamDocumentBytes(
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     const row = await readRuntimeDocument("document_versions", versionId)
-    if (!row || row.firmId !== doc.firmId || row.documentId !== doc.id) {
+    if (!row || !acceptedVaultVersion(row, doc.firmId, doc.matterId)) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     // The version's own label, not the original's. A higher label is absent, matching the rules.
-    if (!clearedForLabel(clearance, row.classification) || !isClassification(row.classification)) {
+    if (!clearedForLabel(clearance, row.classification)) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     auditLabel = row.classification
@@ -149,6 +149,11 @@ async function streamDocumentBytes(
     hash = row.contentHash
     mime = typeof row.mimeType === "string" ? row.mimeType : "application/octet-stream"
     if (row.storagePath === "inline" && typeof row.contentBase64 === "string") {
+      // Inline bytes exist only for the functions emulator. A production row with this path is refused.
+      const emulator = process.env.FUNCTIONS_EMULATOR === "true" || Boolean(process.env.FIRESTORE_EMULATOR_HOST)
+      if (!emulator) {
+        return NextResponse.json({ error: "unknown document" }, { status: 404 })
+      }
       const inline = Buffer.from(row.contentBase64, "base64")
       const actual = createHash("sha256").update(doc.firmId).update(inline).digest("hex")
       if (actual !== hash) {
