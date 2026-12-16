@@ -410,6 +410,34 @@
       ]
     },
     {
+      "collectionGroup": "contracts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "matterId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" },
+        { "fieldPath": "__name__", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "firm_templates",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" },
+        { "fieldPath": "__name__", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "firm_templates",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "clauseTypeId", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "autoconfirm_deferrals",
       "queryScope": "COLLECTION",
       "fields": [
@@ -562,6 +590,36 @@
     {
       "collectionGroup": "drafts",
       "fieldPath": "reviewChecklist",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contracts",
+      "fieldPath": "assembledBody",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contracts",
+      "fieldPath": "clauses",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_versions",
+      "fieldPath": "assembledBody",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_versions",
+      "fieldPath": "clauses",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "firm_template_versions",
+      "fieldPath": "body",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "firm_template_versions",
+      "fieldPath": "variables",
       "indexes": []
     },
     {

@@ -28,6 +28,23 @@ import { acknowledgeAlertOp, listAlertsOp, operatorAlertActionOp, resolveAlertOp
 import { committeeBrainOp, getAiUsageOp, setAiKillSwitchOp, setBudgetAlertsOp, setPlatformAiKillSwitchOp } from "../p1/ops"
 import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDraftVersionOp, saveDraftVersionOp } from "../d4/drafts"
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
+import {
+  createContractOp,
+  exportContractOp,
+  getContractOp,
+  insertClauseOp,
+  listContractTypesOp,
+  listContractsOp,
+  applyTemplateOp,
+} from "../d4/contractMaker/ops"
+import {
+  approveTemplateOp,
+  createTemplateOp,
+  deleteTemplateOp,
+  getTemplateOp,
+  listTemplatesOp,
+  updateTemplateOp,
+} from "../d4/templatesEngine/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
@@ -57,6 +74,10 @@ const PLATFORM_BRAIN = "/api/platform/brain"
 const D4_DRAFTING = "/api/d4/drafting"
 /** D4-2 intelligence (P4-10): the document-type catalogue, the citation gate and its verification report. */
 const D4_INTELLIGENCE = "/api/d4/intelligence"
+/** Module 25 Contract Maker. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_CONTRACTS = "/api/d4/contracts"
+/** Module 30 Templates Engine. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_TEMPLATES = "/api/d4/templates"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
@@ -152,6 +173,19 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_INTELLIGENCE}/getTypeProfile`, getTypeProfileOp),
   post(`${D4_INTELLIGENCE}/gateDraft`, gateDraftOp),
   get(`${D4_INTELLIGENCE}/getVerificationReport`, getVerificationReportOp),
+  post(`${D4_CONTRACTS}/createContract`, createContractOp),
+  get(`${D4_CONTRACTS}/listContractTypes`, listContractTypesOp),
+  post(`${D4_CONTRACTS}/insertClause`, insertClauseOp),
+  get(`${D4_CONTRACTS}/exportContract`, exportContractOp),
+  get(`${D4_CONTRACTS}/getContract`, getContractOp),
+  get(`${D4_CONTRACTS}/listContracts`, listContractsOp),
+  post(`${D4_TEMPLATES}/createTemplate`, createTemplateOp),
+  post(`${D4_TEMPLATES}/updateTemplate`, updateTemplateOp),
+  post(`${D4_TEMPLATES}/approveTemplate`, approveTemplateOp),
+  post(`${D4_TEMPLATES}/deleteTemplate`, deleteTemplateOp),
+  get(`${D4_TEMPLATES}/listTemplates`, listTemplatesOp),
+  get(`${D4_TEMPLATES}/getTemplate`, getTemplateOp),
+  post(`${D4_TEMPLATES}/applyTemplate`, applyTemplateOp),
   // Audit F42: a partner requests a matter's deletion, a second partner approves it; holds stop it.
   post(`${PLATFORM_RETENTION}/requestMatterDeletion`, requestMatterDeletionOp),
   post(`${PLATFORM_RETENTION}/approveMatterDeletion`, approveMatterDeletionOp),
