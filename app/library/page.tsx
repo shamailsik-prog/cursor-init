@@ -7,7 +7,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { useConsoleAuth } from "@/app/console-auth-provider"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 import { getFunction, postFunction, readCode } from "@/app/practice/calls"
 
@@ -38,8 +37,7 @@ type RelatedBody = {
 }
 
 export default function LawLibraryPage() {
-  const consoleAuth = useConsoleAuth()
-  const auth = useLawyerAuth()
+  const { auth, ready, signedIn } = useLawyerAuth()
   const [jurisdiction, setJurisdiction] = useState<string>("all")
   const [subject, setSubject] = useState<string>("all")
   const [actId, setActId] = useState<string>("all")
@@ -102,8 +100,8 @@ export default function LawLibraryPage() {
   )
 
   useEffect(() => {
-    if (consoleAuth.status === "ready" && auth.idToken) void loadBrowse()
-  }, [auth.idToken, consoleAuth.status, loadBrowse])
+    if (signedIn) void loadBrowse()
+  }, [signedIn, loadBrowse])
 
   async function bookmark(section: SectionRow) {
     if (!auth.idToken) return
@@ -123,7 +121,7 @@ export default function LawLibraryPage() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="grid gap-3 md:grid-cols-4">
-            <Select value={jurisdiction} onValueChange={setJurisdiction}>
+            <Select value={jurisdiction} onValueChange={(value) => setJurisdiction(value ?? "all")}>
               <SelectTrigger>
                 <SelectValue placeholder="Jurisdiction" />
               </SelectTrigger>
@@ -136,7 +134,7 @@ export default function LawLibraryPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={subject} onValueChange={setSubject}>
+            <Select value={subject} onValueChange={(value) => setSubject(value ?? "all")}>
               <SelectTrigger>
                 <SelectValue placeholder="Subject" />
               </SelectTrigger>
@@ -149,7 +147,7 @@ export default function LawLibraryPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={actId} onValueChange={setActId}>
+            <Select value={actId} onValueChange={(value) => setActId(value ?? "all")}>
               <SelectTrigger>
                 <SelectValue placeholder="Act" />
               </SelectTrigger>
@@ -164,7 +162,9 @@ export default function LawLibraryPage() {
             </Select>
             <Input placeholder="Search sections…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <Button type="button" disabled={busy || !auth.idToken} onClick={() => void loadBrowse()}>
+          {!ready ? <p className="text-sm text-muted-foreground">Checking session…</p> : null}
+          {ready && !signedIn ? <p className="text-sm text-muted-foreground">Sign in to browse the law library.</p> : null}
+          <Button type="button" disabled={busy || !signedIn} onClick={() => void loadBrowse()}>
             {busy ? "Loading…" : "Browse statutes"}
           </Button>
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
