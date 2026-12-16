@@ -163,4 +163,38 @@ describe.skipIf(!EMULATORS)("vault firestore rules", () => {
     await assertFails(getDoc(doc(outsider, "document_vault_meta", "doc1")))
     await assertFails(getDoc(doc(outsider, "document_shares", "share1")))
   })
+
+  it("denies a retired document's meta and share rows and still reads a live document", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "documents", "docRetired"), {
+        firmId: "firmA",
+        matterId: "m1",
+        classification: "internal",
+        deleted: true,
+      })
+      await setDoc(doc(db, "document_vault_meta", "docRetired"), {
+        firmId: "firmA",
+        matterId: "m1",
+        classification: "internal",
+        documentId: "docRetired",
+        title: "Retired caption",
+        filename: "retired.pdf",
+        labels: ["Exhibit"],
+      })
+      await setDoc(doc(db, "document_shares", "shareRetired"), {
+        firmId: "firmA",
+        matterId: "m1",
+        classification: "internal",
+        documentId: "docRetired",
+        granteeId: "partnerA",
+        grantedBy: "partnerA",
+      })
+    })
+    const partner = authed("partnerA", "firmA", "partner")
+    await assertFails(getDoc(doc(partner, "document_vault_meta", "docRetired")))
+    await assertFails(getDoc(doc(partner, "document_shares", "shareRetired")))
+    await assertSucceeds(getDoc(doc(partner, "document_vault_meta", "doc1")))
+    await assertSucceeds(getDoc(doc(partner, "document_shares", "share1")))
+  })
 })

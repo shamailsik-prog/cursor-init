@@ -542,11 +542,11 @@ async function granteeMayReceive(caller: Caller, doc: VaultDoc, granteeId: strin
   if (!VAULT_ROLES.has(String(user.role))) throw new HttpError(403, "role_not_permitted")
   if (!isKnownClassification(user.clearanceLevel)) throw new HttpError(404, "not_found")
   if (rankOf(user.clearanceLevel) < rankOf(doc.classification) || rankOf(user.clearanceLevel) < rankOf(matterLabel)) {
-    throw new HttpError(403, "clearance")
+    throw new HttpError(404, "not_found")
   }
   const memberId = `${doc.matterId}_${granteeId}`
   const member = (await adminDb().collection("matter_members").doc(memberId).get()).data()
-  if (!member || member.firmId !== caller.firmId) throw new HttpError(403, "not_member")
+  if (!member || member.firmId !== caller.firmId) throw new HttpError(404, "not_found")
 }
 
 export const shareDocumentOp: FirmOperation<Record<string, unknown>> = {
@@ -610,9 +610,21 @@ export const revokeShareOp: FirmOperation<Record<string, unknown>> = {
       }
       const grantorId = typeof row.grantedBy === "string" ? row.grantedBy : ""
       const grantor = grantorId ? (await tx.get(adminDb().collection("users").doc(grantorId))).data() : undefined
+      const membership = grantorId
+        ? (await tx.get(adminDb().collection("matter_members").doc(`${doc.matterId}_${grantorId}`))).data()
+        : undefined
       const grantorRank = VAULT_ROLE_RANK[String(grantor?.role)]
       const callerRank = VAULT_ROLE_RANK[caller.role] ?? 0
-      if (!grantor || grantorRank === undefined || callerRank < grantorRank) {
+      const grantorStillOnMatter =
+        Boolean(grantor) &&
+        grantor?.firmId === caller.firmId &&
+        Boolean(membership) &&
+        membership?.firmId === caller.firmId &&
+        membership?.matterId === doc.matterId
+      // A departed grantor (user row or matter membership gone) must not freeze the share. A partner may take it down.
+      if (!grantorStillOnMatter) {
+        if (caller.role !== "partner") throw new HttpError(403, "role_not_permitted")
+      } else if (grantorRank === undefined || callerRank < grantorRank) {
         throw new HttpError(403, "role_not_permitted")
       }
       tx.delete(ref)

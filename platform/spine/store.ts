@@ -158,8 +158,6 @@ export type AuditEntry = {
   delegatedBoundaryReconciliationStatus?: "aligned" | "diverged"
   delegatedBoundaryDivergenceReasons?: string[]
   at?: number
-  /** Download rows. A number here; the Firestore writer stores a Timestamp. */
-  occurredAt?: number
 }
 
 export type TenancyAuthBoundary = "runtime_local" | "external_session_hint"

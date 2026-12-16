@@ -78,34 +78,81 @@ function documentXmlText(xml: string): string {
   let inText = false
   let count = 0
   const parts: string[] = []
+  const push = (value: string) => {
+    if (!value || count >= VAULT_PREVIEW_CHARS) return
+    const room = VAULT_PREVIEW_CHARS - count
+    const slice = value.length > room ? value.slice(0, room) : value
+    parts.push(slice)
+    count += slice.length
+  }
   while (i < xml.length && count < VAULT_PREVIEW_CHARS) {
-    if (xml.charCodeAt(i) !== 60) {
-      if (inText) {
-        parts.push(xml[i] ?? "")
-        count += 1
+    const code = xml.charCodeAt(i)
+    if (code === 60) {
+      const close = xml.indexOf(">", i + 1)
+      if (close < 0) break
+      const raw = xml.slice(i + 1, close)
+      const closing = raw.startsWith("/")
+      const body = closing ? raw.slice(1) : raw
+      let name = ""
+      for (let c = 0; c < body.length && c < 64; c += 1) {
+        const ch = body.charCodeAt(c)
+        if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 47) break
+        name += body[c] ?? ""
       }
-      i += 1
+      if (name === "w:t") inText = !closing && !raw.endsWith("/")
+      else if (!closing && name === "w:tab") push("\t")
+      else if (!closing && (name === "w:br" || name === "w:cr")) push("\n")
+      else if (closing && name === "w:p") push("\n")
+      i = close + 1
       continue
     }
-    const close = xml.indexOf(">", i + 1)
-    if (close < 0) break
-    const raw = xml.slice(i + 1, close)
-    const closing = raw.startsWith("/")
-    const body = closing ? raw.slice(1) : raw
-    let name = ""
-    for (let c = 0; c < body.length && c < 64; c += 1) {
-      const code = body.charCodeAt(c)
-      if (code === 32 || code === 9 || code === 10 || code === 13 || code === 47) break
-      name += body[c] ?? ""
+    if (inText && code === 38) {
+      const entity = readEntity(xml, i)
+      if (entity) {
+        push(entity.value)
+        i = entity.next
+        continue
+      }
     }
-    if (name === "w:t") inText = !closing && !raw.endsWith("/")
-    else if (closing && name === "w:p") {
-      parts.push("\n")
-      count += 1
-    }
-    i = close + 1
+    if (inText) push(xml[i] ?? "")
+    i += 1
   }
   return parts.join("")
+}
+
+/** Named and numeric character references. The scan stops after a short body, so a run of '&' stays linear. */
+function readEntity(xml: string, start: number): { value: string; next: number } | null {
+  const limit = Math.min(xml.length, start + 12)
+  let end = start + 1
+  while (end < limit && xml.charCodeAt(end) !== 59) end += 1
+  if (end >= limit || xml.charCodeAt(end) !== 59) return null
+  const body = xml.slice(start + 1, end)
+  let value: string | null = null
+  if (body === "amp") value = "&"
+  else if (body === "lt") value = "<"
+  else if (body === "gt") value = ">"
+  else if (body === "quot") value = '"'
+  else if (body === "apos") value = "'"
+  else if (body.startsWith("#")) value = numericEntity(body)
+  if (value === null) return null
+  return { value, next: end + 1 }
+}
+
+function numericEntity(body: string): string | null {
+  const hex = body.charCodeAt(1) === 120 || body.charCodeAt(1) === 88
+  const digits = hex ? body.slice(2) : body.slice(1)
+  if (!digits || digits.length > 6) return null
+  for (let i = 0; i < digits.length; i += 1) {
+    const code = digits.charCodeAt(i)
+    const ok = hex
+      ? (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102)
+      : code >= 48 && code <= 57
+    if (!ok) return null
+  }
+  const point = Number.parseInt(digits, hex ? 16 : 10)
+  if (!Number.isInteger(point) || point < 0 || point > 0x10ffff) return null
+  if (point >= 0xd800 && point <= 0xdfff) return null
+  return String.fromCodePoint(point)
 }
 
 function collapseBlankLines(value: string): string {

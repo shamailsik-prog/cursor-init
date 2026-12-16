@@ -27,7 +27,6 @@ import {
   getDoc,
   runTransaction,
   serverTimestampFor,
-  timestampFromMillis,
   setDoc,
   updateDoc,
   type Firestore,
@@ -2372,9 +2371,6 @@ export function createFirestoreRepositories(db: Firestore): SpineRepositories {
         const auditId = row.id
         const payload: Record<string, unknown> = { ...row }
         if (payload.reason === undefined) delete payload.reason
-        if (payload.action === "vault.view" && typeof payload.occurredAt === "number") {
-          payload.occurredAt = timestampFromMillis(payload.occurredAt)
-        }
         const ref = doc(db, "audit_log", auditId)
         // Insert-only: never overwrite an existing audit row (setDoc alone would replace it).
         await runTransaction(db, async (tx) => {

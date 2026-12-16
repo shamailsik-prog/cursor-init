@@ -35,8 +35,20 @@ service cloud.firestore {
     function rank(c) { return {'public': 0, 'internal': 1, 'confidential': 2, 'privileged': 3, 'privileged-restricted': 4}[c]; }
     function cleared(c) { return rank(tok().clearanceLevel) >= rank(c); }
     // Vault meta and shares copy a label at write time. A later raise lives on the document.
+    function currentDocumentData(documentId) {
+      return get(/databases/$(database)/documents/documents/$(documentId)).data;
+    }
     function currentDocumentLabel(documentId) {
-      return get(/databases/$(database)/documents/documents/$(documentId)).data.classification;
+      return currentDocumentData(documentId).classification;
+    }
+    // Same signals as isRetiredDocumentRow: deleted, tombstoned, those statuses, or deletedAt.
+    function documentRetired(documentId) {
+      let row = currentDocumentData(documentId);
+      return row.get('deleted', false) == true
+        || row.get('tombstoned', false) == true
+        || row.get('status', '') == 'deleted'
+        || row.get('status', '') == 'tombstoned'
+        || row.get('deletedAt', null) != null;
     }
     function isMember(matterId) { return exists(/databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid)); }
     function firmIdUnchanged() { return request.resource.data.firmId == resource.data.firmId; }
@@ -395,6 +407,7 @@ service cloud.firestore {
       // label, not the copy on this row. Clients never write it.
       allow read: if sameFirm() && role() in ['partner', 'associate', 'clerk']
         && cleared(currentDocumentLabel(id))
+        && !documentRetired(id)
         && canAccessScope(resource.data.matterId)
         && clearedForMatterNow(resource.data.matterId, resource.data.firmId)
         && (resource.data.matterId == null || notDeleted(resource.data.matterId));
@@ -407,6 +420,7 @@ service cloud.firestore {
         && resource.data.get('documentId', '') is string
         && resource.data.get('documentId', '') != ''
         && cleared(currentDocumentLabel(resource.data.get('documentId', '')))
+        && !documentRetired(resource.data.get('documentId', ''))
         && canAccessScope(resource.data.matterId)
         && clearedForMatterNow(resource.data.matterId, resource.data.firmId)
         && (resource.data.matterId == null || notDeleted(resource.data.matterId));

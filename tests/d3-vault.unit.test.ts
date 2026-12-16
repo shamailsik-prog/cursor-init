@@ -158,6 +158,22 @@ describe("vault helpers", () => {
     expect(inspectDocx(many)).toBe("bomb")
   })
 
+  it("decodes entities and keeps tab and break marks", () => {
+    const xml = [
+      "<w:document><w:body><w:p><w:r>",
+      "<w:t>A &amp; B &lt;b&gt; A B</w:t>",
+      "<w:tab/>",
+      "<w:t>C</w:t>",
+      "<w:br/>",
+      "<w:t>D</w:t>",
+      "<w:cr/>",
+      "<w:t>E</w:t>",
+      "</w:r></w:p></w:body></w:document>",
+    ].join("")
+    expect(docxPlainText(docx(xml))).toBe("A & B <b> A B\tC\nD\nE")
+    expect(docxPlainText(docx("<w:p><w:t>&#38; &#x3C;</w:t></w:p>"))).toBe("& <")
+  })
+
   it("reads a megabyte of angle brackets in under 100ms", () => {
     const xml = "<".repeat(1024 * 1024)
     const bytes = zip([{ name: "word/document.xml", data: Buffer.from(xml), method: 0 }])
@@ -210,7 +226,12 @@ describe("document byte stream", () => {
     expect(streamedJson.mimeType).toBe("application/pdf")
     expect(JSON.stringify(streamedJson)).not.toContain("storagePath")
     expect(Buffer.from(streamedJson.contentBase64, "base64").equals(original)).toBe(true)
-    expect(store.audit.some((row) => row.action === "vault.view" && row.target === `documents/${docId}` && typeof row.occurredAt === "number")).toBe(true)
+    expect(
+      store.audit.some((row) => {
+        const occurredAt = (row as { occurredAt?: unknown }).occurredAt
+        return row.action === "vault.view" && row.target === `documents/${docId}` && typeof occurredAt === "number"
+      })
+    ).toBe(true)
 
     const sameFirm = await GET(
       new Request(`http://127.0.0.1/api/d1/documents?userId=clerk_a&docId=${docId}&stream=true`)

@@ -200,7 +200,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
         token: seeded.partner.token,
         data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: stranger.uid },
       })
-    ).rejects.toMatchObject({ status: 403, code: "not_member" })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
     await expect(
       share({
         token: seeded.partner.token,
@@ -504,6 +504,30 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
     ).rejects.toMatchObject({ status: 403, code: "role_not_permitted" })
   })
 
+  it("lets a partner revoke a grant after the grantor's member row is deleted", async () => {
+    const seeded = await seed()
+    const remaining = await mintIdToken({ firmId: seeded.firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const colleague = await mintIdToken({ firmId: seeded.firmId, role: "associate", clearanceLevel: "internal" })
+    for (const uid of [remaining.uid, colleague.uid]) {
+      await adminDb().collection("matter_members").doc(`${seeded.matterId}_${uid}`).set({
+        firmId: seeded.firmId,
+        matterId: seeded.matterId,
+        userId: uid,
+        active: true,
+      })
+    }
+    await share({
+      token: seeded.partner.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: colleague.uid },
+    })
+    await adminDb().collection("matter_members").doc(`${seeded.matterId}_${seeded.partner.uid}`).delete()
+    const revoked = await revoke({
+      token: remaining.token,
+      data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: colleague.uid },
+    })
+    expect(revoked.revoked).toBe(true)
+  })
+
   it("answers 404 when the matter is tombstoned", async () => {
     const seeded = await seed()
     await adminDb().collection("matter_tombstones").doc(seeded.matterId).set({
@@ -551,7 +575,7 @@ describe.skipIf(!EMULATORS)("document vault viewer (emulator)", () => {
         token: seeded.partner.token,
         data: { firmId: seeded.firmId, documentId: seeded.documentId, granteeId: low.uid },
       })
-    ).rejects.toMatchObject({ status: 403, code: "clearance" })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
   })
 
   it("hides a title after the document label is raised", async () => {

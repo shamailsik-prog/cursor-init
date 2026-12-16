@@ -40,6 +40,7 @@ import {
 } from "@/platform/documents/documentObjectStore"
 import type { SpineRepositories } from "@/platform/persistence/spineRepositories"
 import { summarizeOcrJobs, type OcrJobLike } from "@/services/d1-6/ocrStatus"
+import { withVaultViewOccurredAt } from "@/services/d3/vaultViewAudit"
 import { rollbackDocumentIngest, uploadDocument } from "@/services/d1-6/uploadDocument"
 import { canReadDocument, canUseLooseVault, documentBytesGone } from "@/platform/p5/documentAccess"
 
@@ -192,17 +193,21 @@ async function streamDocumentBytes(
   }
   try {
     const viewedAt = Date.now()
-    await repos.audit.append({
-      id: `vault_${randomUUID()}`,
-      firmId: doc.firmId,
-      action: "vault.view",
-      actorId: userId,
-      target: `documents/${doc.id}`,
-      classification: auditLabel,
-      reason: versionId ? "version-bytes" : "bytes",
-      at: viewedAt,
-      occurredAt: viewedAt,
-    })
+    await repos.audit.append(
+      withVaultViewOccurredAt(
+        {
+          id: `vault_${randomUUID()}`,
+          firmId: doc.firmId,
+          action: "vault.view",
+          actorId: userId,
+          target: `documents/${doc.id}`,
+          classification: auditLabel,
+          reason: versionId ? "version-bytes" : "bytes",
+          at: viewedAt,
+        },
+        resolvePersistenceMode() === "firestore" ? "firestore" : "memory"
+      )
+    )
   } catch {
     return NextResponse.json({ error: "audit unavailable" }, { status: 503 })
   }

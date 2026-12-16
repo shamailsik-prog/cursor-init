@@ -46,8 +46,8 @@
     { "path": "app/ops/operator-audit-console.tsx", "maxLines": 7338 }
   ],
   "spineCouplingBudgets": [
-    { "path": "platform/spine/store.ts", "maxLines": 6454 },
-    { "path": "platform/persistence/firestoreSpineRepositories.ts", "maxLines": 5312 },
+    { "path": "platform/spine/store.ts", "maxLines": 6452 },
+    { "path": "platform/persistence/firestoreSpineRepositories.ts", "maxLines": 5310 },
     { "path": "platform/persistence/spineRepositories.ts", "maxLines": 6407 }
   ],
   "maxGovernanceAdapterFiles": 45,
