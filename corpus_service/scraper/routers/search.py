@@ -50,12 +50,33 @@ async def landmarks(
     return await pc.list_landmarks(query_text, after, limit, timeout_ms=_timeout_ms())
 
 
+@router.get("/cases/by-citation", response_model=pc.CaseDetail)
+async def get_case_by_citation(
+    citation: str = Query(..., description="Canonical citation. Matched by normalised equality, not as a search."),
+):
+    """One published judgment. Missing is 404. Two stored rows with the same citation is 409."""
+    key = pc.exact_citation_or_422(citation)
+    detail = await pc.case_by_citation(key, timeout_ms=_timeout_ms())
+    if detail is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return detail
+
+
 @router.get("/cases/{case_id}", response_model=pc.CaseDetail)
 async def get_case(case_id: uuid.UUID):
     detail = await pc.case_detail(case_id, timeout_ms=_timeout_ms())
     if detail is None:  # missing and unpublished look the same
         raise HTTPException(status_code=404, detail="not found")
     return detail
+
+
+@router.get("/cases/{case_id}/assurance", response_model=pc.CaseAssurance)
+async def get_case_assurance(case_id: uuid.UUID):
+    """Confidence and source trust for the published text. Missing and unpublished are 404."""
+    assurance = await pc.case_assurance(case_id, timeout_ms=_timeout_ms())
+    if assurance is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return assurance
 
 
 @router.get("/cases/{case_id}/links", response_model=pc.CaseLinks)

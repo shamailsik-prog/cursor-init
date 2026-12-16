@@ -242,6 +242,26 @@ def test_landmark_and_link_sql_do_not_read_the_embedding_or_full_text():
     assert "LIMIT 21" in citing  # CITING_CAP + 1
 
 
+def test_exact_citation_sql_is_equality_and_assurance_has_no_text():
+    key = pc.exact_citation_or_422("  2099   scmr   5 ")
+    assert key == "2099 SCMR 5"
+    sql = compiled(pc.case_by_citation_stmt(key))
+    assert "citation = " in sql or "citation =" in sql
+    assert "ILIKE" not in sql and "LIKE" not in sql
+    assert "LIMIT 2" in sql
+    assert "full_text" in sql  # the detail row, so the open can return the text
+    assurance = compiled(pc.case_assurance_stmt(uuid.uuid4()))
+    assert "confidence_score" in assurance and "trust_level" in assurance
+    assert "full_text" not in assurance and "embedding" not in assurance
+    low = pc.assurance_from_values(0.10, "trusted")
+    assert low.text_caution == "low_confidence" and low.source_trust == "trusted"
+    review = pc.assurance_from_values(0.9, "review")
+    assert review.text_caution == "review" and review.source_trust == "review"
+    trusted = pc.assurance_from_values(0.9, "trusted")
+    assert trusted.text_caution == "none"
+    assert pc.assurance_from_values(0.1, "review").text_caution == "low_confidence"
+
+
 def test_detail_sql_reads_text_but_never_the_embedding():
     case_sql = compiled(pc.case_detail_stmt(uuid.uuid4()))
     statute_sql = compiled(pc.statute_detail_stmt(uuid.uuid4()))

@@ -71,6 +71,9 @@ async function readJson(base: string, path: string, query: Record<string, string
   }
   if (bytes.byteLength > MAX_BODY) throw new CorpusUnavailableError("error")
   if (response.status === 404) return { status: 404, json: null }
+  if (response.status === 400 || response.status === 422 || response.status === 409) {
+    throw new PublicCorpusRejected(response.status)
+  }
   if (!response.ok) throw new CorpusUnavailableError(response.status === 503 ? "busy" : "error")
   try {
     return { status: response.status, json: JSON.parse(new TextDecoder().decode(bytes)) as unknown }
@@ -81,6 +84,14 @@ async function readJson(base: string, path: string, query: Record<string, string
 
 export function isPublicCursor(value: string): boolean {
   return /^[A-Za-z0-9_-]{1,128}$/.test(value)
+}
+
+/** The corpus refused the query or the cursor. Callers map this to HTTP 400, never 503. */
+export class PublicCorpusRejected extends Error {
+  constructor(readonly status: 400 | 422 | 409) {
+    super("public_corpus_rejected")
+    this.name = "PublicCorpusRejected"
+  }
 }
 
 export class PublicCorpusClient {
@@ -103,11 +114,29 @@ export class PublicCorpusClient {
   }
 
   async detail(id: string): Promise<CitationDetail | null> {
-    const [one, links] = await Promise.all([
+    const [one, links, assurance] = await Promise.all([
       readJson(this.base, `cases/${id}`, {}),
       readJson(this.base, `cases/${id}/links`, {}),
+      readJson(this.base, `cases/${id}/assurance`, {}),
     ])
     if (one.status === 404) return null
-    return mapPublicDetail(one.json, links.status === 404 ? null : links.json)
+    return mapPublicDetail(one.json, links.status === 404 ? null : links.json, assurance.status === 404 ? null : assurance.json)
+  }
+
+  /** Equality on the canonical citation. 404 is a miss. Two stored rows is 409. */
+  async openCitation(citation: string): Promise<CitationDetail | null> {
+    const found = await readJson(this.base, "cases/by-citation", { citation })
+    if (found.status === 404 || found.json === null) return null
+    const record = found.json
+    const id =
+      record !== null && typeof record === "object" && !Array.isArray(record) && typeof (record as { id?: unknown }).id === "string"
+        ? (record as { id: string }).id
+        : null
+    if (id === null) throw new CorpusUnavailableError("error")
+    const [links, assurance] = await Promise.all([
+      readJson(this.base, `cases/${id}/links`, {}),
+      readJson(this.base, `cases/${id}/assurance`, {}),
+    ])
+    return mapPublicDetail(found.json, links.status === 404 ? null : links.json, assurance.status === 404 ? null : assurance.json)
   }
 }

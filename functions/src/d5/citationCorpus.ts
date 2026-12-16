@@ -21,8 +21,9 @@ import {
   type CitationTreatment,
   type LandmarkPage,
 } from "@/platform/library/citationView"
-import { isPublicCursor, PublicCorpusClient, readPublicCorpusBase } from "./publicCorpusHttp"
+import { isPublicCursor, PublicCorpusClient, PublicCorpusRejected, readPublicCorpusBase } from "./publicCorpusHttp"
 import { decodeCursor, encodeCursor } from "../d1/pagination"
+import { HttpError } from "../http/errors"
 
 export type CitationSearch = {
   q: string
@@ -37,7 +38,7 @@ export interface CitationCorpus {
   readonly source: CitationSource
   search(input: CitationSearch): Promise<CitationPage>
   get(input: CitationLookup): Promise<CitationDetail | null>
-  landmarks(input: { q: string | null; limit: number; cursor: string | null }): Promise<LandmarkPage>
+  landmarks(input: { q: string | null; reporter: CitationReporter | null; limit: number; cursor: string | null }): Promise<LandmarkPage>
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -108,6 +109,9 @@ function researchDetail(row: ResearchCitationOpen): CitationDetail {
     textAvailable: false,
     citingAvailable: false,
     statutesAvailable: false,
+    textCaution: "none",
+    confidence: null,
+    sourceTrust: null,
   }
 }
 
@@ -138,54 +142,83 @@ class ResearchCitationCorpus implements CitationCorpus {
     return row === null ? null : researchDetail(row)
   }
 
-  async landmarks(_input: { q: string | null; limit: number; cursor: string | null }): Promise<LandmarkPage> {
+  async landmarks(_input: { q: string | null; reporter: CitationReporter | null; limit: number; cursor: string | null }): Promise<LandmarkPage> {
     return { source: this.source, items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
   }
 }
 
-class PublicCitationCorpus implements CitationCorpus {
+const EMPTY_PAGE_CAP = 50
+
+function rejected(err: PublicCorpusRejected, citation: boolean): HttpError {
+  if (err.status === 409) return new HttpError(409, "citation_ambiguous")
+  if (err.status === 400) return new HttpError(400, "invalid_cursor")
+  return new HttpError(400, citation ? "invalid_citation" : "invalid_query")
+}
+
+export class PublicCitationCorpus implements CitationCorpus {
   readonly source = "public_corpus" as const
 
-  constructor(private readonly client: PublicCorpusClient) {}
+  constructor(private readonly client: Pick<PublicCorpusClient, "search" | "landmarks" | "detail" | "openCitation">) {}
 
   async search(input: CitationSearch): Promise<CitationPage> {
-    if (input.cursor !== null && !isPublicCursor(input.cursor)) {
-      decodeCursor(input.cursor)
-    }
-    let cursor = input.cursor
-    let hops = 0
-    let page = await this.client.search(input.q, input.limit, cursor)
-    let items = this.filter(page.items, input.reporter)
-    while (items.length === 0 && page.nextCursor !== null && hops < 3) {
-      hops += 1
-      cursor = page.nextCursor
-      page = await this.client.search(input.q, input.limit, cursor)
-      items = this.filter(page.items, input.reporter)
-    }
-    return { source: this.source, items: items.slice(0, input.limit), nextCursor: page.nextCursor }
+    this.checkCursor(input.cursor)
+    const page = await this.walk((cursor) => this.client.search(input.q, input.limit, cursor), input.reporter, input.limit, input.cursor, false)
+    return { source: this.source, items: page.items, nextCursor: page.nextCursor }
   }
 
   async get(input: CitationLookup): Promise<CitationDetail | null> {
     if (input.id !== undefined) {
       if (!UUID.test(input.id)) return null
-      return this.client.detail(input.id)
+      return this.call(() => this.client.detail(input.id as string), false)
     }
     if (input.citation === undefined) return null
-    let cursor: string | null = null
-    for (let hop = 0; hop < 3; hop += 1) {
-      const page = await this.client.search(input.citation, 20, cursor)
-      const hit = page.items.find((item) => item.citation === input.citation)
-      if (hit) return this.client.detail(hit.id)
-      if (page.nextCursor === null) return null
-      cursor = page.nextCursor
-    }
-    return null
+    if (input.citation.length > 200) throw new HttpError(400, "invalid_citation")
+    return this.call(() => this.client.openCitation(input.citation as string), true)
   }
 
-  async landmarks(input: { q: string | null; limit: number; cursor: string | null }): Promise<LandmarkPage> {
-    if (input.cursor !== null && !isPublicCursor(input.cursor)) decodeCursor(input.cursor)
-    const page = await this.client.landmarks(input.q, input.limit, input.cursor)
+  async landmarks(input: { q: string | null; reporter: CitationReporter | null; limit: number; cursor: string | null }): Promise<LandmarkPage> {
+    this.checkCursor(input.cursor)
+    const page = await this.walk(
+      (cursor) => this.client.landmarks(input.q, input.limit, cursor),
+      input.reporter,
+      input.limit,
+      input.cursor,
+      false
+    )
     return { source: this.source, items: page.items, nextCursor: page.nextCursor, landmarkFlag: "available" }
+  }
+
+  private checkCursor(cursor: string | null): void {
+    if (cursor !== null && !isPublicCursor(cursor)) decodeCursor(cursor)
+  }
+
+  private async call<T>(fn: () => Promise<T>, citation: boolean): Promise<T> {
+    try {
+      return await fn()
+    } catch (err) {
+      if (err instanceof PublicCorpusRejected) throw rejected(err, citation)
+      throw err
+    }
+  }
+
+  /** Walks past pages a reporter filter empties. A finished corpus returns no cursor. */
+  private async walk(
+    load: (cursor: string | null) => Promise<{ items: CitationHit[]; nextCursor: string | null }>,
+    reporter: CitationReporter | null,
+    limit: number,
+    cursor: string | null,
+    citation: boolean
+  ): Promise<{ items: CitationHit[]; nextCursor: string | null }> {
+    let page = await this.call(() => load(cursor), citation)
+    let items = this.filter(page.items, reporter)
+    let hops = 0
+    while (items.length === 0 && page.nextCursor !== null && hops < EMPTY_PAGE_CAP) {
+      hops += 1
+      page = await this.call(() => load(page.nextCursor), citation)
+      items = this.filter(page.items, reporter)
+    }
+    if (items.length === 0) return { items: [], nextCursor: hops >= EMPTY_PAGE_CAP ? page.nextCursor : null }
+    return { items: items.slice(0, limit), nextCursor: page.nextCursor }
   }
 
   private filter(items: CitationHit[], reporter: CitationReporter | null): CitationHit[] {

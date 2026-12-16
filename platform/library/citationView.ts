@@ -16,6 +16,10 @@ export type CitationTreatment = (typeof CITATION_TREATMENTS)[number]
 
 export type CitationSource = "public_corpus" | "research_reader"
 
+/** How the published text should be read. `none` is a trusted row at or above the promotion floor. */
+export type TextCaution = "none" | "low_confidence" | "review"
+export type SourceTrust = "trusted" | "review" | "unknown"
+
 export type CitationHit = {
   id: string
   citation: string
@@ -49,6 +53,10 @@ export type CitationDetail = CitationHit & {
   textAvailable: boolean
   citingAvailable: boolean
   statutesAvailable: boolean
+  /** Present on every text and treatment. A missing assurance fails closed to low_confidence. */
+  textCaution: TextCaution
+  confidence: number | null
+  sourceTrust: SourceTrust | null
 }
 
 export type CitationPage = {
@@ -193,11 +201,46 @@ function treatmentOf(isOverruled: boolean | null, overruledBy: string | null): C
   return "UNVERIFIED"
 }
 
+const PROMOTION_FLOOR = 0.5
+
+export function cautionLabel(caution: TextCaution): string | null {
+  if (caution === "low_confidence") return "Low-confidence OCR, verify against source"
+  if (caution === "review") return "Review-trust source, verify against source"
+  return null
+}
+
+/** A low-confidence or review row is never presented as Treatment OK. */
+export function presentTreatment(treatment: CitationTreatment, caution: TextCaution): CitationTreatment {
+  if (caution !== "none" && treatment === "OK") return "UNVERIFIED"
+  return treatment
+}
+
+export function presentCitation<T extends { treatment: CitationTreatment; textCaution: TextCaution }>(detail: T): T {
+  return { ...detail, treatment: presentTreatment(detail.treatment, detail.textCaution) }
+}
+
+function readAssurance(raw: unknown): { textCaution: TextCaution; confidence: number | null; sourceTrust: SourceTrust | null } {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { textCaution: "low_confidence", confidence: null, sourceTrust: null }
+  }
+  const row = raw as Record<string, unknown>
+  const confidence =
+    typeof row.confidence_score === "number" && Number.isFinite(row.confidence_score) ? row.confidence_score : null
+  const trust = row.source_trust
+  const sourceTrust: SourceTrust | null = trust === "trusted" || trust === "review" || trust === "unknown" ? trust : null
+  const flag = row.text_caution
+  let textCaution: TextCaution = flag === "none" || flag === "low_confidence" || flag === "review" ? flag : "low_confidence"
+  if (confidence !== null && confidence < PROMOTION_FLOOR) textCaution = "low_confidence"
+  else if (sourceTrust === "review" && textCaution === "none") textCaution = "review"
+  else if (sourceTrust !== "trusted" && textCaution === "none") textCaution = "low_confidence"
+  return { textCaution, confidence, sourceTrust }
+}
+
 /**
  * A published case plus its link payload. Returns null when the case itself
  * cannot be shown. Link lists that are not arrays become empty.
  */
-export function mapPublicDetail(detail: unknown, links: unknown): CitationDetail | null {
+export function mapPublicDetail(detail: unknown, links: unknown, assurance?: unknown): CitationDetail | null {
   const hit = mapPublicSummary(detail)
   if (hit === null || detail === null || typeof detail !== "object" || Array.isArray(detail)) return null
   const row = detail as Record<string, unknown>
@@ -215,6 +258,7 @@ export function mapPublicDetail(detail: unknown, links: unknown): CitationDetail
   const overruledBy = asString(row.overruled_by)
   const names = asStringList(row.judge_names, 40).items
   const decision = asString(row.decision_date)
+  const reading = readAssurance(assurance)
   return {
     ...hit,
     isOverruled: hit.isOverruled === null && overruledBy !== null ? true : hit.isOverruled,
@@ -229,11 +273,14 @@ export function mapPublicDetail(detail: unknown, links: unknown): CitationDetail
     citing,
     statutes: statutes.items.map((label) => ({ label })),
     aliases: [],
-    treatment: treatmentOf(hit.isOverruled, overruledBy),
+    treatment: presentTreatment(treatmentOf(hit.isOverruled, overruledBy), reading.textCaution),
     overruledBy,
     source: "public_corpus",
     textAvailable: true,
     citingAvailable: true,
     statutesAvailable: true,
+    textCaution: reading.textCaution,
+    confidence: reading.confidence,
+    sourceTrust: reading.sourceTrust,
   }
 }

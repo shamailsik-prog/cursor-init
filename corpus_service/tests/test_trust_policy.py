@@ -416,10 +416,10 @@ def scan_corpus_for_master_tables():
 PUBLIC_ROUTERS = ("scraper.routers.search", "scraper.routers.export")
 PUBLIC_HELPER = "scraper.public_corpus"
 PUBLIC_HELPER_API = frozenset({
-    "CasePage", "CaseDetail", "CaseLinks", "StatutePage", "StatuteDetail",
+    "CasePage", "CaseDetail", "CaseAssurance", "CaseLinks", "StatutePage", "StatuteDetail",
     "SEARCH_DEFAULT_LIMIT", "STATUTES_DEFAULT_LIMIT", "MAX_PAGE_SIZE", "CASE_CURSOR", "LANDMARK_CURSOR", "STATUTE_CURSOR",
-    "limit_param", "include_repealed_param", "query_text_or_422", "cursor_or_400",
-    "search_cases", "case_detail", "list_landmarks", "case_links", "list_statutes", "statute_detail",
+    "limit_param", "include_repealed_param", "query_text_or_422", "exact_citation_or_422", "cursor_or_400",
+    "search_cases", "case_detail", "case_by_citation", "case_assurance", "list_landmarks", "case_links", "list_statutes", "statute_detail",
     "acquire_export_slot", "export_is_truncated", "stream_export_cases", "ExportDeadlineExceeded",
 })
 _ROUTER_FORBIDDEN_MODULES = ("sqlalchemy", "scraper.models", "scraper.database", "asyncpg", "psycopg", "psycopg2",

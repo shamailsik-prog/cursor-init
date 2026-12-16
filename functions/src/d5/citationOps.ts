@@ -7,7 +7,15 @@
 import { createHash } from "node:crypto"
 import { Timestamp, type DocumentData } from "firebase-admin/firestore"
 import { clearanceCovers, higherClassification, isClassification, type Classification } from "@/platform/p1/types"
-import { visibleTo, parseReporter, parseSearchText, projectHits, type CitationDetail, type CitationHit } from "@/platform/library/citationView"
+import {
+  presentCitation,
+  visibleTo,
+  parseReporter,
+  parseSearchText,
+  projectHits,
+  type CitationDetail,
+  type CitationHit,
+} from "@/platform/library/citationView"
 import { normaliseCitation } from "@/services/d4-2/citations"
 import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
 import { adminDb } from "../admin"
@@ -18,6 +26,7 @@ import { isFirestoreDocId } from "../p5/common"
 import type { Caller } from "../p5/auth"
 import { checkPermission } from "../p5/permission"
 import { activeCitationCorpus, type CitationCorpus, type CitationLookup } from "./citationCorpus"
+import { openCitationCursor, sealCitationCursor, type CitationCursorKind } from "./citationCursor"
 
 const PINS = "citation_pins"
 const PIN_READ = 100
@@ -51,9 +60,20 @@ function lookup(data: Data): CitationLookup {
     return { id: data.id }
   }
   if (typeof data.citation !== "string") throw badQuery()
+  if (data.citation.trim().length > 200) throw new HttpError(400, "invalid_citation")
   const citation = normaliseCitation(data.citation)
-  if (citation === null) throw new HttpError(400, "invalid_citation")
+  if (citation === null || citation.length > 200) throw new HttpError(400, "invalid_citation")
   return { citation }
+}
+
+function boundCursor(kind: CitationCursorKind, q: string, reporter: string | null, token: string | null): string | null {
+  if (token === null) return null
+  return openCitationCursor(token, { kind, q, reporter: reporter ?? "" })
+}
+
+function sealPage(kind: CitationCursorKind, q: string, reporter: string | null, inner: string | null): string | null {
+  if (inner === null) return null
+  return sealCitationCursor({ kind, q, reporter: reporter ?? "", inner })
 }
 
 function optionalMatter(data: Data): string | null {
@@ -93,10 +113,15 @@ export const searchCitationsOp: FirmOperation = {
     const reporter = parseReporter(data.reporter)
     if (q === null || !reporter.ok) throw badQuery()
     const { limit, cursor } = parsePage(data)
+    const inner = boundCursor("search", q, reporter.reporter, cursor)
     await requireResearch(caller)
-    const page = await useCorpus((corpus) => corpus.search({ q, reporter: reporter.reporter, limit, cursor }))
+    const page = await useCorpus((corpus) => corpus.search({ q, reporter: reporter.reporter, limit, cursor: inner }))
     await audit.allow()
-    return { source: page.source, items: projectHits(caller.clearanceLevel, page.items), nextCursor: page.nextCursor }
+    return {
+      source: page.source,
+      items: projectHits(caller.clearanceLevel, page.items),
+      nextCursor: sealPage("search", q, reporter.reporter, page.nextCursor),
+    }
   },
 }
 
@@ -110,7 +135,7 @@ export const getCitationOp: FirmOperation = {
     audit.target = `firms/${caller.firmId}`
     const key = lookup(data)
     await requireResearch(caller)
-    const detail = await openVisible(caller, key)
+    const detail = presentCitation(await openVisible(caller, key))
     audit.target = `citations/${detail.id}`
     await audit.allow()
     return detail
@@ -127,14 +152,20 @@ export const getLandmarksOp: FirmOperation = {
     audit.target = `firms/${caller.firmId}`
     const q = data.q === undefined || data.q === "" ? null : parseSearchText(data.q)
     if (data.q !== undefined && data.q !== "" && q === null) throw badQuery()
+    const reporter = parseReporter(data.reporter)
+    if (!reporter.ok) throw badQuery()
     const { limit, cursor } = parsePage(data)
+    const query = q ?? ""
+    const inner = boundCursor("landmarks", query, reporter.reporter, cursor)
     await requireResearch(caller)
-    const page = await useCorpus((corpus) => corpus.landmarks({ q, limit, cursor }))
+    const page = await useCorpus((corpus) =>
+      corpus.landmarks({ q, reporter: reporter.reporter, limit, cursor: inner })
+    )
     await audit.allow()
     return {
       source: page.source,
       items: projectHits(caller.clearanceLevel, page.items),
-      nextCursor: page.nextCursor,
+      nextCursor: sealPage("landmarks", query, reporter.reporter, page.nextCursor),
       landmarkFlag: page.landmarkFlag,
     }
   },
@@ -150,7 +181,7 @@ export const getTreatmentOp: FirmOperation = {
     audit.target = `firms/${caller.firmId}`
     const key = lookup(data)
     await requireResearch(caller)
-    const detail = await openVisible(caller, key)
+    const detail = presentCitation(await openVisible(caller, key))
     await audit.allow()
     return {
       id: detail.id,
@@ -158,6 +189,9 @@ export const getTreatmentOp: FirmOperation = {
       treatment: detail.treatment,
       overruledBy: detail.overruledBy,
       source: detail.source,
+      textCaution: detail.textCaution,
+      confidence: detail.confidence,
+      sourceTrust: detail.sourceTrust,
     }
   },
 }

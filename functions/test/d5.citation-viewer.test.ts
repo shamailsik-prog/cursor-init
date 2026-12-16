@@ -48,6 +48,9 @@ function detail(row: CitationHit, headnotes: string): CitationDetail {
     textAvailable: true,
     citingAvailable: true,
     statutesAvailable: true,
+    textCaution: "none",
+    confidence: 0.9,
+    sourceTrust: "trusted",
   }
 }
 
@@ -66,7 +69,7 @@ const corpus: CitationCorpus = {
   async get(input: CitationLookup): Promise<CitationDetail | null> {
     return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
   },
-  async landmarks(input: { cursor: string | null }): Promise<LandmarkPage> {
+  async landmarks(input: { cursor: string | null; reporter: CitationHit["reporter"] | null }): Promise<LandmarkPage> {
     if (input.cursor === "more") {
       return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "available" }
     }
@@ -118,20 +121,33 @@ describe.skipIf(!EMULATORS)("citation viewer", () => {
     const hiddenBody = hidden.body as { items: { citation: string }[]; nextCursor: string | null }
     const hiddenItems = hiddenBody.items.map((row) => row.citation)
     expect(hiddenItems).toEqual(["2099 SCMR 1001"])
-    expect(hiddenBody.nextCursor).toBe("more")
+    expect(typeof hiddenBody.nextCursor).toBe("string")
+    const reused = await call(associate.token, firmId, "GET", "/api/d5/library/searchCitations", {
+      q: "2099 SCMR 1001",
+      cursor: hiddenBody.nextCursor ?? "",
+    })
+    expect(reused.status).toBe(400)
+    expect(reused.body).toEqual({ error: { code: "invalid_cursor" } })
     const nextPage = await call(associate.token, firmId, "GET", "/api/d5/library/searchCitations", {
       q: "2099 SCMR",
-      cursor: "more",
+      cursor: hiddenBody.nextCursor ?? "",
     })
     expect(nextPage.status).toBe(200)
     expect(nextPage.body).toEqual({ source: "public_corpus", items: [], nextCursor: null })
+    const tampered = await call(associate.token, firmId, "GET", "/api/d5/library/searchCitations", {
+      q: "2099 SCMR",
+      cursor: "more",
+    })
+    expect(tampered.status).toBe(400)
+    expect(tampered.body).toEqual({ error: { code: "invalid_cursor" } })
 
     const landmarks = await call(associate.token, firmId, "GET", "/api/d5/library/getLandmarks", { q: "2099" })
     expect(landmarks.status).toBe(200)
-    expect((landmarks.body as { nextCursor: string | null }).nextCursor).toBe("more")
+    const landmarkCursor = (landmarks.body as { nextCursor: string | null }).nextCursor
+    expect(typeof landmarkCursor).toBe("string")
     const landmarkPage = await call(associate.token, firmId, "GET", "/api/d5/library/getLandmarks", {
       q: "2099",
-      cursor: "more",
+      cursor: landmarkCursor ?? "",
     })
     expect(landmarkPage.status).toBe(200)
     expect((landmarkPage.body as { items: unknown[]; nextCursor: string | null }).items).toEqual([])
@@ -152,6 +168,58 @@ describe.skipIf(!EMULATORS)("citation viewer", () => {
     expect((listed.body as { items: unknown[] }).items).toEqual([])
     const partnerList = await call(partner.token, firmId, "GET", "/api/d5/library/listCitationPins", {})
     expect((partnerList.body as { items: { citation: string }[] }).items.map((row) => row.citation)).toEqual(["2099 SCMR 1002"])
+  })
+
+  it("does not present a low-confidence or review row as Treatment OK", async () => {
+    const low = detail(hit(PUBLIC_ID, "2099 SCMR 1001", "public"), "garbled ocr")
+    low.treatment = "OK"
+    low.textCaution = "low_confidence"
+    low.confidence = 0.1
+    low.sourceTrust = "trusted"
+    low.fullText = "garbled"
+    const review = detail(hit(SECRET_ID, "2099 SCMR 1002", "public"), "review text")
+    review.treatment = "OK"
+    review.textCaution = "review"
+    review.confidence = 0.9
+    review.sourceTrust = "review"
+    const flagged: CitationCorpus = {
+      source: "public_corpus",
+      async search() {
+        return { source: "public_corpus", items: [], nextCursor: null }
+      },
+      async get(input) {
+        if (input.id === PUBLIC_ID) return low
+        if (input.id === SECRET_ID) return review
+        return null
+      },
+      async landmarks() {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "available" }
+      },
+    }
+    setCitationCorpusForTests(flagged)
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "public" })
+    const opened = await call(partner.token, firmId, "GET", "/api/d5/library/getCitation", { id: PUBLIC_ID })
+    expect(opened.status).toBe(200)
+    expect(opened.body).toMatchObject({
+      treatment: "UNVERIFIED",
+      textCaution: "low_confidence",
+      confidence: 0.1,
+      sourceTrust: "trusted",
+      fullText: "garbled",
+    })
+    const treated = await call(partner.token, firmId, "GET", "/api/d5/library/getTreatment", { id: SECRET_ID })
+    expect(treated.status).toBe(200)
+    expect(treated.body).toMatchObject({ treatment: "UNVERIFIED", textCaution: "review", sourceTrust: "review", confidence: 0.9 })
+  })
+
+  it("refuses a citation longer than 200 characters with 400", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "public" })
+    const out = await call(partner.token, firmId, "GET", "/api/d5/library/getCitation", { citation: `2099 SCMR ${"9".repeat(250)}` })
+    expect(out.status).toBe(400)
+    expect(out.body).toEqual({ error: { code: "invalid_citation" } })
   })
 
   it("answers 503 when no corpus is configured", async () => {

@@ -77,6 +77,33 @@ describe("citation viewer clearance", () => {
     expect(detail?.casesCited).toEqual(["2099 PLD SC 1"])
     expect(detail?.statutes).toEqual([{ label: "Synthetic statute s.1" }])
     expect(detail?.textAvailable).toBe(true)
+    expect(detail?.textCaution).toBe("low_confidence")
+    expect(detail?.treatment).toBe("UNVERIFIED")
+    const trusted = mapPublicDetail(
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        citation: "2099 SCMR 1001",
+        is_overruled: false,
+        is_landmark: false,
+        full_text: "Synthetic text.",
+      },
+      { cases_cited: [], statutes_cited: [], citing: [] },
+      { confidence_score: 0.9, source_trust: "trusted", text_caution: "none" }
+    )
+    expect(trusted?.treatment).toBe("OK")
+    expect(trusted?.textCaution).toBe("none")
+    const low = mapPublicDetail(
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        citation: "2099 SCMR 1001",
+        is_overruled: false,
+        full_text: "garbled",
+      },
+      null,
+      { confidence_score: 0.1, source_trust: "trusted", text_caution: "none" }
+    )
+    expect(low?.textCaution).toBe("low_confidence")
+    expect(low?.treatment).toBe("UNVERIFIED")
     expect(mapPublicSummary({ id: "11111111-1111-4111-8111-111111111111", citation: "2099 SCMR 1001", classification: "nope" })).toBeNull()
   })
 })

@@ -38,8 +38,9 @@ Re-audit round (FAIL 7/10), spec section "Re-audit round":
   sent; one wall-clock deadline (``EXPORT_DEADLINE_SECONDS``) bounds the database reads and the
   response sends together (scraper.routers.export).
 * L5: the routers use only the public API below (``search_cases``, ``case_detail``,
-  ``list_landmarks``, ``case_links``, ``list_statutes``, ``statute_detail``, ``export_is_truncated``,
-  ``stream_export_cases``, the DTOs, the parameter checks and the export gate). Statement builders,
+  ``case_by_citation``, ``case_assurance``, ``list_landmarks``, ``case_links``, ``list_statutes``,
+  ``statute_detail``, ``export_is_truncated``, ``stream_export_cases``, the DTOs, the parameter
+  checks and the export gate). Statement builders,
   column tuples and the raw reader are internal; ``tests/test_trust_policy.py`` enforces this.
 """
 
@@ -55,7 +56,7 @@ import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date
-from typing import AsyncIterator, Callable, Final, List, Optional, Sequence, Tuple
+from typing import AsyncIterator, Callable, Final, List, Literal, Optional, Sequence, Tuple
 
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ConfigDict
@@ -67,7 +68,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from scraper import database
 from scraper.config import settings
 from scraper.models import CaseLawMaster, ScraperSource, StatutesMaster
-from scraper.trust import REVIEW, TRUSTED
+from scraper.parsers.citation_extractor import normalise_citation
+from scraper.trust import PROMOTION_MIN_CONFIDENCE, REVIEW, TRUSTED
 
 # -- contract constants (ruling 10: the API's contract, not operator settings) ---------------------
 MAX_PAGE_SIZE: Final = 100
@@ -160,6 +162,15 @@ class CasePage(_PublicDTO):
     next_cursor: Optional[str]
 
 
+class CaseAssurance(_PublicDTO):
+    """How much trust the published text deserves. This is the only public DTO that
+    carries ``confidence_score``. Case detail stays free of it."""
+
+    confidence_score: float
+    source_trust: Literal["trusted", "review", "unknown"]
+    text_caution: Literal["none", "low_confidence", "review"]
+
+
 class CaseLinks(_PublicDTO):
     """Cited authorities and statutes, and the published cases that cite this one.
 
@@ -222,6 +233,60 @@ def escape_like(value: str) -> str:
 
 def like_contains(value: str) -> str:
     return f"%{escape_like(value)}%"
+
+
+def exact_citation_or_422(raw: str) -> str:
+    """The canonical citation for an equality lookup, or 422. Not a LIKE search.
+
+    Whitespace is collapsed and the reporter is canonicalised. The result must
+    still fit the public length bound. A value this function refuses never
+    becomes a query.
+    """
+    if not isinstance(raw, str):
+        raise HTTPException(status_code=422, detail="citation must be text")
+    if any(unicodedata.category(ch) == "Cc" for ch in raw):
+        raise HTTPException(status_code=422, detail="citation must contain no control characters")
+    citation = normalise_citation(raw)
+    if not isinstance(citation, str):
+        citation = ""
+    citation = citation.strip()
+    if not MIN_QUERY_CHARS <= len(citation) <= MAX_QUERY_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"citation must be {MIN_QUERY_CHARS}-{MAX_QUERY_CHARS} characters after normalisation",
+        )
+    return citation
+
+
+def assurance_from_values(confidence: object, trust: object) -> CaseAssurance:
+    """The reading flag for one published row. Low confidence wins over a review source.
+    An unusable confidence or an unknown trust fails closed to low_confidence."""
+    usable = None
+    if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+        value = float(confidence)
+        if value == value and 0.0 <= value <= 1.0:  # NaN fails value == value
+            usable = value
+    source: Literal["trusted", "review", "unknown"]
+    if trust == TRUSTED:
+        source = "trusted"
+    elif trust == REVIEW:
+        source = "review"
+    else:
+        source = "unknown"
+    caution: Literal["none", "low_confidence", "review"]
+    if usable is None or usable < PROMOTION_MIN_CONFIDENCE:
+        caution = "low_confidence"
+    elif source == "review":
+        caution = "review"
+    elif source == "trusted":
+        caution = "none"
+    else:
+        caution = "low_confidence"
+    return CaseAssurance(
+        confidence_score=usable if usable is not None else 0.0,
+        source_trust=source,
+        text_caution=caution,
+    )
 
 
 def query_text_or_422(name: str, raw: str) -> str:
@@ -366,6 +431,36 @@ def list_statutes_stmt(
 
 def case_detail_stmt(case_id: uuid.UUID) -> Select:
     return select(*CASE_DETAIL_COLUMNS).where(CaseLawMaster.id == case_id, published_case_law())
+
+
+def case_by_citation_stmt(citation: str) -> Select:
+    """One published case whose stored citation equals ``citation``. Equality, not LIKE.
+    ``limit`` 2 so two rows are visible and the caller can refuse to guess."""
+    return (
+        select(*CASE_DETAIL_COLUMNS)
+        .where(published_case_law(), CaseLawMaster.citation == citation)
+        .limit(2)
+    )
+
+
+def case_assurance_stmt(case_id: uuid.UUID) -> Select:
+    """Confidence and source trust for one published case. No judgment text and no embedding.
+
+    The trust predicate is the join, not ``published_case_law()``. That helper is an
+    EXISTS on the same source table, and SQLAlchemy then auto-correlates the outer
+    FROM away.
+    """
+    return (
+        select(CaseLawMaster.confidence_score, ScraperSource.trust_level)
+        .select_from(CaseLawMaster)
+        .join(ScraperSource, ScraperSource.source_name == CaseLawMaster.source_site)
+        .where(
+            CaseLawMaster.id == case_id,
+            CaseLawMaster.is_promoted.is_(True),
+            ScraperSource.trust_level.in_(CASE_LAW_PUBLISHED_TRUST),
+        )
+        .limit(1)
+    )
 
 
 def landmarks_stmt(query_text: Optional[str], after: Optional[uuid.UUID], limit: int) -> Select:
@@ -591,6 +686,25 @@ async def search_cases(query_text: str, after: Optional[uuid.UUID], limit: int, 
 async def case_detail(case_id: uuid.UUID, *, timeout_ms: int) -> Optional[CaseDetail]:
     rows = await fetch_rows(case_detail_stmt(case_id), timeout_ms=timeout_ms)
     return CaseDetail.model_validate(dict(rows[0]._mapping)) if rows else None
+
+
+async def case_by_citation(citation: str, *, timeout_ms: int) -> Optional[CaseDetail]:
+    """The published case whose citation equals ``citation``, or None when there is no such row.
+    Two rows is 409: the caller must not be told the citation is missing."""
+    rows = await fetch_rows(case_by_citation_stmt(citation), timeout_ms=timeout_ms)
+    if not rows:
+        return None
+    if len(rows) > 1:
+        raise HTTPException(status_code=409, detail="ambiguous citation")
+    return CaseDetail.model_validate(dict(rows[0]._mapping))
+
+
+async def case_assurance(case_id: uuid.UUID, *, timeout_ms: int) -> Optional[CaseAssurance]:
+    rows = await fetch_rows(case_assurance_stmt(case_id), timeout_ms=timeout_ms)
+    if not rows:
+        return None
+    mapping = dict(rows[0]._mapping)
+    return assurance_from_values(mapping.get("confidence_score"), mapping.get("trust_level"))
 
 
 async def list_landmarks(

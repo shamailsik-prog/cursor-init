@@ -7,6 +7,7 @@ import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 import { CITATION_REPORTERS, type CitationDetail, type CitationHit, type CitationReporter } from "@/platform/library/citationView"
+import { CitationReading } from "@/app/practice/library/citations/reading"
 
 type PinItem = {
   id?: string
@@ -341,12 +342,7 @@ function Detail({ detail }: { detail: CitationDetail }) {
         {detail.caseTitle || "Untitled"} · {detail.court || "court not on this row"} · {detail.year ?? "year not on this row"} ·{" "}
         {detail.reporter || "reporter not on this row"} · {detail.benchType || "bench not on this row"} · {detail.classification}
       </p>
-      <p>
-        Treatment {detail.treatment}
-        {detail.overruledBy ? ` · overruled by ${detail.overruledBy}` : ""}
-        {detail.isLandmark === true ? " · landmark" : ""}
-        {detail.isLandmark === null ? " · landmark flag not on this reader" : ""}
-      </p>
+      <CitationReading detail={detail} />
       {detail.aliases.length > 0 ? <p>Also cited as {detail.aliases.join("; ")}</p> : null}
       <h3 className="font-medium">Headnotes</h3>
       {detail.textAvailable && detail.headnotes ? <p className="whitespace-pre-wrap">{detail.headnotes}</p> : null}
