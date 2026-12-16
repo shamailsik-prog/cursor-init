@@ -10,6 +10,7 @@ import {
   stagingDeletionAck,
   stagingMatterPrefix,
 } from "@/platform/documents/uploadStagingStore"
+import { COURT_OPEN_VISITS_COLLECTION, COURT_VISITS_COLLECTION, openVisitDocId } from "@/lib/court-presence/collections"
 import { adminDb } from "../admin"
 import { reachCourtOpsDeletion } from "./courtOpsDeletionReach"
 import { REGISTRY_SCOPE, bumpRegistryVersion } from "../d1/registryVersion"
@@ -372,11 +373,39 @@ async function halt(ctx: JobContext<unknown>, req: Request): Promise<void> {
 // purge
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The Firestore query for the matter's rows of a store (firm first, then the store's key). */
-function rowsQuery(store: InventoryStore, firmId: string, matterId: string) {
+/**
+ * Every query that finds the matter's rows. The key field is an equality match. Each `alsoContains`
+ * field is an array of further matter ids, so deleting the second matter still finds the row.
+ */
+function linkedQueries(store: InventoryStore, firmId: string, matterId: string) {
+  if (store.key.kind !== "field") return []
   const col = adminDb().collection(store.name)
-  if (store.key.kind === "field") return col.where("firmId", "==", firmId).where(store.key.field, "==", matterId)
-  return null
+  const queries = [col.where("firmId", "==", firmId).where(store.key.field, "==", matterId)]
+  for (const field of store.key.alsoContains ?? []) {
+    queries.push(col.where("firmId", "==", firmId).where(field, "array-contains", matterId))
+  }
+  return queries
+}
+
+type VisitSnap = { id: string; ref: FirebaseFirestore.DocumentReference; data: () => DocumentData | undefined }
+
+/**
+ * Deletes court visits and, in the same transaction, the open-visit pointer that names each one.
+ * A pointer left behind makes the next check-in and check-out fail for good.
+ */
+export async function purgeCourtVisits(tx: Transaction, snaps: readonly VisitSnap[]): Promise<void> {
+  const pointers = await Promise.all(
+    snaps.map(async (snap) => {
+      const data = snap.data()
+      if (!data || typeof data.firmId !== "string" || typeof data.advocateId !== "string" || typeof data.courtKey !== "string") return null
+      return tx.get(adminDb().collection(COURT_OPEN_VISITS_COLLECTION).doc(openVisitDocId(data.firmId, data.advocateId, data.courtKey)))
+    })
+  )
+  snaps.forEach((snap, index) => {
+    tx.delete(snap.ref)
+    const pointer = pointers[index]
+    if (pointer?.exists && pointer.get("visitId") === snap.id) tx.delete(pointer.ref)
+  })
 }
 
 /** Whether a row already carries the store's anonymised values (an anonymised row is done, never re-written). */
@@ -396,8 +425,16 @@ async function matterRows(store: InventoryStore, treatment: Treatment, firmId: s
     const snap = await adminDb().collection(store.name).doc(matterId).get()
     return pending(store, treatment, snap.data(), firmId) ? [snap as QueryDocumentSnapshot] : []
   }
-  const q = rowsQuery(store, firmId, matterId)
-  return q ? (await q.limit(limit).get()).docs : []
+  const queries = linkedQueries(store, firmId, matterId)
+  const byId = new Map<string, QueryDocumentSnapshot>()
+  for (const q of queries) {
+    const snap = await q.limit(limit).get()
+    for (const doc of snap.docs) {
+      if (!byId.has(doc.id) && pending(store, treatment, doc.data(), firmId)) byId.set(doc.id, doc)
+      if (byId.size >= limit) return [...byId.values()]
+    }
+  }
+  return [...byId.values()]
 }
 
 /** A hold read in `tx` (a read: call before the transaction's writes). */
@@ -470,7 +507,17 @@ async function purgeChunk(
     let n = 0
     let objects = 0
     let refused = 0
-    treated.forEach((snap) => {
+    const clearingPointers = store.name === COURT_VISITS_COLLECTION && treatment !== "anonymise"
+    const pointers = clearingPointers
+      ? await Promise.all(
+          treated.map(async (snap) => {
+            const data = snap.data()
+            if (!data || typeof data.firmId !== "string" || typeof data.advocateId !== "string" || typeof data.courtKey !== "string") return null
+            return tx.get(adminDb().collection(COURT_OPEN_VISITS_COLLECTION).doc(openVisitDocId(data.firmId, data.advocateId, data.courtKey)))
+          })
+        )
+      : []
+    treated.forEach((snap, index) => {
       const data = snap.data()!
       if (treatment === "anonymise") {
         tx.update(snap.ref, { ...(store.anonymise ?? {}), anonymisedBy: ctx.payload.requestId })
@@ -493,6 +540,8 @@ async function purgeChunk(
           if (kept === null) refused += 1
         }
         tx.delete(snap.ref)
+        const pointer = pointers[index]
+        if (pointer?.exists && pointer.get("visitId") === snap.id) tx.delete(pointer.ref)
       }
       n += 1
     })
@@ -1154,10 +1203,17 @@ async function acknowledge(
           })
           continue
         }
-        const left =
-          store.key.kind === "docId"
-            ? pending(store, treatment, (await tx.get(adminDb().collection(store.name).doc(req.matterId))).data(), firmId)
-            : !(await tx.get(rowsQuery(store, firmId, req.matterId)!.limit(1))).empty
+        let left = false
+        if (store.key.kind === "docId") {
+          left = pending(store, treatment, (await tx.get(adminDb().collection(store.name).doc(req.matterId))).data(), firmId)
+        } else {
+          for (const q of linkedQueries(store, firmId, req.matterId)) {
+            if (!(await tx.get(q.limit(1))).empty) {
+              left = true
+              break
+            }
+          }
+        }
         if (left) throw new JobError("purge_incomplete")
         acks.push({
           key,
@@ -1215,4 +1271,4 @@ export const retentionPurgeHandler: JobHandler<PurgePayload> = {
 }
 
 /** Exposed for the unit tests. */
-export const sagaInternals = { staticAck, parsePurge, parsePrepare, nextPart, traceIdParts, vaultPathOf, limits, documentIdsFromCommitteeOutputRow }
+export const sagaInternals = { staticAck, parsePurge, parsePrepare, nextPart, traceIdParts, vaultPathOf, limits, documentIdsFromCommitteeOutputRow, matterRows }

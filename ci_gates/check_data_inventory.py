@@ -659,6 +659,14 @@ def check_inventory(root: Path, inventory: dict, policy: dict) -> list[Finding]:
         kk = key["kind"]
         if kk == "field" and not (isinstance(key.get("field"), str) and re.match(r"^[A-Za-z][A-Za-z0-9_.]*$", key["field"])):
             out.append(_fail("inventory", f"{label}: key.field is required"))
+        also = key.get("alsoContains")
+        if also is not None and (
+            kk != "field"
+            or not isinstance(also, list)
+            or not also
+            or any(not isinstance(item, str) or not re.match(r"^[A-Za-z][A-Za-z0-9_.]*$", item) for item in also)
+        ):
+            out.append(_fail("inventory", f"{label}: key.alsoContains must list field names"))
         if kk == "ttl" and not (isinstance(key.get("windowHours"), int) and key["windowHours"] > 0):
             out.append(_fail("inventory", f"{label}: key.windowHours must be a positive integer"))
         if kk == "objects":

@@ -11,6 +11,7 @@ import {
   COURT_PRESENCE_EVENTS_COLLECTION,
   COURT_PRESENCE_TRANSPORT,
   COURT_VISITS_COLLECTION,
+  openVisitDocId,
 } from "@/lib/court-presence/collections"
 import { evaluateFence, type FencePolicy } from "@/lib/court-presence/geo"
 import { applyCorrections, calendarOf, coverageOf, visitsFromLogs, type AppearanceFact, type AttendanceFact } from "@/lib/court-presence/report"
@@ -34,6 +35,17 @@ import { requirePermission } from "../../p5/permission"
 const CLASSIFICATION = "internal"
 const MAX_RANGE_DAYS = 62
 const MAX_ROWS = 500
+
+/** Tests lower the page size. Production always uses MAX_ROWS. */
+export const courtPresenceTestSeam: { maxRows?: number } = {}
+
+function rowLimit(): number {
+  if (process.env.NODE_ENV !== "production") {
+    const n = courtPresenceTestSeam.maxRows
+    if (typeof n === "number" && Number.isInteger(n) && n > 0 && n <= MAX_ROWS) return n
+  }
+  return MAX_ROWS
+}
 const MAX_MATTERS = 20
 const MIN_RADIUS_M = 25
 const MAX_RADIUS_M = 5_000
@@ -87,6 +99,17 @@ function policyOf(value: unknown): FencePolicy {
   if (value === undefined || value === "reject") return "reject"
   if (value === "flag") return "flag"
   throw bad()
+}
+
+function linkedMatterIds(row: DocumentData): string[] {
+  const ids: string[] = []
+  if (typeof row.matterId === "string" && row.matterId !== "") ids.push(row.matterId)
+  if (Array.isArray(row.casesAttended)) {
+    for (const item of row.casesAttended) {
+      if (typeof item === "string" && item !== "" && !ids.includes(item)) ids.push(item)
+    }
+  }
+  return ids
 }
 
 function matterIdsOf(value: unknown): string[] {
@@ -281,6 +304,7 @@ function logDoc(input: {
   distanceMeters: number | null
   accuracyMeters: number | null
   reason: string | null
+  durationStatus?: "auto_closed"
   correctsLogId: string | null
   correctedAt: Timestamp | null
   note: string | null
@@ -307,6 +331,7 @@ function logDoc(input: {
     distanceMeters: input.distanceMeters,
     accuracyMeters: input.accuracyMeters,
     reason: input.reason,
+    ...(input.durationStatus ? { durationStatus: input.durationStatus } : {}),
     correctsLogId: input.correctsLogId,
     correctedAt: input.correctedAt,
     note: input.note,
@@ -339,6 +364,7 @@ function factOf(id: string, row: DocumentData): AttendanceFact {
     flagged: row.flagged === true,
     correctsLogId: typeof row.correctsLogId === "string" ? row.correctsLogId : null,
     correctedAtMs: corrected,
+    unknownDuration: row.reason === "open_visit_expired" || row.durationStatus === "auto_closed",
   }
 }
 
@@ -369,6 +395,7 @@ function visitView(row: ReturnType<typeof visitsFromLogs>[number]) {
     inTime: row.inMs === null ? null : iso(row.inMs),
     outTime: row.outMs === null ? null : iso(row.outMs),
     durationMins: row.durationMins,
+    durationStatus: row.durationStatus,
     source: row.source,
     flagged: row.flagged,
     casesAttended: row.casesAttended,
@@ -507,7 +534,7 @@ function mergeFacts(groups: readonly (readonly AttendanceFact[])[]): AttendanceF
 }
 
 function openId(firmId: string, advocateId: string, courtKey: string): string {
-  return `${firmId}__${advocateId}__${courtKey}`
+  return openVisitDocId(firmId, advocateId, courtKey)
 }
 
 function fenceId(firmId: string, courtKey: string): string {
@@ -732,7 +759,7 @@ async function appearancesInRange(firmId: string, start: Timestamp, end: Timesta
     .where("scheduledAt", ">=", start)
     .where("scheduledAt", "<", end)
     .orderBy("scheduledAt", "asc")
-    .limit(MAX_ROWS)
+    .limit(rowLimit())
     .get()
   return snap.docs.map((doc) => appearanceFact(doc.id, doc.data()))
 }
@@ -748,9 +775,11 @@ export const listAppearancesOp: FirmOperation = {
     audit.target = COURT_APPEARANCES_COLLECTION
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
-    const items = await visibleAppearances(caller, await appearancesInRange(caller.firmId, range.start, range.end))
+    const loaded = await appearancesInRange(caller.firmId, range.start, range.end)
+    const truncated = loaded.length >= rowLimit()
+    const items = await visibleAppearances(caller, loaded)
     await audit.allow()
-    return { from: range.from, to: range.to, days: calendarOf(items), truncated: items.length >= MAX_ROWS }
+    return { from: range.from, to: range.to, days: calendarOf(items), truncated }
   },
 }
 
@@ -765,9 +794,11 @@ export const getCoverageStatsOp: FirmOperation = {
     audit.target = COURT_APPEARANCES_COLLECTION
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
-    const items = await visibleAppearances(caller, await appearancesInRange(caller.firmId, range.start, range.end))
+    const loaded = await appearancesInRange(caller.firmId, range.start, range.end)
+    const truncated = loaded.length >= rowLimit()
+    const items = await visibleAppearances(caller, loaded)
     await audit.allow()
-    return { from: range.from, to: range.to, ...coverageOf(items), truncated: items.length >= MAX_ROWS }
+    return { from: range.from, to: range.to, ...coverageOf(items), truncated }
   },
 }
 
@@ -784,13 +815,14 @@ function stageLocation(
   at: Timestamp,
   point: { lat: number; lng: number; accuracyMeters: number },
   kind: Move,
-  matterId: string | null
+  matterIds: readonly string[]
 ) {
   tx.create(col(COURT_ATTENDANCE_LOCATIONS_COLLECTION).doc(logId), {
     firmId,
     logId,
     kind,
-    matterId,
+    matterId: matterIds[0] ?? null,
+    matterIds: [...matterIds],
     lat: point.lat,
     lng: point.lng,
     accuracyMeters: point.accuracyMeters,
@@ -847,24 +879,32 @@ export const checkInOp: FirmOperation = {
       let expiredVisitId: string | null = null
       let expiredIn: Timestamp | null = null
       let expiredCases: string[] = []
-      if (decision.disposition !== "rejected" && open.exists) {
+      // A pointer whose visit is gone, or already closed, is replaced. tx.create would fail on the existing doc.
+      const replacePointer = decision.disposition !== "rejected" && open.exists
+      if (replacePointer) {
         const oldVisitId = open.get("visitId")
         const oldRef = typeof oldVisitId === "string" ? col(COURT_VISITS_COLLECTION).doc(oldVisitId) : null
         const oldVisit = oldRef ? (await tx.get(oldRef)).data() : undefined
-        const inMs = oldVisit?.inTime instanceof Timestamp ? oldVisit.inTime.toMillis() : null
-        if (inMs === null || atMs - inMs < OPEN_VISIT_MAX_MS) throw new HttpError(409, "already_checked_in")
-        expiredVisitId = oldVisitId as string
-        expiredIn = oldVisit?.inTime as Timestamp
-        expiredCases = Array.isArray(oldVisit?.casesAttended)
-          ? oldVisit.casesAttended.filter((item: unknown): item is string => typeof item === "string")
-          : []
+        // The visit was purged and the pointer was left behind. The advocate is not checked in.
+        if (!oldVisit || oldVisit.firmId !== caller.firmId || oldVisit.outTime) {
+          expiredVisitId = null
+        } else {
+          const inMs = oldVisit.inTime instanceof Timestamp ? oldVisit.inTime.toMillis() : null
+          if (inMs === null || atMs - inMs < OPEN_VISIT_MAX_MS) throw new HttpError(409, "already_checked_in")
+          expiredVisitId = oldVisitId as string
+          expiredIn = oldVisit.inTime as Timestamp
+          expiredCases = Array.isArray(oldVisit.casesAttended)
+            ? oldVisit.casesAttended.filter((item: unknown): item is string => typeof item === "string")
+            : []
+        }
       }
       const reason = decision.code ?? "ok"
       if (decision.disposition === "rejected") await audit.stage(tx, "deny", reason, { effect: true })
       else await audit.stage(tx, "allow", reason, { effect: true })
       if (expiredVisitId && expiredIn) {
-        const expiryMs = expiredIn.toMillis() + OPEN_VISIT_MAX_MS
-        const expiryAt = Timestamp.fromMillis(expiryMs)
+        // The close is noticed now. The duration was not measured, so it is not recorded as 18 hours.
+        const expiryMs = atMs
+        const expiryAt = at
         const expiryLogId = randomUUID()
         tx.create(
           col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(expiryLogId),
@@ -887,6 +927,7 @@ export const checkInOp: FirmOperation = {
             distanceMeters: null,
             accuracyMeters: null,
             reason: "open_visit_expired",
+            durationStatus: "auto_closed",
             correctsLogId: null,
             correctedAt: null,
             note: null,
@@ -896,7 +937,8 @@ export const checkInOp: FirmOperation = {
         )
         tx.update(col(COURT_VISITS_COLLECTION).doc(expiredVisitId), {
           outTime: expiryAt,
-          durationMins: durationMins(expiredIn.toMillis(), expiryMs),
+          durationMins: null,
+          durationStatus: "auto_closed",
           checkOutLogId: expiryLogId,
           flagged: true,
         })
@@ -930,7 +972,7 @@ export const checkInOp: FirmOperation = {
         })
       )
       if (decision.disposition !== "rejected" && decision.location) {
-        stageLocation(tx, logId, caller.firmId, at, decision.location, "check_in", matterId)
+        stageLocation(tx, logId, caller.firmId, at, decision.location, "check_in", matterIds)
       }
       if (visitId) {
         tx.create(col(COURT_VISITS_COLLECTION).doc(visitId), {
@@ -960,7 +1002,7 @@ export const checkInOp: FirmOperation = {
           visitId,
           classification: CLASSIFICATION,
         }
-        if (expiredVisitId) tx.set(pointer, pointerRow)
+        if (replacePointer) tx.set(pointer, pointerRow)
         else tx.create(pointer, pointerRow)
         stageEvent(tx, caller.firmId, "court.checkin", at, {
           advocateId: advocate.advocateId,
@@ -1010,16 +1052,23 @@ export const checkOutOp: FirmOperation = {
     const closed = await adminDb().runTransaction(async (tx) => {
       const pointer = await tx.get(pointerRef)
       const visitId = pointer.data()?.visitId
-      if (decision.disposition !== "rejected" && (typeof visitId !== "string" || pointer.data()?.firmId !== caller.firmId)) {
-        throw new HttpError(409, "not_checked_in")
-      }
       const visitRef = typeof visitId === "string" ? col(COURT_VISITS_COLLECTION).doc(visitId) : null
       const visit = visitRef ? (await tx.get(visitRef)).data() : undefined
-      if (decision.disposition !== "rejected" && (!visit || visit.firmId !== caller.firmId || visit.outTime)) {
+      const openVisit = Boolean(visit && visit.firmId === caller.firmId && !visit.outTime && pointer.data()?.firmId === caller.firmId)
+      if (decision.disposition !== "rejected" && !openVisit) {
+        // The pointer names a visit that is gone or already closed. Clear it, then refuse the check-out.
+        if (pointer.exists) {
+          tx.delete(pointerRef)
+          await audit.stage(tx, "deny", "not_checked_in", { effect: true })
+          return { missing: true as const }
+        }
         throw new HttpError(409, "not_checked_in")
       }
       const inMs = visit?.inTime instanceof Timestamp ? visit.inTime.toMillis() : atMs
       if (decision.disposition !== "rejected" && atMs < inMs) throw new HttpError(422, "time_order")
+      const late = decision.disposition !== "rejected" && atMs - inMs > OPEN_VISIT_MAX_MS
+      const flagged = decision.flagged || late
+      const disposition = decision.disposition === "accepted" && late ? "flagged" : decision.disposition
       const mins = durationMins(inMs, atMs)
       const cases = matterIds.length > 0 ? matterIds : Array.isArray(visit?.casesAttended) ? (visit.casesAttended as string[]) : []
       if (decision.disposition === "rejected") await audit.stage(tx, "deny", decision.code ?? "ok", { effect: true })
@@ -1038,8 +1087,8 @@ export const checkOutOp: FirmOperation = {
           casesAttended: cases,
           kind: "check_out",
           source: decision.source,
-          disposition: decision.disposition,
-          flagged: decision.flagged,
+          disposition,
+          flagged,
           at,
           dayKey: pktDayKey(atMs),
           distanceMeters: decision.distanceMeters,
@@ -1053,14 +1102,15 @@ export const checkOutOp: FirmOperation = {
         })
       )
       if (decision.disposition !== "rejected" && decision.location) {
-        stageLocation(tx, logId, caller.firmId, at, decision.location, "check_out", cases[0] ?? null)
+        stageLocation(tx, logId, caller.firmId, at, decision.location, "check_out", cases)
       }
       if (decision.disposition !== "rejected" && visitRef) {
         tx.update(visitRef, {
           outTime: at,
           durationMins: mins,
+          durationStatus: "known",
           checkOutLogId: logId,
-          flagged: visit?.flagged === true || decision.flagged,
+          flagged: visit?.flagged === true || flagged,
           casesAttended: cases,
           matterId: cases[0] ?? visit?.matterId ?? null,
         })
@@ -1074,9 +1124,17 @@ export const checkOutOp: FirmOperation = {
           casesAttended: cases,
         })
       }
-      return { visitId: decision.disposition === "rejected" ? null : (visitId as string), durationMins: mins, cases }
+      return {
+        missing: false as const,
+        visitId: decision.disposition === "rejected" ? null : (visitId as string),
+        durationMins: mins,
+        cases,
+        flagged,
+        disposition,
+      }
     })
     audit.committed()
+    if (closed.missing) throw new HttpError(409, "not_checked_in")
     if (decision.code) throw new HttpError(422, decision.code)
     return {
       visitId: closed.visitId,
@@ -1085,8 +1143,8 @@ export const checkOutOp: FirmOperation = {
       courtKey,
       outTime: iso(atMs),
       durationMins: closed.durationMins,
-      disposition: decision.disposition,
-      flagged: decision.flagged,
+      disposition: closed.disposition,
+      flagged: closed.flagged,
       source: decision.source,
       casesAttended: closed.cases,
     }
@@ -1111,9 +1169,13 @@ export const correctAttendanceOp: FirmOperation = {
       if (ms > nowOf(session)) throw new HttpError(422, "corrected_at_in_future")
       correctedAt = Timestamp.fromMillis(ms)
     }
-    await requirePermission(caller, "court.attendance.correct")
     const originalLogId = data.logId
     const originalRef = col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(originalLogId)
+    const preview = (await originalRef.get()).data()
+    if (!preview || preview.firmId !== caller.firmId) throw notFound()
+    const linked = linkedMatterIds(preview)
+    if (linked.length === 0) await requirePermission(caller, "court.attendance.correct")
+    else for (const matterId of linked) await requirePermission(caller, "court.attendance.correct", matterId)
     const logId = randomUUID()
     audit.target = `${COURT_ATTENDANCE_LOGS_COLLECTION}/${logId}`
     const at = Timestamp.fromMillis(nowOf(session))
@@ -1207,6 +1269,7 @@ export const getVisitReportOp: FirmOperation = {
       inTime: inMs === null ? null : iso(inMs),
       outTime: outMs === null ? null : iso(outMs),
       durationMins: typeof visit.durationMins === "number" ? visit.durationMins : null,
+      durationStatus: visit.durationStatus === "auto_closed" ? "auto_closed" : outMs === null ? null : "known",
       source: visit.source === "manual" ? "manual" : "geofence",
       checkOutSource: null,
       flagged: visit.flagged === true,

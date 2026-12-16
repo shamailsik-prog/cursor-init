@@ -215,8 +215,9 @@ const ALERT_ROLES: Record<AlertAction, readonly string[]> = {
  * Court presence (module 41) and the time-log (L2.1). Firm staff, never a client.
  * `court.appearance.write` is matter-level. `court.appearance.read` and `court.attendance.write`
  * are matter-level when a matter is named and firm-level otherwise (the diary and a court visit
- * that is not tied to a matter). Geofence configuration is partner-only. A correction is a new
- * attendance row, partner-only.
+ * that is not tied to a matter). A correction is partner-only, and matter-level when the log
+ * names a matter: membership and clearance, the same wall as a check-in. Geofence configuration
+ * is partner-only.
  */
 export const COURT_ACTIONS = [
   "court.appearance.write",
@@ -244,7 +245,11 @@ const COURT_ROLES: Record<CourtAction, readonly string[]> = {
   "court.geofence.manage": ["partner"],
 }
 const COURT_MATTER_ALWAYS: ReadonlySet<string> = new Set(["court.appearance.write"])
-const COURT_MATTER_WHEN_NAMED: ReadonlySet<string> = new Set(["court.appearance.read", "court.attendance.write"])
+const COURT_MATTER_WHEN_NAMED: ReadonlySet<string> = new Set([
+  "court.appearance.read",
+  "court.attendance.write",
+  "court.attendance.correct",
+])
 
 /**
  * P1 AI gateway (Phase 3d, P3-70, P3-71, P3-66): make a committee-brain call on a matter (`ai.call`:

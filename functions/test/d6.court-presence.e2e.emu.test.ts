@@ -1,6 +1,10 @@
 import { Timestamp } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
+import { OPEN_VISIT_MAX_MS } from "@/lib/court-presence/time"
 import { adminDb } from "../src/admin"
+import { courtPresenceTestSeam } from "../src/d6/courtPresence/ops"
+import { inventory } from "../src/retention/config"
+import { purgeCourtVisits, sagaInternals } from "../src/retention/saga"
 import { viaApi } from "./api"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 
@@ -56,7 +60,7 @@ const point = (extra: Record<string, unknown> = {}) => ({
 })
 
 describe.skipIf(!EMULATORS)("court presence over the emulators", () => {
-  it("records a fenced visit, rejects an out-of-fence fix, and keeps the log append-only", async () => {
+  it("records a fenced visit, rejects an out-of-fence fix, and audits the refusal as deny", async () => {
     const firmId = uniq("firm")
     await adminDb().collection("firms").doc(firmId).set({ name: "Presence", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
     const matterId = uniq("matter")
@@ -96,7 +100,8 @@ describe.skipIf(!EMULATORS)("court presence over the emulators", () => {
       status: 422,
       code: "outside_geofence",
     })
-    const rejected = (await adminDb().collection("court_attendance_logs").where("firmId", "==", firmId).get()).docs.map((doc) => doc.data())
+    const rejectedDocs = (await adminDb().collection("court_attendance_logs").where("firmId", "==", firmId).get()).docs
+    const rejected = rejectedDocs.map((doc) => doc.data())
     expect(rejected).toHaveLength(1)
     expect(rejected[0]).toMatchObject({ disposition: "rejected", visitId: null, immutable: true, reason: "outside_geofence", accuracyMeters: 10 })
     expect(typeof rejected[0].distanceMeters).toBe("number")
@@ -105,6 +110,8 @@ describe.skipIf(!EMULATORS)("court presence over the emulators", () => {
     expect(rejected[0]).not.toHaveProperty("consent")
     expect((await adminDb().collection("court_attendance_locations").where("firmId", "==", firmId).get()).size).toBe(0)
     expect((await adminDb().collection("court_visits").where("firmId", "==", firmId).get()).size).toBe(0)
+    const refusal = await adminDb().collection("audit_log").where("target", "==", `court_attendance_logs/${rejectedDocs[0].id}`).get()
+    expect(refusal.docs.map((doc) => doc.get("decision"))).toEqual(["deny"])
 
     await expect(send(checkIn, firmId, partner, point({ courtKey: "city-courts", accuracyMeters: 80 }))).rejects.toMatchObject({
       status: 422,
@@ -409,7 +416,7 @@ describe.skipIf(!EMULATORS)("court presence over the emulators", () => {
     expect(left.durationMins).toBe(3 * 24 * 60)
   }, 60_000)
 
-  it("lets a new check-in proceed after an open visit expires", async () => {
+  it("M14: a new check-in closes an expired visit with an unknown duration", async () => {
     const firmId = uniq("firm")
     await adminDb().collection("firms").doc(firmId).set({ name: "Expire", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
     const partner = await mintIdToken(claims(firmId, "partner"))
@@ -423,11 +430,171 @@ describe.skipIf(!EMULATORS)("court presence over the emulators", () => {
     const closed = (await adminDb().collection("court_visits").doc(first.visitId).get()).data()
     expect(closed?.outTime).toBeTruthy()
     expect(closed?.flagged).toBe(true)
+    expect(closed?.durationMins).toBeNull()
+    expect(closed?.durationStatus).toBe("auto_closed")
+    const day = await send(report, firmId, partner, { date: "2026-07-07" })
+    const closedRow = day.rows.flatMap((row) => row.visits).find((visitRow) => visitRow.visitId === first.visitId)
+    expect(closedRow).toMatchObject({ durationMins: null, durationStatus: "auto_closed" })
+    expect(closedRow?.durationMins).not.toBe(18 * 60)
     const expiry = (await adminDb().collection("court_attendance_logs").where("firmId", "==", firmId).get()).docs
       .map((doc) => doc.data())
       .find((row) => row.reason === "open_visit_expired")
     expect(expiry).toMatchObject({ kind: "check_out", disposition: "flagged", visitId: first.visitId })
     expect(expiry).not.toHaveProperty("lat")
     expect(expiry).not.toHaveProperty("consent")
+  }, 60_000)
+
+  it("M3b M4 M4b: a missing visit does not lock check-in, and a purge clears the pointer for every linked matter", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Pointer", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const matterA = uniq("matter")
+    const matterB = uniq("matter")
+    for (const matterId of [matterA, matterB]) {
+      await adminDb().collection("matters").doc(matterId).set({ firmId, classification: "internal", title: "Synthetic", stage: "pre_filing", status: "open" })
+    }
+    const partner = await mintIdToken(claims(firmId, "partner"))
+    await adminDb().collection("users").doc(partner.uid).set({ initials: "SS" }, { merge: true })
+    for (const matterId of [matterA, matterB]) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${partner.uid}`).set({ firmId, matterId, userId: partner.uid })
+    }
+    await send(upsert, firmId, partner, fenceBody("city-courts"))
+    nowMs = IN
+    const arrived = await send(checkIn, firmId, partner, point({ courtKey: "city-courts", matterIds: [matterA, matterB] }))
+    const pointerId = `${firmId}__${partner.uid}__city-courts`
+    await adminDb().collection("court_visits").doc(arrived.visitId).delete()
+    expect((await adminDb().collection("court_open_visits").doc(pointerId).get()).exists).toBe(true)
+    const healed = await send(checkIn, firmId, partner, point({ courtKey: "city-courts", matterIds: [matterA] }))
+    expect(healed.visitId).not.toBe(arrived.visitId)
+    expect((await adminDb().collection("court_open_visits").doc(pointerId).get()).get("visitId")).toBe(healed.visitId)
+
+    await adminDb().runTransaction(async (tx) => {
+      const snap = await tx.get(adminDb().collection("court_visits").doc(healed.visitId))
+      await purgeCourtVisits(tx, [snap])
+    })
+    expect((await adminDb().collection("court_visits").doc(healed.visitId).get()).exists).toBe(false)
+    expect((await adminDb().collection("court_open_visits").doc(pointerId).get()).exists).toBe(false)
+    nowMs = IN + 120_000
+    const again = await send(checkIn, firmId, partner, point({ courtKey: "city-courts", matterIds: [matterB] }))
+    expect(again.visitId).toEqual(expect.any(String))
+
+    const visitStore = inventory().stores.find((store) => store.name === "court_visits")
+    const locationStore = inventory().stores.find((store) => store.name === "court_attendance_locations")
+    expect(visitStore && locationStore).toBeTruthy()
+    const bySecond = await sagaInternals.matterRows(visitStore!, "purge", firmId, matterB, 10)
+    expect(bySecond.map((doc) => doc.id)).toContain(again.visitId)
+    const fixes = await sagaInternals.matterRows(locationStore!, "purge", firmId, matterB, 10)
+    expect(fixes.length).toBeGreaterThan(0)
+    expect(fixes.every((doc) => (doc.get("matterIds") as string[]).includes(matterB))).toBe(true)
+  }, 60_000)
+
+  it("M13: a check-out past 18 hours is flagged and one at the boundary is not", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Late", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const partner = await mintIdToken(claims(firmId, "partner"))
+    await adminDb().collection("users").doc(partner.uid).set({ initials: "SS" }, { merge: true })
+    await send(upsert, firmId, partner, fenceBody("city-courts"))
+    await send(upsert, firmId, partner, fenceBody("high-court", { name: "High Court" }))
+    nowMs = IN
+    await send(checkIn, firmId, partner, point({ courtKey: "city-courts" }))
+    await send(checkIn, firmId, partner, point({ courtKey: "high-court" }))
+    nowMs = IN + OPEN_VISIT_MAX_MS
+    const exact = await send(checkOut, firmId, partner, point({ courtKey: "city-courts" }))
+    expect(exact.flagged).toBe(false)
+    expect(exact.durationMins).toBe(18 * 60)
+    nowMs = IN + OPEN_VISIT_MAX_MS + 1
+    const late = await send(checkOut, firmId, partner, point({ courtKey: "high-court" }))
+    expect(late.flagged).toBe(true)
+    expect(late.durationMins).toBe(18 * 60)
+  }, 60_000)
+
+  it("S2 S3 N16 allow-on-refusal: a refused check-out stays open and the audit decision is deny", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Refuse", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const partner = await mintIdToken(claims(firmId, "partner"))
+    await adminDb().collection("users").doc(partner.uid).set({ initials: "SS" }, { merge: true })
+    await send(upsert, firmId, partner, fenceBody("city-courts"))
+    nowMs = IN
+    const arrived = await send(checkIn, firmId, partner, point({ courtKey: "city-courts" }))
+    nowMs = OUT
+    await expect(send(checkOut, firmId, partner, point({ courtKey: "city-courts", lat: 24.87 }))).rejects.toMatchObject({
+      status: 422,
+      code: "outside_geofence",
+    })
+    const visit = (await adminDb().collection("court_visits").doc(arrived.visitId).get()).data()
+    expect(visit?.outTime ?? null).toBeNull()
+    expect((await adminDb().collection("court_open_visits").doc(`${firmId}__${partner.uid}__city-courts`).get()).exists).toBe(true)
+    const refused = (await adminDb().collection("court_attendance_logs").where("firmId", "==", firmId).get()).docs.filter((doc) => doc.get("kind") === "check_out")
+    expect(refused).toHaveLength(1)
+    expect(refused[0].data()).not.toHaveProperty("consent")
+    const audit = await adminDb().collection("audit_log").where("target", "==", `court_attendance_logs/${refused[0].id}`).get()
+    expect(audit.docs.map((doc) => doc.get("decision"))).toEqual(["deny"])
+  }, 60_000)
+
+  it("M26 N12: a non-member and an under-cleared partner cannot correct a matter log", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Correct", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const matterId = uniq("matter")
+    await adminDb().collection("matters").doc(matterId).set({
+      firmId,
+      classification: "privileged-restricted",
+      title: "Sealed",
+      stage: "pre_filing",
+      status: "open",
+    })
+    const holder = await mintIdToken(claims(firmId, "partner"))
+    const outsider = await mintIdToken(claims(firmId, "partner"))
+    const junior = await mintIdToken({ firmId, role: "partner", clearanceLevel: "internal" })
+    for (const member of [holder, outsider, junior]) {
+      await adminDb().collection("users").doc(member.uid).set({ initials: "SS" }, { merge: true })
+    }
+    await adminDb().collection("matter_members").doc(`${matterId}_${holder.uid}`).set({ firmId, matterId, userId: holder.uid })
+    await adminDb().collection("matter_members").doc(`${matterId}_${junior.uid}`).set({ firmId, matterId, userId: junior.uid })
+    await send(upsert, firmId, holder, fenceBody("city-courts"))
+    nowMs = IN
+    const arrived = await send(checkIn, firmId, holder, point({ courtKey: "city-courts", matterIds: [matterId] }))
+    await expect(send(correct, firmId, outsider, { logId: arrived.logId, note: "Not my file" })).rejects.toMatchObject({
+      status: 403,
+      code: "not_member",
+    })
+    await expect(send(correct, firmId, junior, { logId: arrived.logId, note: "Under cleared" })).rejects.toMatchObject({
+      status: 403,
+      code: "clearance",
+    })
+    const audits = (await adminDb().collection("audit_log").where("firmId", "==", firmId).get()).docs.filter((doc) => doc.get("action") === "court.attendance.correct")
+    const reasons = audits.map((doc) => doc.get("reason"))
+    expect(reasons).toContain("not_member")
+    expect(reasons).not.toContain("not-member")
+    const corrections = (await adminDb().collection("court_attendance_logs").where("firmId", "==", firmId).get()).docs.filter((doc) => doc.get("kind") === "correction")
+    expect(corrections).toHaveLength(0)
+  }, 60_000)
+
+  it("M17: a full page is truncated before the matter wall drops rows", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Page", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const openId = uniq("matter")
+    const sealedId = uniq("matter")
+    await adminDb().collection("matters").doc(openId).set({ firmId, classification: "internal", title: "Open", stage: "pre_filing", status: "open" })
+    await adminDb().collection("matters").doc(sealedId).set({ firmId, classification: "internal", title: "Hidden", stage: "pre_filing", status: "open" })
+    const partner = await mintIdToken(claims(firmId, "partner"))
+    await adminDb().collection("users").doc(partner.uid).set({ initials: "SS" }, { merge: true })
+    await adminDb().collection("matter_members").doc(`${openId}_${partner.uid}`).set({ firmId, matterId: openId, userId: partner.uid })
+    const at = Timestamp.fromMillis(Date.parse("2026-07-07T04:30:00.000Z"))
+    await adminDb().collection("court_appearances").doc(uniq("app")).set({
+      firmId, matterId: openId, court: "City Courts", bench: "SB-I", scheduledAt: at, dayKey: "2026-07-07",
+      briefHolderId: partner.uid, briefHolderInitials: "SS", classification: "internal",
+    })
+    await adminDb().collection("court_appearances").doc(uniq("app")).set({
+      firmId, matterId: sealedId, court: "Sealed Bench", bench: "SB-II", scheduledAt: at, dayKey: "2026-07-07",
+      briefHolderId: partner.uid, briefHolderInitials: "SS", classification: "internal",
+    })
+    courtPresenceTestSeam.maxRows = 2
+    try {
+      const days = await send(calendar, firmId, partner, { from: "2026-07-07", to: "2026-07-07" })
+      expect((days as { truncated?: boolean }).truncated).toBe(true)
+      expect(JSON.stringify(days)).not.toContain("Sealed Bench")
+      expect(JSON.stringify(days)).toContain("City Courts")
+    } finally {
+      courtPresenceTestSeam.maxRows = undefined
+    }
   }, 60_000)
 })

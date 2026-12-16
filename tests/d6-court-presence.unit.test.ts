@@ -164,6 +164,21 @@ describe("court presence geometry and diary", () => {
     expect(visits[0]).toMatchObject({ outMs: 1_000, checkOutSource: "manual" })
   })
 
+  it("an auto-closed visit records no measured duration", () => {
+    const visits = visitsFromLogs([
+      fact({ logId: "in", kind: "check_in", atMs: 1_000 }),
+      fact({
+        logId: "out",
+        kind: "check_out",
+        atMs: 1_000 + 18 * 60 * 60 * 1000,
+        source: "manual",
+        flagged: true,
+        unknownDuration: true,
+      }),
+    ])
+    expect(visits[0]).toMatchObject({ durationMins: null, durationStatus: "auto_closed", flagged: true })
+  })
+
   it("counts brief-holder coverage separately from who appeared", () => {
     const rows = [
       hearing({ appearanceId: "a", appearedById: null }),
@@ -192,6 +207,10 @@ describe("court presence permissions", () => {
     expect(decide({ ...partner, role: "accounts" }, "court.geofence.read", undefined, false).reason).toBe("accounts-register-only")
     expect(decide({ ...partner, role: "associate" }, "court.geofence.manage", undefined, false).reason).toBe("role-not-permitted")
     expect(decide(partner, "court.attendance.correct", undefined, false)).toMatchObject({ allow: true })
+    expect(decide(partner, "court.attendance.correct", matter, false).reason).toBe("not-member")
+    expect(
+      decide(partner, "court.attendance.correct", { firmId: "f", classification: "privileged-restricted" }, true).reason
+    ).toBe("clearance")
     expect(decide(partner, "court.not-a-real-action", matter, true).reason).toBe("unknown-action")
     expect(decide({ ...partner, role: "associate" }, "court.attendance.write", { firmId: "other", classification: "internal" }, true).reason).toBe("cross-firm")
   })
@@ -223,10 +242,13 @@ describe("court presence source bounds", () => {
     expect(policy.classes.court_presence_record.onMatterDeletion).toBe("purge")
     const store = (name: string) => inventory.stores.find((row) => row.name === name)
     expect(store("court_appearances")).toMatchObject({ profile: "court_presence_record", key: { kind: "field", field: "matterId" } })
-    expect(store("court_visits")).toMatchObject({ profile: "court_presence_record", key: { kind: "field", field: "matterId" } })
+    expect(store("court_visits")).toMatchObject({
+      profile: "court_presence_record",
+      key: { kind: "field", field: "matterId", alsoContains: ["casesAttended"] },
+    })
     expect(store("court_attendance_locations")).toMatchObject({
       profile: "court_location_fix",
-      key: { kind: "field", field: "matterId" },
+      key: { kind: "field", field: "matterId", alsoContains: ["matterIds"] },
       ageField: { field: "recordedAt" },
     })
     expect(store("court_attendance_logs")?.profile).toBe("audit_trail")

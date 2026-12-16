@@ -115,7 +115,7 @@ if "describe" in args:
     sys.stdout.write("api\n")
     sys.exit(0)
 if "indexes" in args and "list" in args:
-    json.dump([{"state": "READY"} for _ in range(65)], sys.stdout)
+    json.dump([{"state": "READY"} for _ in range(70)], sys.stdout)
     sys.exit(0)
 if "ttls" in args and "list" in args:
     groups = [

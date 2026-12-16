@@ -513,6 +513,46 @@
       ]
     },
     {
+      "collectionGroup": "court_attendance_locations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "matterId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "court_attendance_locations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "matterIds", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
+      "collectionGroup": "court_visits",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "matterId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "court_visits",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "casesAttended", "arrayConfig": "CONTAINS" }
+      ]
+    },
+    {
+      "collectionGroup": "court_appearances",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "matterId", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "court_appearances",
       "queryScope": "COLLECTION",
       "fields": [

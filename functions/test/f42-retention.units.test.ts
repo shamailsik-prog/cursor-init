@@ -11,6 +11,7 @@ import {
   inventory,
   planDeletion,
   policyHolds,
+  policyRatified,
   retentionTestSeam,
   storeKey,
   treatmentOf,
@@ -21,6 +22,7 @@ import {
 import type { Transaction } from "firebase-admin/firestore"
 import { JobError } from "../src/p2/errors"
 import { capturesFor, exportedIds, readLateIds, stageLateIds } from "../src/retention/lateTraces"
+import { retentionTargets } from "../src/retention/apply"
 import { purgeGroups, sagaInternals } from "../src/retention/saga"
 
 /** Audit F42: the pure parts of the retention mechanism (no emulator). */
@@ -127,18 +129,33 @@ describe("F42 units: treatments, plan and holds", () => {
     for (const misfit of ["retain", "expiry", "external", "lock"] as const) expect(treatmentOf(store({ kind: "docId" }), misfit)).toBe("retained")
   })
 
-  it("the shipped policy plans no purge, no anonymisation and no lock, except court appearances, visits and location fixes", () => {
-    const plan = planDeletion(shipped())
+  it("an unratified policy purges nothing", () => {
+    const policy = shipped()
+    expect(policy.ratifiedBy).toBeNull()
+    expect(policyRatified(policy)).toBe(false)
+    const plan = planDeletion(policy)
     expect(plan).toHaveLength(inventory().stores.length)
     const destroying = plan.filter((p) => ["purge", "anonymise", "lock", "external"].includes(p.treatment))
+    expect(destroying).toEqual([])
+    expect(retentionTargets(policy, Date.parse("2026-12-16T00:00:00.000Z"))).toEqual([])
+    // Other matter-keyed classes still hold, so a deletion request stays refused.
+    expect(policyHolds(policy, plan)).toBe(true)
+  })
+
+  it("a ratified copy purges court appearances, visits and location fixes", () => {
+    const policy = shipped()
+    policy.ratifiedBy = "test-only"
+    policy.ratifiedAt = "2026-12-16T00:00:00.000Z"
+    const destroying = planDeletion(policy).filter((p) => ["purge", "anonymise", "lock", "external"].includes(p.treatment))
     expect(destroying.map((row) => row.key).sort()).toEqual([
       "firestore_court_appearances",
       "firestore_court_attendance_locations",
       "firestore_court_visits",
     ])
     expect(destroying.every((row) => row.treatment === "purge")).toBe(true)
-    // Other matter-keyed classes still hold, so a deletion request stays refused.
-    expect(policyHolds(shipped(), plan)).toBe(true)
+    const targets = retentionTargets(policy, Date.parse("2026-12-16T00:00:00.000Z"))
+    expect(targets.map((row) => row.store.name)).toEqual(["court_attendance_locations"])
+    expect(targets[0]?.action).toBe("purge")
   })
 
   it("the shipped policy holds; a policy with every hold off does not; a hold on a class with no matter key does not", () => {

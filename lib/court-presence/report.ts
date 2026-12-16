@@ -20,6 +20,8 @@ export type AttendanceFact = {
   flagged: boolean
   correctsLogId: string | null
   correctedAtMs: number | null
+  /** The 18-hour auto-close. The duration is unknown; it is not the timeout itself. */
+  unknownDuration?: boolean
 }
 
 export type EffectiveFact = AttendanceFact & { corrected: boolean }
@@ -36,6 +38,8 @@ export type VisitRow = {
   source: AttendanceSource
   /** How the visit was closed. Null while it is still open. */
   checkOutSource: AttendanceSource | null
+  /** `auto_closed` when the open-visit timeout closed it and the duration was not measured. */
+  durationStatus: "known" | "auto_closed" | null
   flagged: boolean
   casesAttended: string[]
   corrected: boolean
@@ -63,6 +67,7 @@ function visitFrom(checkIn: EffectiveFact, checkOut: EffectiveFact | null): Visi
   if (checkOut) for (const id of checkOut.casesAttended) cases.add(id)
   const inMs = checkIn.atMs
   const outMs = checkOut ? checkOut.atMs : null
+  const unknown = checkOut?.unknownDuration === true
   return {
     visitId: checkIn.visitId,
     advocateId: checkIn.advocateId,
@@ -71,9 +76,10 @@ function visitFrom(checkIn: EffectiveFact, checkOut: EffectiveFact | null): Visi
     court: checkIn.court,
     inMs,
     outMs,
-    durationMins: outMs === null ? null : durationMins(inMs, outMs),
+    durationMins: outMs === null || unknown ? null : durationMins(inMs, outMs),
     source: checkIn.source,
     checkOutSource: checkOut ? checkOut.source : null,
+    durationStatus: unknown ? "auto_closed" : outMs === null ? null : "known",
     flagged: checkIn.flagged || (checkOut?.flagged ?? false),
     casesAttended: [...cases],
     corrected: checkIn.corrected || (checkOut?.corrected ?? false),
