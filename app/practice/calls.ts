@@ -117,6 +117,18 @@ export async function postNext(auth: LawyerAuth, path: string, body: Record<stri
   }
 }
 
+export async function fetchNextBytes(
+  auth: LawyerAuth,
+  path: string
+): Promise<{ ok: boolean; status: number; bytes: ArrayBuffer; contentType: string }> {
+  const current = await bearerFor(auth)
+  if (!current.idToken) return { ok: false, status: 401, bytes: new ArrayBuffer(0), contentType: "" }
+  const headers = consoleAuthHeaders({ idToken: current.idToken, firmId: current.firmId }, { json: false })
+  const response = await fetch(path, { method: "GET", headers })
+  const bytes = response.ok ? await response.arrayBuffer() : new ArrayBuffer(0)
+  return { ok: response.ok, status: response.status, bytes, contentType: response.headers.get("content-type") ?? "" }
+}
+
 export async function getNext(auth: LawyerAuth, path: string): Promise<LawyerCall> {
   const current = await bearerFor(auth)
   if (!current.idToken) return unsigned()

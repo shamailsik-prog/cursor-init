@@ -21,6 +21,7 @@ import * as conflictOps from "../src/d1/conflict/ops"
 import * as matterOps from "../src/d1/matter/ops"
 import * as matterMembers from "../src/d1/matter/members"
 import * as vaultExport from "../src/d3/vault/generateExport"
+import * as vaultViewer from "../src/d3/vault/viewer"
 import * as entityRead from "../src/d1/entity/read"
 import * as entityOps from "../src/d1/entity/ops"
 import * as entityUnmerge from "../src/d1/entity/unmerge"
@@ -131,6 +132,11 @@ const PROBES: Record<string, Probe> = {
   removeMatterMember: { data: (a) => ({ matterId: a.matterId, userId: a.victim }), target: true },
   setMatterMemberRole: { data: (a) => ({ matterId: a.matterId, userId: a.victim, role: "associate" }), target: true },
   generateExport: { data: (a) => ({ matterId: a.matterId, kind: "record" }), target: true },
+  listMatterDocuments: { data: (a) => ({ matterId: a.matterId }), target: true },
+  getVaultRecord: { data: (a) => ({ documentId: a.matterId }), target: true },
+  saveVersion: { data: (a) => ({ documentId: a.matterId, contentBase64: "ZzI=" }), target: true },
+  setDocumentLabels: { data: (a) => ({ documentId: a.matterId, labels: ["Exhibit"] }), target: true },
+  shareDocument: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
   listReviewQueue: { data: () => ({}), target: false },
   getEntity: { data: (a) => ({ entityId: a.entityId }), target: true },
   listAliases: { data: (a) => ({ entityId: a.entityId }), target: true },
@@ -215,7 +221,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, alertOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, alertOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined

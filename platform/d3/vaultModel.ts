@@ -1,0 +1,98 @@
+import { docxPlainText } from "@/platform/d3/docxText"
+
+const LABEL_RE = /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,39}$/u
+const MAX_LABELS = 12
+const TITLE_MAX = 200
+
+export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+const STREAM_MIME = new Set([
+  "application/pdf",
+  "application/json",
+  "text/plain",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  DOCX_MIME,
+])
+
+export type ViewerKind = "pdf" | "image" | "docx" | "text" | "other"
+
+export function viewerKind(mimeType: string): ViewerKind {
+  if (mimeType === "application/pdf") return "pdf"
+  if (mimeType === DOCX_MIME) return "docx"
+  if (mimeType === "text/plain" || mimeType === "application/json") return "text"
+  if (mimeType.startsWith("image/")) return "image"
+  return "other"
+}
+
+/** A response Content-Type with no parameters and no header injection. */
+export function safeContentType(mimeType: string): string {
+  return STREAM_MIME.has(mimeType) ? mimeType : "application/octet-stream"
+}
+
+export function nextVersionNumber(latest: number | null): number {
+  if (latest === null || !Number.isInteger(latest) || latest < 1) return 2
+  return latest + 1
+}
+
+export function versionDocId(documentId: string, version: number): string {
+  return `${documentId}_${version}`
+}
+
+export function shareDocId(documentId: string, granteeId: string): string {
+  return `share_${documentId}_${granteeId}`
+}
+
+export type LabelParse = { ok: true; labels: string[]; title: string; filename: string } | { ok: false }
+
+/** Labels, title and filename a vault metadata write may store. Empty title and filename stay empty. */
+export function parseVaultLabels(input: { labels: unknown; title: unknown; filename: unknown }): LabelParse {
+  if (!Array.isArray(input.labels) || input.labels.length > MAX_LABELS) return { ok: false }
+  const labels: string[] = []
+  for (const label of input.labels) {
+    if (typeof label !== "string" || !LABEL_RE.test(label)) return { ok: false }
+    if (labels.includes(label)) return { ok: false }
+    labels.push(label)
+  }
+  const title = cleanLine(input.title)
+  const filename = cleanLine(input.filename)
+  if (title === null || filename === null) return { ok: false }
+  if (filename.includes("/") || filename.includes("\\")) return { ok: false }
+  return { ok: true, labels, title, filename }
+}
+
+function cleanLine(value: unknown): string | null {
+  if (value === undefined || value === null) return ""
+  if (typeof value !== "string" || value.length > TITLE_MAX) return null
+  if (/[\u0000-\u001f\u007f]/.test(value)) return null
+  return value.trim()
+}
+
+export function versionBelongsToDocument(versionId: string, documentId: string): boolean {
+  return versionId.startsWith(`${documentId}_`) && versionId.length > documentId.length + 1
+}
+
+/** Prefer sniffed PDF and image bytes over a client-claimed type. A readable DOCX package is DOCX. */
+export function classifyVaultBytes(bytes: Buffer, claimed: string | undefined): string {
+  if (bytes.length >= 5 && bytes.subarray(0, 5).toString("ascii") === "%PDF-") return "application/pdf"
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png"
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg"
+  if (bytes.length >= 6) {
+    const gif = bytes.subarray(0, 6).toString("ascii")
+    if (gif === "GIF87a" || gif === "GIF89a") return "image/gif"
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+    bytes.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp"
+  }
+  if (docxPlainText(bytes) !== null) return DOCX_MIME
+  if (claimed !== undefined && STREAM_MIME.has(claimed)) return claimed
+  return "application/octet-stream"
+}

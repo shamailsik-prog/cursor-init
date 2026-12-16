@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
+import { safeContentType, versionBelongsToDocument } from "@/platform/d3/vaultModel"
+import { readRuntimeDocument } from "@/platform/persistence/runtimeRepositories"
 import { parseLimit, parseCursor } from "@/platform/http/pagination"
 import { BodySchema, DOCUMENTS_SURFACE } from "./surface"
 import { z } from "zod"
@@ -106,6 +109,80 @@ function canViewDocument(
   return canReadDocument(store, user, doc)
 }
 
+async function streamDocumentBytes(
+  store: SpineStore,
+  repos: SpineRepositories,
+  doc: DocumentRecord,
+  userId: string,
+  versionId: string | null
+): Promise<NextResponse> {
+  if (versionId && !isSafeDocumentObjectId(versionId)) {
+    return NextResponse.json({ error: "invalid document id" }, { status: 400 })
+  }
+  if (versionId && !versionBelongsToDocument(versionId, doc.id)) {
+    return NextResponse.json({ error: "unknown document" }, { status: 404 })
+  }
+  let storagePath = doc.storagePath
+  let hash = doc.contentHash
+  let mime = doc.mimeType
+  const missing = doc.objectBytesStatus === "missing"
+  if (versionId) {
+    if (resolvePersistenceMode() !== "firestore") {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    const row = await readRuntimeDocument("document_versions", versionId)
+    if (!row || row.firmId !== doc.firmId || row.documentId !== doc.id) {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    if (typeof row.storagePath !== "string" || typeof row.contentHash !== "string") {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    storagePath = row.storagePath
+    hash = row.contentHash
+    mime = typeof row.mimeType === "string" ? row.mimeType : "application/octet-stream"
+  } else if (missing || !storagePath) {
+    return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+  }
+  if (!storagePath) {
+    return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+  }
+  let bytes: Buffer
+  try {
+    bytes = await getImmutableDocumentObject(store, doc.firmId, storagePath, hash)
+  } catch (err) {
+    console.error(
+      `[api] document bytes unavailable for ${doc.id}:`,
+      err instanceof Error ? `${err.name}: ${err.message}` : "unknown error"
+    )
+    return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+  }
+  try {
+    await repos.audit.append({
+      id: `vault_${randomUUID()}`,
+      firmId: doc.firmId,
+      action: "vault.view",
+      actorId: userId,
+      target: `documents/${doc.id}`,
+      classification: doc.classification,
+      reason: versionId ? "version-bytes" : "bytes",
+      at: Date.now(),
+    })
+  } catch {
+    return NextResponse.json({ error: "audit unavailable" }, { status: 503 })
+  }
+  const type = safeContentType(mime)
+  return new NextResponse(new Uint8Array(bytes), {
+    status: 200,
+    headers: {
+      "Content-Type": type === "text/plain" ? "text/plain; charset=utf-8" : type,
+      "Content-Length": String(bytes.length),
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": 'inline; filename="document"',
+    },
+  })
+}
+
 export async function GET(request: Request) {
   return withSession(request, handleGetAuthorised, { surface: DOCUMENTS_SURFACE })
 }
@@ -118,6 +195,8 @@ async function handleGet(request: Request) {
   const matterId = getQuery(DOCUMENTS_SURFACE, url, "matterId")
   const docId = getQuery(DOCUMENTS_SURFACE, url, "docId")
   const includeContent = getQuery(DOCUMENTS_SURFACE, url, "includeContent")
+  const stream = getQuery(DOCUMENTS_SURFACE, url, "stream")
+  const versionId = getQuery(DOCUMENTS_SURFACE, url, "versionId")
   const limit = parseLimit(getQuery(DOCUMENTS_SURFACE, url, "limit"))
   const cursor = parseCursor(getQuery(DOCUMENTS_SURFACE, url, "cursor"))
 
@@ -167,6 +246,12 @@ async function handleGet(request: Request) {
     }
     if (!canViewDocument(store, userId, doc)) {
       return NextResponse.json({ error: "document access denied" }, { status: 403 })
+    }
+    if (stream === "true") {
+      return streamDocumentBytes(store, repos, doc, userId, versionId)
+    }
+    if (versionId) {
+      return NextResponse.json({ error: "stream=true is required to read a version" }, { status: 400 })
     }
     if (includeContent !== "true") {
       return NextResponse.json({ error: "includeContent=true is required to read object bytes" }, { status: 400 })
