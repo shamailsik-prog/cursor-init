@@ -112,6 +112,7 @@
     {"id": "firestore:audit_outbox", "kind": "firestore", "name": "audit_outbox", "profile": "audit_trail", "key": {"kind": "none"}},
     {"id": "firestore:autoconfirm_deferrals", "kind": "firestore", "name": "autoconfirm_deferrals", "profile": "conflict_register", "key": {"kind": "none"}},
     {"id": "firestore:change_proposals", "kind": "firestore", "name": "change_proposals", "profile": "firm_governance", "key": {"kind": "none"}},
+    {"id": "firestore:citation_pins", "kind": "firestore", "name": "citation_pins", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:claims_sync", "kind": "firestore", "name": "claims_sync", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:clients", "kind": "firestore", "name": "clients", "profile": "conflict_register", "key": {"kind": "none"}},
     {"id": "firestore:committee_outputs", "kind": "firestore", "name": "committee_outputs", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "millis"}},

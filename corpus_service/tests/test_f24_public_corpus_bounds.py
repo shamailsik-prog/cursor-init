@@ -219,6 +219,8 @@ def test_list_sql_reads_no_text_or_vector_column():
         (pc.search_cases_stmt("ab", after, 10), CASE_SUMMARY_FIELDS),
         (pc.list_statutes_stmt(None, None, 10), STATUTE_SUMMARY_FIELDS),
         (pc.list_statutes_stmt("ab", after, 10), STATUTE_SUMMARY_FIELDS),
+        (pc.landmarks_stmt(None, None, 10), CASE_SUMMARY_FIELDS),
+        (pc.landmarks_stmt("ab", after, 10), CASE_SUMMARY_FIELDS),
     ):
         assert _selected(stmt) == fields
         sql = compiled(stmt)
@@ -226,6 +228,18 @@ def test_list_sql_reads_no_text_or_vector_column():
             assert f".{column}" not in sql and f" {column}," not in sql, (column, sql)
         assert "LIMIT 11" in sql  # limit + 1 decides next_cursor
         assert "ORDER BY" in sql and ".id" in sql.split("ORDER BY", 1)[1]
+
+
+def test_landmark_and_link_sql_do_not_read_the_embedding_or_full_text():
+    landmark = compiled(pc.landmarks_stmt("2099", None, 10))
+    assert "is_landmark IS true" in landmark
+    assert "full_text" not in landmark and "embedding" not in landmark
+    identity = compiled(pc.case_link_identity_stmt(uuid.uuid4()))
+    citing = compiled(pc.citing_stmt("2099 SCMR 1001"))
+    for sql in (identity, citing):
+        assert "embedding" not in sql and "full_text" not in sql
+    assert "cases_cited" in identity and "statutes_cited" in identity
+    assert "LIMIT 21" in citing  # CITING_CAP + 1
 
 
 def test_detail_sql_reads_text_but_never_the_embedding():

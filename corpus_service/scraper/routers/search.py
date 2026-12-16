@@ -39,12 +39,32 @@ async def search(
     return await pc.search_cases(query_text, after, limit, timeout_ms=_timeout_ms())
 
 
+@router.get("/landmarks", response_model=pc.CasePage)
+async def landmarks(
+    q: Optional[str] = Query(None, description="Optional 2-200 character literal matched in the citation or title"),
+    limit: int = Depends(pc.limit_param(pc.SEARCH_DEFAULT_LIMIT)),
+    cursor: Optional[str] = Query(None, description="next_cursor from the previous landmark page"),
+):
+    query_text = pc.query_text_or_422("q", q) if q is not None else None
+    after = pc.cursor_or_400(pc.LANDMARK_CURSOR, cursor)
+    return await pc.list_landmarks(query_text, after, limit, timeout_ms=_timeout_ms())
+
+
 @router.get("/cases/{case_id}", response_model=pc.CaseDetail)
 async def get_case(case_id: uuid.UUID):
     detail = await pc.case_detail(case_id, timeout_ms=_timeout_ms())
     if detail is None:  # missing and unpublished look the same
         raise HTTPException(status_code=404, detail="not found")
     return detail
+
+
+@router.get("/cases/{case_id}/links", response_model=pc.CaseLinks)
+async def get_case_links(case_id: uuid.UUID):
+    """Cited authorities, cited statutes, and published cases that cite this one. No judgment text."""
+    links = await pc.case_links(case_id, timeout_ms=_timeout_ms())
+    if links is None:  # missing and unpublished look the same
+        raise HTTPException(status_code=404, detail="not found")
+    return links
 
 
 @router.get("/statutes", response_model=pc.StatutePage)

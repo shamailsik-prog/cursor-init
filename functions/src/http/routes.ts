@@ -28,6 +28,14 @@ import { acknowledgeAlertOp, listAlertsOp, operatorAlertActionOp, resolveAlertOp
 import { committeeBrainOp, getAiUsageOp, setAiKillSwitchOp, setBudgetAlertsOp, setPlatformAiKillSwitchOp } from "../p1/ops"
 import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDraftVersionOp, saveDraftVersionOp } from "../d4/drafts"
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
+import {
+  getCitationOp,
+  getLandmarksOp,
+  getTreatmentOp,
+  listCitationPinsOp,
+  pinCitationOp,
+  searchCitationsOp,
+} from "../d5/citationOps"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
@@ -158,6 +166,13 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_RETENTION}/getDeletionRequest`, getDeletionRequestOp),
   post(`${PLATFORM_RETENTION}/placeLegalHold`, placeLegalHoldOp),
   post(`${PLATFORM_RETENTION}/releaseLegalHold`, releaseLegalHoldOp),
+  // Module 21: citation viewer. Reads the corpus port. The pin is the only write.
+  get("/api/d5/library/searchCitations", searchCitationsOp),
+  get("/api/d5/library/getCitation", getCitationOp),
+  get("/api/d5/library/getLandmarks", getLandmarksOp),
+  get("/api/d5/library/getTreatment", getTreatmentOp),
+  get("/api/d5/library/listCitationPins", listCitationPinsOp),
+  post("/api/d5/library/pinCitation", pinCitationOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]

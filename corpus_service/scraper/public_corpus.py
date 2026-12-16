@@ -38,9 +38,9 @@ Re-audit round (FAIL 7/10), spec section "Re-audit round":
   sent; one wall-clock deadline (``EXPORT_DEADLINE_SECONDS``) bounds the database reads and the
   response sends together (scraper.routers.export).
 * L5: the routers use only the public API below (``search_cases``, ``case_detail``,
-  ``list_statutes``, ``statute_detail``, ``export_is_truncated``, ``stream_export_cases``, the DTOs,
-  the parameter checks and the export gate). Statement builders, column tuples and the raw reader
-  are internal; ``tests/test_trust_policy.py`` enforces this.
+  ``list_landmarks``, ``case_links``, ``list_statutes``, ``statute_detail``, ``export_is_truncated``,
+  ``stream_export_cases``, the DTOs, the parameter checks and the export gate). Statement builders,
+  column tuples and the raw reader are internal; ``tests/test_trust_policy.py`` enforces this.
 """
 
 from __future__ import annotations
@@ -77,7 +77,10 @@ MIN_QUERY_CHARS: Final = 2
 MAX_QUERY_CHARS: Final = 200
 MAX_CURSOR_CHARS: Final = 128
 CASE_CURSOR: Final = "cl"
+LANDMARK_CURSOR: Final = "lm"
 STATUTE_CURSOR: Final = "st"
+CITING_CAP: Final = 20
+LINK_LIST_CAP: Final = 100
 LIKE_ESCAPE: Final = "\\"
 STATEMENT_TIMEOUT_SQLSTATE: Final = "57014"  # query_canceled
 
@@ -155,6 +158,20 @@ class StatuteDetail(StatuteSummary):
 class CasePage(_PublicDTO):
     items: List[CaseSummary]
     next_cursor: Optional[str]
+
+
+class CaseLinks(_PublicDTO):
+    """Cited authorities and statutes, and the published cases that cite this one.
+
+    ``cases_cited`` and ``statutes_cited`` are the strings stored on the row.
+    ``citing`` is a summary page, not the judgment text. ``citing_truncated`` is
+    true when more than ``CITING_CAP`` published cases cite it.
+    """
+
+    cases_cited: List[str]
+    statutes_cited: List[str]
+    citing: List[CaseSummary]
+    citing_truncated: bool
 
 
 class StatutePage(_PublicDTO):
@@ -351,6 +368,68 @@ def case_detail_stmt(case_id: uuid.UUID) -> Select:
     return select(*CASE_DETAIL_COLUMNS).where(CaseLawMaster.id == case_id, published_case_law())
 
 
+def landmarks_stmt(query_text: Optional[str], after: Optional[uuid.UUID], limit: int) -> Select:
+    """Published landmark summaries, optionally filtered by a literal in the citation or title."""
+    stmt = select(*CASE_SUMMARY_COLUMNS).where(published_case_law(), CaseLawMaster.is_landmark.is_(True))
+    if query_text is not None:
+        pattern = like_contains(query_text)
+        stmt = stmt.where(
+            or_(
+                CaseLawMaster.citation.ilike(pattern, escape=LIKE_ESCAPE),
+                CaseLawMaster.case_title.ilike(pattern, escape=LIKE_ESCAPE),
+            )
+        )
+    if after is not None:
+        stmt = stmt.where(CaseLawMaster.id > after)
+    return stmt.order_by(CaseLawMaster.id).limit(limit + 1)
+
+
+CASE_LINK_COLUMNS: Final = (
+    CaseLawMaster.citation,
+    CaseLawMaster.cases_cited,
+    CaseLawMaster.citations_cited,
+    CaseLawMaster.statutes_cited,
+)
+
+
+def case_link_identity_stmt(case_id: uuid.UUID) -> Select:
+    """The citation and the stored cited-authority strings of one published case. No judgment text."""
+    return select(*CASE_LINK_COLUMNS).where(CaseLawMaster.id == case_id, published_case_law())
+
+
+def citing_stmt(citation: str) -> Select:
+    """Published summaries, other than this citation, that store it in cases_cited or citations_cited."""
+    return (
+        select(*CASE_SUMMARY_COLUMNS)
+        .where(
+            published_case_law(),
+            CaseLawMaster.citation.is_distinct_from(citation),
+            or_(
+                CaseLawMaster.cases_cited.contains([citation]),
+                CaseLawMaster.citations_cited.contains([citation]),
+            ),
+        )
+        .order_by(CaseLawMaster.id)
+        .limit(CITING_CAP + 1)
+    )
+
+
+def _link_strings(value: object, cap: int) -> tuple[list[str], bool]:
+    if not isinstance(value, list):
+        return [], False
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        label = item.strip()
+        if not label or len(label) > 500:
+            continue
+        out.append(label)
+        if len(out) >= cap:
+            return out, len(value) > cap
+    return out, False
+
+
 def statute_detail_stmt(statute_id: uuid.UUID) -> Select:
     return select(*STATUTE_DETAIL_COLUMNS).where(StatutesMaster.id == statute_id, published_statutes())
 
@@ -512,6 +591,46 @@ async def search_cases(query_text: str, after: Optional[uuid.UUID], limit: int, 
 async def case_detail(case_id: uuid.UUID, *, timeout_ms: int) -> Optional[CaseDetail]:
     rows = await fetch_rows(case_detail_stmt(case_id), timeout_ms=timeout_ms)
     return CaseDetail.model_validate(dict(rows[0]._mapping)) if rows else None
+
+
+async def list_landmarks(
+    query_text: Optional[str],
+    after: Optional[uuid.UUID],
+    limit: int,
+    *,
+    timeout_ms: int,
+) -> CasePage:
+    rows = await fetch_rows(landmarks_stmt(query_text, after, limit), timeout_ms=timeout_ms)
+    return page_of(rows, limit, LANDMARK_CURSOR, CaseSummary, CasePage)
+
+
+async def case_links(case_id: uuid.UUID, *, timeout_ms: int) -> Optional[CaseLinks]:
+    """Cited strings and citing summaries for one published case. Missing and unpublished are None."""
+    rows = await fetch_rows(case_link_identity_stmt(case_id), timeout_ms=timeout_ms)
+    if not rows:
+        return None
+    identity = dict(rows[0]._mapping)
+    cases, cases_more = _link_strings(identity.get("cases_cited"), LINK_LIST_CAP)
+    also, also_more = _link_strings(identity.get("citations_cited"), LINK_LIST_CAP)
+    statutes, statutes_more = _link_strings(identity.get("statutes_cited"), LINK_LIST_CAP)
+    merged: list[str] = list(cases)
+    for item in also:
+        if item not in merged:
+            merged.append(item)
+    citation = identity.get("citation")
+    citing: list[CaseSummary] = []
+    citing_truncated = False
+    if isinstance(citation, str) and citation.strip():
+        citing_rows = await fetch_rows(citing_stmt(citation), timeout_ms=timeout_ms)
+        citing_truncated = len(citing_rows) > CITING_CAP
+        kept = citing_rows[:CITING_CAP]
+        citing = [CaseSummary.model_validate(dict(row._mapping)) for row in kept]
+    return CaseLinks(
+        cases_cited=merged[:LINK_LIST_CAP],
+        statutes_cited=statutes,
+        citing=citing,
+        citing_truncated=citing_truncated or cases_more or also_more or statutes_more or len(merged) > LINK_LIST_CAP,
+    )
 
 
 async def list_statutes(

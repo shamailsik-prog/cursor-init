@@ -104,4 +104,4 @@ if [[ "$ready" -ne 1 ]]; then
   exit 1
 fi
 
-npx playwright test tests/e2e/lawyer-journey.spec.ts --workers=1
+npx playwright test tests/e2e/lawyer-journey.spec.ts tests/e2e/citation-viewer.spec.ts --workers=1
