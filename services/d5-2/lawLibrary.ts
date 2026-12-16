@@ -328,8 +328,8 @@ export function memoryLawLibrarySource(store: SpineStore): LawLibrarySource {
         return false
       }
       let corpusHasLinks = false
-      for (const sectionKey of linkMap.keys()) {
-        if (sectionHasVisibleLinks(sectionKey)) {
+      for (const ids of linkMap.values()) {
+        if (ids.size > 0) {
           corpusHasLinks = true
           break
         }
