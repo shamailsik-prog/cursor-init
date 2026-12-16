@@ -136,7 +136,12 @@ ${docxParagraphs(body)}
 }
 
 function pdfEscape(text: string): string {
-  return text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)")
+  return text
+    .replaceAll("\u2014", "--")
+    .replaceAll("\u2013", "-")
+    .replaceAll("\\", "\\\\")
+    .replaceAll("(", "\\(")
+    .replaceAll(")", "\\)")
 }
 
 /** Times-Roman 12pt on A4 with 50pt side margins; keep whole words when possible. */

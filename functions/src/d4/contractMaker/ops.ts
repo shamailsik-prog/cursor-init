@@ -25,6 +25,7 @@ import {
   isClauseTypeId,
   isContractTypeId,
   SYNTHETIC_SAMPLE_BANNER,
+  ensureVerificationLabel,
   type ClauseProvenanceKind,
   type ClauseTypeId,
   type ContractTypeId,
@@ -195,48 +196,55 @@ function slotsOf(raw: unknown): ContractClauseSlot[] {
   return out
 }
 
-async function renderSlot(
-  caller: Caller,
+function finishSlot(
   clauseTypeId: ClauseTypeId,
-  values: Record<string, string>,
-  preferredTemplateId: string | undefined
-): Promise<ContractClauseSlot> {
-  const type = getClauseType(clauseTypeId)
-  if (!type) throw bad("invalid_clause_type")
-  let sourceBody = type.syntheticBody
-  let schema: readonly TemplateVariable[] = type.variables
-  let provenanceKind: ClauseProvenanceKind = "synthetic_seed"
-  let templateId: string | null = null
-  let templateVersion: number | null = null
-  let sourceClassification: Classification | null = null
-
-  const firm =
-    preferredTemplateId !== undefined
-      ? await loadFirmTemplateVersion(caller.firmId, preferredTemplateId, caller.clearanceLevel)
-      : await latestFirmClauseTemplate(caller.firmId, clauseTypeId, caller.clearanceLevel)
-  if (firm && (preferredTemplateId === undefined || firm.clauseTypeId === clauseTypeId || firm.clauseTypeId === null)) {
-    sourceBody = firm.body
-    schema = firm.variables.length > 0 ? firm.variables : type.variables
-    provenanceKind = "firm_template"
-    templateId = firm.templateId
-    templateVersion = firm.version
-    sourceClassification = firm.classification
-  }
-
-  const rendered = renderTemplate(sourceBody, schema, values)
-  if (!rendered.ok) {
-    if (rendered.error.code === "missing_variable") throw new HttpError(422, "missing_variable")
-    if (rendered.error.code === "unknown_variable") throw new HttpError(422, "unknown_variable")
-    throw new HttpError(422, "malformed_template")
-  }
-  let body = rendered.text
+  heading: string,
+  text: string,
+  provenanceKind: ClauseProvenanceKind,
+  templateId: string | null,
+  templateVersion: number | null,
+  sourceClassification: Classification | null
+): ContractClauseSlot {
+  let body = text
   try {
     body = requireSupportedDraftBody(body)
   } catch (err) {
     if (err instanceof DraftCharsetError) throw new HttpError(422, err.code)
     throw err
   }
-  return { clauseTypeId, heading: type.name, body, provenanceKind, templateId, templateVersion, sourceClassification }
+  if (provenanceKind === "firm_template") body = ensureVerificationLabel(body)
+  return { clauseTypeId, heading, body, provenanceKind, templateId, templateVersion, sourceClassification }
+}
+
+async function renderSlot(
+  caller: Caller,
+  clauseTypeId: ClauseTypeId,
+  values: Record<string, string>,
+  preferredTemplateId: string | undefined,
+  accessCeiling: Classification
+): Promise<ContractClauseSlot> {
+  const type = getClauseType(clauseTypeId)
+  if (!type) throw bad("invalid_clause_type")
+
+  const firm =
+    preferredTemplateId !== undefined
+      ? await loadFirmTemplateVersion(caller.firmId, preferredTemplateId, accessCeiling)
+      : await latestFirmClauseTemplate(caller.firmId, clauseTypeId, accessCeiling)
+  if (firm && (preferredTemplateId === undefined || firm.clauseTypeId === clauseTypeId || firm.clauseTypeId === null)) {
+    const schema = firm.variables.length > 0 ? firm.variables : type.variables
+    const rendered = renderTemplate(firm.body, schema, values)
+    if (rendered.ok) {
+      return finishSlot(clauseTypeId, type.name, rendered.text, "firm_template", firm.templateId, firm.version, firm.classification)
+    }
+  }
+
+  const seed = renderTemplate(type.syntheticBody, type.variables, values)
+  if (!seed.ok) {
+    if (seed.error.code === "missing_variable") throw new HttpError(422, "missing_variable")
+    if (seed.error.code === "unknown_variable") throw new HttpError(422, "unknown_variable")
+    throw new HttpError(422, "malformed_template")
+  }
+  return finishSlot(clauseTypeId, type.name, seed.text, "synthetic_seed", null, null, null)
 }
 
 function assembledOf(title: string, slots: readonly ContractClauseSlot[]): string {
@@ -327,10 +335,11 @@ export const createContractOp: FirmOperation<ContractRead> = {
     const matter = (await matters().doc(matterId).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
     classifyForMatter(caller, matter, requested)
+    const accessCeiling = isKnownClassification(matter.classification) ? matter.classification : FREE_TEXT_FLOOR
 
     const slots: ContractClauseSlot[] = []
     for (const id of clauseIds) {
-      slots.push(await renderSlot(caller, id, parsedVars, undefined))
+      slots.push(await renderSlot(caller, id, parsedVars, undefined, accessCeiling))
     }
     const assembledBody = assembledOf(title, slots)
     const bodySha256 = sha256Hex(assembledBody)
@@ -405,7 +414,8 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
     const extra = parseVariableMap(data.variables)
     if ("error" in extra) throw bad("invalid_variables")
     const merged = { ...values, ...extra }
-    const slot = await renderSlot(caller, data.clauseTypeId, merged, preferred)
+    const accessCeiling = isKnownClassification(loaded.data.classification) ? loaded.data.classification : FREE_TEXT_FLOOR
+    const slot = await renderSlot(caller, data.clauseTypeId, merged, preferred, accessCeiling)
     const nextSlots = [...existing, slot]
     const title = loaded.data.title as string
     const assembledBody = assembledOf(title, nextSlots)
@@ -475,12 +485,13 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
     audit.target = `contracts/${contractId}`
     const loaded = await loadContractForCaller(caller, contractId, "draft.edit")
     if (loaded.data.currentVersion !== baseVersion) throw new HttpError(409, "contract_changed")
-    const firm = await loadFirmTemplateVersion(caller.firmId, templateId, caller.clearanceLevel)
+    const accessCeiling = isKnownClassification(loaded.data.classification) ? loaded.data.classification : FREE_TEXT_FLOOR
+    const firm = await loadFirmTemplateVersion(caller.firmId, templateId, accessCeiling)
     if (!firm || !firm.clauseTypeId || !isClauseTypeId(firm.clauseTypeId)) throw notFound()
     const extra = parseVariableMap(data.variables)
     if ("error" in extra) throw bad("invalid_variables")
     const merged = { ...((loaded.data.variables as Record<string, string>) ?? {}), ...extra }
-    const slot = await renderSlot(caller, firm.clauseTypeId, merged, templateId)
+    const slot = await renderSlot(caller, firm.clauseTypeId, merged, templateId, accessCeiling)
     const existing = slotsOf(loaded.data.clauses)
     const idx = existing.findIndex((s) => s.clauseTypeId === firm.clauseTypeId)
     const nextSlots = idx >= 0 ? existing.map((s, i) => (i === idx ? slot : s)) : [...existing, slot]

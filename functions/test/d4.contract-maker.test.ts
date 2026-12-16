@@ -9,7 +9,7 @@ import {
   getContractType,
 } from "../src/d4/contractMaker/clauseLibrary"
 import { buildDocx, buildPdf, exportBytes, wrapPdfLines } from "../src/d4/contractMaker/exportBinary"
-import { parseVariableMap, renderTemplate } from "../src/d4/templatesEngine/render"
+import { parseVariableMap, renderTemplate, validateTemplateAgainstSchema } from "../src/d4/templatesEngine/render"
 
 const COMMON = {
   partyA: "Alpha (Pvt) Ltd",
@@ -97,6 +97,12 @@ describe("templates engine renderer", () => {
     expect(renderTemplate("{{#if flag}}x", schema, { partyA: "A" }).ok).toBe(false)
   })
 
+  it("rejects a body that names a variable missing from the schema", () => {
+    const checked = validateTemplateAgainstSchema("Hello {{partyBB}} and {{partyA}}.", schema)
+    expect(checked).toEqual({ ok: false, error: { code: "unknown_variable", detail: "partyBB" } })
+    expect(validateTemplateAgainstSchema("Hello {{partyA}}.", schema).ok).toBe(true)
+  })
+
   it("refuses a non-object variables map", () => {
     expect(parseVariableMap(null)).toEqual({ error: "invalid_variables" })
     expect(parseVariableMap(["a"])).toEqual({ error: "invalid_variables" })
@@ -126,7 +132,7 @@ describe("assembly and export", () => {
     expect(text).toContain("1. Parties")
     expect(text).toContain("Source: labelled synthetic seed (style only).")
     expect(text).toContain("2. Confidentiality")
-    expect(text).toContain("Source: firm template tmpl1 v2.")
+    expect(text).toContain("Source: firm template tmpl1 v2. [REQUIRES VERIFICATION]")
     expect(text).toContain("IN WITNESS WHEREOF")
   })
 
@@ -165,5 +171,9 @@ describe("assembly and export", () => {
     expect(text).toContain("/Count 3")
     expect(text).toContain("(Clause line 0 unique-0) Tj")
     expect(text).toContain("(Clause line 119 unique-119) Tj")
+
+    const bannerPdf = buildPdf("Title", SYNTHETIC_SAMPLE_BANNER).toString("utf8")
+    expect(bannerPdf).toContain("--")
+    expect(bannerPdf).not.toContain("\u2014")
   })
 })

@@ -37,7 +37,14 @@ import {
   listContractsOp,
   applyTemplateOp,
 } from "../d4/contractMaker/ops"
-import { createTemplateOp, getTemplateOp, listTemplatesOp, updateTemplateOp } from "../d4/templatesEngine/ops"
+import {
+  approveTemplateOp,
+  createTemplateOp,
+  deleteTemplateOp,
+  getTemplateOp,
+  listTemplatesOp,
+  updateTemplateOp,
+} from "../d4/templatesEngine/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
@@ -174,6 +181,8 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_CONTRACTS}/listContracts`, listContractsOp),
   post(`${D4_TEMPLATES}/createTemplate`, createTemplateOp),
   post(`${D4_TEMPLATES}/updateTemplate`, updateTemplateOp),
+  post(`${D4_TEMPLATES}/approveTemplate`, approveTemplateOp),
+  post(`${D4_TEMPLATES}/deleteTemplate`, deleteTemplateOp),
   get(`${D4_TEMPLATES}/listTemplates`, listTemplatesOp),
   get(`${D4_TEMPLATES}/getTemplate`, getTemplateOp),
   post(`${D4_TEMPLATES}/applyTemplate`, applyTemplateOp),

@@ -9,8 +9,15 @@
 
 import type { TemplateVariable } from "../templatesEngine/render"
 
+export const REQUIRES_VERIFICATION_LABEL = "[REQUIRES VERIFICATION]"
+
 export const SYNTHETIC_SAMPLE_BANNER =
   "[SYNTHETIC SAMPLE — style only; not legal advice; facts must come from the matter. Any Pakistani-law reference is marked [REQUIRES VERIFICATION].]"
+
+/** Firm-template clause text always carries the verification label. */
+export function ensureVerificationLabel(text: string): string {
+  return text.includes(REQUIRES_VERIFICATION_LABEL) ? text : `${text.trim()}\n\n${REQUIRES_VERIFICATION_LABEL}`
+}
 
 export type ClauseProvenanceKind = "synthetic_seed" | "firm_template"
 

@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 304,
-  "uniqueLiveActionCount": 51,
-  "literalCount": 285,
+  "inventoryCount": 306,
+  "uniqueLiveActionCount": 52,
+  "literalCount": 287,
   "parameterCount": 19,
   "genericActions": [
     "research",
@@ -78,7 +78,8 @@
     "retention.hold.place",
     "retention.hold.release",
     "retention.read",
-    "retention.request_deletion"
+    "retention.request_deletion",
+    "template.manage"
   ],
   "callers": [
     {
@@ -2588,7 +2589,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 263,
+      "line": 271,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2600,7 +2601,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 276,
+      "line": 284,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -2611,7 +2612,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 326,
+      "line": 334,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2622,7 +2623,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 343,
+      "line": 352,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2633,7 +2634,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 418,
+      "line": 428,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2644,7 +2645,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 495,
+      "line": 506,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2655,7 +2656,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 587,
+      "line": 598,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2913,7 +2914,51 @@
     },
     {
       "file": "functions/src/d4/templatesEngine/ops.ts",
-      "line": 192,
+      "line": 205,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "template.manage",
+      "actions": [
+        "template.manage"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/templatesEngine/ops.ts",
+      "line": 261,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "template.manage",
+      "actions": [
+        "template.manage"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/templatesEngine/ops.ts",
+      "line": 329,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "template.manage",
+      "actions": [
+        "template.manage"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/templatesEngine/ops.ts",
+      "line": 369,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "template.manage",
+      "actions": [
+        "template.manage"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/templatesEngine/ops.ts",
+      "line": 397,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -2924,29 +2969,7 @@
     },
     {
       "file": "functions/src/d4/templatesEngine/ops.ts",
-      "line": 245,
-      "via": "requirePermission",
-      "binding": "literal",
-      "action": "doctype.read",
-      "actions": [
-        "doctype.read"
-      ],
-      "note": null
-    },
-    {
-      "file": "functions/src/d4/templatesEngine/ops.ts",
-      "line": 299,
-      "via": "requirePermission",
-      "binding": "literal",
-      "action": "doctype.read",
-      "actions": [
-        "doctype.read"
-      ],
-      "note": null
-    },
-    {
-      "file": "functions/src/d4/templatesEngine/ops.ts",
-      "line": 352,
+      "line": 450,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -3160,7 +3183,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 81,
+      "line": 82,
       "via": "checkPermission",
       "binding": "parameter",
       "action": null,
@@ -3169,7 +3192,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 122,
+      "line": 123,
       "via": "decide",
       "binding": "parameter",
       "action": null,
@@ -3925,7 +3948,7 @@
     },
     {
       "file": "tests/p5.permission-decision.parity.test.ts",
-      "line": 141,
+      "line": 145,
       "via": "test",
       "binding": "literal",
       "action": "committee_brain_read",
@@ -3936,7 +3959,7 @@
     },
     {
       "file": "tests/p5.permission-decision.parity.test.ts",
-      "line": 142,
+      "line": 146,
       "via": "test",
       "binding": "literal",
       "action": "committee_brain_read",

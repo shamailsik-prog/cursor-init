@@ -25,7 +25,7 @@ export function assembleContract(title: string, clauses: readonly AssembledClaus
     const heading = clause.heading || type?.name || clause.clauseTypeId
     const source =
       clause.provenance.kind === "firm_template"
-        ? `Source: firm template ${clause.provenance.templateId ?? "unknown"} v${clause.provenance.templateVersion ?? "?"}.`
+        ? `Source: firm template ${clause.provenance.templateId ?? "unknown"} v${clause.provenance.templateVersion ?? "?"}. [REQUIRES VERIFICATION]`
         : "Source: labelled synthetic seed (style only)."
     parts.push(`${n}. ${heading}`)
     parts.push(source)

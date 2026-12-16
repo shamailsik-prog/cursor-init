@@ -23,6 +23,7 @@ type TemplateView = {
   name: string
   clauseTypeId: string | null
   currentVersion: number
+  approved: boolean
 }
 
 type TemplateRead = TemplateView & { body: string; version: number; sourceKind: string }
@@ -35,6 +36,8 @@ const getContractApi = viaApi<ContractRead>("getContract")
 const listContractsApi = viaApi<{ items: Array<{ contractId: string }>; nextCursor: string | null }>("listContracts")
 const createTemplateApi = viaApi<TemplateView>("createTemplate")
 const updateTemplateApi = viaApi<{ saved: boolean; template: TemplateView }>("updateTemplate")
+const approveTemplateApi = viaApi<{ saved: boolean; template: TemplateView }>("approveTemplate")
+const deleteTemplateApi = viaApi<{ deleted: boolean; templateId: string }>("deleteTemplate")
 const listTemplatesApi = viaApi<{ items: TemplateView[] }>("listTemplates")
 const getTemplateApi = viaApi<TemplateRead>("getTemplate")
 const applyTemplateApi = viaApi<ContractRead>("applyTemplate")
@@ -131,11 +134,26 @@ describe.skipIf(!EMULATORS)("Module 25/30 contract maker and templates engine", 
       ],
     })
     expect(tmpl.currentVersion).toBe(1)
+    expect(tmpl.approved).toBe(false)
     const loaded = await send(getTemplateApi, f, f.P, { templateId: tmpl.templateId })
     expect(loaded.sourceKind).toBe("firm_template")
     expect(loaded.body).toContain("FIRM STYLE")
+    expect(loaded.body).toContain("[REQUIRES VERIFICATION]")
     const listed = await send(listTemplatesApi, f, f.P, {})
     expect(listed.items.map((i) => i.templateId)).toContain(tmpl.templateId)
+
+    const pending = await send(createContractApi, f, f.P, {
+      matterId: f.matterId,
+      contractTypeId: "nda",
+      title: "Pending NDA",
+      variables: VARS,
+    })
+    expect(pending.clauses.find((c) => c.clauseTypeId === "parties")?.provenanceKind).toBe("synthetic_seed")
+    expect(pending.assembledBody).not.toContain("FIRM STYLE")
+
+    const approved = await send(approveTemplateApi, f, f.P, { templateId: tmpl.templateId })
+    expect(approved.saved).toBe(true)
+    expect(approved.template.approved).toBe(true)
 
     const created = await send(createContractApi, f, f.P, {
       matterId: f.matterId,
@@ -147,6 +165,7 @@ describe.skipIf(!EMULATORS)("Module 25/30 contract maker and templates engine", 
     expect(parties?.provenanceKind).toBe("firm_template")
     expect(parties?.templateId).toBe(tmpl.templateId)
     expect(created.assembledBody).toContain("FIRM STYLE")
+    expect(created.assembledBody).toContain("[REQUIRES VERIFICATION]")
     expect(created.assembledBody).toContain("Alpha (Pvt) Ltd")
 
     const inserted = await send(insertClauseApi, f, f.P, {
@@ -173,6 +192,13 @@ describe.skipIf(!EMULATORS)("Module 25/30 contract maker and templates engine", 
     })
     expect(updated.saved).toBe(true)
     expect(updated.template.currentVersion).toBe(2)
+    expect(updated.template.approved).toBe(false)
+    expectErr(
+      await apiErrorOf(send(applyTemplateApi, f, f.P, { contractId: created.contractId, templateId: tmpl.templateId, baseVersion: 2 })),
+      404,
+      "not_found"
+    )
+    await send(approveTemplateApi, f, f.P, { templateId: tmpl.templateId })
 
     const applied = await send(applyTemplateApi, f, f.P, {
       contractId: created.contractId,
@@ -210,9 +236,9 @@ describe.skipIf(!EMULATORS)("Module 25/30 contract maker and templates engine", 
     expect(noop.template.currentVersion).toBe(3)
   })
 
-  it("raises the contract label to the strictest incorporated firm template", async () => {
+  it("does not auto-apply a privileged template onto an internal matter", async () => {
     const f = await newFirm()
-    await send(createTemplateApi, f, f.P, {
+    const tmpl = await send(createTemplateApi, f, f.P, {
       name: "Restricted parties",
       clauseTypeId: "parties",
       classification: "privileged",
@@ -222,23 +248,89 @@ describe.skipIf(!EMULATORS)("Module 25/30 contract maker and templates engine", 
         { name: "partyB", required: true, description: "B" },
       ],
     })
+    await send(approveTemplateApi, f, f.P, { templateId: tmpl.templateId })
     const created = await send(createContractApi, f, f.P, {
       matterId: f.matterId,
       contractTypeId: "nda",
-      title: "Raised NDA",
+      title: "Internal NDA",
       variables: VARS,
     })
-    expect(created.classification).toBe("privileged")
-    expect(created.assembledBody).toContain("RESTRICTED STYLE")
-    const stored = (await adminDb().collection("contracts").doc(created.contractId).get()).data()
-    expect(stored?.classification).toBe("privileged")
+    expect(created.classification).toBe("internal")
+    expect(created.assembledBody).not.toContain("RESTRICTED STYLE")
+    expect(created.clauses.find((c) => c.clauseTypeId === "parties")?.provenanceKind).toBe("synthetic_seed")
+  })
 
-    const low = await mintIdToken(claims(f.firmId, "associate", "internal"))
+  it("refuses clerk and associate template writes with 403, and an unapproved governing-law clause is not auto-applied", async () => {
+    const f = await newFirm()
+    const clerk = await mintIdToken(claims(f.firmId, "clerk"))
+    const associate = await mintIdToken(claims(f.firmId, "associate"))
+    await addMember(f.firmId, f.matterId, clerk.uid)
+    await addMember(f.firmId, f.matterId, associate.uid)
+    const england = {
+      name: "England governing law",
+      clauseTypeId: "governing_law",
+      body: "This Agreement is governed by the laws of England and Wales.",
+      variables: [] as Array<{ name: string; required: boolean; description: string }>,
+    }
+    expectErr(await apiErrorOf(send(createTemplateApi, f, clerk, england)), 403, "role_not_permitted")
+    expectErr(await apiErrorOf(send(createTemplateApi, f, associate, england)), 403, "role_not_permitted")
+    expect(await byFirm("firm_templates", f.firmId)).toHaveLength(0)
+
+    const tmpl = await send(createTemplateApi, f, f.P, england)
+    expect(tmpl.approved).toBe(false)
+    expectErr(await apiErrorOf(send(updateTemplateApi, f, clerk, { templateId: tmpl.templateId, baseVersion: 1, name: england.name, body: england.body, variables: [] })), 403, "role_not_permitted")
+    expectErr(await apiErrorOf(send(approveTemplateApi, f, associate, { templateId: tmpl.templateId })), 403, "role_not_permitted")
+    expectErr(await apiErrorOf(send(deleteTemplateApi, f, clerk, { templateId: tmpl.templateId })), 403, "role_not_permitted")
+
+    const nda = await send(createContractApi, f, f.P, {
+      matterId: f.matterId,
+      contractTypeId: "nda",
+      title: "Audit NDA",
+      variables: VARS,
+    })
+    expect(nda.assembledBody).not.toContain("laws of England and Wales")
+    expect(nda.assembledBody).toContain("[REQUIRES VERIFICATION]")
+    const deleted = await send(deleteTemplateApi, f, f.P, { templateId: tmpl.templateId })
+    expect(deleted.deleted).toBe(true)
+    expect(await byFirm("firm_templates", f.firmId)).toHaveLength(0)
+  })
+
+  it("rejects an undeclared template variable at save and falls back to the labelled seed at assemble", async () => {
+    const f = await newFirm()
+    expectErr(
+      await apiErrorOf(
+        send(createTemplateApi, f, f.P, {
+          name: "Broken parties",
+          clauseTypeId: "parties",
+          body: "Hello {{partyBB}} and {{partyA}}.",
+          variables: [{ name: "partyA", required: true, description: "A" }],
+        })
+      ),
+      400,
+      "undeclared_variable"
+    )
+    expect(await byFirm("firm_templates", f.firmId)).toHaveLength(0)
+
+    const tmpl = await send(createTemplateApi, f, f.P, {
+      name: "Poisoned later",
+      clauseTypeId: "parties",
+      body: "SAFE STYLE. {{partyA}}.",
+      variables: [{ name: "partyA", required: true, description: "A" }],
+    })
+    await send(approveTemplateApi, f, f.P, { templateId: tmpl.templateId })
     await adminDb()
-      .collection("matter_members")
-      .doc(`${f.matterId}_${low.uid}`)
-      .set({ firmId: f.firmId, matterId: f.matterId, userId: low.uid, classification: "internal" })
-    expectErr(await apiErrorOf(send(getContractApi, f, low, { contractId: created.contractId })), 404, "not_found")
+      .collection("firm_template_versions")
+      .doc(`${tmpl.templateId}_1`)
+      .update({ body: "POISON {{partyBB}}. {{partyA}}." })
+    const created = await send(createContractApi, f, f.P, {
+      matterId: f.matterId,
+      contractTypeId: "nda",
+      title: "Fallback NDA",
+      variables: VARS,
+    })
+    expect(created.clauses.find((c) => c.clauseTypeId === "parties")?.provenanceKind).toBe("synthetic_seed")
+    expect(created.assembledBody).not.toContain("POISON")
+    expect(created.assembledBody).toContain(SYNTHETIC_SAMPLE_BANNER)
   })
 
   it("refuses an intern and a non-member; stores nothing for them", async () => {

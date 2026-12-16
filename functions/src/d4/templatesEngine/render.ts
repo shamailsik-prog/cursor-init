@@ -98,6 +98,17 @@ export function renderTemplate(
   return { ok: true, text: out }
 }
 
+/**
+ * Save-time check: the body must render against only the declared schema.
+ * Placeholder values satisfy required names so an undeclared `{{partyBB}}` is
+ * `unknown_variable` rather than a missing matter fact.
+ */
+export function validateTemplateAgainstSchema(source: string, schema: readonly TemplateVariable[]): RenderResult {
+  const values: Record<string, string> = {}
+  for (const v of schema) values[v.name] = "placeholder"
+  return renderTemplate(source, schema, values)
+}
+
 /** Named fields of a variables object on a POST body. Unknown keys are ignored; non-strings are refused. */
 export function parseVariableMap(raw: unknown): Record<string, string> | { error: "invalid_variables" } {
   if (raw === undefined) return {}

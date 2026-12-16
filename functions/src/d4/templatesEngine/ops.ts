@@ -2,9 +2,9 @@
  * Module 30 — Templates Engine HTTP operations.
  *
  * Firm-level templates with versions. Writes are Cloud Functions only.
- * Permission is `doctype.read` (partner, associate, clerk; firm-level), the same
- * staff roles that read the document-type catalogue. Facts never live in a
- * template: variables are placeholders only.
+ * Create, update, approve and delete require `template.manage` (partner only).
+ * Reads stay `doctype.read`. Auto-assembly uses only partner-approved templates.
+ * Facts never live in a template: variables are placeholders only.
  */
 
 import { createHash } from "node:crypto"
@@ -19,8 +19,8 @@ import type { Caller } from "../../p5/auth"
 import { isKnownClassification, rankOf } from "../../p5/classification"
 import { isSafeDocId, type Data, type FirmOperation } from "../../p5/common"
 import { requirePermission } from "../../p5/permission"
-import { getClauseType, getContractType } from "../contractMaker/clauseLibrary"
-import { isTemplateVariableName, type TemplateVariable } from "./render"
+import { ensureVerificationLabel, getClauseType, getContractType } from "../contractMaker/clauseLibrary"
+import { isTemplateVariableName, validateTemplateAgainstSchema, type TemplateVariable } from "./render"
 
 const templates = () => adminDb().collection("firm_templates")
 const versions = () => adminDb().collection("firm_template_versions")
@@ -43,11 +43,14 @@ export type TemplateView = {
   clauseTypeId: string | null
   contractTypeId: string | null
   classification: Classification
+  approved: boolean
   currentVersion: number
   currentBodySha256: string
   createdBy: string
   createdAt: string | null
   updatedAt: string | null
+  approvedBy: string | null
+  approvedAt: string | null
 }
 
 export type TemplateRead = TemplateView & {
@@ -64,6 +67,7 @@ export type LoadedFirmTemplate = {
   variables: TemplateVariable[]
   clauseTypeId: string | null
   classification: Classification
+  approved: boolean
 }
 
 function schemaKey(vars: readonly TemplateVariable[]): string {
@@ -77,12 +81,26 @@ function templateView(id: string, d: DocumentData): TemplateView {
     clauseTypeId: typeof d.clauseTypeId === "string" ? d.clauseTypeId : null,
     contractTypeId: typeof d.contractTypeId === "string" ? d.contractTypeId : null,
     classification: d.classification,
+    approved: d.approved === true,
     currentVersion: d.currentVersion,
     currentBodySha256: d.currentBodySha256,
     createdBy: d.createdBy,
     createdAt: iso(d.createdAt),
     updatedAt: iso(d.updatedAt),
+    approvedBy: typeof d.approvedBy === "string" ? d.approvedBy : null,
+    approvedAt: iso(d.approvedAt),
   }
+}
+
+function assertDeclaredVariables(body: string, variables: TemplateVariable[]): void {
+  const checked = validateTemplateAgainstSchema(body, variables)
+  if (checked.ok) return
+  if (checked.error.code === "unknown_variable") throw bad("undeclared_variable")
+  throw bad("invalid_template")
+}
+
+function stampBody(body: string): string {
+  return ensureVerificationLabel(body)
 }
 
 function parseName(value: unknown): string {
@@ -179,17 +197,18 @@ async function loadTemplate(caller: Caller, templateId: string): Promise<{ id: s
 export const createTemplateOp: FirmOperation<TemplateView> = {
   auth: "firm",
   kind: "general",
-  action: "doctype.read",
+  action: "template.manage",
   target: "firm_templates",
   run: async ({ caller }, data: Data, audit) => {
     audit.firmId = caller.firmId
     audit.target = `firms/${caller.firmId}`
+    await requirePermission(caller, "template.manage")
     const name = parseName(data.name)
-    const body = parseBody(data.body)
     const variables = parseSchema(data.variables)
+    const body = stampBody(parseBody(data.body))
+    assertDeclaredVariables(body, variables)
     const types = parseOptionalType(data.clauseTypeId, data.contractTypeId)
     const classification = classifyTemplate(caller, parseClassification(data.classification))
-    await requirePermission(caller, "doctype.read")
 
     const ref = templates().doc()
     const templateId = ref.id
@@ -203,6 +222,9 @@ export const createTemplateOp: FirmOperation<TemplateView> = {
         name,
         ...types,
         classification,
+        approved: false,
+        approvedBy: null,
+        approvedAt: null,
         currentVersion: 1,
         currentBodySha256: bodySha256,
         createdBy: caller.uid,
@@ -231,18 +253,19 @@ export const createTemplateOp: FirmOperation<TemplateView> = {
 export const updateTemplateOp: FirmOperation<{ saved: boolean; template: TemplateView }> = {
   auth: "firm",
   kind: "general",
-  action: "doctype.read",
+  action: "template.manage",
   target: "firm_templates",
   run: async ({ caller }, data: Data, audit) => {
     audit.firmId = caller.firmId
     audit.target = `firms/${caller.firmId}`
+    await requirePermission(caller, "template.manage")
     const templateId = parseTemplateId(data.templateId)
     const baseVersion = parseVersionNumber(data.baseVersion)
     const name = parseName(data.name)
-    const body = parseBody(data.body)
     const variables = parseSchema(data.variables)
+    const body = stampBody(parseBody(data.body))
+    assertDeclaredVariables(body, variables)
     audit.target = `firm_templates/${templateId}`
-    await requirePermission(caller, "doctype.read")
     const loaded = await loadTemplate(caller, templateId)
     if (loaded.data.currentVersion !== baseVersion) throw new HttpError(409, "template_changed")
     const bodySha256 = sha256Hex(body)
@@ -274,7 +297,15 @@ export const updateTemplateOp: FirmOperation<{ saved: boolean; template: Templat
           createdBy: caller.uid,
           createdAt: stamp,
         })
-        const update = { name, currentVersion: version, currentBodySha256: bodySha256, updatedAt: stamp }
+        const update = {
+          name,
+          currentVersion: version,
+          currentBodySha256: bodySha256,
+          updatedAt: stamp,
+          approved: false,
+          approvedBy: null,
+          approvedAt: null,
+        }
         tx.update(snap.ref, update)
         return { saved: true, template: templateView(templateId, { ...current, ...update }) }
       })
@@ -284,6 +315,73 @@ export const updateTemplateOp: FirmOperation<{ saved: boolean; template: Templat
       if (isContentionAbort(err)) throw new HttpError(409, "template_changed")
       throw err
     }
+  },
+}
+
+export const approveTemplateOp: FirmOperation<{ saved: boolean; template: TemplateView }> = {
+  auth: "firm",
+  kind: "general",
+  action: "template.manage",
+  target: "firm_templates",
+  run: async ({ caller }, data: Data, audit) => {
+    audit.firmId = caller.firmId
+    audit.target = `firms/${caller.firmId}`
+    await requirePermission(caller, "template.manage")
+    const templateId = parseTemplateId(data.templateId)
+    audit.target = `firm_templates/${templateId}`
+    const loaded = await loadTemplate(caller, templateId)
+    if (loaded.data.approved === true) {
+      await audit.allow()
+      return { saved: false, template: templateView(templateId, loaded.data) }
+    }
+    try {
+      const out = await adminDb().runTransaction(async (tx) => {
+        const snap = await tx.get(templates().doc(templateId))
+        const current = snap.data()
+        if (!current || current.firmId !== caller.firmId) throw notFound()
+        if (current.approved === true) {
+          await audit.stage(tx, "allow", "ok")
+          return { saved: false, template: templateView(templateId, current) }
+        }
+        const stamp = Timestamp.now()
+        const update = { approved: true, approvedBy: caller.uid, approvedAt: stamp, updatedAt: stamp }
+        await audit.stage(tx, "allow", "ok")
+        tx.update(snap.ref, update)
+        return { saved: true, template: templateView(templateId, { ...current, ...update }) }
+      })
+      audit.committed()
+      return out
+    } catch (err) {
+      if (isContentionAbort(err)) throw new HttpError(409, "template_changed")
+      throw err
+    }
+  },
+}
+
+export const deleteTemplateOp: FirmOperation<{ deleted: boolean; templateId: string }> = {
+  auth: "firm",
+  kind: "general",
+  action: "template.manage",
+  target: "firm_templates",
+  run: async ({ caller }, data: Data, audit) => {
+    audit.firmId = caller.firmId
+    audit.target = `firms/${caller.firmId}`
+    await requirePermission(caller, "template.manage")
+    const templateId = parseTemplateId(data.templateId)
+    audit.target = `firm_templates/${templateId}`
+    const loaded = await loadTemplate(caller, templateId)
+    const currentVersion = loaded.data.currentVersion
+    if (typeof currentVersion !== "number" || !Number.isSafeInteger(currentVersion) || currentVersion < 1) throw notFound()
+    await adminDb().runTransaction(async (tx) => {
+      const snap = await tx.get(templates().doc(templateId))
+      const current = snap.data()
+      if (!current || current.firmId !== caller.firmId) throw notFound()
+      await audit.stage(tx, "allow", "ok")
+      tx.delete(snap.ref)
+      for (let n = 1; n <= currentVersion; n++) tx.delete(versions().doc(`${templateId}_${n}`))
+    })
+    audit.committed()
+    return { deleted: true, templateId }
   },
 }
 
@@ -383,31 +481,44 @@ export const listTemplatesOp: FirmOperation<Page<TemplateView>> = {
   },
 }
 
-/** Latest firm template for a clause type, or null. Used by Contract Maker assembly. */
+function loadedFrom(id: string, row: DocumentData, ver: DocumentData, version: number): LoadedFirmTemplate {
+  return {
+    templateId: id,
+    version,
+    body: ver.body as string,
+    variables: Array.isArray(ver.variables) ? (ver.variables as TemplateVariable[]) : [],
+    clauseTypeId: typeof row.clauseTypeId === "string" ? row.clauseTypeId : null,
+    classification: row.classification as Classification,
+    approved: row.approved === true,
+  }
+}
+
+function usableForAssembly(row: DocumentData, accessCeiling: Classification): boolean {
+  return (
+    row.approved === true &&
+    isKnownClassification(row.classification) &&
+    withinClearance(row.classification, accessCeiling)
+  )
+}
+
+/** Latest partner-approved firm template at or below the matter's label, or null. */
 export async function latestFirmClauseTemplate(
   firmId: string,
   clauseTypeId: string,
-  clearance: Classification
+  accessCeiling: Classification
 ): Promise<LoadedFirmTemplate | null> {
   const snap = await templates()
     .where("firmId", "==", firmId)
     .where("clauseTypeId", "==", clauseTypeId)
     .orderBy("updatedAt", "desc")
-    .limit(5)
+    .limit(25)
     .get()
   for (const doc of snap.docs) {
     const row = doc.data()
-    if (!isKnownClassification(row.classification) || !withinClearance(row.classification, clearance)) continue
+    if (!usableForAssembly(row, accessCeiling)) continue
     const ver = (await versions().doc(`${doc.id}_${row.currentVersion}`).get()).data()
     if (!ver) continue
-    return {
-      templateId: doc.id,
-      version: row.currentVersion as number,
-      body: ver.body as string,
-      variables: Array.isArray(ver.variables) ? (ver.variables as TemplateVariable[]) : [],
-      clauseTypeId: typeof row.clauseTypeId === "string" ? row.clauseTypeId : null,
-      classification: row.classification,
-    }
+    return loadedFrom(doc.id, row, ver, row.currentVersion as number)
   }
   return null
 }
@@ -415,23 +526,14 @@ export async function latestFirmClauseTemplate(
 export async function loadFirmTemplateVersion(
   firmId: string,
   templateId: string,
-  clearance: Classification,
+  accessCeiling: Classification,
   version?: number
 ): Promise<LoadedFirmTemplate | null> {
   if (!isSafeDocId(templateId)) return null
   const row = (await templates().doc(templateId).get()).data()
-  if (!row || row.firmId !== firmId || !isKnownClassification(row.classification) || !withinClearance(row.classification, clearance)) {
-    return null
-  }
+  if (!row || row.firmId !== firmId || !usableForAssembly(row, accessCeiling)) return null
   const n = version ?? (row.currentVersion as number)
   const ver = (await versions().doc(`${templateId}_${n}`).get()).data()
   if (!ver || ver.firmId !== firmId) return null
-  return {
-    templateId,
-    version: n,
-    body: ver.body as string,
-    variables: Array.isArray(ver.variables) ? (ver.variables as TemplateVariable[]) : [],
-    clauseTypeId: typeof row.clauseTypeId === "string" ? row.clauseTypeId : null,
-    classification: row.classification,
-  }
+  return loadedFrom(templateId, row, ver, n)
 }
