@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 293,
-  "uniqueLiveActionCount": 51,
-  "literalCount": 275,
+  "inventoryCount": 296,
+  "uniqueLiveActionCount": 53,
+  "literalCount": 278,
   "parameterCount": 18,
   "genericActions": [
     "research",
@@ -64,6 +64,8 @@
     "job.queue",
     "job.read",
     "job.retry",
+    "library.bookmark",
+    "library.read",
     "list_matters",
     "matter.advance_stage",
     "matter.close",
@@ -2830,6 +2832,39 @@
       "action": "draft.approve",
       "actions": [
         "draft.approve"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/library/ops.ts",
+      "line": 53,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "library.read",
+      "actions": [
+        "library.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/library/ops.ts",
+      "line": 70,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "library.read",
+      "actions": [
+        "library.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/library/ops.ts",
+      "line": 99,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "library.bookmark",
+      "actions": [
+        "library.bookmark"
       ],
       "note": null
     },

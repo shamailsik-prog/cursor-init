@@ -298,9 +298,9 @@ describe("base parity matrix", () => {
     expect(registerAccountsDiff).toHaveLength(0)
     expect(unknownDiff).toHaveLength(660)
     expect(unknownSame).toBe(110)
-    expect(fixture.knownCount).toBe(3920)
+    expect(fixture.knownCount).toBe(4060)
     expect(fixture.unknownCount).toBe(770)
-    expect(fixture.rows).toHaveLength(4690)
+    expect(fixture.rows).toHaveLength(4830)
   })
 })
 
@@ -322,7 +322,7 @@ describe("decide() has no allow-by-default", () => {
     expect(source).not.toMatch(/toLowerCase|toUpperCase|startsWith|endsWith/)
     expect(source.match(/return deny\("unknown-action"\)/g)).toEqual(['return deny("unknown-action")'])
 
-    const table = /isFirmAdminAction|isRetentionAction|isRegisteredAction|isD1Action|isJobAction|isAlertAction|isAiAction|isDraftAction|isDocTypeAction|isGenericAction|ACCOUNTS_REGISTER_ACTIONS/
+    const table = /isFirmAdminAction|isRetentionAction|isRegisteredAction|isD1Action|isJobAction|isAlertAction|isAiAction|isDraftAction|isDocTypeAction|isLibraryAction|isGenericAction|ACCOUNTS_REGISTER_ACTIONS/
     const offenders: string[] = []
     const walk = (node: ts.Node, stack: ts.Node[]) => {
       if (
