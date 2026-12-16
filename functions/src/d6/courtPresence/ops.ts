@@ -15,7 +15,7 @@ import { calendarOf, coverageOf, visitsFromLogs, type AppearanceFact, type Atten
 import { daySpan, durationMins, isDayKey, pktDayEndMs, pktDayKey, pktDayStartMs } from "@/lib/court-presence/time"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
-import type { CallAudit, Data, FirmOperation, Session } from "../../p5/common"
+import type { Data, FirmOperation, Session } from "../../p5/common"
 import { isSafeDocId, usersRef } from "../../p5/common"
 import { requirePermission } from "../../p5/permission"
 
@@ -174,7 +174,7 @@ type MoveDecision = {
   code: string | null
 }
 
-function decideMove(data: Data, fence: GeofenceRow | null, move: Move): MoveDecision {
+function decideMove(data: Data, fence: GeofenceRow | null): MoveDecision {
   if (data.locationConsent !== true) throw new HttpError(422, "location_consent_required")
   const source = data.source
   if (source !== "geofence" && source !== "manual") throw bad()
@@ -432,8 +432,8 @@ export const assignAppearanceOp: FirmOperation = {
     if (!court || !bench || !scheduledRaw) throw bad()
     const scheduledMs = Date.parse(scheduledRaw)
     if (!Number.isFinite(scheduledMs)) throw bad()
-    const holder = await advocateOf(caller, { ...data, advocateId: data.briefHolderId ?? caller.uid, initials: data.briefHolderInitials ?? data.initials })
     await requirePermission(caller, "court.appearance.write", matterId)
+    const holder = await advocateOf(caller, { ...data, advocateId: data.briefHolderId ?? caller.uid, initials: data.briefHolderInitials ?? data.initials })
     const matter = (await adminDb().collection("matters").doc(matterId).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
     const id = randomUUID()
@@ -488,8 +488,8 @@ export const recordBriefHolderOp: FirmOperation = {
     if (!isSafeDocId(data.appearanceId)) throw bad()
     const appearanceId = data.appearanceId
     const existing = await loadAppearance(caller.firmId, appearanceId)
-    const holder = await advocateOf(caller, { advocateId: data.briefHolderId, initials: data.briefHolderInitials ?? data.initials })
     await requirePermission(caller, "court.appearance.write", String(existing.row.matterId))
+    const holder = await advocateOf(caller, { advocateId: data.briefHolderId, initials: data.briefHolderInitials ?? data.initials })
     audit.target = `${COURT_APPEARANCES_COLLECTION}/${appearanceId}`
     const at = Timestamp.fromMillis(nowOf(session))
     await adminDb().runTransaction(async (tx) => {
@@ -521,18 +521,19 @@ export const recordHearingOutcomeOp: FirmOperation = {
     const outcome = text(data.outcome, 1, 500)
     if (!outcome) throw bad()
     const existing = await loadAppearance(caller.firmId, data.appearanceId)
+    await requirePermission(caller, "court.appearance.write", String(existing.row.matterId))
     const appeared = await advocateOf(caller, {
       advocateId: data.appearedById ?? caller.uid,
       initials: data.appearedByInitials ?? data.initials,
     })
-    await requirePermission(caller, "court.appearance.write", String(existing.row.matterId))
-    audit.target = `${COURT_APPEARANCES_COLLECTION}/${data.appearanceId}`
+    const appearanceId = data.appearanceId
+    audit.target = `${COURT_APPEARANCES_COLLECTION}/${appearanceId}`
     const at = Timestamp.fromMillis(nowOf(session))
     await adminDb().runTransaction(async (tx) => {
-      const fresh = (await tx.get(col(COURT_APPEARANCES_COLLECTION).doc(data.appearanceId))).data()
+      const fresh = (await tx.get(col(COURT_APPEARANCES_COLLECTION).doc(appearanceId))).data()
       if (!fresh || fresh.firmId !== caller.firmId) throw notFound()
       await audit.stage(tx, "allow", "ok")
-      tx.update(col(COURT_APPEARANCES_COLLECTION).doc(data.appearanceId), {
+      tx.update(col(COURT_APPEARANCES_COLLECTION).doc(appearanceId), {
         outcome,
         appearedById: appeared.advocateId,
         appearedByInitials: appeared.initials,
@@ -645,11 +646,11 @@ export const checkInOp: FirmOperation = {
     const { caller } = session
     audit.firmId = caller.firmId
     const courtKey = courtKeyOf(data.courtKey)
-    const advocate = await advocateOf(caller, data)
     const matterIds = matterIdsOf(data.matterIds)
     await requireMatters(caller.firmId, caller, matterIds)
+    const advocate = await advocateOf(caller, data)
     const fence = await loadFence(caller.firmId, courtKey)
-    const decision = decideMove(data, fence, "check_in")
+    const decision = decideMove(data, fence)
     const atMs = nowOf(session)
     const at = Timestamp.fromMillis(atMs)
     const logId = randomUUID()
@@ -752,11 +753,11 @@ export const checkOutOp: FirmOperation = {
     const { caller } = session
     audit.firmId = caller.firmId
     const courtKey = courtKeyOf(data.courtKey)
-    const advocate = await advocateOf(caller, data)
     const matterIds = matterIdsOf(data.matterIds)
     await requireMatters(caller.firmId, caller, matterIds)
+    const advocate = await advocateOf(caller, data)
     const fence = await loadFence(caller.firmId, courtKey)
-    const decision = decideMove(data, fence, "check_out")
+    const decision = decideMove(data, fence)
     const atMs = nowOf(session)
     const at = Timestamp.fromMillis(atMs)
     const logId = randomUUID()
@@ -862,7 +863,8 @@ export const correctAttendanceOp: FirmOperation = {
       correctedAt = Timestamp.fromMillis(ms)
     }
     await requirePermission(caller, "court.attendance.correct")
-    const originalRef = col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(data.logId)
+    const originalLogId = data.logId
+    const originalRef = col(COURT_ATTENDANCE_LOGS_COLLECTION).doc(originalLogId)
     const logId = randomUUID()
     audit.target = `${COURT_ATTENDANCE_LOGS_COLLECTION}/${logId}`
     const at = Timestamp.fromMillis(nowOf(session))
@@ -888,7 +890,7 @@ export const correctAttendanceOp: FirmOperation = {
         at,
         dayKey: pktDayKey(at.toMillis()),
         distanceMeters: null,
-        correctsLogId: data.logId,
+        correctsLogId: originalLogId,
         correctedAt,
         note,
         actorId: caller.uid,
