@@ -11,6 +11,7 @@ import {
   type JobAction,
   type PermissionDecision,
   type RetentionAction,
+  type TemplateAction,
 } from "@/platform/p5/permissionDecision"
 import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
@@ -68,7 +69,7 @@ export async function checkPermission(
 /**
  * Authorises a firm-administration action (identity and MFA administration: partner only), a D1 action (matter-level ones take the matterId), a job action (P3-11; job.read takes an optional matterId),
  * an AI action (P3-70, P3-71, P3-66; ai.call takes the matterId), a D4 draft action (P4-10; every one takes the matterId)
- * doctype.read or library.read / library.bookmark (firm-level)
+ * doctype.read, template.manage, or library.read / library.bookmark (firm-level)
  * through checkPermission, so it is decided by the shared table and audited like every other
  * decision. Deny → 403 partner_only (the operations' existing error code); an audit failure →
  * 503 audit_unavailable. The operations keep their own extra guards (self-change, clearance
@@ -76,7 +77,17 @@ export async function checkPermission(
  */
 export async function requirePermission(
   caller: Caller,
-  action: FirmAdminAction | D1Action | JobAction | AiAction | DraftAction | DocTypeAction | LibraryAction | RetentionAction | AlertAction,
+  action:
+    | FirmAdminAction
+    | D1Action
+    | JobAction
+    | AiAction
+    | DraftAction
+    | DocTypeAction
+    | LibraryAction
+    | TemplateAction
+    | RetentionAction
+    | AlertAction,
   matterId?: string
 ): Promise<void> {
   const decision = await checkPermission(caller, action, matterId)

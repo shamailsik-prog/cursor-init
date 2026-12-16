@@ -58,7 +58,7 @@ if "describe" in args:
     sys.exit(0)
 if "indexes" in args and "list" in args:
     state = "CREATING" if mode == "creating" else "READY"
-    json.dump([{"state": state} for _ in range(60)], sys.stdout)
+    json.dump([{"state": state} for _ in range(63)], sys.stdout)
     sys.exit(0)
 if "ttls" in args and "list" in args:
     state = "CREATING" if mode == "creating" else "ACTIVE"
@@ -206,13 +206,13 @@ sys.exit(99)
     })
     const active = GROUPS.map((group) => ttlRow(group, "expiresAt", "ACTIVE"))
 
-    const short = stub(Array.from({ length: 59 }, () => readyRow("READY")), active)
+    const short = stub(Array.from({ length: 62 }, () => readyRow("READY")), active)
     const shortRun = run("scripts/apply-firestore-ttl.sh", ["--check"], { PATH: `${short.bin}:${process.env.PATH}` })
     expect(shortRun.status, shortRun.text).not.toBe(0)
     expect(shortRun.text).not.toContain("composite indexes READY")
 
     const notReady = stub(
-      [...Array.from({ length: 59 }, () => readyRow("READY")), readyRow("NOT_READY")],
+      [...Array.from({ length: 62 }, () => readyRow("READY")), readyRow("NOT_READY")],
       active
     )
     const notReadyRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
@@ -221,13 +221,13 @@ sys.exit(99)
     expect(notReadyRun.status, notReadyRun.text).not.toBe(0)
     expect(notReadyRun.text).toContain("not READY")
 
-    const lower = stub(Array.from({ length: 60 }, () => readyRow("ready")), active)
+    const lower = stub(Array.from({ length: 63 }, () => readyRow("ready")), active)
     const lowerRun = run("scripts/apply-firestore-ttl.sh", ["--check"], { PATH: `${lower.bin}:${process.env.PATH}` })
     expect(lowerRun.status, lowerRun.text).not.toBe(0)
     expect(lowerRun.text).toContain("not READY")
 
     const inactive = stub(
-      Array.from({ length: 60 }, () => readyRow("READY")),
+      Array.from({ length: 63 }, () => readyRow("READY")),
       active.map((row, index) => (index === 0 ? { ...row, ttlConfig: { state: "INACTIVE" } } : row))
     )
     const inactiveRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
@@ -239,7 +239,7 @@ sys.exit(99)
     expect(inactiveRun.text).not.toContain("Traceback")
 
     const missingGroup = stub(
-      Array.from({ length: 60 }, () => readyRow("READY")),
+      Array.from({ length: 63 }, () => readyRow("READY")),
       active.filter((row) => !String(row.name).includes("rate_limits"))
     )
     const missingGroupRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
@@ -249,7 +249,7 @@ sys.exit(99)
     expect(missingGroupRun.text).toContain("not ACTIVE")
 
     const wrongField = stub(
-      Array.from({ length: 60 }, () => readyRow("READY")),
+      Array.from({ length: 63 }, () => readyRow("READY")),
       active.map((row) =>
         String(row.name).includes("rate_limits") ? ttlRow("rate_limits", "createdAt", "ACTIVE") : row
       )
@@ -260,7 +260,7 @@ sys.exit(99)
     expect(wrongFieldRun.status, wrongFieldRun.text).not.toBe(0)
     expect(wrongFieldRun.text).toContain("not ACTIVE")
 
-    const missingState = stub(Array.from({ length: 60 }, () => ({})), active)
+    const missingState = stub(Array.from({ length: 63 }, () => ({})), active)
     const missingStateRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
       PATH: `${missingState.bin}:${process.env.PATH}`,
     })
@@ -269,7 +269,7 @@ sys.exit(99)
     expect(missingStateRun.text).not.toContain("KeyError")
     expect(missingStateRun.text).not.toContain("Traceback")
 
-    const failed = stub(Array.from({ length: 60 }, () => readyRow("READY")), active, 1)
+    const failed = stub(Array.from({ length: 63 }, () => readyRow("READY")), active, 1)
     const failedRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
       PATH: `${failed.bin}:${process.env.PATH}`,
     })
@@ -283,7 +283,7 @@ sys.exit(99)
     policies.database = "(other)"
     const policiesFile = path.join(mkdtempSync(path.join(tmpdir(), "s02-ttl-db-")), "policies.json")
     writeFileSync(policiesFile, JSON.stringify(policies))
-    const otherDb = stub(Array.from({ length: 60 }, () => readyRow("READY")), active)
+    const otherDb = stub(Array.from({ length: 63 }, () => readyRow("READY")), active)
     const otherDbRun = run("scripts/apply-firestore-ttl.sh", ["--check", "--policies", policiesFile], {
       PATH: `${otherDb.bin}:${process.env.PATH}`,
     })

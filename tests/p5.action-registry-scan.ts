@@ -55,11 +55,11 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["committee_brain"],
     note: "resolveCommitteeScope, which uses canAccessMatter's default \"committee_brain\".",
   },
-  "functions/src/p5/permission.ts:82": {
+  "functions/src/p5/permission.ts:93": {
     actions: [],
     note: "Functions requirePermission forwards `action` to checkPermission. Callers are the requirePermission rows.",
   },
-  "functions/src/p5/permission.ts:123": {
+  "functions/src/p5/permission.ts:134": {
     actions: [],
     note: "Functions entry. evaluate() calls the shared decide(). No second table and no fall-through of its own.",
   },
@@ -97,6 +97,10 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
   "functions/src/d1/entity/ops.ts:65": {
     actions: ["entity.confirm", "entity.dispute", "entity.reject"],
     note: "runDecision's action parameter. Sources: ops.ts:121 entity.confirm, :184 entity.dispute, :204 entity.reject.",
+  },
+  "functions/src/d4/contractMaker/ops.ts:276": {
+    actions: ["draft.read", "draft.edit"],
+    note: "loadContractForCaller forwards action. Sources: insertClauseOp and applyTemplateOp draft.edit; getContractOp and exportContractOp draft.read.",
   },
   "functions/src/d4/drafts.ts:157": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
