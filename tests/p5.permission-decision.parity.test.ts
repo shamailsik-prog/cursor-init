@@ -75,6 +75,10 @@ const CASES: Case[] = [
   { name: "doctype.read by an intern", role: "intern", action: "doctype.read", expected: { allow: false, reason: "intern-channel-denied" } },
   { name: "doctype.read by a client", role: "client", action: "doctype.read", expected: { allow: false, reason: "client-denied" } },
   { name: "doctype.read by accounts", role: "accounts", action: "doctype.read", expected: { allow: false, reason: "accounts-register-only" } },
+  { name: "template.manage by a partner", role: "partner", action: "template.manage", expected: { allow: true, reason: "ok" } },
+  { name: "template.manage by a clerk", role: "clerk", action: "template.manage", expected: { allow: false, reason: "role-not-permitted" } },
+  { name: "template.manage by an associate", role: "associate", action: "template.manage", expected: { allow: false, reason: "role-not-permitted" } },
+  { name: "template.manage by an intern", role: "intern", action: "template.manage", expected: { allow: false, reason: "intern-channel-denied" } },
   ...FIRM_ADMIN_ACTIONS.flatMap((action): Case[] => [
     { name: `${action} by a partner`, role: "partner", action, expected: { allow: true, reason: "ok" } },
     ...["associate", "clerk", "intern", "accounts", "client"].map((role): Case => ({
