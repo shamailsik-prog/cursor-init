@@ -6,7 +6,9 @@ import type { CorpusReaderConfig } from "@/functions/src/d4/corpusReaderConfig"
 import { CorpusUnavailableError, type CorpusUnavailableReason } from "@/services/d5-1/corpusUnavailable"
 import {
   citationHref,
-  judgmentVisible,
+  classificationsAtOrBelow,
+  escapeLikePattern,
+  type BookmarkAuthorityRef,
   type LawLibrarySource,
   type LibraryBrowseQuery,
   type LibraryBrowseResult,
@@ -15,10 +17,12 @@ import {
   LIBRARY_DEFAULT_LIMIT,
   statuteHref,
   clearanceMaxRank,
+  judgmentVisible,
 } from "@/services/d5-2/lawLibrary"
 import type { Classification } from "@/platform/p1/types"
 import { isClassification } from "@/platform/p1/types"
 import { classifyResearchPgError } from "@/platform/corpus/pgResearchCorpus"
+import { PublicError } from "@/platform/http/publicError"
 
 export const LIBRARY_MAX_SECTIONS = 5_000
 export const LIBRARY_MAX_JUDGMENTS = 2_000
@@ -27,6 +31,16 @@ export const CONNECT_TIMEOUT_MS = 3000
 export const STATEMENT_TIMEOUT_MS = 8000
 export const IDLE_TIMEOUT_MS = 10000
 export const APPLICATION_NAME = "sikander-d5-law-library"
+
+const LIKE_ESCAPE = ` ESCAPE '\\\\'`
+
+const CLASSIFICATION_RANK_SQL = `CASE j.classification
+  WHEN 'public' THEN 0
+  WHEN 'internal' THEN 1
+  WHEN 'confidential' THEN 2
+  WHEN 'privileged' THEN 3
+  WHEN 'privileged-restricted' THEN 4
+  ELSE NULL END`
 
 const READABLE = [
   "v_judgment",
@@ -50,6 +64,10 @@ const ROLE_SQL = `SELECT pg_has_role('corpus_reader', 'USAGE') AS reader,
        EXISTS (SELECT 1 FROM pg_catalog.pg_roles r
                 WHERE r.rolname NOT IN (current_user, 'corpus_reader', 'corpus_clients')
                   AND pg_has_role(current_user, r.oid, 'MEMBER')) AS other_role`
+
+function notFound(): never {
+  throw new PublicError("not_found", "not_found", 404)
+}
 
 export class PgLawLibraryCorpus implements LawLibrarySource {
   private pool: pg.Pool
@@ -95,11 +113,26 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
       } catch {
         /* ignore */
       }
-      if (err instanceof CorpusUnavailableError) throw err
+      if (err instanceof CorpusUnavailableError || err instanceof PublicError) throw err
       throw unavailable(classifyResearchPgError(err))
     } finally {
       client.release()
     }
+  }
+
+  private async sectionCitationLinkage(client: pg.PoolClient): Promise<"available" | "unavailable"> {
+    const probe = await client.query<{ ok: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM public.v_judgment j
+          WHERE jsonb_typeof(COALESCE(j.statutes_cited, '[]'::jsonb)) = 'array'
+            AND jsonb_array_length(COALESCE(j.statutes_cited, '[]'::jsonb)) > 0
+            AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(COALESCE(j.statutes_cited, '[]'::jsonb)) elem
+               WHERE COALESCE(elem->>'section_id', elem->>'sectionId', '') <> ''
+            )
+       ) AS ok`
+    )
+    return probe.rows[0]?.ok ? "available" : "unavailable"
   }
 
   async browse(query: LibraryBrowseQuery, clearance: Classification): Promise<LibraryBrowseResult> {
@@ -114,12 +147,14 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
     if (query.jurisdiction) where.push(`st.jurisdiction = ${push(query.jurisdiction)}`)
     if (query.actId) where.push(`st.id = ${push(query.actId)}::uuid`)
     if (query.subject) {
-      const p = push(`%${query.subject}%`)
-      where.push(`(st.name ILIKE ${p} OR COALESCE(st.short_name, '') ILIKE ${p})`)
+      const p = push(`%${escapeLikePattern(query.subject)}%`)
+      where.push(`(st.name ILIKE ${p}${LIKE_ESCAPE} OR COALESCE(st.short_name, '') ILIKE ${p}${LIKE_ESCAPE})`)
     }
     if (query.q) {
-      const p = push(`%${query.q}%`)
-      where.push(`(ss.section_number ILIKE ${p} OR COALESCE(ss.current_title, '') ILIKE ${p} OR st.name ILIKE ${p})`)
+      const p = push(`%${escapeLikePattern(query.q)}%`)
+      where.push(
+        `(ss.section_number ILIKE ${p}${LIKE_ESCAPE} OR COALESCE(ss.current_title, '') ILIKE ${p}${LIKE_ESCAPE} OR st.name ILIKE ${p}${LIKE_ESCAPE})`
+      )
     }
     if (query.cursor) {
       where.push(`ss.id::text > ${push(query.cursor)}`)
@@ -173,10 +208,58 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
     })
   }
 
+  async sectionExists(sectionId: string): Promise<boolean> {
+    return this.withClient(async (client) => {
+      if (!/^[0-9a-f-]{36}$/i.test(sectionId)) return false
+      const hit = await client.query(`SELECT 1 FROM public.v_statute_section WHERE id = $1::uuid LIMIT 1`, [sectionId])
+      return hit.rowCount !== null && hit.rowCount > 0
+    })
+  }
+
+  async resolveBookmarkAuthority(ref: BookmarkAuthorityRef, callerClearance: Classification): Promise<BookmarkAuthorityRef> {
+    const maxRank = clearanceMaxRank(callerClearance)
+    const allowed = classificationsAtOrBelow(maxRank)
+    return this.withClient(async (client) => {
+      if (ref.authorityKind === "citation") {
+        const row = await client.query<{ classification: string }>(
+          `SELECT classification FROM public.v_judgment WHERE id = $1::uuid LIMIT 1`,
+          [ref.authorityId]
+        )
+        const classification = row.rows[0]?.classification
+        if (!isClassification(classification) || !judgmentVisible(classification, maxRank)) notFound()
+        return { ...ref, classification }
+      }
+      const sec = await client.query(`SELECT 1 FROM public.v_statute_section WHERE id = $1::uuid LIMIT 1`, [ref.authorityId])
+      if (!sec.rowCount) notFound()
+      const classification: Classification = "public"
+      if (!allowed.includes(classification)) notFound()
+      return { ...ref, classification }
+    })
+  }
+
   async relatedJudgments(query: RelatedJudgmentsQuery, clearance: Classification): Promise<RelatedJudgmentsResult> {
     const maxRank = clearanceMaxRank(clearance)
     const limit = query.limit ?? LIBRARY_DEFAULT_LIMIT
     return this.withClient(async (client) => {
+      const linkage = await this.sectionCitationLinkage(client)
+      if (!/^[0-9a-f-]{36}$/i.test(query.sectionId)) {
+        throw new PublicError("not_found", "not_found", 404)
+      }
+      const sectionHit = await client.query(`SELECT 1 FROM public.v_statute_section WHERE id = $1::uuid LIMIT 1`, [
+        query.sectionId,
+      ])
+      if (!sectionHit.rowCount) {
+        throw new PublicError("not_found", "not_found", 404)
+      }
+      if (linkage === "unavailable") {
+        return {
+          sectionId: query.sectionId,
+          statuteHref: statuteHref(query.sectionId),
+          items: [],
+          nextCursor: null,
+          sectionCitationLinkage: "unavailable",
+        }
+      }
       const params: unknown[] = [query.sectionId, maxRank]
       const where: string[] = [
         `EXISTS (
@@ -184,26 +267,32 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
             WHERE elem->>'section_id' = $1
               OR elem->>'sectionId' = $1
          )`,
-        `EXISTS (
-           SELECT 1 FROM public.classification_rank cr
-            WHERE cr.label = j.classification AND cr.rank <= $2
-         )`,
+        `(${CLASSIFICATION_RANK_SQL}) IS NOT NULL AND (${CLASSIFICATION_RANK_SQL}) <= $2`,
       ]
       const push = (value: unknown) => {
         params.push(value)
         return `$${params.length}`
       }
       if (query.courtId) {
-        where.push(`(c.abbreviation = ${push(query.courtId)} OR c.id::text = ${push(query.courtId)})`)
+        const escaped = escapeLikePattern(query.courtId)
+        const p = push(`%${escaped}%`)
+        where.push(
+          `(c.abbreviation ILIKE ${p}${LIKE_ESCAPE} OR c.full_name ILIKE ${p}${LIKE_ESCAPE} OR c.id::text = ${push(query.courtId)})`
+        )
       }
       if (query.year) where.push(`EXTRACT(YEAR FROM j.decision_date)::int = ${push(query.year)}`)
       if (query.q) {
-        const p = push(`%${query.q}%`)
-        where.push(`(j.case_title ILIKE ${p} OR EXISTS (
-          SELECT 1 FROM public.v_citation cit WHERE cit.judgment_id = j.id AND cit.citation_text ILIKE ${p}
+        const p = push(`%${escapeLikePattern(query.q)}%`)
+        where.push(`(j.case_title ILIKE ${p}${LIKE_ESCAPE} OR EXISTS (
+          SELECT 1 FROM public.v_citation cit WHERE cit.judgment_id = j.id AND cit.citation_text ILIKE ${p}${LIKE_ESCAPE}
         ))`)
       }
-      if (query.cursor) where.push(`j.id::text > ${push(query.cursor)}`)
+      if (query.cursor) {
+        if (!/^[0-9a-f-]{36}$/i.test(query.cursor)) {
+          throw new PublicError("invalid_query", "invalid_query", 400)
+        }
+        where.push(`j.id::text > ${push(query.cursor)}`)
+      }
       const limitParam = push(limit + 1)
       const rows = await client.query<{
         judgment_id: string
@@ -226,23 +315,24 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
         params
       )
       if (rows.rows.length > LIBRARY_MAX_JUDGMENTS) throw unavailable("row_cap")
-      const items = rows.rows
-        .slice(0, limit)
-        .filter((r) => isClassification(r.classification) && judgmentVisible(r.classification, maxRank))
-        .map((r) => ({
-          judgmentId: r.judgment_id,
-          caseTitle: r.case_title,
-          primaryCitation: r.citation_text,
-          courtLabel: r.court_label,
-          decisionYear: r.decision_year,
-          classification: r.classification as Classification,
-          citationHref: citationHref(r.judgment_id),
-        }))
+      const pageRows = rows.rows.slice(0, limit)
+      const items = pageRows.map((r) => ({
+        judgmentId: r.judgment_id,
+        caseTitle: r.case_title,
+        primaryCitation: r.citation_text,
+        courtLabel: r.court_label,
+        decisionYear: r.decision_year,
+        classification: r.classification as Classification,
+        citationHref: citationHref(r.judgment_id),
+      }))
+      const nextCursor =
+        rows.rows.length > limit && pageRows.length > 0 ? pageRows[pageRows.length - 1]!.judgment_id : null
       return {
         sectionId: query.sectionId,
         statuteHref: statuteHref(query.sectionId),
         items,
-        nextCursor: rows.rows.length > limit ? items[items.length - 1]!.judgmentId : null,
+        nextCursor,
+        sectionCitationLinkage: "available",
       }
     })
   }

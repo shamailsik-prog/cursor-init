@@ -1,5 +1,5 @@
 import type { Classification } from "@/platform/p1/types"
-import { classificationRank, isClassification } from "@/platform/p1/types"
+import { CLASSIFICATION_RANKS, classificationRank, isClassification } from "@/platform/p1/types"
 import { PublicError } from "@/platform/http/publicError"
 import type { SpineStore } from "@/platform/spine/store"
 import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
@@ -70,62 +70,107 @@ export type RelatedJudgmentsResult = {
   statuteHref: string
   items: RelatedJudgmentItem[]
   nextCursor: string | null
+  /** When false, the corpus never links judgments to section ids (statutes_cited is unpopulated in publication). */
+  sectionCitationLinkage: "available" | "unavailable"
+}
+
+export type BookmarkAuthorityRef = {
+  authorityKind: "statute_section" | "citation"
+  authorityId: string
+  classification: Classification
 }
 
 export type LawLibrarySource = {
   browse(query: LibraryBrowseQuery, clearance: Classification): Promise<LibraryBrowseResult>
   relatedJudgments(query: RelatedJudgmentsQuery, clearance: Classification): Promise<RelatedJudgmentsResult>
+  sectionExists(sectionId: string): Promise<boolean>
+  resolveBookmarkAuthority(ref: BookmarkAuthorityRef, callerClearance: Classification): Promise<BookmarkAuthorityRef>
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const SLUG_RE = /^[a-z0-9][a-z0-9._/-]*$/i
+
+function invalidQuery(): never {
+  throw new PublicError("invalid_query", "invalid_query", 400)
+}
+
+function notFound(): never {
+  throw new PublicError("not_found", "not_found", 404)
+}
+
+export function classificationsAtOrBelow(maxRank: number): Classification[] {
+  return (Object.keys(CLASSIFICATION_RANKS) as Classification[]).filter((label) => classificationRank(label) <= maxRank)
+}
+
+/** Escape `%`, `_`, and `\` for SQL `LIKE` / `ILIKE` with `ESCAPE '\\'`. */
+export function escapeLikePattern(raw: string): string {
+  return raw.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")
+}
+
+function parseStrictPositiveInt(value: unknown, min: number, max: number): number {
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < min || value > max) invalidQuery()
+    return value
+  }
+  if (typeof value !== "string" || value === "" || !/^[1-9]\d*$/.test(value)) invalidQuery()
+  const n = Number(value)
+  if (!Number.isSafeInteger(n) || n < min || n > max) invalidQuery()
+  return n
+}
 
 function parseLimit(limit: unknown): number {
   if (limit === undefined || limit === "") return LIBRARY_DEFAULT_LIMIT
-  const n = typeof limit === "number" ? limit : Number(limit)
-  if (!Number.isSafeInteger(n) || n < 1 || n > LIBRARY_MAX_LIMIT) {
-    throw new PublicError(`library limit must be an integer from 1 to ${LIBRARY_MAX_LIMIT}`)
-  }
-  return n
+  return parseStrictPositiveInt(limit, 1, LIBRARY_MAX_LIMIT)
 }
 
 function parseOptionalFilter(value: unknown, max: number): string | undefined {
   if (value === undefined || value === "") return undefined
-  if (typeof value !== "string" || value.length > max) throw new PublicError("invalid_query")
+  if (typeof value !== "string" || value.length > max) invalidQuery()
   return value
 }
 
 function parseYear(year: unknown): number | undefined {
   if (year === undefined || year === "") return undefined
-  if (typeof year === "string" && year !== "") {
-    const n = Number(year)
-    if (!Number.isSafeInteger(n)) throw new PublicError("invalid_query")
-    return parseYear(n)
-  }
-  if (typeof year !== "number" || !Number.isSafeInteger(year) || year < 1800 || year > 2200) {
-    throw new PublicError("invalid_query")
-  }
+  if (typeof year === "string") return parseYear(parseStrictPositiveInt(year, 1800, 2200))
+  if (typeof year !== "number" || !Number.isInteger(year) || year < 1800 || year > 2200) invalidQuery()
   return year
 }
 
-function parseCorpusId(id: unknown, code: string): string {
-  if (typeof id !== "string" || id.length < 1 || id.length > 200) throw new PublicError(code)
-  if (UUID.test(id)) return id
-  if (!/^[a-z0-9][a-z0-9._/-]*$/i.test(id)) throw new PublicError(code)
+export function parseUuid(id: unknown, code = "invalid_query"): string {
+  if (typeof id !== "string" || !UUID_RE.test(id)) {
+    throw new PublicError(code, code, 400)
+  }
+  return id.toLowerCase()
+}
+
+function parseCorpusId(id: unknown): string {
+  if (typeof id !== "string" || id.length < 1 || id.length > 200) invalidQuery()
+  if (UUID_RE.test(id)) return id.toLowerCase()
+  if (!SLUG_RE.test(id)) invalidQuery()
   return id
 }
 
 function parseSectionId(sectionId: unknown): string {
-  return parseCorpusId(sectionId, "invalid_section_id")
+  if (sectionId === undefined || sectionId === "") invalidQuery()
+  return parseCorpusId(sectionId)
+}
+
+function parseCursor(value: unknown): string | undefined {
+  const raw = parseOptionalFilter(value, 200)
+  if (raw === undefined) return undefined
+  if (UUID_RE.test(raw) || SLUG_RE.test(raw)) return raw
+  invalidQuery()
 }
 
 export function parseBrowseQuery(data: Record<string, unknown>): LibraryBrowseQuery {
   return {
     jurisdiction: parseOptionalFilter(data.jurisdiction, 80),
-    actId: data.actId === undefined || data.actId === "" ? undefined : parseCorpusId(data.actId, "invalid_act_id"),
+    actId: data.actId === undefined || data.actId === "" ? undefined : parseUuid(data.actId, "invalid_act_id"),
     subject: parseOptionalFilter(data.subject, 100),
     q: parseOptionalFilter(data.q, LIBRARY_QUERY_MAX),
     limit: parseLimit(data.limit),
-    cursor: parseOptionalFilter(data.cursor, 200),
+    cursor: parseCursor(data.cursor),
   }
 }
 
@@ -137,8 +182,13 @@ export function parseRelatedQuery(data: Record<string, unknown>): RelatedJudgmen
     year: parseYear(data.year),
     q: parseOptionalFilter(data.q, LIBRARY_QUERY_MAX),
     limit: parseLimit(data.limit),
-    cursor: parseOptionalFilter(data.cursor, 200),
+    cursor: parseCursor(data.cursor),
   }
+}
+
+export function parseBookmarkUuid(authorityId: unknown): string {
+  if (typeof authorityId !== "string" || !UUID_RE.test(authorityId)) notFound()
+  return authorityId.toLowerCase()
 }
 
 export function clearanceMaxRank(clearance: unknown): number {
@@ -189,16 +239,16 @@ function memorySections(store: SpineStore): LibrarySectionItem[] {
   for (const row of store.sectionVersions) {
     const sectionId = row.sectionId
     if (bySection.has(sectionId)) continue
-    const slash = sectionId.indexOf("/")
-    const actSlug = slash > 0 ? sectionId.slice(0, slash) : sectionId
-    const sectionNumber = slash > 0 ? sectionId.slice(slash + 1) : sectionId
-    const actName = actSlug.replace(/-/g, " ")
-    const jurisdiction = actSlug.includes("sindh") ? "Sindh" : actSlug.includes("federal") ? "Federal" : "Federal"
+    const actName = row.actName
+    const jurisdiction = row.jurisdiction
+    const statuteId = row.statuteId
+    if (!actName || !jurisdiction || !statuteId) continue
+    const sectionNumber = row.sectionTitle?.match(/^§?\s*(\S+)/)?.[1] ?? sectionId.slice(0, 8)
     bySection.set(sectionId, {
       sectionId,
-      statuteId: actSlug,
+      statuteId,
       sectionNumber,
-      title: row.text.slice(0, 120),
+      title: row.sectionTitle ?? null,
       actName,
       shortName: null,
       jurisdiction,
@@ -257,8 +307,8 @@ export function memoryLawLibrarySource(store: SpineStore): LawLibrarySource {
       for (const judgmentId of linked) {
         const j = store.judgments.get(judgmentId)
         if (!j) continue
-        const classification: Classification = "public"
-        if (!judgmentVisible(classification, maxRank)) continue
+        if (!j.classification || !judgmentVisible(j.classification, maxRank)) continue
+        const classification = j.classification
         items.push({
           judgmentId: j.id,
           caseTitle: j.title,
@@ -275,18 +325,38 @@ export function memoryLawLibrarySource(store: SpineStore): LawLibrarySource {
           (r) => r.caseTitle.toLowerCase().includes(q) || (r.primaryCitation?.toLowerCase().includes(q) ?? false)
         )
       }
-      const after = query.cursor
-      if (after) {
-        const idx = items.findIndex((r) => r.judgmentId === after)
-        items = idx >= 0 ? items.slice(idx + 1) : items
+      let start = 0
+      if (query.cursor) {
+        const idx = items.findIndex((r) => r.judgmentId === query.cursor)
+        start = idx >= 0 ? idx + 1 : items.length
       }
-      const page = items.slice(0, limit)
+      const page = items.slice(start, start + limit)
+      const nextCursor =
+        start + limit < items.length && page.length > 0 ? page[page.length - 1]!.judgmentId : null
       return {
         sectionId: query.sectionId,
         statuteHref: statuteHref(query.sectionId),
         items: page,
-        nextCursor: items.length > limit && page.length > 0 ? page[page.length - 1]!.judgmentId : null,
+        nextCursor,
+        sectionCitationLinkage: "available",
       }
+    },
+    async sectionExists(sectionId) {
+      return memorySections(store).some((s) => s.sectionId === sectionId)
+    },
+    async resolveBookmarkAuthority(ref, callerClearance) {
+      const maxRank = clearanceMaxRank(callerClearance)
+      if (ref.authorityKind === "citation") {
+        const j = store.judgments.get(ref.authorityId)
+        if (!j) notFound()
+        if (!j.classification || !judgmentVisible(j.classification, maxRank)) notFound()
+        return { ...ref, classification: j.classification }
+      }
+      const section = memorySections(store).find((s) => s.sectionId === ref.authorityId)
+      if (!section) notFound()
+      const classification: Classification = "public"
+      if (!judgmentVisible(classification, maxRank)) notFound()
+      return { ...ref, classification }
     },
   }
 }

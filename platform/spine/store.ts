@@ -423,6 +423,11 @@ export interface StatuteSectionVersion {
   effectiveFrom: string
   effectiveTo: string | null
   text: string
+  /** Optional display metadata for Module 34 memory corpus (synthetic fixtures only). */
+  actName?: string
+  statuteId?: string
+  jurisdiction?: string
+  sectionTitle?: string
 }
 
 export type Judgment = {
@@ -431,6 +436,7 @@ export type Judgment = {
   benchType: "single" | "division" | "full" | "larger"
   /** Reported citation (e.g. "2019 SCMR 1234"); Module 33 matches extracted citations on it. */
   citation?: string
+  classification?: Classification
 }
 
 export type TreatmentRow = {

@@ -169,6 +169,19 @@ const PROBES: Record<string, Probe> = {
   getVerificationReport: { data: (a) => ({ draftId: a.draftId }), target: true },
   overrideGate: { data: (a) => ({ draftId: a.draftId, version: 1, resultId: G2_RESULT_ID, reason: "G2 probe override reason, long enough to pass" }), target: true },
   approveDraft: { data: (a) => ({ draftId: a.draftId, version: 1, resultId: G2_RESULT_ID }), target: true },
+  // Module 34: law library reads and bookmarks; firm-bound, no cross-firm target in the payload.
+  browseLibrary: { data: () => ({ limit: "5" }), target: false },
+  getRelatedJudgments: {
+    data: () => ({ sectionId: "00000000-0000-4000-8000-000000000001", limit: "5" }),
+    target: false,
+  },
+  bookmarkAuthority: {
+    data: () => ({
+      authorityKind: "statute_section",
+      authorityId: "00000000-0000-4000-8000-000000000002",
+    }),
+    target: false,
+  },
   // Audit F42: the retention routes, aimed at firm A's matter and its pending deletion request.
   requestMatterDeletion: { data: (a) => ({ matterId: a.matterId, reasonCode: "client_instruction" }), target: true },
   approveMatterDeletion: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },

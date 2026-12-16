@@ -540,8 +540,10 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /library_bookmarks/{id} {
-      allow get: if sameFirm() && isStaff() && cleared(resource.data.classification);
-      allow list: if sameFirm() && isStaff() && cleared(resource.data.classification);
+      allow get: if sameFirm() && isStaff() && cleared(resource.data.classification)
+        && resource.data.userId == request.auth.uid;
+      allow list: if sameFirm() && isStaff() && cleared(resource.data.classification)
+        && resource.data.userId == request.auth.uid;
       allow create, update, delete: if false;
     }
     match /draft_versions/{id} {

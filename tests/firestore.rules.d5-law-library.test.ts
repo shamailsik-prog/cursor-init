@@ -37,12 +37,12 @@ describe("library_bookmarks rules (Module 34)", () => {
     await testEnv.cleanup()
   })
 
-  it("staff can read a same-firm bookmark; clients cannot", async () => {
+  it("staff can read their own bookmark; clients cannot", async () => {
     const id = "mark-1"
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "library_bookmarks", id), {
         firmId: FIRM,
-        userId: "u1",
+        userId: "p1",
         authorityKind: "statute_section",
         authorityId: "s1",
         classification: "internal",
@@ -52,6 +52,37 @@ describe("library_bookmarks rules (Module 34)", () => {
     await assertSucceeds(getDoc(doc(partner.firestore(), "library_bookmarks", id)))
     const client = await authed("c1", { firmId: FIRM, role: "client", clearanceLevel: "public" })
     await assertFails(getDoc(doc(client.firestore(), "library_bookmarks", id)))
+  })
+
+  it("same-firm clerk cannot read another user's bookmark", async () => {
+    const id = "mark-owner"
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", id), {
+        firmId: FIRM,
+        userId: "owner-uid",
+        authorityKind: "statute_section",
+        authorityId: "s-owner",
+        classification: "internal",
+        note: "private note",
+      })
+    })
+    const clerk = await authed("clerk-uid", { firmId: FIRM, role: "clerk", clearanceLevel: "privileged" })
+    await assertFails(getDoc(doc(clerk.firestore(), "library_bookmarks", id)))
+  })
+
+  it("list denies when the bookmark belongs to another user", async () => {
+    const id = "mark-list"
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", id), {
+        firmId: FIRM,
+        userId: "owner-uid",
+        authorityKind: "citation",
+        authorityId: "j1",
+        classification: "public",
+      })
+    })
+    const partner = await authed("partner-uid", { firmId: FIRM, role: "partner", clearanceLevel: "privileged" })
+    await assertFails(getDoc(doc(partner.firestore(), "library_bookmarks", id)))
   })
 
   it("same-firm staff cannot read another firm's bookmark", async () => {
@@ -69,12 +100,12 @@ describe("library_bookmarks rules (Module 34)", () => {
     await assertFails(getDoc(doc(partner.firestore(), "library_bookmarks", id)))
   })
 
-  it("low-clearance staff cannot read a privileged-restricted bookmark", async () => {
+  it("low-clearance staff cannot read a privileged-restricted bookmark they own", async () => {
     const id = "mark-restricted"
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "library_bookmarks", id), {
         firmId: FIRM,
-        userId: "u3",
+        userId: "cl1",
         authorityKind: "citation",
         authorityId: "judgment-2099",
         classification: "privileged-restricted",
@@ -83,6 +114,15 @@ describe("library_bookmarks rules (Module 34)", () => {
     const clerk = await authed("cl1", { firmId: FIRM, role: "clerk", clearanceLevel: "public" })
     await assertFails(getDoc(doc(clerk.firestore(), "library_bookmarks", id)))
     const partner = await authed("p3", { firmId: FIRM, role: "partner", clearanceLevel: "privileged-restricted" })
-    await assertSucceeds(getDoc(doc(partner.firestore(), "library_bookmarks", id)))
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", "mark-pr"), {
+        firmId: FIRM,
+        userId: "p3",
+        authorityKind: "citation",
+        authorityId: "j-pr",
+        classification: "privileged-restricted",
+      })
+    })
+    await assertSucceeds(getDoc(doc(partner.firestore(), "library_bookmarks", "mark-pr")))
   })
 })

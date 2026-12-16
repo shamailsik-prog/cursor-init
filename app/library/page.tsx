@@ -26,6 +26,7 @@ type BrowseBody = {
 }
 
 type RelatedBody = {
+  sectionCitationLinkage?: "available" | "unavailable"
   items?: Array<{
     judgmentId: string
     caseTitle: string
@@ -43,9 +44,11 @@ export default function LawLibraryPage() {
   const [actId, setActId] = useState<string>("all")
   const [search, setSearch] = useState("")
   const [sections, setSections] = useState<SectionRow[]>([])
+  const [browseCursor, setBrowseCursor] = useState<string | null>(null)
   const [facets, setFacets] = useState<BrowseBody["facets"]>()
   const [selected, setSelected] = useState<SectionRow | null>(null)
   const [related, setRelated] = useState<RelatedBody["items"]>([])
+  const [relatedLinkage, setRelatedLinkage] = useState<RelatedBody["sectionCitationLinkage"]>("available")
   const [courtFilter, setCourtFilter] = useState("")
   const [yearFilter, setYearFilter] = useState("")
   const [relatedSearch, setRelatedSearch] = useState("")
@@ -54,26 +57,32 @@ export default function LawLibraryPage() {
 
   const acts = useMemo(() => facets?.acts ?? [], [facets])
 
-  const loadBrowse = useCallback(async () => {
-    if (!auth.idToken) return
-    setBusy(true)
-    setError(null)
-    const result = await getFunction(auth, "/api/d5/library/browseLibrary", {
-      jurisdiction: jurisdiction === "all" ? undefined : jurisdiction,
-      subject: subject === "all" ? undefined : subject,
-      actId: actId === "all" ? undefined : actId,
-      q: search.trim() || undefined,
-      limit: 50,
-    })
-    setBusy(false)
-    if (!result.ok) {
-      setError(readCode(result.body))
-      return
-    }
-    const body = result.body as BrowseBody
-    setFacets(body.facets)
-    setSections(body.items ?? [])
-  }, [actId, auth, jurisdiction, search, subject])
+  const loadBrowse = useCallback(
+    async (opts?: { append?: boolean; cursor?: string | null }) => {
+      if (!auth.idToken) return
+      setBusy(true)
+      setError(null)
+      const result = await getFunction(auth, "/api/d5/library/browseLibrary", {
+        jurisdiction: jurisdiction === "all" ? undefined : jurisdiction,
+        subject: subject === "all" ? undefined : subject,
+        actId: actId === "all" ? undefined : actId,
+        q: search.trim() || undefined,
+        limit: 50,
+        cursor: opts?.cursor ?? undefined,
+      })
+      setBusy(false)
+      if (!result.ok) {
+        setError(readCode(result.body))
+        return
+      }
+      const body = result.body as BrowseBody & { nextCursor?: string | null }
+      setFacets(body.facets)
+      const next = body.nextCursor ?? null
+      setBrowseCursor(next)
+      setSections((prev) => (opts?.append ? [...prev, ...(body.items ?? [])] : (body.items ?? [])))
+    },
+    [actId, auth, jurisdiction, search, subject]
+  )
 
   const loadRelated = useCallback(
     async (section: SectionRow) => {
@@ -94,7 +103,9 @@ export default function LawLibraryPage() {
         setRelated([])
         return
       }
-      setRelated((result.body as RelatedBody).items ?? [])
+      const body = result.body as RelatedBody
+      setRelatedLinkage(body.sectionCitationLinkage ?? "available")
+      setRelated(body.items ?? [])
     },
     [auth, courtFilter, relatedSearch, yearFilter]
   )
@@ -160,9 +171,21 @@ export default function LawLibraryPage() {
           </div>
           {!ready ? <p className="text-sm text-muted-foreground">Checking session…</p> : null}
           {ready && !signedIn ? <p className="text-sm text-muted-foreground">Sign in to browse the law library.</p> : null}
-          <Button type="button" disabled={busy || !signedIn} onClick={() => void loadBrowse()}>
-            {busy ? "Loading…" : "Browse statutes"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={busy || !signedIn} onClick={() => void loadBrowse()}>
+              {busy ? "Loading…" : "Browse statutes"}
+            </Button>
+            {browseCursor ? (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy || !signedIn}
+                onClick={() => void loadBrowse({ append: true, cursor: browseCursor })}
+              >
+                Load more sections
+              </Button>
+            ) : null}
+          </div>
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
         </CardContent>
       </Card>
@@ -228,6 +251,12 @@ export default function LawLibraryPage() {
             <Button type="button" size="sm" onClick={() => void loadRelated(selected)}>
               Apply filters
             </Button>
+            {relatedLinkage === "unavailable" ? (
+              <p className="text-sm text-muted-foreground">
+                Related judgments are unavailable: the published corpus does not link judgments to statute section ids
+                yet (publication does not populate <code>statutes_cited</code>). This is not an empty docket.
+              </p>
+            ) : null}
             <Table>
               <TableHeader>
                 <TableRow>
