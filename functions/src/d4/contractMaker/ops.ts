@@ -59,6 +59,7 @@ export type ContractClauseSlot = {
   provenanceKind: ClauseProvenanceKind
   templateId: string | null
   templateVersion: number | null
+  sourceClassification: Classification | null
 }
 
 export type ContractView = {
@@ -119,12 +120,27 @@ function strictest(labels: Classification[]): Classification {
   return labels.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a))
 }
 
-function classifyForMatter(caller: Caller, matter: DocumentData, requested: Classification | undefined): Classification {
+function labelsOf(slots: readonly ContractClauseSlot[]): Classification[] {
+  return slots.flatMap((s) => (s.sourceClassification ? [s.sourceClassification] : []))
+}
+
+function classifyForMatter(
+  caller: Caller,
+  matter: DocumentData,
+  requested: Classification | undefined,
+  extras: readonly Classification[] = []
+): Classification {
   const label: unknown = matter.classification
   if (!isKnownClassification(label)) throw new HttpError(403, "clearance")
   if (matter.status === "closed") throw new HttpError(409, "matter_closed")
   if (requested !== undefined && rankOf(requested) < rankOf(label)) throw new HttpError(422, "classification_below_matter")
-  const result = strictest(requested === undefined ? [label, FREE_TEXT_FLOOR] : [label, FREE_TEXT_FLOOR, requested])
+  const result = strictest([label, FREE_TEXT_FLOOR, ...(requested === undefined ? [] : [requested]), ...extras])
+  if (rankOf(caller.clearanceLevel) < rankOf(result)) throw new HttpError(403, "clearance")
+  return result
+}
+
+function raiseClassification(caller: Caller, current: Classification, extras: readonly Classification[]): Classification {
+  const result = extras.length === 0 ? current : strictest([current, ...extras])
   if (rankOf(caller.clearanceLevel) < rankOf(result)) throw new HttpError(403, "clearance")
   return result
 }
@@ -173,6 +189,7 @@ function slotsOf(raw: unknown): ContractClauseSlot[] {
       provenanceKind: kind,
       templateId: typeof r.templateId === "string" ? r.templateId : null,
       templateVersion: typeof r.templateVersion === "number" ? r.templateVersion : null,
+      sourceClassification: isKnownClassification(r.sourceClassification) ? r.sourceClassification : null,
     })
   }
   return out
@@ -191,6 +208,7 @@ async function renderSlot(
   let provenanceKind: ClauseProvenanceKind = "synthetic_seed"
   let templateId: string | null = null
   let templateVersion: number | null = null
+  let sourceClassification: Classification | null = null
 
   const firm =
     preferredTemplateId !== undefined
@@ -202,6 +220,7 @@ async function renderSlot(
     provenanceKind = "firm_template"
     templateId = firm.templateId
     templateVersion = firm.version
+    sourceClassification = firm.classification
   }
 
   const rendered = renderTemplate(sourceBody, schema, values)
@@ -217,7 +236,7 @@ async function renderSlot(
     if (err instanceof DraftCharsetError) throw new HttpError(422, err.code)
     throw err
   }
-  return { clauseTypeId, heading: type.name, body, provenanceKind, templateId, templateVersion }
+  return { clauseTypeId, heading: type.name, body, provenanceKind, templateId, templateVersion, sourceClassification }
 }
 
 function assembledOf(title: string, slots: readonly ContractClauseSlot[]): string {
@@ -322,7 +341,7 @@ export const createContractOp: FirmOperation<ContractRead> = {
     const read = await adminDb().runTransaction(async (tx) => {
       const stamp = Timestamp.now()
       const current = await requireStillPermitted(tx, caller, "draft.create", matterId)
-      const classification = classifyForMatter(caller, current, requested)
+      const classification = classifyForMatter(caller, current, requested, labelsOf(slots))
       await audit.stage(tx, "allow", "ok")
       const row = {
         firmId: caller.firmId,
@@ -398,6 +417,8 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
         if (!current || current.firmId !== caller.firmId) throw notFound()
         await requireStillPermitted(tx, caller, "draft.edit", current.matterId as string)
         if (current.currentVersion !== baseVersion) throw new HttpError(409, "contract_changed")
+        if (!isKnownClassification(current.classification)) throw new HttpError(403, "clearance")
+        const classification = raiseClassification(caller, current.classification, labelsOf(nextSlots))
         const stamp = Timestamp.now()
         const version = baseVersion + 1
         await audit.stage(tx, "allow", "ok")
@@ -410,7 +431,7 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
           assembledBody,
           bodySha256,
           clauses: nextSlots,
-          classification: current.classification,
+          classification,
           createdBy: caller.uid,
           createdAt: stamp,
         })
@@ -420,6 +441,7 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
           currentVersion: version,
           currentBodySha256: bodySha256,
           variables: merged,
+          classification,
           updatedAt: stamp,
         }
         tx.update(snap.ref, update)
@@ -472,6 +494,8 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
         if (!current || current.firmId !== caller.firmId) throw notFound()
         await requireStillPermitted(tx, caller, "draft.edit", current.matterId as string)
         if (current.currentVersion !== baseVersion) throw new HttpError(409, "contract_changed")
+        if (!isKnownClassification(current.classification)) throw new HttpError(403, "clearance")
+        const classification = raiseClassification(caller, current.classification, labelsOf(nextSlots))
         const stamp = Timestamp.now()
         const version = baseVersion + 1
         await audit.stage(tx, "allow", "ok")
@@ -484,7 +508,7 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
           assembledBody,
           bodySha256,
           clauses: nextSlots,
-          classification: current.classification,
+          classification,
           createdBy: caller.uid,
           createdAt: stamp,
         })
@@ -494,6 +518,7 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
           currentVersion: version,
           currentBodySha256: bodySha256,
           variables: merged,
+          classification,
           updatedAt: stamp,
         }
         tx.update(snap.ref, update)

@@ -57,6 +57,19 @@ export type TemplateRead = TemplateView & {
   sourceKind: "firm_template"
 }
 
+export type LoadedFirmTemplate = {
+  templateId: string
+  version: number
+  body: string
+  variables: TemplateVariable[]
+  clauseTypeId: string | null
+  classification: Classification
+}
+
+function schemaKey(vars: readonly TemplateVariable[]): string {
+  return JSON.stringify(vars.map((v) => ({ name: v.name, required: v.required, description: v.description })))
+}
+
 function templateView(id: string, d: DocumentData): TemplateView {
   return {
     templateId: id,
@@ -239,7 +252,9 @@ export const updateTemplateOp: FirmOperation<{ saved: boolean; template: Templat
         const current = snap.data()
         if (!current || current.firmId !== caller.firmId) throw notFound()
         if (current.currentVersion !== baseVersion) throw new HttpError(409, "template_changed")
-        if (current.name === name && current.currentBodySha256 === bodySha256) {
+        const verSnap = await tx.get(versions().doc(`${templateId}_${baseVersion}`))
+        const storedVars = Array.isArray(verSnap.data()?.variables) ? (verSnap.data()!.variables as TemplateVariable[]) : []
+        if (current.name === name && current.currentBodySha256 === bodySha256 && schemaKey(storedVars) === schemaKey(variables)) {
           await audit.stage(tx, "allow", "ok")
           return { saved: false, template: templateView(templateId, current) }
         }
@@ -373,7 +388,7 @@ export async function latestFirmClauseTemplate(
   firmId: string,
   clauseTypeId: string,
   clearance: Classification
-): Promise<{ templateId: string; version: number; body: string; variables: TemplateVariable[]; clauseTypeId: string | null } | null> {
+): Promise<LoadedFirmTemplate | null> {
   const snap = await templates()
     .where("firmId", "==", firmId)
     .where("clauseTypeId", "==", clauseTypeId)
@@ -382,7 +397,7 @@ export async function latestFirmClauseTemplate(
     .get()
   for (const doc of snap.docs) {
     const row = doc.data()
-    if (!withinClearance(row.classification, clearance)) continue
+    if (!isKnownClassification(row.classification) || !withinClearance(row.classification, clearance)) continue
     const ver = (await versions().doc(`${doc.id}_${row.currentVersion}`).get()).data()
     if (!ver) continue
     return {
@@ -391,6 +406,7 @@ export async function latestFirmClauseTemplate(
       body: ver.body as string,
       variables: Array.isArray(ver.variables) ? (ver.variables as TemplateVariable[]) : [],
       clauseTypeId: typeof row.clauseTypeId === "string" ? row.clauseTypeId : null,
+      classification: row.classification,
     }
   }
   return null
@@ -401,10 +417,12 @@ export async function loadFirmTemplateVersion(
   templateId: string,
   clearance: Classification,
   version?: number
-): Promise<{ templateId: string; version: number; body: string; variables: TemplateVariable[]; clauseTypeId: string | null } | null> {
+): Promise<LoadedFirmTemplate | null> {
   if (!isSafeDocId(templateId)) return null
   const row = (await templates().doc(templateId).get()).data()
-  if (!row || row.firmId !== firmId || !withinClearance(row.classification, clearance)) return null
+  if (!row || row.firmId !== firmId || !isKnownClassification(row.classification) || !withinClearance(row.classification, clearance)) {
+    return null
+  }
   const n = version ?? (row.currentVersion as number)
   const ver = (await versions().doc(`${templateId}_${n}`).get()).data()
   if (!ver || ver.firmId !== firmId) return null
@@ -414,5 +432,6 @@ export async function loadFirmTemplateVersion(
     body: ver.body as string,
     variables: Array.isArray(ver.variables) ? (ver.variables as TemplateVariable[]) : [],
     clauseTypeId: typeof row.clauseTypeId === "string" ? row.clauseTypeId : null,
+    classification: row.classification,
   }
 }

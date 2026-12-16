@@ -8,7 +8,7 @@ import {
   getClauseType,
   getContractType,
 } from "../src/d4/contractMaker/clauseLibrary"
-import { buildDocx, buildPdf, exportBytes } from "../src/d4/contractMaker/exportBinary"
+import { buildDocx, buildPdf, exportBytes, wrapPdfLines } from "../src/d4/contractMaker/exportBinary"
 import { parseVariableMap, renderTemplate } from "../src/d4/templatesEngine/render"
 
 const COMMON = {
@@ -150,5 +150,20 @@ describe("assembly and export", () => {
     expect(exported.extension).toBe("docx")
     expect(exported.mediaType).toContain("wordprocessingml")
     expect(exportBytes("pdf", "T", "B").extension).toBe("pdf")
+  })
+
+  it("wraps long PDF lines and paginates instead of dropping text", () => {
+    const long = "alpha ".repeat(40).trim()
+    const wrapped = wrapPdfLines(long)
+    expect(wrapped.length).toBeGreaterThan(1)
+    expect(wrapped.join(" ").replaceAll("  ", " ")).toContain("alpha")
+    expect(wrapped.every((line) => line.length <= 90)).toBe(true)
+
+    const many = Array.from({ length: 120 }, (_, i) => `Clause line ${i} unique-${i}`).join("\n")
+    const pdf = buildPdf("Title", many)
+    const text = pdf.toString("utf8")
+    expect(text).toContain("/Count 3")
+    expect(text).toContain("(Clause line 0 unique-0) Tj")
+    expect(text).toContain("(Clause line 119 unique-119) Tj")
   })
 })

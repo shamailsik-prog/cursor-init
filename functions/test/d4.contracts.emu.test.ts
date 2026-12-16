@@ -183,6 +183,62 @@ describe.skipIf(!EMULATORS)("Module 25/30 contract maker and templates engine", 
     const appliedParties = applied.clauses.find((c) => c.clauseTypeId === "parties")
     expect(appliedParties?.body).toContain("FIRM STYLE v2")
     expect(applied.assembledBody).toContain("FIRM STYLE v2")
+
+    const schemaOnly = await send(updateTemplateApi, f, f.P, {
+      templateId: tmpl.templateId,
+      baseVersion: 2,
+      name: "House parties v2",
+      body: "FIRM STYLE v2. {{partyA}}.",
+      variables: [
+        { name: "partyA", required: true, description: "A" },
+        { name: "partyB", required: false, description: "B" },
+      ],
+    })
+    expect(schemaOnly.saved).toBe(true)
+    expect(schemaOnly.template.currentVersion).toBe(3)
+    const noop = await send(updateTemplateApi, f, f.P, {
+      templateId: tmpl.templateId,
+      baseVersion: 3,
+      name: "House parties v2",
+      body: "FIRM STYLE v2. {{partyA}}.",
+      variables: [
+        { name: "partyA", required: true, description: "A" },
+        { name: "partyB", required: false, description: "B" },
+      ],
+    })
+    expect(noop.saved).toBe(false)
+    expect(noop.template.currentVersion).toBe(3)
+  })
+
+  it("raises the contract label to the strictest incorporated firm template", async () => {
+    const f = await newFirm()
+    await send(createTemplateApi, f, f.P, {
+      name: "Restricted parties",
+      clauseTypeId: "parties",
+      classification: "privileged",
+      body: "RESTRICTED STYLE. {{partyA}} and {{partyB}}.",
+      variables: [
+        { name: "partyA", required: true, description: "A" },
+        { name: "partyB", required: true, description: "B" },
+      ],
+    })
+    const created = await send(createContractApi, f, f.P, {
+      matterId: f.matterId,
+      contractTypeId: "nda",
+      title: "Raised NDA",
+      variables: VARS,
+    })
+    expect(created.classification).toBe("privileged")
+    expect(created.assembledBody).toContain("RESTRICTED STYLE")
+    const stored = (await adminDb().collection("contracts").doc(created.contractId).get()).data()
+    expect(stored?.classification).toBe("privileged")
+
+    const low = await mintIdToken(claims(f.firmId, "associate", "internal"))
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${f.matterId}_${low.uid}`)
+      .set({ firmId: f.firmId, matterId: f.matterId, userId: low.uid, classification: "internal" })
+    expectErr(await apiErrorOf(send(getContractApi, f, low, { contractId: created.contractId })), 404, "not_found")
   })
 
   it("refuses an intern and a non-member; stores nothing for them", async () => {

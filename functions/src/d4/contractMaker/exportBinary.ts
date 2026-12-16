@@ -1,6 +1,6 @@
 /**
  * Deterministic DOCX (OOXML) and PDF writers for Module 25 export.
- * No third-party library: a ZIP of XML for DOCX, a single-page PDF 1.4 for PDF.
+ * No third-party library: a ZIP of XML for DOCX, a multi-page PDF 1.4 for PDF.
  * The HTTP router returns JSON, so callers receive bytes as base64.
  */
 
@@ -139,26 +139,68 @@ function pdfEscape(text: string): string {
   return text.replaceAll("\\", "\\\\").replaceAll("(", "\\(").replaceAll(")", "\\)")
 }
 
-/**
- * A simple multi-line PDF 1.4 (A4, Times-Roman 12pt). Long documents wrap by
- * source newlines; no automatic hyphenation.
- */
-export function buildPdf(title: string, body: string): Buffer {
-  const lines = [title, "", ...body.split(/\r?\n/)].slice(0, 80)
-  const ops: string[] = ["BT", "/F1 12 Tf", "14 TL", "50 800 Td"]
+/** Times-Roman 12pt on A4 with 50pt side margins; keep whole words when possible. */
+export const PDF_WRAP_WIDTH = 90
+const PDF_LINES_PER_PAGE = 50
+const PDF_LEADING = 14
+const PDF_START_Y = 800
+
+export function wrapPdfLines(text: string, width = PDF_WRAP_WIDTH): string[] {
+  const out: string[] = []
+  for (const raw of text.split(/\r?\n/)) {
+    if (raw.length === 0) {
+      out.push("")
+      continue
+    }
+    let rest = raw
+    while (rest.length > width) {
+      let cut = rest.lastIndexOf(" ", width)
+      if (cut < 1) cut = width
+      out.push(rest.slice(0, cut))
+      rest = rest.slice(cut).replace(/^\s+/, "")
+    }
+    out.push(rest)
+  }
+  return out
+}
+
+function pdfPageStream(lines: readonly string[]): string {
+  const ops: string[] = ["BT", "/F1 12 Tf", `${PDF_LEADING} TL`, `50 ${PDF_START_Y} Td`]
   for (const [i, line] of lines.entries()) {
     if (i > 0) ops.push("T*")
-    ops.push(`(${pdfEscape(line.slice(0, 110))}) Tj`)
+    ops.push(`(${pdfEscape(line)}) Tj`)
   }
   ops.push("ET")
-  const stream = ops.join("\n")
-  const objects = [
+  return ops.join("\n")
+}
+
+/**
+ * Multi-page PDF 1.4 (A4, Times-Roman 12pt). Source newlines are kept; long
+ * lines wrap. Every input character is written — no silent truncation.
+ */
+export function buildPdf(title: string, body: string): Buffer {
+  const wrapped = wrapPdfLines(`${title}\n\n${body}`)
+  const pages: string[][] = []
+  for (let i = 0; i < wrapped.length; i += PDF_LINES_PER_PAGE) pages.push(wrapped.slice(i, i + PDF_LINES_PER_PAGE))
+  if (pages.length === 0) pages.push([""])
+
+  const pageCount = pages.length
+  const pageObjNums = pages.map((_, i) => 4 + i * 2)
+  const contentObjNums = pages.map((_, i) => 5 + i * 2)
+  const kids = pageObjNums.map((n) => `${n} 0 R`).join(" ")
+  const objects: string[] = [
     "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
-    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
-    `4 0 obj << /Length ${Buffer.byteLength(stream, "utf8")} >> stream\n${stream}\nendstream endobj`,
-    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> endobj",
+    `2 0 obj << /Type /Pages /Kids [${kids}] /Count ${pageCount} >> endobj`,
+    "3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> endobj",
   ]
+  for (let i = 0; i < pageCount; i++) {
+    const stream = pdfPageStream(pages[i]!)
+    objects.push(
+      `${pageObjNums[i]} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${contentObjNums[i]} 0 R /Resources << /Font << /F1 3 0 R >> >> >> endobj`
+    )
+    objects.push(`${contentObjNums[i]} 0 obj << /Length ${Buffer.byteLength(stream, "utf8")} >> stream\n${stream}\nendstream endobj`)
+  }
+
   let offset = "%PDF-1.4\n".length
   const offsets = [0]
   const chunks = ["%PDF-1.4\n"]
@@ -168,11 +210,11 @@ export function buildPdf(title: string, body: string): Buffer {
     chunks.push(piece)
     offset += Buffer.byteLength(piece, "utf8")
   }
-  const xrefStart = offset
-  const xrefLines = ["xref", "0 6", "0000000000 65535 f "]
-  for (let i = 1; i <= 5; i++) xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n `)
+  const size = objects.length + 1
+  const xrefLines = ["xref", `0 ${size}`, "0000000000 65535 f "]
+  for (let i = 1; i < size; i++) xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n `)
   const xref = xrefLines.join("\n") + "\n"
-  const trailer = `trailer << /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`
+  const trailer = `trailer << /Size ${size} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`
   return Buffer.from(chunks.join("") + xref + trailer, "utf8")
 }
 
