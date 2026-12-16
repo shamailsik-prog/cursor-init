@@ -110,6 +110,63 @@ describe("buildStatuteTree", () => {
     expect(s100?.parentId).toBe(chapters[1]?.id)
   })
 
+  it("keeps identically numbered sub-sections under two Schedules as distinct openable nodes", () => {
+    const scheduleI = "88888888-8888-4888-8888-888888888888"
+    const scheduleII = "99999999-9999-4999-8999-999999999999"
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: scheduleI,
+        statuteId: ACT.id,
+        sectionNumber: "1(1)",
+        chapter: "Schedule I",
+        currentTitle: "Synthetic Schedule I form 1(1)",
+      },
+      {
+        id: scheduleII,
+        statuteId: ACT.id,
+        sectionNumber: "1(1)",
+        chapter: "Schedule II",
+        currentTitle: "Synthetic Schedule II form 1(1)",
+      },
+    ])
+    const schedules = tree.filter((n) => n.kind === "schedule")
+    const subsections = tree.filter((n) => n.kind === "subsection")
+    expect(schedules.map((n) => n.label)).toEqual(["Schedule I", "Schedule II"])
+    expect(subsections).toHaveLength(2)
+    expect(subsections[0]?.id).not.toBe(subsections[1]?.id)
+    expect(subsections[0]?.parentId).not.toBe(subsections[1]?.parentId)
+    expect(subsections[0]?.sectionId).toBe(scheduleI)
+    expect(subsections[1]?.sectionId).toBe(scheduleII)
+    expect(tree.filter((n) => n.sectionId === scheduleI)).toHaveLength(1)
+    expect(tree.filter((n) => n.sectionId === scheduleII)).toHaveLength(1)
+  })
+
+  it("keeps identically numbered clauses under two Schedules as distinct openable nodes", () => {
+    const scheduleI = "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    const scheduleII = "bbbb2222-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: scheduleI,
+        statuteId: ACT.id,
+        sectionNumber: "1(1)(a)",
+        chapter: "Schedule I",
+        currentTitle: "Synthetic Schedule I clause 1(1)(a)",
+      },
+      {
+        id: scheduleII,
+        statuteId: ACT.id,
+        sectionNumber: "1(1)(a)",
+        chapter: "Schedule II",
+        currentTitle: "Synthetic Schedule II clause 1(1)(a)",
+      },
+    ])
+    const clauses = tree.filter((n) => n.kind === "clause")
+    expect(clauses).toHaveLength(2)
+    expect(clauses[0]?.id).not.toBe(clauses[1]?.id)
+    expect(clauses[0]?.sectionId).toBe(scheduleI)
+    expect(clauses[1]?.sectionId).toBe(scheduleII)
+  })
+
   it("ignores sections of another statute", () => {
     const tree = buildStatuteTree(ACT, [
       {

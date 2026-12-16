@@ -185,13 +185,15 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
 
     const parsed = parseSectionNumber(row.sectionNumber)
     path += `/${parsed.section}`
-    const sectionNodeId = NODE([
+    const ancestors = [
       statute.id,
       parsedChapter.part ?? "",
-      parsedChapter.chapter ?? parsedChapter.schedule ?? "",
+      parsedChapter.chapter ?? "",
+      parsedChapter.schedule ?? "",
       "section",
       parsed.section,
-    ])
+    ]
+    const sectionNodeId = NODE(ancestors)
     const sectionIsLeaf = parsed.subsection === null
     upsert(byId, order, {
       id: sectionNodeId,
@@ -207,7 +209,7 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
 
     if (parsed.subsection) {
       path += `/(${parsed.subsection})`
-      const subId = NODE([statute.id, "section", parsed.section, parsed.subsection])
+      const subId = NODE([...ancestors, parsed.subsection])
       const subIsLeaf = parsed.clause === null
       upsert(byId, order, {
         id: subId,
@@ -224,7 +226,7 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
 
     if (parsed.clause) {
       path += `/(${parsed.clause})`
-      const clauseId = NODE([statute.id, "section", parsed.section, parsed.subsection ?? "", parsed.clause])
+      const clauseId = NODE([...ancestors, parsed.subsection ?? "", parsed.clause])
       upsert(byId, order, {
         id: clauseId,
         statuteId: statute.id,
