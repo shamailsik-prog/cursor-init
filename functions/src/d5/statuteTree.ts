@@ -83,6 +83,11 @@ export function parseSectionNumber(raw: string): ParsedSectionNumber {
   return { section: text, subsection: null, clause: null }
 }
 
+/** Merge key for a heading: case and interior whitespace do not distinguish groups. */
+export function headingKey(label: string): string {
+  return label.trim().replace(/\s+/g, " ").toLowerCase()
+}
+
 function compareLabels(a: string, b: string): number {
   const chunks = (s: string) => s.split(/(\d+)/).filter((p) => p !== "")
   const left = chunks(a)
@@ -138,7 +143,10 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
     const cb = parseChapter(b.chapter)
     const part = compareLabels(ca.part ?? "", cb.part ?? "")
     if (part !== 0) return part
-    const chapter = compareLabels(ca.chapter ?? ca.schedule ?? "", cb.chapter ?? cb.schedule ?? "")
+    const chapter = compareLabels(
+      headingKey(ca.chapter ?? ca.schedule ?? ""),
+      headingKey(cb.chapter ?? cb.schedule ?? "")
+    )
     if (chapter !== 0) return chapter
     return compareLabels(a.sectionNumber, b.sectionNumber)
   })
@@ -163,16 +171,18 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
       parentId = partId
     }
 
-    const structuredChapter =
-      parsedChapter.chapter && /^Chapter\s+/i.test(parsedChapter.chapter) ? parsedChapter.chapter : null
+    // Free-text headings (e.g. "Order XX") stay grouping keys. [REQUIRES VERIFICATION] that a
+    // live CPC corpus stores Orders on statute_section.chapter this way.
+    const chapterLabel = parsedChapter.chapter
+    const chapterKey = chapterLabel ? headingKey(chapterLabel) : ""
     const group = parsedChapter.schedule
-      ? { kind: "schedule" as const, label: parsedChapter.schedule }
-      : structuredChapter
-        ? { kind: "chapter" as const, label: structuredChapter }
+      ? { kind: "schedule" as const, label: parsedChapter.schedule, key: headingKey(parsedChapter.schedule) }
+      : chapterLabel
+        ? { kind: "chapter" as const, label: chapterLabel, key: chapterKey }
         : null
     if (group) {
       path += `/${group.label}`
-      const groupId = NODE([statute.id, parsedChapter.part ?? "", group.kind, group.label])
+      const groupId = NODE([statute.id, parsedChapter.part ?? "", group.kind, group.key])
       upsert(byId, order, {
         id: groupId,
         statuteId: statute.id,
@@ -190,7 +200,7 @@ export function buildStatuteTree(statute: StatuteTreeInput, sections: readonly S
     const ancestors = [
       statute.id,
       parsedChapter.part ?? "",
-      structuredChapter ?? "",
+      chapterKey,
       parsedChapter.schedule ?? "",
       "section",
       parsed.section,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildStatuteTree, parseChapter, parseSectionNumber } from "@/functions/src/d5/statuteTree"
+import { buildStatuteTree, headingKey, parseChapter, parseSectionNumber } from "@/functions/src/d5/statuteTree"
 
 const ACT = { id: "11111111-1111-4111-8111-111111111111", name: "Synthetic Penal Code 2099", shortName: "SPC 2099", yearEnacted: 2099 }
 
@@ -107,7 +107,8 @@ describe("buildStatuteTree", () => {
     expect(sections[0]?.parentId).not.toBe(sections[1]?.parentId)
   })
 
-  it("dedupes section 6 when only the free-text chapter heading differs", () => {
+  it("merges headings only after normalising case and whitespace, and keeps the free-text label", () => {
+    expect(headingKey("OFFENCES  AGAINST PROPERTY")).toBe(headingKey("Offences against property"))
     const first = "d1111111-d111-4111-8111-111111111111"
     const second = "d2222222-d222-4222-8222-222222222222"
     const tree = buildStatuteTree(ACT, [
@@ -122,15 +123,57 @@ describe("buildStatuteTree", () => {
         id: second,
         statuteId: ACT.id,
         sectionNumber: "6",
-        chapter: "OF OFFENCES AGAINST PROPERTY",
+        chapter: "OFFENCES  AGAINST PROPERTY",
         currentTitle: "Synthetic later heading",
       },
     ])
+    const chapters = tree.filter((n) => n.kind === "chapter")
     const sections = tree.filter((n) => n.kind === "section")
+    expect(chapters).toHaveLength(1)
+    expect(chapters[0]?.label).toBe("Offences against property")
     expect(sections).toHaveLength(1)
     expect(sections[0]?.label).toBe("6")
-    expect([first, second]).toContain(sections[0]?.sectionId)
-    expect(tree.filter((n) => n.kind === "chapter")).toEqual([])
+    expect(sections[0]?.sectionId).toBe(first)
+    expect(sections[0]?.parentId).toBe(chapters[0]?.id)
+  })
+
+  it("keeps three s.6 rows under Order XX, Order XXI and Preliminary as three openable nodes", () => {
+    // [REQUIRES VERIFICATION] whether a live CPC corpus stores Orders as free-text chapter
+    // headings on statute_section.chapter. This probe is the tree contract if it does.
+    const orderXx = "aa111111-aa11-4111-8111-111111111111"
+    const orderXxi = "bb222222-bb22-4222-8222-222222222222"
+    const preliminary = "cc333333-cc33-4333-8333-333333333333"
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: orderXx,
+        statuteId: ACT.id,
+        sectionNumber: "6",
+        chapter: "Order XX",
+        currentTitle: "Synthetic Order XX r.6",
+      },
+      {
+        id: orderXxi,
+        statuteId: ACT.id,
+        sectionNumber: "6",
+        chapter: "Order XXI",
+        currentTitle: "Synthetic Order XXI r.6",
+      },
+      {
+        id: preliminary,
+        statuteId: ACT.id,
+        sectionNumber: "6",
+        chapter: "Preliminary",
+        currentTitle: "Synthetic Preliminary s.6",
+      },
+    ])
+    const chapters = tree.filter((n) => n.kind === "chapter")
+    const sections = tree.filter((n) => n.kind === "section")
+    expect(chapters.map((n) => n.label)).toEqual(["Order XX", "Order XXI", "Preliminary"])
+    expect(sections).toHaveLength(3)
+    expect(new Set(sections.map((n) => n.id)).size).toBe(3)
+    expect(sections.map((n) => n.sectionId)).toEqual([orderXx, orderXxi, preliminary])
+    expect(sections.every((n) => typeof n.sectionId === "string" && n.sectionId.length > 0)).toBe(true)
+    expect(new Set(sections.map((n) => n.parentId))).toEqual(new Set(chapters.map((n) => n.id)))
   })
 
   it("keeps identically labelled chapters under different Parts as distinct nodes", () => {

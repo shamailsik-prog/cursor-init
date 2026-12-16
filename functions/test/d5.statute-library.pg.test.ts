@@ -185,6 +185,70 @@ describe("PgStatuteLibrary (Module 22)", () => {
     }
   })
 
+  it("honours jurisdiction on act search (N2d) and on text search (N2e)", async () => {
+    const punjabId = randomUUID()
+    const punjabSectionId = randomUUID()
+    const punjabText = `D5-PUNJAB-ONLY-TOKEN-${punjabId.slice(0, 8)}`
+    await db.admin.query(
+      `INSERT INTO statute (id, name, short_name, year_enacted, jurisdiction, status, review_status)
+       VALUES ($1, $2, 'D5 Lib Punjab 2099', 2099, 'Punjab', 'in_force', 'promoted')`,
+      [punjabId, ACT]
+    )
+    await db.admin.query(
+      `INSERT INTO statute_section (id, statute_id, section_number, chapter, current_title, review_status)
+       VALUES ($1, $2, '7', 'Part I, Chapter I', 'D5 Punjab synthetic section 7', 'promoted')`,
+      [punjabSectionId, punjabId]
+    )
+    await db.admin.query(
+      `INSERT INTO statute_section_version (id, section_id, version_no, effective_from, effective_to, text, version_confidence, review_status)
+       VALUES (gen_random_uuid(), $1, 1, '2099-01-01', NULL, $2, 0.9, 'promoted')`,
+      [punjabSectionId, punjabText]
+    )
+    try {
+      const lib = library()
+      const punjabAct = await lib.search({ act: "D5 Synthetic Library", jurisdiction: "Punjab", limit: 10 })
+      expect(punjabAct.every((hit) => hit.statute.jurisdiction === "Punjab")).toBe(true)
+      expect(punjabAct.some((hit) => hit.statute.id === punjabId && hit.match === "act")).toBe(true)
+      expect(punjabAct.some((hit) => hit.statute.id === statuteId)).toBe(false)
+
+      const federalAct = await lib.search({ act: "D5 Synthetic Library", jurisdiction: "Federal", limit: 10 })
+      expect(federalAct.every((hit) => hit.statute.jurisdiction === "Federal")).toBe(true)
+      expect(federalAct.some((hit) => hit.statute.id === statuteId && hit.match === "act")).toBe(true)
+      expect(federalAct.some((hit) => hit.statute.id === punjabId)).toBe(false)
+
+      const punjabTextHits = await lib.search({ q: punjabText, jurisdiction: "Punjab", limit: 10 })
+      expect(punjabTextHits.some((hit) => hit.sectionId === punjabSectionId && hit.match === "text")).toBe(true)
+      const leakedToFederal = await lib.search({ q: punjabText, jurisdiction: "Federal", limit: 10 })
+      expect(leakedToFederal.some((hit) => hit.sectionId === punjabSectionId)).toBe(false)
+      const leakedToPunjab = await lib.search({ q: V2, jurisdiction: "Punjab", limit: 10 })
+      expect(leakedToPunjab.some((hit) => hit.sectionId === sectionId)).toBe(false)
+    } finally {
+      await db.admin.query(`DELETE FROM statute_section_version WHERE section_id = $1`, [punjabSectionId])
+      await db.admin.query(`DELETE FROM statute_section WHERE id = $1`, [punjabSectionId])
+      await db.admin.query(`DELETE FROM statute WHERE id = $1`, [punjabId])
+    }
+  })
+
+  it("excludes low-confidence version text from text search (L3)", async () => {
+    const hidden = `D5-LOWCONF-TOKEN-${randomUUID().slice(0, 8)}`
+    const versionId = randomUUID()
+    await db.admin.query(
+      `INSERT INTO statute_section_version (id, section_id, version_no, effective_from, effective_to, text, version_confidence, review_status)
+       VALUES ($1, $2, 3, '2098-01-01', '2098-06-01', $3, 0.5, 'promoted')`,
+      [versionId, sectionId, hidden]
+    )
+    try {
+      const lib = library()
+      const hits = await lib.search({ q: hidden, limit: 10 })
+      expect(hits.some((hit) => hit.sectionId === sectionId)).toBe(false)
+      expect(hits.every((hit) => hit.match !== "text" || !JSON.stringify(hit).includes(hidden))).toBe(true)
+      const usable = await lib.search({ q: V2, jurisdiction: "Federal", limit: 10 })
+      expect(usable.some((hit) => hit.sectionId === sectionId && hit.match === "text")).toBe(true)
+    } finally {
+      await db.admin.query(`DELETE FROM statute_section_version WHERE id = $1`, [versionId])
+    }
+  })
+
   it("does not list a quarantined statute (promoted-only views)", async () => {
     const heldId = randomUUID()
     const heldName = `D5 Quarantined Held Act ${heldId.slice(0, 8)}`

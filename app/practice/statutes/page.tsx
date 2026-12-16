@@ -334,6 +334,7 @@ export default function StatutesViewerPage() {
           status={sectionCall.status}
           body={sectionCall.body}
           identifier={sectionIdOf(sectionCall.body)}
+          missing={sectionStatus === "missing"}
         />
       ) : null}
       {diffCall ? (
@@ -342,6 +343,7 @@ export default function StatutesViewerPage() {
           status={diffCall.status}
           body={diffCall.body}
           identifier={sectionIdOf(diffCall.body)}
+          missing={diffStatus === "missing"}
         />
       ) : null}
       {pinCall ? (

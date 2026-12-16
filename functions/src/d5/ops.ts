@@ -262,14 +262,17 @@ export const pinStatuteSectionOp: FirmOperation<{ pinId: string; sectionId: stri
     const sectionId = parseUuid(data.sectionId)
     const asAt = parseAsAt(data.asAt)
     audit.target = `matters/${matterId}`
+    const matterSnap = await adminDb().collection("matters").doc(matterId).get()
+    const matter = matterSnap.data()
+    if (!matter || matter.firmId !== caller.firmId) throw new HttpError(404, "not_found")
     const record = await withLibrary((lib) => lib.getSection(sectionId))
     if (!record) throw new HttpError(404, "not_found")
     const pinId = `${matterId}_${sectionId}`
     await adminDb().runTransaction(async (tx) => {
-      const matterSnap = await tx.get(adminDb().collection("matters").doc(matterId))
-      const matter = matterSnap.data()
-      if (!matter || matter.firmId !== caller.firmId) throw new HttpError(404, "not_found")
-      const classification = isKnownClassification(matter.classification) ? matter.classification : "confidential"
+      const liveSnap = await tx.get(adminDb().collection("matters").doc(matterId))
+      const live = liveSnap.data()
+      if (!live || live.firmId !== caller.firmId) throw new HttpError(404, "not_found")
+      const classification = isKnownClassification(live.classification) ? live.classification : "confidential"
       tx.set(adminDb().collection(STATUTE_PINS).doc(pinId), {
         firmId: caller.firmId,
         matterId,
@@ -283,6 +286,7 @@ export const pinStatuteSectionOp: FirmOperation<{ pinId: string; sectionId: stri
       })
       await audit.stage(tx, "allow", "ok")
     })
+    audit.committed()
     return { pinId, sectionId, matterId }
   },
 }

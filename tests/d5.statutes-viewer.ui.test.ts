@@ -157,6 +157,12 @@ describe("statutes viewer ops UUID lock", () => {
   it("rejects non-UUID section and statute ids before the library", () => {
     const ops = readFileSync(OPS, "utf8")
     const adapter = readFileSync(ADAPTER, "utf8")
+    const pin = ops.slice(ops.indexOf("export const pinStatuteSectionOp"))
+    expect(pin.indexOf("if (!matter || matter.firmId !== caller.firmId)")).toBeGreaterThan(-1)
+    expect(pin.indexOf("if (!matter || matter.firmId !== caller.firmId)")).toBeLessThan(
+      pin.indexOf("withLibrary((lib) => lib.getSection(sectionId))")
+    )
+    expect(pin).toContain("audit.committed()")
     expect(ops).toContain("if (typeof value !== \"string\" || !UUID.test(value)) throw badQuery()")
     expect(ops).toContain("if (typeof value !== \"string\" || !/^[1-9]\\d{0,8}$/.test(value)) throw badQuery()")
     expect(ops).toContain("const sectionId = parseUuid(data.sectionId)")
@@ -404,5 +410,101 @@ describe("statutes viewer page (rendered)", () => {
     await clickTestId("statutes-search-hit")
     expect(document.body.textContent).not.toContain("as at .")
     expect(document.body.textContent).toContain("Corpus version.")
+  })
+
+  it("does not show Recorded on a missing section read", async () => {
+    getFn.mockImplementation(async (_auth: unknown, path: string) => {
+      if (path.includes("searchStatutes")) {
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            items: [{ sectionId: SECTION_ID, sectionNumber: "6", statute: { id: STATUTE_ID, shortName: "SPC 2099" } }],
+            nextCursor: null,
+          },
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          status: "missing",
+          reason: "unusable_confidence",
+          sectionId: SECTION_ID,
+          sectionNumber: "6",
+        },
+      }
+    })
+    await mount()
+    await clickLabel("Search statutes")
+    await clickTestId("statutes-search-hit")
+    const readOutcome = document.querySelector("[data-testid='outcome-getSection']")
+    expect(readOutcome?.getAttribute("data-outcome")).toBe("missing")
+    expect(readOutcome?.textContent).toContain("Missing · HTTP 200 · unusable_confidence")
+    expect(readOutcome?.textContent).not.toContain("Recorded")
+    expect(document.querySelector("[data-testid='statute-section-missing']")?.textContent).toContain("unusable_confidence")
+    expect(document.querySelector("[data-testid='statute-section-text']")).toBeNull()
+  })
+
+  it("opens every same-number section under distinct free-text headings", async () => {
+    const xx = "aa111111-aa11-4111-8111-111111111111"
+    const xxi = "bb222222-bb22-4222-8222-222222222222"
+    const prelim = "cc333333-cc33-4333-8333-333333333333"
+    getFn.mockImplementation(async (_auth: unknown, path: string, data?: { sectionId?: string }) => {
+      if (path.includes("searchStatutes")) {
+        return {
+          ok: true,
+          status: 200,
+          body: { items: [{ id: STATUTE_ID, name: "Synthetic Library Act 2099", shortName: "SLA 2099" }], nextCursor: null },
+        }
+      }
+      if (path.includes("getStatute")) {
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            statute: { id: STATUTE_ID, name: "Synthetic Library Act 2099", shortName: "SLA 2099" },
+            tree: [
+              { id: "node:act", parentId: null, kind: "act", label: "SLA 2099", title: "SLA 2099" },
+              { id: "node:xx", parentId: "node:act", kind: "chapter", label: "Order XX", title: "Order XX" },
+              { id: "node:xxi", parentId: "node:act", kind: "chapter", label: "Order XXI", title: "Order XXI" },
+              { id: "node:pre", parentId: "node:act", kind: "chapter", label: "Preliminary", title: "Preliminary" },
+              { id: "node:s-xx", parentId: "node:xx", kind: "section", label: "6", title: "6", sectionId: xx },
+              { id: "node:s-xxi", parentId: "node:xxi", kind: "section", label: "6", title: "6", sectionId: xxi },
+              { id: "node:s-pre", parentId: "node:pre", kind: "section", label: "6", title: "6", sectionId: prelim },
+            ],
+          },
+        }
+      }
+      if (path.includes("getSection")) {
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            status: "ok",
+            current: true,
+            sectionId: data?.sectionId,
+            sectionNumber: "6",
+            version: { text: SYNTHETIC_TEXT },
+            versions: [],
+          },
+        }
+      }
+      throw new Error(path)
+    })
+    await mount()
+    await clickLabel("Search statutes")
+    await clickTestId("statutes-search-hit")
+    const nodes = [...document.querySelectorAll("[data-testid='statute-node-section']")]
+    expect(nodes).toHaveLength(3)
+    for (const node of nodes) {
+      await act(async () => {
+        ;(node as HTMLButtonElement).click()
+      })
+    }
+    const opened = getFn.mock.calls
+      .filter((call) => String(call[1]).includes("getSection"))
+      .map((call) => (call[2] as { sectionId: string }).sectionId)
+    expect(opened).toEqual([xx, xxi, prelim])
   })
 })
