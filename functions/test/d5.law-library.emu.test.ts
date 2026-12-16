@@ -75,4 +75,39 @@ describeEmu("D5 law library (Module 34)", () => {
     const browse = viaApi("browseLibrary")
     await expect(browse(apiCall(token, { firmId }))).rejects.toMatchObject({ status: 403 })
   })
+
+  it("browseLibrary rejects a cross-firm X-Firm-Id", async () => {
+    const firmA = uniq("firm")
+    const firmB = uniq("firm")
+    const { token } = await mintIdToken({ firmId: firmA, role: "partner", clearanceLevel: "privileged" })
+    const browse = viaApi("browseLibrary")
+    await expect(browse(apiCall(token, { firmId: firmB }))).rejects.toMatchObject({ status: 403, code: "firm_mismatch" })
+  })
+
+  it("getRelatedJudgments rejects a cross-firm X-Firm-Id", async () => {
+    const firmA = uniq("firm")
+    const firmB = uniq("firm")
+    const { token } = await mintIdToken({ firmId: firmA, role: "associate", clearanceLevel: "confidential" })
+    const related = viaApi("getRelatedJudgments")
+    await expect(related(apiCall(token, { firmId: firmB, sectionId: "ppc-1860/s302" }))).rejects.toMatchObject({
+      status: 403,
+      code: "firm_mismatch",
+    })
+  })
+
+  it("bookmarkAuthority rejects a cross-firm X-Firm-Id", async () => {
+    const firmA = uniq("firm")
+    const firmB = uniq("firm")
+    const { token } = await mintIdToken({ firmId: firmA, role: "clerk", clearanceLevel: "internal" })
+    const bookmark = viaApi("bookmarkAuthority")
+    await expect(
+      bookmark(
+        apiCall(token, {
+          firmId: firmB,
+          authorityKind: "statute_section",
+          authorityId: "ppc-1860/s302",
+        })
+      )
+    ).rejects.toMatchObject({ status: 403, code: "firm_mismatch" })
+  })
 })

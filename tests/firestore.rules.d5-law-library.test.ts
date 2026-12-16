@@ -13,6 +13,7 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 let testEnv: RulesTestEnvironment
 const RULES = readFileSync("firestore.rules", "utf8")
 const FIRM = "lib-firm"
+const OTHER = "lib-firm-b"
 
 async function authed(uid: string, claims: Record<string, string>) {
   const record: Record<string, unknown> = { active: true }
@@ -51,5 +52,37 @@ describe("library_bookmarks rules (Module 34)", () => {
     await assertSucceeds(getDoc(doc(partner.firestore(), "library_bookmarks", id)))
     const client = await authed("c1", { firmId: FIRM, role: "client", clearanceLevel: "public" })
     await assertFails(getDoc(doc(client.firestore(), "library_bookmarks", id)))
+  })
+
+  it("same-firm staff cannot read another firm's bookmark", async () => {
+    const id = "mark-xfirm"
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", id), {
+        firmId: OTHER,
+        userId: "u2",
+        authorityKind: "statute_section",
+        authorityId: "s2",
+        classification: "internal",
+      })
+    })
+    const partner = await authed("p2", { firmId: FIRM, role: "partner", clearanceLevel: "privileged" })
+    await assertFails(getDoc(doc(partner.firestore(), "library_bookmarks", id)))
+  })
+
+  it("low-clearance staff cannot read a privileged-restricted bookmark", async () => {
+    const id = "mark-restricted"
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "library_bookmarks", id), {
+        firmId: FIRM,
+        userId: "u3",
+        authorityKind: "citation",
+        authorityId: "judgment-2099",
+        classification: "privileged-restricted",
+      })
+    })
+    const clerk = await authed("cl1", { firmId: FIRM, role: "clerk", clearanceLevel: "public" })
+    await assertFails(getDoc(doc(clerk.firestore(), "library_bookmarks", id)))
+    const partner = await authed("p3", { firmId: FIRM, role: "partner", clearanceLevel: "privileged-restricted" })
+    await assertSucceeds(getDoc(doc(partner.firestore(), "library_bookmarks", id)))
   })
 })
