@@ -27,4 +27,5 @@ test("citation viewer signs in, searches, and fails closed without a corpus", as
   await page.getByTestId("citation-search-input").fill("2099 SCMR")
   await page.getByRole("button", { name: "Search" }).click()
   await expect(page.getByTestId("outcome-searchCitations")).toContainText("corpus_unavailable")
+  await expect(page.getByTestId("citation-search-next")).toHaveCount(0)
 })

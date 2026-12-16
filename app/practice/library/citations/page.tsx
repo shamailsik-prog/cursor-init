@@ -47,18 +47,25 @@ export default function CitationViewerPage() {
     void loadPins()
   }, [loadPins])
 
-  async function onSearch(event: FormEvent) {
-    event.preventDefault()
+  async function runSearch(cursor: string | null) {
     setBusy(true)
-    setSearchCall(null)
-    setDetailCall(null)
+    if (cursor === null) {
+      setSearchCall(null)
+      setDetailCall(null)
+    }
     const next = await getFunction(auth, "/api/d5/library/searchCitations", {
       q: q.trim(),
       reporter: reporter || undefined,
       limit: 20,
+      cursor: cursor ?? undefined,
     })
     setSearchCall(next)
     setBusy(false)
+  }
+
+  function onSearch(event: FormEvent) {
+    event.preventDefault()
+    void runSearch(null)
   }
 
   async function openHit(hit: CitationHit) {
@@ -78,13 +85,14 @@ export default function CitationViewerPage() {
     setBusy(false)
   }
 
-  async function onLandmarks() {
+  async function runLandmarks(cursor: string | null) {
     setBusy(true)
-    setLandmarkCall(null)
+    if (cursor === null) setLandmarkCall(null)
     const next = await getFunction(auth, "/api/d5/library/getLandmarks", {
       q: q.trim() || undefined,
       reporter: reporter || undefined,
       limit: 20,
+      cursor: cursor ?? undefined,
     })
     setLandmarkCall(next)
     setBusy(false)
@@ -105,8 +113,10 @@ export default function CitationViewerPage() {
   }
 
   const hits = hitsOf(searchCall)
+  const searchCursor = cursorOf(searchCall)
   const detail = detailOf(detailCall)
   const landmarks = landmarkPage(landmarkCall)
+  const landmarkCursor = cursorOf(landmarkCall)
   const pins = itemsOf(pinsCall?.body ?? null)
 
   return (
@@ -157,7 +167,7 @@ export default function CitationViewerPage() {
           <Button type="button" variant="outline" disabled={!signedIn || busy} onClick={openCitation}>
             Open citation
           </Button>
-          <Button type="button" variant="outline" disabled={!signedIn || busy} onClick={() => void onLandmarks()}>
+          <Button type="button" variant="outline" disabled={!signedIn || busy} onClick={() => void runLandmarks(null)}>
             Landmarks
           </Button>
         </div>
@@ -165,7 +175,10 @@ export default function CitationViewerPage() {
       {searchCall ? (
         <ApiOutcome step="searchCitations" status={searchCall.status} body={searchCall.body} identifier={hits ? "list" : null} />
       ) : null}
-      {hits && hits.length === 0 ? <p className="text-sm">No visible citations matched.</p> : null}
+      {hits && hits.length === 0 && !searchCursor ? <p className="text-sm">No visible citations matched.</p> : null}
+      {hits && hits.length === 0 && searchCursor ? (
+        <p className="text-sm">No visible citations on this page. More rows remain.</p>
+      ) : null}
       {hits && hits.length > 0 ? (
         <ul className="flex flex-col gap-2 text-sm">
           {hits.map((hit) => (
@@ -179,6 +192,17 @@ export default function CitationViewerPage() {
           ))}
         </ul>
       ) : null}
+      {searchCursor ? (
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="citation-search-next"
+          disabled={!signedIn || busy}
+          onClick={() => void runSearch(searchCursor)}
+        >
+          Next citations
+        </Button>
+      ) : null}
       {landmarkCall ? (
         <section className="flex flex-col gap-2">
           <ApiOutcome
@@ -190,6 +214,12 @@ export default function CitationViewerPage() {
           {landmarks?.landmarkFlag === "not_on_research_view" ? (
             <p className="text-sm">Landmark flags are not on the research reader.</p>
           ) : null}
+          {landmarks && landmarks.items.length === 0 && landmarks.landmarkFlag !== "not_on_research_view" && !landmarkCursor ? (
+            <p className="text-sm">No landmarks matched.</p>
+          ) : null}
+          {landmarks && landmarks.items.length === 0 && landmarkCursor ? (
+            <p className="text-sm">No landmarks on this page. More rows remain.</p>
+          ) : null}
           {landmarks && landmarks.items.length > 0 ? (
             <ul className="flex flex-col gap-2 text-sm">
               {landmarks.items.map((hit) => (
@@ -200,6 +230,17 @@ export default function CitationViewerPage() {
                 </li>
               ))}
             </ul>
+          ) : null}
+          {landmarkCursor ? (
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="citation-landmarks-next"
+              disabled={!signedIn || busy}
+              onClick={() => void runLandmarks(landmarkCursor)}
+            >
+              Next landmarks
+            </Button>
           ) : null}
         </section>
       ) : null}
@@ -259,6 +300,11 @@ export default function CitationViewerPage() {
       </section>
     </main>
   )
+}
+
+function cursorOf(call: LawyerCall | null): string | null {
+  const cursor = asRecord(call?.body ?? null)?.nextCursor
+  return typeof cursor === "string" && cursor.length > 0 ? cursor : null
 }
 
 function hitsOf(call: LawyerCall | null): CitationHit[] | null {

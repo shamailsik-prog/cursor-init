@@ -59,14 +59,23 @@ const rows = [
 const corpus: CitationCorpus = {
   source: "public_corpus",
   async search(input: CitationSearch): Promise<CitationPage> {
+    if (input.cursor === "more") return { source: "public_corpus", items: [], nextCursor: null }
     const items = rows.filter((row) => row.citation.includes(input.q) || (row.caseTitle ?? "").includes(input.q))
-    return { source: "public_corpus", items, nextCursor: null }
+    return { source: "public_corpus", items, nextCursor: items.length > 0 ? "more" : null }
   },
   async get(input: CitationLookup): Promise<CitationDetail | null> {
     return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
   },
-  async landmarks(): Promise<LandmarkPage> {
-    return { source: "public_corpus", items: rows.filter((row) => row.classification === "public"), nextCursor: null, landmarkFlag: "available" }
+  async landmarks(input: { cursor: string | null }): Promise<LandmarkPage> {
+    if (input.cursor === "more") {
+      return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "available" }
+    }
+    return {
+      source: "public_corpus",
+      items: rows.filter((row) => row.classification === "public"),
+      nextCursor: "more",
+      landmarkFlag: "available",
+    }
   },
 }
 
@@ -106,8 +115,27 @@ describe.skipIf(!EMULATORS)("citation viewer", () => {
 
     const hidden = await call(associate.token, firmId, "GET", "/api/d5/library/searchCitations", { q: "2099 SCMR" })
     expect(hidden.status).toBe(200)
-    const hiddenItems = (hidden.body as { items: { citation: string }[] }).items.map((row) => row.citation)
+    const hiddenBody = hidden.body as { items: { citation: string }[]; nextCursor: string | null }
+    const hiddenItems = hiddenBody.items.map((row) => row.citation)
     expect(hiddenItems).toEqual(["2099 SCMR 1001"])
+    expect(hiddenBody.nextCursor).toBe("more")
+    const nextPage = await call(associate.token, firmId, "GET", "/api/d5/library/searchCitations", {
+      q: "2099 SCMR",
+      cursor: "more",
+    })
+    expect(nextPage.status).toBe(200)
+    expect(nextPage.body).toEqual({ source: "public_corpus", items: [], nextCursor: null })
+
+    const landmarks = await call(associate.token, firmId, "GET", "/api/d5/library/getLandmarks", { q: "2099" })
+    expect(landmarks.status).toBe(200)
+    expect((landmarks.body as { nextCursor: string | null }).nextCursor).toBe("more")
+    const landmarkPage = await call(associate.token, firmId, "GET", "/api/d5/library/getLandmarks", {
+      q: "2099",
+      cursor: "more",
+    })
+    expect(landmarkPage.status).toBe(200)
+    expect((landmarkPage.body as { items: unknown[]; nextCursor: string | null }).items).toEqual([])
+    expect((landmarkPage.body as { nextCursor: string | null }).nextCursor).toBe(null)
 
     const missed = await call(associate.token, firmId, "GET", "/api/d5/library/getCitation", { id: SECRET_ID })
     expect(missed.status).toBe(404)
