@@ -27,6 +27,7 @@ const checkIn = viaApi<CheckIn>("checkIn", { now: () => nowMs })
 const checkOut = viaApi<CheckOut>("checkOut", { now: () => nowMs })
 const correct = viaApi<{ logId: string; correctsLogId: string }>("correctAttendance", { now: () => nowMs })
 const report = viaApi<Report>("getAttendanceReport")
+const visitReport = viaApi<{ durationMins: number; visitId: string }>("getVisitReport")
 
 const claims = (firmId: string, role: string) => ({ firmId, role, clearanceLevel: "privileged-restricted" })
 const send = <T>(api: (c: never) => Promise<T>, firmId: string, m: Member, data: Record<string, unknown>) =>
@@ -141,6 +142,16 @@ describe.skipIf(!EMULATORS)("court presence over the emulators", () => {
     const day = await send(report, firmId, partner, { date: "2026-07-07" })
     expect(JSON.stringify(day)).not.toMatch(/"lat"|"lng"/)
     expect(day.rows.some((row) => row.visits.some((visitRow) => visitRow.durationMins === 208))).toBe(true)
+
+    nowMs = OUT + 8 * 24 * 60 * 60 * 1000
+    await send(correct, firmId, partner, {
+      logId: left.logId,
+      note: "Left thirty minutes earlier",
+      correctedAt: new Date(OUT - 30 * 60_000).toISOString(),
+    })
+    const amended = await send(report, firmId, partner, { date: "2026-07-07" })
+    expect(amended.rows.some((row) => row.visits.some((visitRow) => visitRow.durationMins === 178))).toBe(true)
+    expect(await send(visitReport, firmId, partner, { visitId: arrived.visitId })).toMatchObject({ visitId: arrived.visitId, durationMins: 178 })
 
     const assigned = await send(assign, firmId, partner, {
       matterId,

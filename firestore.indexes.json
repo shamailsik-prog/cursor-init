@@ -520,6 +520,22 @@
       ]
     },
     {
+      "collectionGroup": "court_attendance_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "correctsLogId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "court_attendance_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "firmId", "order": "ASCENDING" },
+        { "fieldPath": "visitId", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "intakes",
       "queryScope": "COLLECTION",
       "fields": [

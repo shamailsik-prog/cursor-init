@@ -2864,7 +2864,7 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 366,
+      "line": 399,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.geofence.manage",
@@ -2875,7 +2875,7 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 407,
+      "line": 440,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.geofence.read",
@@ -2886,18 +2886,7 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 435,
-      "via": "requirePermission",
-      "binding": "literal",
-      "action": "court.appearance.write",
-      "actions": [
-        "court.appearance.write"
-      ],
-      "note": null
-    },
-    {
-      "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 491,
+      "line": 468,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.appearance.write",
@@ -2919,7 +2908,18 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 575,
+      "line": 557,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.write",
+      "actions": [
+        "court.appearance.write"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 608,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.appearance.read",
@@ -2930,7 +2930,7 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 592,
+      "line": 625,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.appearance.read",
@@ -2941,7 +2941,7 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 865,
+      "line": 898,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.attendance.correct",
@@ -2952,7 +2952,7 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 915,
+      "line": 948,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.attendance.read",
@@ -2963,7 +2963,7 @@
     },
     {
       "file": "functions/src/d6/courtPresence/ops.ts",
-      "line": 954,
+      "line": 985,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.attendance.read",

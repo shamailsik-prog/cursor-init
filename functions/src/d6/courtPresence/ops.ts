@@ -336,6 +336,39 @@ async function logsInRange(firmId: string, start: Timestamp, end: Timestamp): Pr
   return snap.docs.map((doc) => factOf(doc.id, doc.data()))
 }
 
+const IN_QUERY = 30
+
+/** Corrections are fetched by the log they amend, not by the day they were entered. */
+async function correctionsFor(firmId: string, logIds: readonly string[]): Promise<AttendanceFact[]> {
+  const ids = [...new Set(logIds.filter((id) => id !== ""))]
+  const found: AttendanceFact[] = []
+  for (let i = 0; i < ids.length; i += IN_QUERY) {
+    const chunk = ids.slice(i, i + IN_QUERY)
+    const snap = await col(COURT_ATTENDANCE_LOGS_COLLECTION)
+      .where("firmId", "==", firmId)
+      .where("correctsLogId", "in", chunk)
+      .limit(MAX_ROWS)
+      .get()
+    for (const doc of snap.docs) found.push(factOf(doc.id, doc.data()))
+  }
+  return found
+}
+
+async function logsForVisit(firmId: string, visitId: string): Promise<AttendanceFact[]> {
+  const snap = await col(COURT_ATTENDANCE_LOGS_COLLECTION)
+    .where("firmId", "==", firmId)
+    .where("visitId", "==", visitId)
+    .limit(MAX_ROWS)
+    .get()
+  return snap.docs.map((doc) => factOf(doc.id, doc.data()))
+}
+
+function mergeFacts(groups: readonly (readonly AttendanceFact[])[]): AttendanceFact[] {
+  const byId = new Map<string, AttendanceFact>()
+  for (const group of groups) for (const fact of group) byId.set(fact.logId, fact)
+  return [...byId.values()]
+}
+
 function openId(firmId: string, advocateId: string, courtKey: string): string {
   return `${firmId}__${advocateId}__${courtKey}`
 }
@@ -916,10 +949,8 @@ export const getVisitReportOp: FirmOperation = {
     const visit = (await col(COURT_VISITS_COLLECTION).doc(data.visitId).get()).data()
     if (!visit || visit.firmId !== caller.firmId) throw notFound()
     audit.target = `${COURT_VISITS_COLLECTION}/${data.visitId}`
-    const startMs = visit.inTime instanceof Timestamp ? pktDayStartMs(pktDayKey(visit.inTime.toMillis())) : pktDayStartMs(pktDayKey(Date.now()))
-    const facts = await logsInRange(caller.firmId, Timestamp.fromMillis(startMs), Timestamp.fromMillis(startMs + 2 * 24 * 60 * 60 * 1000))
-    const related = facts.filter((fact) => fact.visitId === data.visitId || fact.correctsLogId !== null)
-    const row = visitsFromLogs(related).find((item) => item.visitId === data.visitId)
+    const facts = await logsForVisit(caller.firmId, data.visitId)
+    const row = visitsFromLogs(facts).find((item) => item.visitId === data.visitId)
     await audit.allow()
     const inMs = visit.inTime instanceof Timestamp ? visit.inTime.toMillis() : null
     const outMs = visit.outTime instanceof Timestamp ? visit.outTime.toMillis() : null
@@ -955,7 +986,12 @@ export const getAttendanceReportOp: FirmOperation = {
     const date = dayOf(data.date)
     const start = Timestamp.fromMillis(pktDayStartMs(date))
     const end = Timestamp.fromMillis(pktDayEndMs(date) + 18 * 60 * 60 * 1000)
-    const facts = await logsInRange(caller.firmId, start, end)
+    const movements = await logsInRange(caller.firmId, start, end)
+    const corrections = await correctionsFor(
+      caller.firmId,
+      movements.filter((fact) => fact.kind !== "correction").map((fact) => fact.logId)
+    )
+    const facts = mergeFacts([movements, corrections])
     const dayStart = pktDayStartMs(date)
     const dayEnd = pktDayEndMs(date)
     const visits = visitsFromLogs(facts).filter((visit) => visit.inMs !== null && visit.inMs >= dayStart && visit.inMs < dayEnd)

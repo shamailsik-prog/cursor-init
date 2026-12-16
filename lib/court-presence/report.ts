@@ -77,12 +77,12 @@ function visitFrom(checkIn: EffectiveFact, checkOut: EffectiveFact | null): Visi
   }
 }
 
-/**
- * Pair accepted and flagged check-ins with the next check-out for the same advocate and court.
- * Rejected attempts are omitted. An unpaired check-in stays open.
- */
-export function visitsFromLogs(logs: readonly AttendanceFact[]): VisitRow[] {
-  const rows = applyCorrections(logs).filter((log) => log.disposition !== "rejected")
+function byTime(a: EffectiveFact, b: EffectiveFact): number {
+  return a.atMs - b.atMs || a.logId.localeCompare(b.logId)
+}
+
+/** Logs with no visit id, paired in time for one advocate at one court. */
+function pairLoose(rows: readonly EffectiveFact[]): VisitRow[] {
   const groups = new Map<string, EffectiveFact[]>()
   for (const row of rows) {
     const key = `${row.advocateId}\0${row.courtKey}`
@@ -92,7 +92,7 @@ export function visitsFromLogs(logs: readonly AttendanceFact[]): VisitRow[] {
   }
   const visits: VisitRow[] = []
   for (const list of groups.values()) {
-    list.sort((a, b) => a.atMs - b.atMs || a.logId.localeCompare(b.logId))
+    list.sort(byTime)
     let open: EffectiveFact | null = null
     for (const row of list) {
       if (row.kind === "check_in") {
@@ -105,6 +105,36 @@ export function visitsFromLogs(logs: readonly AttendanceFact[]): VisitRow[] {
     }
     if (open) visits.push(visitFrom(open, null))
   }
+  return visits
+}
+
+/**
+ * Pair each check-in with the check-out that names the same visit.
+ * Corrected display times are applied first and do not move a check-out onto another visit.
+ * Rejected attempts are omitted. A check-in with no check-out stays open.
+ * A log that names no visit falls back to time order for that advocate and court.
+ */
+export function visitsFromLogs(logs: readonly AttendanceFact[]): VisitRow[] {
+  const rows = applyCorrections(logs).filter((log) => log.disposition !== "rejected" && (log.kind === "check_in" || log.kind === "check_out"))
+  const byVisit = new Map<string, EffectiveFact[]>()
+  const loose: EffectiveFact[] = []
+  for (const row of rows) {
+    if (!row.visitId) {
+      loose.push(row)
+      continue
+    }
+    const list = byVisit.get(row.visitId)
+    if (list) list.push(row)
+    else byVisit.set(row.visitId, [row])
+  }
+  const visits: VisitRow[] = []
+  for (const list of byVisit.values()) {
+    const checkIn = list.filter((row) => row.kind === "check_in").sort(byTime)[0]
+    if (!checkIn) continue
+    const checkOut = list.filter((row) => row.kind === "check_out").sort(byTime)[0] ?? null
+    visits.push(visitFrom(checkIn, checkOut))
+  }
+  visits.push(...pairLoose(loose))
   visits.sort((a, b) => (a.inMs ?? 0) - (b.inMs ?? 0) || a.advocateId.localeCompare(b.advocateId) || a.courtKey.localeCompare(b.courtKey))
   return visits
 }

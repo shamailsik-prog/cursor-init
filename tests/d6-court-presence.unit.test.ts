@@ -104,6 +104,25 @@ describe("court presence geometry and diary", () => {
     expect("lat" in checkIn).toBe(false)
   })
 
+  it("keeps a corrected checkout on its own visit when the new time passes the next check-in", () => {
+    const visits = visitsFromLogs([
+      fact({ logId: "a-in", kind: "check_in", atMs: 10 * 60_000, visitId: "A" }),
+      fact({ logId: "a-out", kind: "check_out", atMs: 20 * 60_000, visitId: "A" }),
+      fact({ logId: "b-in", kind: "check_in", atMs: 30 * 60_000, visitId: "B" }),
+      fact({ logId: "b-out", kind: "check_out", atMs: 40 * 60_000, visitId: "B" }),
+      fact({
+        logId: "fix",
+        kind: "correction",
+        atMs: 8 * 24 * 60 * 60_000,
+        visitId: "A",
+        correctsLogId: "a-out",
+        correctedAtMs: 35 * 60_000,
+      }),
+    ])
+    expect(visits.find((row) => row.visitId === "A")).toMatchObject({ inMs: 10 * 60_000, outMs: 35 * 60_000 })
+    expect(visits.find((row) => row.visitId === "B")).toMatchObject({ inMs: 30 * 60_000, outMs: 40 * 60_000 })
+  })
+
   it("counts brief-holder coverage separately from who appeared", () => {
     const rows = [
       hearing({ appearanceId: "a", appearedById: null }),

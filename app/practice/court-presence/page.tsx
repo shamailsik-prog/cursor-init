@@ -259,6 +259,9 @@ export default function CourtPresencePage() {
           <Button type="button" data-testid="manual-check-in" disabled={!signedIn || busy || !consent} onClick={() => void move("checkIn", true)}>
             Manual check in
           </Button>
+          <Button type="button" data-testid="manual-check-out" disabled={!signedIn || busy || !consent} onClick={() => void move("checkOut", true)}>
+            Manual check out
+          </Button>
         </div>
         {duration !== null ? <p data-testid="last-duration">{duration} minutes</p> : null}
       </section>

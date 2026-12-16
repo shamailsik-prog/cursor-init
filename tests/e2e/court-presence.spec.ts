@@ -90,5 +90,11 @@ test("court presence: geofence, appearance, check-in and the daily report", asyn
   await expect(report).toContainText("city-courts")
   await expect(report).not.toContainText('"lat"')
   await expect(report).not.toContainText('"lng"')
+
+  await page.getByTestId("court-key").fill("manual-yard")
+  await page.getByTestId("manual-check-in").click()
+  await expect(page.getByTestId("outcome-checkIn")).toHaveAttribute("data-outcome", "recorded", { timeout: 20_000 })
+  await page.getByTestId("manual-check-out").click()
+  await expect(page.getByTestId("outcome-checkOut")).toHaveAttribute("data-outcome", "recorded", { timeout: 20_000 })
   expect(leaked).toEqual([])
 })
