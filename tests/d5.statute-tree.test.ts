@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest"
+import { buildStatuteTree, parseChapter, parseSectionNumber } from "@/functions/src/d5/statuteTree"
+
+const ACT = { id: "11111111-1111-4111-8111-111111111111", name: "Synthetic Penal Code 2099", shortName: "SPC 2099", yearEnacted: 2099 }
+
+describe("parseChapter", () => {
+  it("reads Part and Chapter from the Act's own heading", () => {
+    expect(parseChapter("Part II, Chapter V")).toEqual({ part: "Part II", chapter: "Chapter V", schedule: null })
+  })
+  it("reads a Schedule without inventing a Part", () => {
+    expect(parseChapter("Schedule I")).toEqual({ part: null, chapter: null, schedule: "Schedule I" })
+  })
+  it("leaves a free heading as the chapter label and does not invent a Part", () => {
+    expect(parseChapter("Offences against property")).toEqual({
+      part: null,
+      chapter: "Offences against property",
+      schedule: null,
+    })
+  })
+  it("treats blank and missing as no grouping", () => {
+    expect(parseChapter(null)).toEqual({ part: null, chapter: null, schedule: null })
+    expect(parseChapter("  ")).toEqual({ part: null, chapter: null, schedule: null })
+  })
+})
+
+describe("parseSectionNumber", () => {
+  it("keeps a hyphenated section as one section (489-F is not a sub-section of 489)", () => {
+    expect(parseSectionNumber("489-F")).toEqual({ section: "489-F", subsection: null, clause: null })
+  })
+  it("splits 12(2) into section and sub-section", () => {
+    expect(parseSectionNumber("12(2)")).toEqual({ section: "12", subsection: "2", clause: null })
+  })
+  it("splits 12(2)(a) into section, sub-section and clause", () => {
+    expect(parseSectionNumber("12(2)(a)")).toEqual({ section: "12", subsection: "2", clause: "a" })
+  })
+})
+
+describe("buildStatuteTree", () => {
+  it("builds Act > Part > Chapter > Section > sub-section from corpus rows", () => {
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        statuteId: ACT.id,
+        sectionNumber: "12(2)",
+        chapter: "Part I, Chapter II",
+        currentTitle: "Synthetic sub-section 12(2)",
+      },
+      {
+        id: "33333333-3333-4333-8333-333333333333",
+        statuteId: ACT.id,
+        sectionNumber: "12",
+        chapter: "Part I, Chapter II",
+        currentTitle: "Synthetic section 12",
+      },
+    ])
+    const kinds = tree.map((n) => n.kind)
+    expect(kinds).toEqual(["act", "part", "chapter", "section", "subsection"])
+    const section = tree.find((n) => n.kind === "section")
+    const sub = tree.find((n) => n.kind === "subsection")
+    expect(section?.label).toBe("12")
+    expect(section?.sectionId).toBe("33333333-3333-4333-8333-333333333333")
+    expect(sub?.label).toBe("(2)")
+    expect(sub?.sectionId).toBe("22222222-2222-4222-8222-222222222222")
+    expect(sub?.parentId).toBe(section?.id)
+    expect(tree.every((n) => n.id.startsWith("node:"))).toBe(true)
+  })
+
+  it("omits empty Part/Chapter levels instead of inventing them", () => {
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        statuteId: ACT.id,
+        sectionNumber: "489-F",
+        chapter: null,
+        currentTitle: "Synthetic dishonestly issuing a cheque",
+      },
+    ])
+    expect(tree.map((n) => n.kind)).toEqual(["act", "section"])
+    expect(tree[1]?.sectionId).toBe("44444444-4444-4444-8444-444444444444")
+    expect(tree[1]?.label).toBe("489-F")
+  })
+
+  it("ignores sections of another statute", () => {
+    const tree = buildStatuteTree(ACT, [
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        statuteId: "99999999-9999-4999-8999-999999999999",
+        sectionNumber: "1",
+        chapter: null,
+        currentTitle: "Other act",
+      },
+    ])
+    expect(tree.map((n) => n.kind)).toEqual(["act"])
+  })
+})

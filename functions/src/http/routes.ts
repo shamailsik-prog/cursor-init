@@ -30,6 +30,14 @@ import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDr
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
+import {
+  diffSectionVersionsOp,
+  getAmendmentsOp,
+  getSectionOp,
+  getStatuteOp,
+  pinStatuteSectionOp,
+  searchStatutesOp,
+} from "../d5/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
 import type { Route } from "./routerRuntime"
 
@@ -61,6 +69,8 @@ const D4_INTELLIGENCE = "/api/d4/intelligence"
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
+/** Module 22 Statutes Viewer (D5-2). Outside /api/d1 so the pinned d1 route count stays put. */
+const D5_LIBRARY = "/api/d5/library"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (path: string, handler: Operation, extra: Pick<Route, "redactReplay" | "idempotency"> = {}): Route => ({
@@ -158,6 +168,12 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_RETENTION}/getDeletionRequest`, getDeletionRequestOp),
   post(`${PLATFORM_RETENTION}/placeLegalHold`, placeLegalHoldOp),
   post(`${PLATFORM_RETENTION}/releaseLegalHold`, releaseLegalHoldOp),
+  get(`${D5_LIBRARY}/searchStatutes`, searchStatutesOp),
+  get(`${D5_LIBRARY}/getStatute`, getStatuteOp),
+  get(`${D5_LIBRARY}/getSection`, getSectionOp),
+  get(`${D5_LIBRARY}/getAmendments`, getAmendmentsOp),
+  get(`${D5_LIBRARY}/diffSectionVersions`, diffSectionVersionsOp),
+  post(`${D5_LIBRARY}/pinStatuteSection`, pinStatuteSectionOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]

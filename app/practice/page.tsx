@@ -34,6 +34,7 @@ export default function PracticeHomePage() {
       <h1 className="font-heading text-2xl">Practice</h1>
       <p className="text-sm">
         Intake, conflict check, matter, document, draft, citation gate, approval, filing package, then export.
+        Statutes are read from the connected corpus.
       </p>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
