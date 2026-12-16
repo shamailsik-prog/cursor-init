@@ -2,6 +2,7 @@
  * Module 21 over the HTTP router with a synthetic corpus. The seam is test-only.
  * A privileged row is absent from search and 404 on open for a caller who is not cleared.
  */
+import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
 import type { CitationCorpus, CitationLookup, CitationSearch } from "../src/d5/citationCorpus"
 import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
@@ -79,7 +80,7 @@ async function call(token: string, firmId: string, method: "GET" | "POST", path:
         authorization: `Bearer ${token}`,
         "x-firm-id": firmId,
         "content-type": "application/json",
-        "idempotency-key": method === "POST" ? uniq("pin") : "",
+        "idempotency-key": method === "POST" ? randomUUID() : "",
         "x-forwarded-for": `10.21.0.${Math.floor(Math.random() * 200) + 1}`,
       },
       body: method === "POST" ? data : undefined,
