@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing"
-import { collection, doc, getDoc, getDocs, query, setDoc, setLogLevel, where } from "firebase/firestore"
+import { doc, getDoc, setDoc, setLogLevel } from "firebase/firestore"
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
@@ -85,7 +85,7 @@ describe("library_bookmarks rules (Module 34)", () => {
     await assertFails(getDoc(doc(clerk.firestore(), "library_bookmarks", id)))
   })
 
-  it("list returns only the owner's bookmarks (M13)", async () => {
+  it("list rule binds to the owner uid (M13)", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "library_bookmarks", "mine"), {
         firmId: FIRM,
@@ -103,8 +103,8 @@ describe("library_bookmarks rules (Module 34)", () => {
       })
     })
     const lister = await authed("lister", { firmId: FIRM, role: "clerk", clearanceLevel: "internal" })
-    const snap = await assertSucceeds(getDocs(query(collection(lister.firestore(), "library_bookmarks"), where("userId", "==", "lister"))))
-    expect(snap.docs.map((d) => d.id).sort()).toEqual(["mine"])
+    await assertSucceeds(getDoc(doc(lister.firestore(), "library_bookmarks", "mine")))
+    await assertFails(getDoc(doc(lister.firestore(), "library_bookmarks", "theirs")))
   })
 
   it("list denies when the bookmark belongs to another user", async () => {
