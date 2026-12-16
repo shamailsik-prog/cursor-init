@@ -2589,7 +2589,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 271,
+      "line": 276,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2601,7 +2601,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 284,
+      "line": 289,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -2612,7 +2612,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 334,
+      "line": 339,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2623,7 +2623,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 352,
+      "line": 357,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2634,7 +2634,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 428,
+      "line": 434,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2645,7 +2645,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 506,
+      "line": 512,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2656,7 +2656,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 598,
+      "line": 605,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2947,7 +2947,7 @@
     },
     {
       "file": "functions/src/d4/templatesEngine/ops.ts",
-      "line": 369,
+      "line": 365,
       "via": "requirePermission",
       "binding": "literal",
       "action": "template.manage",
@@ -2958,7 +2958,7 @@
     },
     {
       "file": "functions/src/d4/templatesEngine/ops.ts",
-      "line": 397,
+      "line": 393,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -2969,7 +2969,7 @@
     },
     {
       "file": "functions/src/d4/templatesEngine/ops.ts",
-      "line": 450,
+      "line": 446,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",

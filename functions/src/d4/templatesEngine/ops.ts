@@ -329,11 +329,7 @@ export const approveTemplateOp: FirmOperation<{ saved: boolean; template: Templa
     await requirePermission(caller, "template.manage")
     const templateId = parseTemplateId(data.templateId)
     audit.target = `firm_templates/${templateId}`
-    const loaded = await loadTemplate(caller, templateId)
-    if (loaded.data.approved === true) {
-      await audit.allow()
-      return { saved: false, template: templateView(templateId, loaded.data) }
-    }
+    await loadTemplate(caller, templateId)
     try {
       const out = await adminDb().runTransaction(async (tx) => {
         const snap = await tx.get(templates().doc(templateId))
