@@ -549,6 +549,29 @@ service cloud.firestore {
     // reads or writes them; partners see a summary through getDraft and the gate routes.
     match /draft_gate_results/{id} { allow read, write: if false; }
     match /draft_gate_overrides/{id} { allow read, write: if false; }
+    // Module 25 Contract Maker / Module 30 Templates Engine: Functions write only.
+    // Contracts are matter-bound (membership + the matter's current label). Firm templates
+    // are firm-scoped drafting style, no matterId, author roles only.
+    match /contracts/{id} {
+      allow read: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
+      allow create, update, delete: if false;
+    }
+    match /contract_versions/{id} {
+      allow read: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
+      allow create, update, delete: if false;
+    }
+    match /firm_templates/{id} {
+      allow read: if sameFirm() && isAuthor() && cleared(resource.data.classification);
+      allow create, update, delete: if false;
+    }
+    match /firm_template_versions/{id} {
+      allow read: if sameFirm() && isAuthor() && cleared(resource.data.classification);
+      allow create, update, delete: if false;
+    }
     // FA-RULES-CP-001: no client write. A create could stamp approvedBy, approvedAt,
     // decision or applied on a row whose status was still pending, and a partner token
     // could set status, decidedBy or applied, including on its own proposal and with

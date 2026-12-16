@@ -26,6 +26,8 @@
  *     own_matters -> client-denied; the draft actions are matter-level (cross-firm / not-member /
  *     clearance), doctype.read is firm-level; then the role table -> intern-channel-denied for an
  *     intern (as the legacy `draft` action), role-not-permitted otherwise
+ *   - template.manage (Module 30 firm templates: create, update, approve, delete): partner only,
+ *     firm-level; intern intern-channel-denied; other staff role-not-permitted
  *   - a generic action (GENERIC_ACTIONS: the strings the caller inventory shows reaching this
  *     function with no row of their own — research, draft, list_matters,
  *     normalise_case_number, committee_brain, committee_brain_read). Exact match.
@@ -300,6 +302,19 @@ export function isDocTypeAction(action: string): action is DocTypeAction {
   return DOCTYPE_ACTION_SET.has(action)
 }
 
+/**
+ * Module 30 firm-template writes (`template.manage`): create, update, approve and delete.
+ * Partner only, firm-level. Not in the frozen bb8fcc3f known-action fixture; covered by a
+ * dedicated permission suite. Reading templates stays `doctype.read`.
+ */
+export const TEMPLATE_ACTIONS = ["template.manage"] as const
+export type TemplateAction = (typeof TEMPLATE_ACTIONS)[number]
+const TEMPLATE_ACTION_SET: ReadonlySet<string> = new Set(TEMPLATE_ACTIONS)
+
+export function isTemplateAction(action: string): action is TemplateAction {
+  return TEMPLATE_ACTION_SET.has(action)
+}
+
 const DRAFT_ROLES: Record<DraftAction | DocTypeAction, readonly string[]> = {
   "draft.create": ["partner", "associate", "clerk"],
   "draft.edit": ["partner", "associate", "clerk"],
@@ -360,6 +375,7 @@ function isRegisteredAction(action: string): boolean {
     isAiAction(action) ||
     isDraftAction(action) ||
     isDocTypeAction(action) ||
+    isTemplateAction(action) ||
     isGenericAction(action)
   )
 }
@@ -459,6 +475,12 @@ export function decide(
       if (refused) return refused
     }
     if (DRAFT_ROLES[action].includes(caller.role)) return allow("ok")
+    return deny(caller.role === "intern" ? "intern-channel-denied" : "role-not-permitted")
+  }
+
+  if (isTemplateAction(action)) {
+    if (caller.role === "client" || extra?.scope === "own_matters") return deny("client-denied")
+    if (caller.role === "partner") return allow("ok")
     return deny(caller.role === "intern" ? "intern-channel-denied" : "role-not-permitted")
   }
 

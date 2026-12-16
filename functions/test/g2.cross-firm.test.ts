@@ -29,6 +29,8 @@ import * as p1Ops from "../src/p1/ops"
 import * as draftOps from "../src/d4/drafts"
 import * as doctypeOps from "../src/d4/doctypeOps"
 import * as gateOps from "../src/d4/gateOps"
+import * as contractOps from "../src/d4/contractMaker/ops"
+import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as alertOps from "../src/alerts/ops"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
@@ -170,6 +172,19 @@ const PROBES: Record<string, Probe> = {
   getVerificationReport: { data: (a) => ({ draftId: a.draftId }), target: true },
   overrideGate: { data: (a) => ({ draftId: a.draftId, version: 1, resultId: G2_RESULT_ID, reason: "G2 probe override reason, long enough to pass" }), target: true },
   approveDraft: { data: (a) => ({ draftId: a.draftId, version: 1, resultId: G2_RESULT_ID }), target: true },
+  createContract: { data: (a) => ({ matterId: a.matterId, contractTypeId: "nda", title: "G2 probe contract", variables: { partyA: "Alpha", partyB: "Beta", effectiveDate: "2026-01-01", governingCity: "Karachi" } }), target: true },
+  listContractTypes: { data: () => ({}), target: false },
+  insertClause: { data: () => ({ contractId: "g2-probe-contract", baseVersion: 1, clauseTypeId: "taxes" }), target: false },
+  exportContract: { data: () => ({ contractId: "g2-probe-contract", format: "docx" }), target: false },
+  getContract: { data: () => ({ contractId: "g2-probe-contract" }), target: false },
+  listContracts: { data: (a) => ({ matterId: a.matterId }), target: true },
+  createTemplate: { data: () => ({ name: "G2 probe template", body: "Style only {{partyA}}.", clauseTypeId: "parties", variables: [{ name: "partyA", required: true, description: "Party A" }] }), target: false },
+  updateTemplate: { data: () => ({ templateId: "g2-probe-template", baseVersion: 1, name: "G2 probe template", body: "Style only.", clauseTypeId: "parties", variables: [] }), target: false },
+  approveTemplate: { data: () => ({ templateId: "g2-probe-template" }), target: false },
+  deleteTemplate: { data: () => ({ templateId: "g2-probe-template" }), target: false },
+  listTemplates: { data: () => ({}), target: false },
+  getTemplate: { data: () => ({ templateId: "g2-probe-template" }), target: false },
+  applyTemplate: { data: () => ({ contractId: "g2-probe-contract", templateId: "g2-probe-template", baseVersion: 1 }), target: false },
   // Audit F42: the retention routes, aimed at firm A's matter and its pending deletion request.
   requestMatterDeletion: { data: (a) => ({ matterId: a.matterId, reasonCode: "client_instruction" }), target: true },
   approveMatterDeletion: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },
@@ -229,7 +244,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, alertOps, courtPresenceOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, alertOps, contractOps, templateOps, courtPresenceOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined
@@ -303,6 +318,8 @@ async function snapshotFirmA(a: FirmA): Promise<unknown> {
   const draft = (await adminDb().collection("drafts").doc(a.draftId).get()).data()
   const draftRows = (await adminDb().collection("drafts").where("firmId", "==", a.firmId).count().get()).data().count
   const draftVersionRows = (await adminDb().collection("draft_versions").where("firmId", "==", a.firmId).count().get()).data().count
+  const contractRows = (await adminDb().collection("contracts").where("firmId", "==", a.firmId).count().get()).data().count
+  const templateRows = (await adminDb().collection("firm_templates").where("firmId", "==", a.firmId).count().get()).data().count
   const draftEventRows = (await adminDb().collection("events").where("firmId", "==", a.firmId).count().get()).data().count
   // P4-6..P4-8: a cross-firm gate, override or approval that wrote anything (a result, an override, the summary, the lock) fails "unchanged".
   const gateResult = (await adminDb().collection("draft_gate_results").doc(`${a.draftId}_1`).get()).data()
@@ -317,7 +334,7 @@ async function snapshotFirmA(a: FirmA): Promise<unknown> {
   // Audit F43: a cross-firm acknowledge, resolve or operator action that wrote anything fails "unchanged".
   const alert = (await adminDb().collection("ops_alerts").doc(a.alertId).get()).data()
   const alertState = { state: alert?.state, level: alert?.level, actions: alert?.actions, escalateAt: alert?.escalateAt?.toMillis?.(), updatedAt: alert?.updatedAt?.toMillis?.() }
-  return { users, firm: { ...firm }, approval: { used: approval?.used, codeAttempts: approval?.codeAttempts ?? 0 }, firmUsers, link: { ...link }, mergeEvents, jobs, ai: { config: aiConfig, outputs: aiOutputs, usageRows: aiUsageRows, platform: aiPlatform }, drafts: { draft: { ...draft }, draftRows, draftVersionRows, draftEventRows, gateResult: { ...gateResult }, gateResultRows, gateOverrideRows }, alert: alertState, retention }
+  return { users, firm: { ...firm }, approval: { used: approval?.used, codeAttempts: approval?.codeAttempts ?? 0 }, firmUsers, link: { ...link }, mergeEvents, jobs, ai: { config: aiConfig, outputs: aiOutputs, usageRows: aiUsageRows, platform: aiPlatform }, drafts: { draft: { ...draft }, draftRows, draftVersionRows, draftEventRows, gateResult: { ...gateResult }, gateResultRows, gateOverrideRows }, contracts: { contractRows, templateRows }, alert: alertState, retention }
 }
 
 /** Every identifier and name of firm A that must never appear in a firm-B response. */
