@@ -1,4 +1,8 @@
+import { createHash, randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
+import { docxPlainText, VAULT_PREVIEW_CHARS } from "@/platform/d3/docxText"
+import { acceptedVaultVersion, clearedForLabel, safeContentType, versionBelongsToDocument, viewerKind } from "@/platform/d3/vaultModel"
+import { readRuntimeDocument } from "@/platform/persistence/runtimeRepositories"
 import { parseLimit, parseCursor } from "@/platform/http/pagination"
 import { BodySchema, DOCUMENTS_SURFACE } from "./surface"
 import { z } from "zod"
@@ -36,6 +40,7 @@ import {
 } from "@/platform/documents/documentObjectStore"
 import type { SpineRepositories } from "@/platform/persistence/spineRepositories"
 import { summarizeOcrJobs, type OcrJobLike } from "@/services/d1-6/ocrStatus"
+import { withVaultViewOccurredAt } from "@/services/d3/vaultViewAudit"
 import { rollbackDocumentIngest, uploadDocument } from "@/services/d1-6/uploadDocument"
 import { canReadDocument, canUseLooseVault, documentBytesGone } from "@/platform/p5/documentAccess"
 
@@ -106,6 +111,135 @@ function canViewDocument(
   return canReadDocument(store, user, doc)
 }
 
+async function streamDocumentBytes(
+  store: SpineStore,
+  repos: SpineRepositories,
+  doc: DocumentRecord,
+  userId: string,
+  versionId: string | null,
+  clearance: string
+): Promise<NextResponse> {
+  if (versionId && !isSafeDocumentObjectId(versionId)) {
+    return NextResponse.json({ error: "invalid document id" }, { status: 400 })
+  }
+  if (versionId && !versionBelongsToDocument(versionId, doc.id)) {
+    return NextResponse.json({ error: "unknown document" }, { status: 404 })
+  }
+  let storagePath = doc.storagePath
+  let hash = doc.contentHash
+  let mime = doc.mimeType
+  let bytes: Buffer | null = null
+  let auditLabel = doc.classification
+  const missing = doc.objectBytesStatus === "missing"
+  if (versionId) {
+    if (resolvePersistenceMode() !== "firestore") {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    const row = await readRuntimeDocument("document_versions", versionId)
+    if (
+      !doc.matterId ||
+      !row ||
+      row.documentId !== doc.id ||
+      !acceptedVaultVersion(row, doc.firmId, doc.matterId)
+    ) {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    // The version's own label, not the original's. A higher label is absent, matching the rules.
+    if (!isClassification(row.classification) || !clearedForLabel(clearance, row.classification)) {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    auditLabel = row.classification
+    if (typeof row.contentHash !== "string") {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    hash = row.contentHash
+    mime = typeof row.mimeType === "string" ? row.mimeType : "application/octet-stream"
+    if (row.storagePath === "inline" && typeof row.contentBase64 === "string") {
+      // Inline bytes exist only for the functions emulator. A production row with this path is refused.
+      const emulator = process.env.FUNCTIONS_EMULATOR === "true" || Boolean(process.env.FIRESTORE_EMULATOR_HOST)
+      if (!emulator) {
+        return NextResponse.json({ error: "unknown document" }, { status: 404 })
+      }
+      const inline = Buffer.from(row.contentBase64, "base64")
+      const actual = createHash("sha256").update(doc.firmId).update(inline).digest("hex")
+      if (actual !== hash) {
+        return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+      }
+      bytes = inline
+    } else if (typeof row.storagePath !== "string") {
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    } else {
+      storagePath = row.storagePath
+    }
+  } else if (missing || !storagePath) {
+    return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+  }
+  if (!bytes && !storagePath) {
+    return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+  }
+  if (!bytes) {
+    try {
+      bytes = await getImmutableDocumentObject(store, doc.firmId, storagePath, hash)
+    } catch (err) {
+      console.error(
+        `[api] document bytes unavailable for ${doc.id}:`,
+        err instanceof Error ? `${err.name}: ${err.message}` : "unknown error"
+      )
+      return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+    }
+  }
+  if (!bytes) {
+    return NextResponse.json({ error: "document bytes unavailable" }, { status: 500 })
+  }
+  try {
+    const viewedAt = Date.now()
+    await repos.audit.append(
+      withVaultViewOccurredAt(
+        {
+          id: `vault_${randomUUID()}`,
+          firmId: doc.firmId,
+          action: "vault.view",
+          actorId: userId,
+          target: `documents/${doc.id}`,
+          classification: auditLabel,
+          reason: versionId ? "version-bytes" : "bytes",
+          at: viewedAt,
+        },
+        resolvePersistenceMode() === "firestore" ? "firestore" : "memory"
+      )
+    )
+  } catch {
+    return NextResponse.json({ error: "audit unavailable" }, { status: 503 })
+  }
+  const type = safeContentType(mime)
+  const kind = viewerKind(type)
+  let textPreview: string | null = null
+  if (kind === "docx") {
+    const preview = docxPlainText(bytes)
+    textPreview = preview && preview.length > VAULT_PREVIEW_CHARS ? preview.slice(0, VAULT_PREVIEW_CHARS) : preview
+  } else if (kind === "text") {
+    const text = bytes.toString("utf8")
+    textPreview = text.length > VAULT_PREVIEW_CHARS ? text.slice(0, VAULT_PREVIEW_CHARS) : text
+  }
+  // The authority frame returns JSON. The bytes stay in this response, not on a URL.
+  return NextResponse.json(
+    {
+      contentBase64: bytes.toString("base64"),
+      mimeType: type,
+      byteSize: bytes.length,
+      contentHash: hash,
+      ...(textPreview !== null ? { textPreview } : {}),
+    },
+    {
+      status: 200,
+      headers: {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    }
+  )
+}
+
 export async function GET(request: Request) {
   return withSession(request, handleGetAuthorised, { surface: DOCUMENTS_SURFACE })
 }
@@ -118,6 +252,8 @@ async function handleGet(request: Request) {
   const matterId = getQuery(DOCUMENTS_SURFACE, url, "matterId")
   const docId = getQuery(DOCUMENTS_SURFACE, url, "docId")
   const includeContent = getQuery(DOCUMENTS_SURFACE, url, "includeContent")
+  const stream = getQuery(DOCUMENTS_SURFACE, url, "stream")
+  const versionId = getQuery(DOCUMENTS_SURFACE, url, "versionId")
   const limit = parseLimit(getQuery(DOCUMENTS_SURFACE, url, "limit"))
   const cursor = parseCursor(getQuery(DOCUMENTS_SURFACE, url, "cursor"))
 
@@ -166,7 +302,13 @@ async function handleGet(request: Request) {
       return NextResponse.json({ error: "unknown document" }, { status: 404 })
     }
     if (!canViewDocument(store, userId, doc)) {
-      return NextResponse.json({ error: "document access denied" }, { status: 403 })
+      return NextResponse.json({ error: "unknown document" }, { status: 404 })
+    }
+    if (stream === "true") {
+      return streamDocumentBytes(store, repos, doc, userId, versionId, user.clearanceLevel)
+    }
+    if (versionId) {
+      return NextResponse.json({ error: "stream=true is required to read a version" }, { status: 400 })
     }
     if (includeContent !== "true") {
       return NextResponse.json({ error: "includeContent=true is required to read object bytes" }, { status: 400 })

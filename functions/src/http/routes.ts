@@ -20,6 +20,15 @@ import { getConflictResultOp, getConflictTrailOp, recordPartnerWaiverOp, resolve
 import { advanceStageOp, closeMatterOp, getMatterOp, listMattersOp, openMatterOp } from "../d1/matter/ops"
 import { addMatterMemberOp, listMatterMembersOp, removeMatterMemberOp, setMatterMemberRoleOp } from "../d1/matter/members"
 import { generateExportOp } from "../d3/vault/generateExport"
+import {
+  getVaultRecordOp,
+  listMatterDocumentsOp,
+  saveVersionOp,
+  setDocumentLabelsOp,
+  revokeShareOp,
+  shareDocumentOp,
+} from "../d3/vault/viewer"
+import { maxUploadRequestBytes } from "@/platform/http/validation"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
 import { unmergeEntityOp } from "../d1/entity/unmerge"
@@ -100,7 +109,11 @@ const D6_COURT_PRESENCE = "/api/d6/court-presence"
 const D3_VAULT = "/api/d3/vault"
 
 /** A POST route whose rate-limit kind is the operation's own. */
-const post = (path: string, handler: Operation, extra: Pick<Route, "redactReplay" | "idempotency"> = {}): Route => ({
+const post = (
+  path: string,
+  handler: Operation,
+  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes"> = {}
+): Route => ({
   method: "POST",
   path,
   handler,
@@ -153,7 +166,13 @@ export const ROUTES: readonly Route[] = [
   post(`${D1_MATTER}/setMatterMemberRole`, setMatterMemberRoleOp),
   post(`${D1_MATTER}/advanceStage`, advanceStageOp),
   post(`${D1_MATTER}/closeMatter`, closeMatterOp),
+  get(`${D3_VAULT}/listMatterDocuments`, listMatterDocumentsOp),
+  get(`${D3_VAULT}/getVaultRecord`, getVaultRecordOp),
   post(`${D3_VAULT}/generateExport`, generateExportOp, { idempotency: "rebuild" }),
+  post(`${D3_VAULT}/saveVersion`, saveVersionOp, { maxBodyBytes: maxUploadRequestBytes }),
+  post(`${D3_VAULT}/setDocumentLabels`, setDocumentLabelsOp),
+  post(`${D3_VAULT}/shareDocument`, shareDocumentOp),
+  post(`${D3_VAULT}/revokeShare`, revokeShareOp),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),
