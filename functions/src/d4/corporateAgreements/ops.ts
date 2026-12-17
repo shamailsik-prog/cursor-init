@@ -26,7 +26,7 @@ import {
   type ContractRead,
 } from "../contractMaker/ops"
 import { isClauseTypeId, type ClauseTypeId } from "../contractMaker/clauseLibrary"
-import { assembleFromBriefInput, joinAgreement, renderClauseSlots, renderSchedules } from "./assemble"
+import { assembleFromBriefInput, joinAgreement, renderSchedules } from "./assemble"
 import {
   AGREEMENT_TYPES,
   isAgreementTypeId,
@@ -209,11 +209,16 @@ function briefRead(id: string, d: DocumentData): BriefRead {
   }
 }
 
-function parseTimeCursor(cursor: string): { updatedAt: Timestamp; id: string } {
+function parseRequestedClassification(value: unknown): Classification {
+  if (typeof value !== "string" || !isKnownClassification(value)) throw bad("invalid_classification")
+  return value
+}
+
+function parseTimeCursor(cursor: string, matterId: string): { updatedAt: Timestamp; id: string } {
   const { sortKey, id } = decodeCursor(cursor)
-  const parts = /^(\d{1,12})\.(\d{1,9})$/.exec(sortKey)
-  if (!parts || !isSafeDocId(id)) throw bad("invalid_cursor")
-  const [seconds, nanos] = [Number(parts[1]), Number(parts[2])]
+  const parts = /^([A-Za-z0-9_-]{1,128})\.(\d{1,12})\.(\d{1,9})$/.exec(sortKey)
+  if (!parts || !isSafeDocId(id) || parts[1] !== matterId) throw bad("invalid_cursor")
+  const [seconds, nanos] = [Number(parts[2]), Number(parts[3])]
   try {
     return { updatedAt: new Timestamp(seconds, nanos), id }
   } catch {
@@ -297,18 +302,19 @@ export const captureBriefOp: FirmOperation<BriefRead> = {
     const fields = parseBriefFields(data, type.id)
     const title = fields.title ? parseTitle(fields.title) : `${type.name} brief`
     const gaps = detectGaps(fields)
+    const requested = data.classification === undefined ? undefined : parseRequestedClassification(data.classification)
     audit.target = `matters/${matterId}`
     await requireMatterAction(caller, "draft.create", matterId)
     const matter = (await matters().doc(matterId).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
-    classifyForMatter(caller, matter, undefined)
+    classifyForMatter(caller, matter, requested)
     const ref = briefs().doc()
     const briefId = ref.id
     audit.target = `agreement_briefs/${briefId}`
     const read = await adminDb().runTransaction(async (tx) => {
       const stamp = Timestamp.now()
       const current = await requireStillPermitted(tx, caller, "draft.create", matterId)
-      const classification = classifyForMatter(caller, current, undefined)
+      const classification = classifyForMatter(caller, current, requested)
       await audit.stage(tx, "allow", "ok")
       const row = {
         firmId: caller.firmId,
@@ -360,14 +366,14 @@ export const listBriefsOp: FirmOperation<Page<BriefView>> = {
     const matterId = data.matterId
     if (typeof matterId !== "string" || matterId === "") throw bad("matter_required")
     const { limit, cursor } = parsePage(data)
-    const after = cursor === null ? null : parseTimeCursor(cursor)
+    const after = cursor === null ? null : parseTimeCursor(cursor, matterId)
     audit.target = `matters/${matterId}`
     await requireMatterAction(caller, "draft.read", matterId)
-    // firmId equality only — no new composite index. Matter filter and sort are in memory.
-    const snap = await briefs().where("firmId", "==", caller.firmId).limit(200).get()
+    // firmId + matterId equality only — no orderBy, so no new composite index. Sort and page in memory.
+    const snap = await briefs().where("firmId", "==", caller.firmId).where("matterId", "==", matterId).get()
     const ranked = snap.docs
       .map((doc) => ({ id: doc.id, row: doc.data() }))
-      .filter((item) => item.row.matterId === matterId && withinClearance(item.row.classification, caller.clearanceLevel))
+      .filter((item) => withinClearance(item.row.classification, caller.clearanceLevel))
       .sort((a, b) => {
         const at = a.row.updatedAt as Timestamp | undefined
         const bt = b.row.updatedAt as Timestamp | undefined
@@ -375,15 +381,17 @@ export const listBriefsOp: FirmOperation<Page<BriefView>> = {
         const bs = bt ? bt.seconds * 1e9 + bt.nanoseconds : 0
         return bs - as || (a.id < b.id ? 1 : -1)
       })
-    const start = after ? ranked.findIndex((item) => item.id === after.id) + 1 : 0
-    const window = start < 0 ? ranked : ranked.slice(Math.max(0, start), Math.max(0, start) + limit)
-    const more = start >= 0 && start + limit < ranked.length
+    const afterIndex = after ? ranked.findIndex((item) => item.id === after.id) : -1
+    if (after && afterIndex < 0) throw bad("invalid_cursor")
+    const start = after ? afterIndex + 1 : 0
+    const window = ranked.slice(start, start + limit)
+    const more = start + limit < ranked.length
     await audit.allow()
     const last = window[window.length - 1]
     const lastStamp = last?.row.updatedAt as Timestamp | undefined
     return {
       items: window.map(({ id, row }) => briefView(id, row)),
-      nextCursor: more && last && lastStamp ? encodeCursor(`${lastStamp.seconds}.${lastStamp.nanoseconds}`, last.id) : null,
+      nextCursor: more && last && lastStamp ? encodeCursor(`${matterId}.${lastStamp.seconds}.${lastStamp.nanoseconds}`, last.id) : null,
     }
   },
 }
@@ -452,11 +460,12 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
       fields = parseBriefFields(data, typeId)
     }
     const type = getAgreementType(typeId)!
+    const requested = data.classification === undefined ? undefined : parseRequestedClassification(data.classification)
     audit.target = `matters/${matterId}`
     await requireMatterAction(caller, "draft.create", matterId)
     const matter = (await matters().doc(matterId).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
-    classifyForMatter(caller, matter, undefined)
+    classifyForMatter(caller, matter, requested)
     const accessCeiling = isKnownClassification(matter.classification) ? matter.classification : FREE_TEXT_FLOOR
     const assembled = await wrapCharset(() => assembleFromBriefInput(caller, type, fields, accessCeiling))
     const assembledBody = guardAssembledBody(assembled.assembledBody)
@@ -470,7 +479,7 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
       const stamp = Timestamp.now()
       const current = await requireStillPermitted(tx, caller, "draft.create", matterId)
       const briefSnap = await tx.get(briefRef)
-      const classification = classifyForMatter(caller, current, undefined, labelsOf(assembled.slots))
+      const classification = classifyForMatter(caller, current, requested, labelsOf(assembled.slots))
       await audit.stage(tx, "allow", "ok")
       const title = assembled.title
       const row = {
@@ -532,6 +541,7 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
           includeScheduleIds: assembled.scheduleIds,
           contractId,
           title,
+          classification,
           updatedAt: stamp,
         })
       } else {
@@ -561,6 +571,9 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
     const current = snap.data()
     if (!current || current.firmId !== caller.firmId || typeof current.matterId !== "string") throw notFound()
     await requireMatterAction(caller, "draft.edit", current.matterId)
+    const matter = (await matters().doc(current.matterId).get()).data()
+    if (!matter || matter.firmId !== caller.firmId) throw notFound()
+    classifyForMatter(caller, matter, undefined)
     if (!withinClearance(current.classification, caller.clearanceLevel)) throw notFound()
     if (current.currentVersion !== baseVersion) throw new HttpError(409, "contract_changed")
     const agreementTypeId = current.agreementTypeId
@@ -576,13 +589,8 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
     const variables = { ...((current.variables as Record<string, string>) ?? {}) }
     if (warrantySet !== undefined) variables.warrantySet = warrantySet
     if (conditionsPrecedent !== undefined) variables.conditionsPrecedent = conditionsPrecedent
-    const existing = Array.isArray(current.clauses) ? (current.clauses as ContractClauseSlot[]) : []
-    const clauseTypeIds = existing.map((s) => s.clauseTypeId).filter(isClauseTypeId)
-    const accessCeiling = isKnownClassification(current.classification) ? current.classification : FREE_TEXT_FLOOR
-    const [schedules, slots] = await wrapCharset(async () => {
-      const renderedSlots = await renderClauseSlots(caller, clauseTypeIds, variables, accessCeiling)
-      return [renderSchedules(scheduleIds, variables), renderedSlots] as const
-    })
+    const slots = Array.isArray(current.clauses) ? (current.clauses as ContractClauseSlot[]) : []
+    const schedules = await wrapCharset(() => renderSchedules(scheduleIds, variables))
     const assembledBody = guardAssembledBody(
       joinAgreement(current.title as string, slots, schedules, type.contractTypeId, variables)
     )
@@ -598,6 +606,14 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
         if (!withinClearance(row.classification, caller.clearanceLevel)) throw notFound()
         const briefId = typeof row.briefId === "string" ? row.briefId : ""
         const briefSnap = briefId && isSafeDocId(briefId) ? await tx.get(briefs().doc(briefId)) : null
+        const storedFields = ((briefSnap?.exists ? briefSnap.data()?.fields : undefined) ?? {}) as BriefInput
+        const nextFields: BriefInput = {
+          ...storedFields,
+          agreementTypeId,
+          ...(warrantySet !== undefined ? { warrantySet } : {}),
+          ...(conditionsPrecedent !== undefined ? { conditionsPrecedent } : {}),
+        }
+        const gaps = detectGaps(nextFields)
         const stamp = Timestamp.now()
         const version = baseVersion + 1
         await audit.stage(tx, "allow", "ok")
@@ -621,11 +637,17 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
           variables,
           clauses: slots,
           schedules,
+          gaps,
           updatedAt: stamp,
         }
         tx.update(live.ref, update)
         if (briefSnap?.exists && briefSnap.data()?.firmId === caller.firmId) {
-          tx.update(briefSnap.ref, { includeScheduleIds: scheduleIds, updatedAt: stamp })
+          tx.update(briefSnap.ref, {
+            includeScheduleIds: scheduleIds,
+            fields: persistableFields(nextFields),
+            gaps,
+            updatedAt: stamp,
+          })
         }
         return assembledRead(
           contractId,
@@ -635,7 +657,7 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
           assembledBody,
           slots,
           variables,
-          Array.isArray(row.gaps) ? (row.gaps as AgreementGap[]) : [],
+          gaps,
           schedules
         )
       })

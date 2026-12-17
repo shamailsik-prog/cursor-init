@@ -4,19 +4,15 @@
  */
 
 import { requireSupportedDraftBody } from "@/services/d4-2/draftCharset"
-import {
-  SYNTHETIC_SAMPLE_BANNER,
-  ensureVerificationLabel,
-  getClauseType,
-  type ClauseTypeId,
-} from "../contractMaker/clauseLibrary"
-import { appendScheduleBlock, assembleContract, instrumentFormOf, type AssembledClause } from "../contractMaker/assemble"
+import { ensureVerificationLabel, getClauseType, type ClauseTypeId } from "../contractMaker/clauseLibrary"
+import { appendBriefRecord, appendScheduleBlock, assembleContract, instrumentFormOf, type AssembledClause } from "../contractMaker/assemble"
+import { HttpError } from "../../http/errors"
 import type { ContractClauseSlot } from "../contractMaker/ops"
 import { latestFirmClauseTemplate } from "../templatesEngine/ops"
 import { renderTemplate } from "../templatesEngine/render"
 import type { Classification } from "@/platform/p1/types"
 import type { Caller } from "../../p5/auth"
-import { GAP_PREFIX, getScheduleTemplate, type AgreementType, type ScheduleId } from "./catalogue"
+import { getScheduleTemplate, type AgreementType, type ScheduleId } from "./catalogue"
 import { detectGaps, defaultTitle, resolveClauseTypeIds, resolveScheduleIds, variablesForRender, type BriefInput } from "./gaps"
 
 function charsetBody(text: string): string {
@@ -53,25 +49,24 @@ export async function renderClauseSlots(
     if (firm && (firm.clauseTypeId === clauseTypeId || firm.clauseTypeId === null)) {
       const schema = firm.variables.length > 0 ? firm.variables : type.variables
       const rendered = renderTemplate(firm.body, schema, values)
-      if (rendered.ok) {
-        slots.push({
-          clauseTypeId,
-          heading: type.name,
-          body: charsetBody(finishBody(rendered.text, true)),
-          provenanceKind: "firm_template",
-          templateId: firm.templateId,
-          templateVersion: firm.version,
-          sourceClassification: firm.classification,
-        })
-        continue
-      }
+      if (!rendered.ok) throw new HttpError(422, rendered.error.code)
+      slots.push({
+        clauseTypeId,
+        heading: type.name,
+        body: charsetBody(finishBody(rendered.text, true)),
+        provenanceKind: "firm_template",
+        templateId: firm.templateId,
+        templateVersion: firm.version,
+        sourceClassification: firm.classification,
+      })
+      continue
     }
     const seed = renderTemplate(type.syntheticBody, type.variables, values)
-    const body = seed.ok ? seed.text : `${SYNTHETIC_SAMPLE_BANNER}\n\n${values[type.variables[0]?.name ?? "partyA"] ?? ""}`
+    if (!seed.ok) throw new HttpError(422, seed.error.code)
     slots.push({
       clauseTypeId,
       heading: type.name,
-      body: charsetBody(body),
+      body: charsetBody(seed.text),
       provenanceKind: "synthetic_seed",
       templateId: null,
       templateVersion: null,
@@ -96,32 +91,7 @@ export function renderSchedules(
   return out
 }
 
-function filledBriefValue(value: string | undefined): boolean {
-  return Boolean(value) && !value!.startsWith(GAP_PREFIX)
-}
-
-/** Echo brief facts the Module 25 seeds do not interpolate. */
-export function appendBriefRecord(text: string, variables: Record<string, string>): string {
-  const parts = [text.trim()]
-  if (filledBriefValue(variables.keyTerms)) {
-    parts.push("", "KEY COMMERCIAL TERMS (from the brief)", "Source: the matter brief. Not a sourced clause.", variables.keyTerms)
-  }
-  if (filledBriefValue(variables.governingLaw)) {
-    parts.push(
-      "",
-      "GOVERNING LAW RECORDED ON THE BRIEF",
-      `${variables.governingLaw}. Whether this displaces the governing-law clause above is for counsel. [REQUIRES VERIFICATION]`
-    )
-  }
-  if (filledBriefValue(variables.disputeForum)) {
-    parts.push(
-      "",
-      "DISPUTE FORUM RECORDED ON THE BRIEF",
-      `${variables.disputeForum}. Distinct from any arbitration seat. [REQUIRES VERIFICATION]`
-    )
-  }
-  return parts.join("\n").trim() + "\n"
-}
+export { appendBriefRecord }
 
 export function joinAgreement(
   title: string,

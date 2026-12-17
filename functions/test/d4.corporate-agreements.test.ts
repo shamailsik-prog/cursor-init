@@ -105,6 +105,48 @@ describe("L13.3 brief gaps", () => {
     expect(body).toContain(SYNTHETIC_SAMPLE_BANNER)
     expect(body).toContain("[REQUIRES VERIFICATION]")
   })
+
+  it("keeps brief-record tags after a schedule rebuild", () => {
+    const schedules = renderSchedules(["warranty"], {
+      partyA: "Alpha (Pvt) Ltd",
+      partyB: "Beta Traders",
+      effectiveDate: "1 January 2026",
+      warrantySet: "title to shares",
+    })
+    const body = joinAgreement("SPA", [], schedules, "share_purchase_agreement", {
+      keyTerms: "Locked box at signing",
+      governingLaw: "Laws of Sindh [REQUIRES VERIFICATION]",
+      disputeForum: "Courts of Karachi",
+    })
+    expect(body.indexOf("SCHEDULES")).toBeGreaterThan(-1)
+    expect(body.indexOf("KEY COMMERCIAL TERMS (from the brief)")).toBeGreaterThan(body.indexOf("SCHEDULES"))
+    expect(body).toContain("GOVERNING LAW RECORDED ON THE BRIEF")
+    expect(body).toContain("DISPUTE FORUM RECORDED ON THE BRIEF")
+    expect(body).toContain("[REQUIRES VERIFICATION]")
+  })
+
+  it("drops warranty and CP gaps once those fields are filled", () => {
+    const empty = detectGaps({ agreementTypeId: "spa", partyA: "A", partyB: "B", effectiveDate: "1 January 2026", consideration: "Rs 1" })
+    expect(empty.map((g) => g.field)).toEqual(expect.arrayContaining(["warrantySet", "conditionsPrecedent"]))
+    const filled = detectGaps({
+      agreementTypeId: "spa",
+      partyA: "A",
+      partyB: "B",
+      effectiveDate: "1 January 2026",
+      consideration: "Rs 1",
+      warrantySet: "title and capacity",
+      conditionsPrecedent: "SECP filing [REQUIRES VERIFICATION]",
+    })
+    expect(filled.map((g) => g.field)).not.toContain("warrantySet")
+    expect(filled.map((g) => g.field)).not.toContain("conditionsPrecedent")
+  })
+
+  it("pins the SPA schedule allowlist so assets cannot sneak in", () => {
+    const spa = getAgreementType("spa")!
+    expect(spa.defaultScheduleIds).toEqual(["shares", "warranty", "conditions_precedent"])
+    expect(spa.optionalScheduleIds).toEqual(["disclosure"])
+    expect(resolveScheduleIds({ agreementTypeId: "spa", includeScheduleIds: ["assets", "disclosure"] })).toEqual(["disclosure"])
+  })
 })
 
 describe("L12.1 does not replace Module 25/30", () => {

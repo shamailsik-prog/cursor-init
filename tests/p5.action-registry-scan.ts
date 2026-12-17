@@ -98,11 +98,11 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["entity.confirm", "entity.dispute", "entity.reject"],
     note: "runDecision's action parameter. Sources: ops.ts:121 entity.confirm, :184 entity.dispute, :204 entity.reject.",
   },
-  "functions/src/d4/contractMaker/ops.ts:293": {
+  "functions/src/d4/contractMaker/ops.ts:297": {
     actions: ["draft.read", "draft.edit"],
     note: "loadContractForCaller forwards action. Sources: insertClauseOp and applyTemplateOp draft.edit; getContractOp and exportContractOp draft.read.",
   },
-  "functions/src/d4/corporateAgreements/ops.ts:233": {
+  "functions/src/d4/corporateAgreements/ops.ts:238": {
     actions: ["draft.read", "draft.create"],
     note: "loadBriefForCaller forwards action. Sources: getBriefOp draft.read; assembleFromBriefOp draft.create.",
   },

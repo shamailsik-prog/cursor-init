@@ -32,7 +32,7 @@ import {
   CLAUSE_TYPES,
   CONTRACT_TYPES,
 } from "./clauseLibrary"
-import { appendScheduleBlock, assembleContract, instrumentFormOf, type AssembledClause } from "./assemble"
+import { appendBriefRecord, appendScheduleBlock, assembleContract, instrumentFormOf, type AssembledClause } from "./assemble"
 import { exportBytes, type ExportFormat } from "./exportBinary"
 import { latestFirmClauseTemplate, loadFirmTemplateVersion } from "../templatesEngine/ops"
 import { parseVariableMap, renderTemplate, type TemplateVariable } from "../templatesEngine/render"
@@ -263,7 +263,8 @@ function assembledOf(
   title: string,
   slots: readonly ContractClauseSlot[],
   contractTypeId: ContractTypeId,
-  schedules: readonly { heading: string; body: string }[] = []
+  schedules: readonly { heading: string; body: string }[] = [],
+  variables: Record<string, string> = {}
 ): string {
   const clauses: AssembledClause[] = slots.map((s) => ({
     clauseTypeId: s.clauseTypeId,
@@ -271,7 +272,10 @@ function assembledOf(
     body: s.body,
     provenance: { kind: s.provenanceKind, templateId: s.templateId, templateVersion: s.templateVersion },
   }))
-  const text = appendScheduleBlock(assembleContract(title, clauses, instrumentFormOf(contractTypeId)), schedules)
+  const text = appendBriefRecord(
+    appendScheduleBlock(assembleContract(title, clauses, instrumentFormOf(contractTypeId)), schedules),
+    variables
+  )
   if (Buffer.byteLength(text, "utf8") > MAX_CONTRACT_BODY_BYTES) throw new HttpError(422, "draft_too_large")
   return text
 }
@@ -445,7 +449,8 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
       title,
       nextSlots,
       contractTypeOf(loaded.data.contractTypeId),
-      schedulesOf(loaded.data.schedules)
+      schedulesOf(loaded.data.schedules),
+      merged
     )
     const bodySha256 = sha256Hex(assembledBody)
     try {
@@ -528,7 +533,8 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
       title,
       nextSlots,
       contractTypeOf(loaded.data.contractTypeId),
-      schedulesOf(loaded.data.schedules)
+      schedulesOf(loaded.data.schedules),
+      merged
     )
     const bodySha256 = sha256Hex(assembledBody)
     try {
