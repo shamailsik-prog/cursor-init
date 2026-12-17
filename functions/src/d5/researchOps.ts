@@ -41,7 +41,6 @@ const NOTES = "research_notes"
 const NOTE_VERSIONS = "research_note_versions"
 const SUBSCRIPTIONS = "research_subscriptions"
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_IN_FORCE = 12
 const PROPOSITION_MAX = 400
