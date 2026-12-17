@@ -36,6 +36,7 @@ import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
 import * as citationOps from "../src/d5/citationOps"
+import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
 import { F02_NEXT_AUTHORITY_ROUTES } from "../src/http/f02NextAuthority"
@@ -206,6 +207,19 @@ const PROBES: Record<string, Probe> = {
   getTreatment: { data: () => ({ citation: "2099 SCMR 1001" }), target: false },
   listCitationPins: { data: () => ({}), target: false },
   pinCitation: { data: () => ({ citation: "2099 SCMR 1001" }), target: false },
+  // Module 41. Firm-bound reads take no firm-A id. Writes that name a matter or a missing firm-A id are the cross-firm target.
+  upsertCourtGeofence: { data: () => ({ courtKey: "city-courts", name: "City Courts", lat: 24.86, lng: 67.01, radiusMeters: 200 }), target: false },
+  listCourtGeofences: { data: () => ({}), target: false },
+  assignAppearance: { data: (a) => ({ matterId: a.matterId, court: "City Courts", bench: "SB-I", scheduledAt: "2026-07-07T04:30:00.000Z" }), target: true },
+  recordBriefHolder: { data: (a) => ({ appearanceId: a.matterId, briefHolderId: a.victim }), target: true },
+  recordHearingOutcome: { data: (a) => ({ appearanceId: a.matterId, outcome: "G2 probe outcome" }), target: true },
+  listAppearances: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  getCoverageStats: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  checkIn: { data: (a) => ({ courtKey: "city-courts", matterIds: [a.matterId], source: "manual", gpsUnavailable: true, locationConsent: true }), target: true },
+  checkOut: { data: (a) => ({ courtKey: "city-courts", matterIds: [a.matterId], source: "manual", gpsUnavailable: true, locationConsent: true }), target: true },
+  correctAttendance: { data: (a) => ({ logId: a.matterId, note: "G2 probe correction note" }), target: true },
+  getVisitReport: { data: (a) => ({ visitId: a.matterId }), target: true },
+  getAttendanceReport: { data: () => ({ date: "2026-07-07" }), target: false },
   // Module 22 / D5-2: corpus reads are not firm-scoped (target false so a same-firm probe
   // never reaches Postgres). pinStatuteSection names firm A's matter; the firm check runs
   // before the corpus reader, so a cross-firm pin is 404 not 503.
@@ -255,7 +269,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, citationOps, contractOps, templateOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, citationOps, contractOps, templateOps, courtPresenceOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined

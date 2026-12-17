@@ -228,6 +228,7 @@ describe("seed scripts call the guard before any write", () => {
     const names = creators.map((path) => path.slice(root.length + 1)).sort()
     expect(names).toEqual([
       "seed-e2e-console-user.mjs",
+      "seed-e2e-court-presence.mjs",
       "seed-e2e-lawyer-journey.mjs",
       "seed-e2e-ops-matter.mjs",
     ])

@@ -63,7 +63,7 @@ export type RetentionLimits = { chunk: number; chunkStepBudget: number; traceIds
 
 export type StoreKey =
   | { kind: "docId" }
-  | { kind: "field"; field: string }
+  | { kind: "field"; field: string; alsoContains?: readonly string[] }
   | { kind: "none" }
   | { kind: "ttl"; windowHours: number }
   | { kind: "objects"; via: string; pathField: string }
@@ -273,13 +273,42 @@ export function treatmentOf(s: InventoryStore, action: PolicyAction): Treatment 
   }
 }
 
+/**
+ * Court appearances, visits and location fixes name a purge in the policy file, and that file is still
+ * PROPOSED (`ratifiedBy` null). The purge runs only after the owner sets `ratifiedBy`. This function does not
+ * set it. The 90-day location period stays **[REQUIRES VERIFICATION]**.
+ */
+const COURT_CLASSES_AWAITING_RATIFICATION: ReadonlySet<string> = new Set(["court_presence_record", "court_location_fix"])
+
+export function policyRatified(p: RetentionPolicy): boolean {
+  return typeof p.ratifiedBy === "string" && p.ratifiedBy.trim() !== ""
+}
+
+/** The action a run may take. An unratified court class is retained, whatever the proposed action says. */
+export function actionInForce(p: RetentionPolicy, className: string, action: PolicyAction): PolicyAction {
+  if (
+    !policyRatified(p) &&
+    COURT_CLASSES_AWAITING_RATIFICATION.has(className) &&
+    action !== "retain" &&
+    action !== "expiry"
+  ) {
+    return "retain"
+  }
+  return action
+}
+
 /** The deletion plan: every inventoried store, in inventory order, with its treatment under `p`. */
 export function planDeletion(p: RetentionPolicy, inv: Inventory = inventory()): PlannedStore[] {
   return inv.stores.map((store) => {
     const retentionClass = retentionClassOf(store, inv)
     const cls = p.classes[retentionClass]
     if (!cls) throw new RetentionConfigError(`class ${retentionClass}`)
-    return { key: storeKey(store.id), store, retentionClass, treatment: treatmentOf(store, cls.onMatterDeletion) }
+    return {
+      key: storeKey(store.id),
+      store,
+      retentionClass,
+      treatment: treatmentOf(store, actionInForce(p, retentionClass, cls.onMatterDeletion)),
+    }
   })
 }
 
