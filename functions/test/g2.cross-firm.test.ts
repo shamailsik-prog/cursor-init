@@ -246,7 +246,7 @@ const PROBES: Record<string, Probe> = {
   // Module 22 / D5-2: corpus reads are not firm-scoped (target false so a same-firm probe
   // never reaches Postgres). pinStatuteSection names firm A's matter; the firm check runs
   // before the corpus reader, so a cross-firm pin is 404 not 503.
-  searchStatutes: { data: () => ({ act: "Synthetic Penal" }), target: false },
+  "GET /api/d5/library/searchStatutes": { data: () => ({ act: "Synthetic Penal" }), target: false },
   getStatute: { data: () => ({ statuteId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), target: false },
   getSection: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: false },
   getAmendments: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: false },
