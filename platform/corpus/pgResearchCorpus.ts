@@ -10,9 +10,11 @@
  *
  * One load is one snapshot: a pooled connection, `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, the role check (R11),
  * the metadata check (R12), the caller's plan (it validates a query vector against the live model), then the rows, then
- * `COMMIT`. The statements are this module's constants; their only parameters are row caps and the live model. Every
- * statement is bounded by `statement_timeout`, and every row set by a cap read as `LIMIT cap + 1`: over a cap the load fails
- * as `row_cap`, never with a truncated corpus (R9).
+ * `COMMIT`. The corpus-load statements are this module's constants; their only parameters are row caps and the live model.
+ * The citation-viewer reads (Module 21) are a separate bounded page on the same six relations: a LIKE pattern, an optional
+ * reporter token, a keyset cursor and a page size. They are a page, not a whole-corpus load, so a full page returns a cursor
+ * instead of failing as `row_cap`. Every statement is bounded by `statement_timeout`. A corpus load's row set is a cap read
+ * as `LIMIT cap + 1`: over a cap the load fails as `row_cap`, never with a truncated corpus (R9).
  *
  * It fails closed: anything it cannot read throws CorpusUnavailableError with a reason token (a driver error, classified as
  * the F05 reader classifies it; a login that can do more than read the six relations; a corpus that breaks its contract, is
@@ -22,6 +24,7 @@
 import pg from "pg"
 import { PENDING_OVERRULING } from "@/functions/src/d4/authorityPending"
 import type { CorpusReaderConfig } from "@/functions/src/d4/corpusReaderConfig"
+import { likeContains } from "@/platform/library/citationView"
 import { verdictFromTreatments, type Bench, type CitationVerdict, type TreatmentFact } from "@/services/d4-2/citationVerdict"
 import { PublicError } from "@/platform/http/publicError"
 import { CorpusUnavailableError, type CorpusUnavailableReason } from "@/services/d5-1/corpusUnavailable"
@@ -236,6 +239,66 @@ const TREATMENTS_FOR_IDS_SQL = `SELECT k, treated, recorded, treating FROM (
   SELECT 'overruled', treated_judgment_id::text, treating_bench_type, treating_judgment_bench
     FROM public.v_authority_treatment
    WHERE treatment = 'overruled' AND treated_judgment_id = ANY ($1::uuid[])) t`
+// Module 21: a page of citation identity. PLD is a leading token; SCMR, CLC and YLR sit between spaces.
+const CITATION_PAGE_SQL = `SELECT c.citation_text AS citation, c.judgment_id::text AS id, j.case_title AS title, j.bench_type
+  FROM public.v_authority_citation c
+  JOIN public.v_research_judgment j ON j.judgment_id = c.judgment_id
+ WHERE c.citation_text ILIKE $1 ESCAPE '\\'
+   AND ($2::text IS NULL OR (
+         ($2 = 'PLD' AND c.citation_text LIKE 'PLD %')
+         OR ($2 <> 'PLD' AND c.citation_text LIKE ('% ' || $2 || ' %'))
+       ))
+   AND ($3::text IS NULL OR c.citation_text > $3 COLLATE "C")
+ ORDER BY c.citation_text COLLATE "C"
+ LIMIT $4`
+const CITATION_EXACT_SQL = `SELECT c.citation_text AS citation, c.judgment_id::text AS id, j.case_title AS title, j.bench_type
+  FROM public.v_authority_citation c
+  JOIN public.v_research_judgment j ON j.judgment_id = c.judgment_id
+ WHERE c.citation_text = $1
+ LIMIT 2`
+const CITATION_BY_ID_SQL = `SELECT c.citation_text AS citation, j.judgment_id::text AS id, j.case_title AS title, j.bench_type
+  FROM public.v_research_judgment j
+  LEFT JOIN public.v_authority_citation c ON c.judgment_id = j.judgment_id
+ WHERE j.judgment_id = $1::uuid
+ ORDER BY c.citation_text COLLATE "C" NULLS LAST
+ LIMIT $2`
+const CITATION_PENDING_SQL = `SELECT 1 AS present
+  FROM public.v_authority_pending_adverse
+ WHERE treated_judgment_id = $1::uuid
+ LIMIT 1`
+const CITATION_REPORTER_TOKENS: ReadonlySet<string> = new Set(["PLD", "SCMR", "CLC", "YLR"])
+const CITATION_PAGE_MAX = 100
+
+export type ResearchCitationRow = {
+  citation: string
+  id: string
+  caseTitle: string | null
+  benchType: Bench
+}
+
+export type ResearchCitationOpen = ResearchCitationRow & {
+  aliases: string[]
+  treatment: CitationVerdict
+  /** True when v_authority_pending_adverse names this judgment. The verdict may still be UNVERIFIED. */
+  pending: boolean
+}
+
+type CitationSqlRow = { citation: unknown; id: unknown; title: unknown; bench_type: unknown }
+
+function citationRow(r: CitationSqlRow): ResearchCitationRow | null {
+  if (r.citation === null) return null
+  if (
+    typeof r.citation !== "string" ||
+    r.citation === "" ||
+    typeof r.id !== "string" ||
+    !UUID.test(r.id) ||
+    !isBench(r.bench_type) ||
+    (r.title !== null && typeof r.title !== "string")
+  ) {
+    throw unavailable("inconsistent")
+  }
+  return { citation: r.citation, id: r.id, caseTitle: r.title, benchType: r.bench_type }
+}
 
 type CorpusIdfCache = { refreshKey: string; idf: ResearchWholeCorpusIdf }
 let corpusIdfCache: CorpusIdfCache | null = null
@@ -418,6 +481,118 @@ export class PgResearchCorpus implements ResearchSource {
     } finally {
       if (!committed) await client.query("ROLLBACK").catch(() => undefined)
       // A connection that failed mid-load is destroyed, not returned to the pool.
+      client.release(committed ? undefined : true)
+    }
+  }
+
+  /**
+   * A page of citation identity from the research views (Module 21). `limit` is the page size (1..100);
+   * the statement reads `limit + 1` rows so the caller can see whether another page exists. Landmarks,
+   * headnotes and full text are not on these views.
+   */
+  async searchCitations(input: {
+    literal: string
+    reporter: string | null
+    after: string | null
+    limit: number
+  }): Promise<ResearchCitationRow[]> {
+    if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > CITATION_PAGE_MAX) {
+      throw new Error("citation page limit")
+    }
+    if (input.reporter !== null && !CITATION_REPORTER_TOKENS.has(input.reporter)) throw new Error("citation reporter")
+    if (typeof input.literal !== "string" || input.literal.length < 2 || input.literal.length > 200) {
+      throw new Error("citation literal")
+    }
+    if (input.after !== null && (typeof input.after !== "string" || input.after.length > 500 || input.after.includes("\u0000"))) {
+      throw new Error("citation cursor")
+    }
+    const rows = await this.withCitationReader(async (client) => {
+      const found = await this.run(client, CITATION_PAGE_SQL, [
+        likeContains(input.literal),
+        input.reporter,
+        input.after,
+        input.limit + 1,
+      ])
+      return found.rows as CitationSqlRow[]
+    })
+    return rows.map((row) => {
+      const parsed = citationRow(row)
+      if (parsed === null) throw unavailable("inconsistent")
+      return parsed
+    })
+  }
+
+  /**
+   * One judgment by its canonical citation or its id. Aliases are the other citation strings on the
+   * same judgment. Treatment is the research verdict (overruled, pending, or unverified). Returns null
+   * when the views have no such row. Two rows for one citation text is a broken contract.
+   */
+  async openCitation(input: { citation?: string; id?: string }): Promise<ResearchCitationOpen | null> {
+    const byCitation = typeof input.citation === "string" && input.citation !== ""
+    const byId = typeof input.id === "string" && UUID.test(input.id)
+    if (byCitation === byId) throw new Error("citation open key")
+    return this.withCitationReader(async (client) => {
+      if (byCitation) {
+        const found = await this.run(client, CITATION_EXACT_SQL, [input.citation])
+        const rows = (found.rows as CitationSqlRow[]).map((row) => {
+          const parsed = citationRow(row)
+          if (parsed === null) throw unavailable("inconsistent")
+          return parsed
+        })
+        if (rows.length === 0) return null
+        if (rows.length > 1) throw unavailable("inconsistent")
+        const row = rows[0]!
+        const aliases = await this.citationAliases(client, row.id, row.citation)
+        const verdict = await this.citationTreatment(client, row.id, row.benchType)
+        return { ...row, aliases, ...verdict }
+      }
+      const found = await this.run(client, CITATION_BY_ID_SQL, [input.id, 21])
+      const rows = (found.rows as CitationSqlRow[])
+        .map((row) => citationRow(row))
+        .filter((row): row is ResearchCitationRow => row !== null)
+      if (rows.length === 0) return null
+      const [first, ...rest] = rows
+      const verdict = await this.citationTreatment(client, first.id, first.benchType)
+      return { ...first, aliases: rest.map((row) => row.citation), ...verdict }
+    })
+  }
+
+  private async citationAliases(client: pg.PoolClient, id: string, citation: string): Promise<string[]> {
+    const found = await this.run(client, CITATION_BY_ID_SQL, [id, 21])
+    return (found.rows as CitationSqlRow[])
+      .map((row) => citationRow(row))
+      .filter((row): row is ResearchCitationRow => row !== null && row.citation !== citation)
+      .map((row) => row.citation)
+  }
+
+  private async citationTreatment(
+    client: pg.PoolClient,
+    id: string,
+    bench: Bench
+  ): Promise<{ treatment: CitationVerdict; pending: boolean }> {
+    const pendingRows = await this.run(client, CITATION_PENDING_SQL, [id])
+    const verdicts = await this.verdictsForIds(client, new Map([[id, bench]]), [id])
+    return { treatment: verdicts.get(id) ?? "UNVERIFIED", pending: pendingRows.rows.length > 0 }
+  }
+
+  private async withCitationReader<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    let client: pg.PoolClient
+    try {
+      client = await this.pool.connect()
+    } catch (e) {
+      throw unavailable(driverReason(e))
+    }
+    let committed = false
+    try {
+      await this.run(client, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", [])
+      await this.checkRole(client)
+      await this.checkMetadata(client)
+      const value = await fn(client)
+      await this.run(client, "COMMIT", [])
+      committed = true
+      return value
+    } finally {
+      if (!committed) await client.query("ROLLBACK").catch(() => undefined)
       client.release(committed ? undefined : true)
     }
   }
