@@ -36,6 +36,13 @@ const D4_ROUTES = [
   "POST /api/d4/templates/applyTemplate general",
   "POST /api/d4/ghostwriter/generateDraft general",
   "GET /api/d4/ghostwriter/listSourceMaterial general",
+  "GET /api/d4/agreements/listAgreementTypes general",
+  "POST /api/d4/agreements/captureBrief general",
+  "GET /api/d4/agreements/getBrief general",
+  "GET /api/d4/agreements/listBriefs general",
+  "POST /api/d4/agreements/assembleFromBrief general",
+  "POST /api/d4/agreements/configureSchedulesAndWarranties general",
+  "GET /api/d4/agreements/exportAgreement general",
   "GET /api/d4/drafts general",
   "POST /api/d4/drafts general",
   "GET /api/d4/filings general",
@@ -95,6 +102,10 @@ describe("D4 boot (P4-3, P4-10)", () => {
       "firm_template_versions.body",
       "firm_template_versions.variables",
       "draft_versions.provenance",
+      "agreement_briefs.fields",
+      "agreement_briefs.gaps",
+      "contracts.gaps",
+      "contracts.schedules",
     ]) {
       expect(exempt).toContain(field)
     }

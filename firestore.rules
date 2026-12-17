@@ -610,6 +610,12 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
       allow create, update, delete: if false;
     }
+    match /agreement_briefs/{id} {
+      allow read: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
+      allow create, update, delete: if false;
+    }
     match /firm_templates/{id} {
       allow read: if sameFirm() && isAuthor() && cleared(resource.data.classification);
       allow create, update, delete: if false;
