@@ -229,6 +229,7 @@
     {"id": "firestore:routing_queue", "kind": "firestore", "name": "routing_queue", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:second_actor_approval_rates", "kind": "firestore", "name": "second_actor_approval_rates", "profile": "operational_ttl", "key": {"kind": "none"}, "ageField": {"field": "expiresAt", "type": "timestamp"}},
     {"id": "firestore:second_actor_approvals", "kind": "firestore", "name": "second_actor_approvals", "profile": "operational_ttl", "key": {"kind": "none"}, "ageField": {"field": "expiresAt", "type": "timestamp"}},
+    {"id": "firestore:statute_pins", "kind": "firestore", "name": "statute_pins", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:system", "kind": "firestore", "name": "system", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:tenancy_external_session_identity_bridges", "kind": "firestore", "name": "tenancy_external_session_identity_bridges", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:tenancy_lineage_arbitration_debt_retirement_dispute_ledgers", "kind": "firestore", "name": "tenancy_lineage_arbitration_debt_retirement_dispute_ledgers", "profile": "identity_platform", "key": {"kind": "none"}},
