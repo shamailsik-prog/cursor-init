@@ -206,13 +206,13 @@ sys.exit(99)
     })
     const active = GROUPS.map((group) => ttlRow(group, "expiresAt", "ACTIVE"))
 
-    const short = stub(Array.from({ length: 76 }, () => readyRow("READY")), active)
+    const short = stub(Array.from({ length: 78 }, () => readyRow("READY")), active)
     const shortRun = run("scripts/apply-firestore-ttl.sh", ["--check"], { PATH: `${short.bin}:${process.env.PATH}` })
     expect(shortRun.status, shortRun.text).not.toBe(0)
     expect(shortRun.text).not.toContain("composite indexes READY")
 
     const notReady = stub(
-      [...Array.from({ length: 76 }, () => readyRow("READY")), readyRow("NOT_READY")],
+      [...Array.from({ length: 78 }, () => readyRow("READY")), readyRow("NOT_READY")],
       active
     )
     const notReadyRun = run("scripts/apply-firestore-ttl.sh", ["--check"], {
