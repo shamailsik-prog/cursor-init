@@ -1056,6 +1056,68 @@ service cloud.firestore {
     match /feature_flags/{id}  { allow read: if signedIn() && !isRegisterOnly(); allow write: if false; }
     match /firm_feature_overrides/{id} { allow read: if sameFirm() && !isRegisterOnly(); allow write: if false; }
 
+    // Module 41 / L2.1. The API is the writer (Admin SDK). Client create, update and delete are
+    // false, so an attendance log cannot be edited or removed: a correction is a new log.
+    // Location fixes live in court_attendance_locations and are server-only. They are written
+    // only for a consented geofence check-in or check-out.
+    function courtStaffRead() {
+      return sameFirm() && isStaff() && cleared(resource.data.classification);
+    }
+    // A visit or a log can name more than one matter. The client may read it only when every
+    // named matter is readable. Rules cannot loop. A get has ten access calls and two of them
+    // are the caller and the firm, and each matter costs a membership exists, a tombstone
+    // exists and a matter get. Two matters is the cap that fits. A longer list fails closed.
+    // A repeated get of the same matter is cached, so matterId and casesAttended[0] share a call
+    // when the writer set them to the same id. A null id is firm-level. A missing list is absent.
+    // A value that is present and is not a list fails closed: it is not treated as no list.
+    function courtMatterOne(matterId) {
+      return matterId == null
+        || (matterId is string
+          && memberReader(matterId)
+          && notDeleted(matterId)
+          && clearedForMatterNow(matterId, resource.data.firmId));
+    }
+    function courtIdList(ids) {
+      return ids == null
+        || (ids is list
+          && ids.size() <= 2
+          && (ids.size() < 1 || courtMatterOne(ids[0]))
+          && (ids.size() < 2 || courtMatterOne(ids[1])));
+    }
+    function courtMatterReadable() {
+      return courtMatterOne(resource.data.matterId)
+        && courtIdList(resource.data.get('casesAttended', null))
+        && courtIdList(resource.data.get('matterIds', null));
+    }
+    match /court_geofences/{id} {
+      allow get, list: if sameFirm() && courtStaffRead();
+      allow create, update, delete: if false;
+    }
+    match /court_appearances/{id} {
+      allow get, list: if sameFirm() && courtStaffRead()
+        && memberReader(resource.data.matterId)
+        && notDeleted(resource.data.matterId)
+        && clearedForMatterNow(resource.data.matterId, resource.data.firmId);
+      allow create, update, delete: if false;
+    }
+    match /court_attendance_logs/{id} {
+      allow get, list: if sameFirm() && courtStaffRead() && courtMatterReadable();
+      allow create, update, delete: if false;
+    }
+    match /court_visits/{id} {
+      allow get, list: if sameFirm() && courtStaffRead() && courtMatterReadable();
+      allow create, update, delete: if false;
+    }
+    match /court_presence_events/{id} {
+      allow get, list: if sameFirm() && courtStaffRead();
+      allow create, update, delete: if false;
+    }
+    match /court_attendance_locations/{id} {
+      allow read, write: if false;
+    }
+    match /court_open_visits/{id} {
+      allow read, write: if false;
+    }
     // Module 22 / Layer 19: a pin of a corpus section onto a matter. Cloud Functions write;
     // staff members of the matter who are cleared for the row and the live matter may read.
     // Cross-firm rows are denied by sameFirm(). Interns may read a pin of a matter they belong
