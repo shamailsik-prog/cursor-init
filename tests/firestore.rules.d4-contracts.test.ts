@@ -120,6 +120,22 @@ beforeAll(async () => {
       createdBy: PARTNER.uid,
     })
     await setDoc(doc(db, "firm_templates", "tSecret"), templateRow({ classification: "privileged" }))
+    await setDoc(doc(db, "agreement_briefs", "b1"), {
+      firmId: FIRM,
+      matterId: MATTER,
+      agreementTypeId: "nda",
+      title: "NDA brief",
+      classification: "internal",
+      createdBy: PARTNER.uid,
+    })
+    await setDoc(doc(db, "agreement_briefs", "bRaised"), {
+      firmId: FIRM,
+      matterId: RAISED,
+      agreementTypeId: "spa",
+      title: "SPA brief",
+      classification: "privileged",
+      createdBy: PARTNER.uid,
+    })
   })
 })
 
@@ -128,7 +144,7 @@ afterAll(async () => {
 })
 
 describe("firestore.rules names the contract and template collections", () => {
-  it.each(["contracts", "contract_versions"])(
+  it.each(["contracts", "contract_versions", "agreement_briefs"])(
     "%s: reads need an author role, membership and clearance on the row and the matter; writes are false",
     (name) => {
       const text = block(name)
@@ -188,6 +204,33 @@ describe("contracts: readable by a cleared author member, writable by no client"
     await assertFails(setDoc(doc(db, "contracts", "forged"), contractRow()))
     await assertFails(updateDoc(doc(db, "contracts", "c1"), { title: "hijack" }))
     await assertFails(deleteDoc(doc(db, "contracts", "c1")))
+  })
+})
+
+describe("agreement_briefs: readable by a cleared author member, writable by no client", () => {
+  it("a partner, associate and clerk member read a brief", async () => {
+    for (const c of READERS) {
+      await assertSucceeds(getDoc(doc(await as(c), "agreement_briefs", "b1")))
+    }
+  })
+
+  it("an intern, another firm, a non-member and a low-clearance read of a raised brief are denied; writes fail", async () => {
+    await assertFails(getDoc(doc(await as(INTERN), "agreement_briefs", "b1")))
+    await assertFails(getDoc(doc(await as(FIRM_B_PARTNER), "agreement_briefs", "b1")))
+    await assertFails(getDoc(doc(await as(NON_MEMBER), "agreement_briefs", "b1")))
+    await assertFails(getDoc(doc(await as(LOW_CLEARANCE), "agreement_briefs", "bRaised")))
+    await assertSucceeds(getDoc(doc(await as(ASSOC), "agreement_briefs", "bRaised")))
+    const db = await as(ASSOC)
+    await assertFails(
+      setDoc(doc(db, "agreement_briefs", "forged"), {
+        firmId: FIRM,
+        matterId: MATTER,
+        agreementTypeId: "nda",
+        classification: "internal",
+      })
+    )
+    await assertFails(updateDoc(doc(db, "agreement_briefs", "b1"), { title: "hijack" }))
+    await assertFails(deleteDoc(doc(db, "agreement_briefs", "b1")))
   })
 })
 

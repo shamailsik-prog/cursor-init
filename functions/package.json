@@ -20,7 +20,7 @@
     "partner-independence:backfill": "node build.mjs && node lib/cli/partnerIndependenceBackfill.js",
     "eval:committee-live": "node build.mjs && cd .. && node functions/lib/cli/committeeEval.js",
     "p1:decision": "node build.mjs && node lib/cli/p1Decision.js",
-    "test": "vitest run",
+    "test": "node ./scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit -p .",
     "test:emu": "cd .. && npx firebase emulators:exec --only auth,firestore --project demo-sikander \"npm --prefix functions test && python3 ci_gates/check_data_inventory.py --runtime\"",
     "test:f05-authority": "cd .. && F05_AUTHORITY_SUITE=1 npx firebase emulators:exec --only auth,firestore --project demo-sikander \"npm --prefix functions test -- test/f05-authority-corpus.e2e.emu.test.ts test/d4.corpus-authority.pg.test.ts test/d4.authority-parity.pg.test.ts test/f17-grounding-corpus.pg.test.ts test/q03.statute-asat.pg.test.ts test/d5.statute-library.pg.test.ts test/d5.law-library.pg.test.ts test/d5.law-library.pg-http.emu.test.ts\"",

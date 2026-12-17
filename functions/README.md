@@ -136,6 +136,8 @@ resumes idempotently and returns the same `firmId` (audited as
   `gate:g2` (`G2_GATE=1`); `npm test` and `test:emu` skip it, so CI runs it once.
 - The emulator suites share singleton docs (`platform/bootstrap`,
   `platform/gates`), so `vitest.config.ts` runs test files one at a time.
+  CI splits `test:emu` into three vitest shards, each on its own emulators.
+  Files inside a shard stay serial. Unset `VITEST_SHARD` still runs every file.
 
 ## Identity model (P5, Module 40)
 
