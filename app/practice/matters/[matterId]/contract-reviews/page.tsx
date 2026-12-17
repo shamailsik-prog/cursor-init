@@ -414,7 +414,7 @@ function ContractReviewScreen() {
             step="compareVersions"
             status={compareCall.status}
             body={compareCall.body}
-            identifier={compared?.leftReviewId ?? leftReviewId || null}
+            identifier={compared?.leftReviewId ?? (leftReviewId || null)}
           />
         ) : null}
         {compared ? (
