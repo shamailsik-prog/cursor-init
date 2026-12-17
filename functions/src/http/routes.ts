@@ -73,6 +73,7 @@ import {
 } from "../d4/corporateAgreements/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
+import { browseLibraryOp, bookmarkAuthorityOp, getRelatedJudgmentsOp } from "../d5/library/ops"
 import {
   diffSectionVersionsOp,
   getAmendmentsOp,
@@ -146,7 +147,7 @@ const PLATFORM_RETENTION = "/api/platform/retention"
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
-/** Module 22 Statutes Viewer (D5-2). Outside /api/d1 so the pinned d1 route count stays put. */
+/** D5-2 Law Library Viewer (Module 34) and Module 22 Statutes Viewer share /api/d5/library. */
 const D5_LIBRARY = "/api/d5/library"
 /** Module 18 Living Research (D5-1). Outside /api/d5/library so the pinned library route count stays put. */
 const D5_RESEARCH = "/api/d5/research"
@@ -166,6 +167,25 @@ const post = (
 
 /** A GET route; its data is the query string. */
 const get = (path: string, handler: Operation): Route => ({ method: "GET", path, handler, kind: handler.kind })
+
+const LAW_LIBRARY_CACHE = "no-store" as const
+
+const libraryGet = (path: string, handler: Operation): Route => ({
+  method: "GET",
+  path,
+  handler,
+  kind: handler.kind,
+  cacheControl: LAW_LIBRARY_CACHE,
+})
+
+const libraryPost = (path: string, handler: Operation, extra: Pick<Route, "redactReplay" | "idempotency"> = {}): Route => ({
+  method: "POST",
+  path,
+  handler,
+  kind: handler.kind,
+  cacheControl: LAW_LIBRARY_CACHE,
+  ...extra,
+})
 
 /**
  * Audit F09 (spec §4): the identity operations whose post-commit Auth step a same-key retry is designed to heal, each
@@ -277,6 +297,9 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_RETENTION}/getDeletionRequest`, getDeletionRequestOp),
   post(`${PLATFORM_RETENTION}/placeLegalHold`, placeLegalHoldOp),
   post(`${PLATFORM_RETENTION}/releaseLegalHold`, releaseLegalHoldOp),
+  libraryGet(`${D5_LIBRARY}/browseLibrary`, browseLibraryOp),
+  libraryGet(`${D5_LIBRARY}/getRelatedJudgments`, getRelatedJudgmentsOp),
+  libraryPost(`${D5_LIBRARY}/bookmarkAuthority`, bookmarkAuthorityOp),
   // Module 21: citation viewer. Reads the corpus port. The pin is the only write.
   get(`${D5_LIBRARY}/searchCitations`, searchCitationsOp),
   get(`${D5_LIBRARY}/getCitation`, getCitationOp),

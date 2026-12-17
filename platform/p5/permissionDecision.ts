@@ -302,6 +302,20 @@ export function isDocTypeAction(action: string): action is DocTypeAction {
   return DOCTYPE_ACTION_SET.has(action)
 }
 
+/** Module 34 law library: browse corpus statutes and bookmark authorities. Firm-level reads. */
+export const LIBRARY_ACTIONS = ["library.read", "library.bookmark"] as const
+export type LibraryAction = (typeof LIBRARY_ACTIONS)[number]
+const LIBRARY_ACTION_SET: ReadonlySet<string> = new Set(LIBRARY_ACTIONS)
+
+export function isLibraryAction(action: string): action is LibraryAction {
+  return LIBRARY_ACTION_SET.has(action)
+}
+
+const LIBRARY_ROLES: Record<LibraryAction, readonly string[]> = {
+  "library.read": ["partner", "associate", "clerk"],
+  "library.bookmark": ["partner", "associate", "clerk"],
+}
+
 /**
  * Module 30 firm-template writes (`template.manage`): create, update, approve and delete.
  * Partner only, firm-level. Not in the frozen bb8fcc3f known-action fixture; covered by a
@@ -375,6 +389,7 @@ function isRegisteredAction(action: string): boolean {
     isAiAction(action) ||
     isDraftAction(action) ||
     isDocTypeAction(action) ||
+    isLibraryAction(action) ||
     isTemplateAction(action) ||
     isGenericAction(action)
   )
@@ -475,6 +490,12 @@ export function decide(
       if (refused) return refused
     }
     if (DRAFT_ROLES[action].includes(caller.role)) return allow("ok")
+    return deny(caller.role === "intern" ? "intern-channel-denied" : "role-not-permitted")
+  }
+
+  if (isLibraryAction(action)) {
+    if (caller.role === "client" || extra?.scope === "own_matters") return deny("client-denied")
+    if (LIBRARY_ROLES[action].includes(caller.role)) return allow("ok")
     return deny(caller.role === "intern" ? "intern-channel-denied" : "role-not-permitted")
   }
 
