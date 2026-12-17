@@ -33,6 +33,7 @@ import * as doctypeOps from "../src/d4/doctypeOps"
 import * as gateOps from "../src/d4/gateOps"
 import * as contractOps from "../src/d4/contractMaker/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
+import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
@@ -202,6 +203,8 @@ const PROBES: Record<string, Probe> = {
   listTemplates: { data: () => ({}), target: false },
   getTemplate: { data: () => ({ templateId: "g2-probe-template" }), target: false },
   applyTemplate: { data: () => ({ contractId: "g2-probe-contract", templateId: "g2-probe-template", baseVersion: 1 }), target: false },
+  generateDraft: { data: (a) => ({ matterId: a.matterId, family: "memo" }), target: true },
+  listSourceMaterial: { data: (a) => ({ matterId: a.matterId }), target: true },
   listAgreementTypes: { data: () => ({}), target: false },
   captureBrief: { data: (a) => ({ matterId: a.matterId, agreementTypeId: "nda", partyA: "Alpha", partyB: "Beta" }), target: true },
   getBrief: { data: () => ({ briefId: "g2-probe-brief" }), target: false },
@@ -323,6 +326,7 @@ const HANDLER_MODULES = [
   citationOps,
   contractOps,
   templateOps,
+  ghostWriterOps,
   agreementOps,
   libraryOps,
   courtPresenceOps,

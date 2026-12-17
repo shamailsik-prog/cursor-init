@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 337,
+  "inventoryCount": 341,
   "uniqueLiveActionCount": 61,
-  "literalCount": 317,
+  "literalCount": 321,
   "parameterCount": 20,
   "genericActions": [
     "research",
@@ -2820,7 +2820,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 157,
+      "line": 161,
       "via": "requirePermission",
       "binding": "parameter",
       "action": null,
@@ -2832,11 +2832,11 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:196 (loadDraftForCaller's action), :361 draft.create, :701 draft.read."
+      "note": "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:200 (loadDraftForCaller's action), :365 draft.create, :705 draft.read; ghostWriter/ops.ts listSourceMaterial draft.read and generateDraft draft.create."
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 176,
+      "line": 180,
       "via": "decide",
       "binding": "parameter",
       "action": null,
@@ -2848,11 +2848,11 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:376 draft.create, :483 draft.edit; gateOps.ts:531 (rereadDraft's action), :856 draft.override."
+      "note": "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:380 draft.create, :489 draft.edit; gateOps.ts:531 (rereadDraft's action), :856 draft.override; ghostWriter writeNewGeneratedDraft draft.create."
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 196,
+      "line": 200,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2864,11 +2864,11 @@
         "draft.override",
         "draft.approve"
       ],
-      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:555 and :579 draft.edit, :639 and :763 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :985 draft.approve."
+      "note": "loadDraftForCaller forwards `action`. Sources: drafts.ts:559 and :583 draft.edit, :665 and :767 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :985 draft.approve; ghostWriter generateDraft draft.edit."
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 361,
+      "line": 365,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2879,7 +2879,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 376,
+      "line": 380,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2890,7 +2890,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 483,
+      "line": 489,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2901,7 +2901,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 555,
+      "line": 580,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.edit",
@@ -2912,7 +2912,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 579,
+      "line": 609,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.edit",
@@ -2923,7 +2923,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 639,
+      "line": 670,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -2934,7 +2934,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 701,
+      "line": 734,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2945,7 +2945,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 763,
+      "line": 796,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -3040,6 +3040,50 @@
       "action": "draft.approve",
       "actions": [
         "draft.approve"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/ghostWriter/ops.ts",
+      "line": 156,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/ghostWriter/ops.ts",
+      "line": 214,
+      "via": "requireStillPermitted",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/ghostWriter/ops.ts",
+      "line": 304,
+      "via": "loadDraftForCaller",
+      "binding": "literal",
+      "action": "draft.edit",
+      "actions": [
+        "draft.edit"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/ghostWriter/ops.ts",
+      "line": 379,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
       ],
       "note": null
     },

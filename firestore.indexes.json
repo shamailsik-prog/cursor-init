@@ -684,6 +684,11 @@
       "indexes": []
     },
     {
+      "collectionGroup": "draft_versions",
+      "fieldPath": "provenance",
+      "indexes": []
+    },
+    {
       "collectionGroup": "draft_gate_results",
       "fieldPath": "citations",
       "indexes": []

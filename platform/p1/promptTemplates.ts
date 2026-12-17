@@ -35,6 +35,12 @@ export const PROMPT_TEMPLATE_PINS: Readonly<Record<string, string>> = Object.fre
   "research@f17.1": "bbcc04d0717726122f8ef7259b22f3f765c03e1db8e7753eb7b60bb60b8f45bc",
   "translate@f17.1": "6d871584988fca8c0fdb17f50c0180d5df1800c534b2fb23ebffeb2023d3d279",
   "ops-audit@f17.1": "8ebfb430733e62f284300fd7b62615d40befe48ec619fc0d187a9d3dd4f4219b",
+  "committee-brain@f17.2": "ba19970fc72a1925c0bcccbce770895393fcf0e7104c1b490d751b41a25c7baf",
+  "summarise@f17.2": "a42ca346f176befc5c3bebf53f999912229a3e9689a699cfa8c837d41b1385ed",
+  "research@f17.2": "bbcc04d0717726122f8ef7259b22f3f765c03e1db8e7753eb7b60bb60b8f45bc",
+  "translate@f17.2": "6d871584988fca8c0fdb17f50c0180d5df1800c534b2fb23ebffeb2023d3d279",
+  "ops-audit@f17.2": "8ebfb430733e62f284300fd7b62615d40befe48ec619fc0d187a9d3dd4f4219b",
+  "ghost-writer@f17.2": "268f9f0290cef9dfda0f32447226af80b4738808866024cb047c430b6e3debca",
 })
 
 /** A registered template as a record names it: its id, its version, its pinned hash and, on the eve bridge, the instructions' digest. */

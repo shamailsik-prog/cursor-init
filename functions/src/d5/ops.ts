@@ -279,6 +279,8 @@ export const pinStatuteSectionOp: FirmOperation<{ pinId: string; sectionId: stri
         sectionId,
         statuteId: record.statute.id,
         sectionNumber: record.sectionNumber,
+        instrument: record.statute.shortName ?? record.statute.name,
+        shortName: record.statute.shortName,
         asAt,
         createdBy: caller.uid,
         createdAt: FieldValue.serverTimestamp(),
