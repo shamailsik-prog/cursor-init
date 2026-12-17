@@ -42,6 +42,43 @@ describe("law library (Module 34)", () => {
   it("memory linkage is partial when only uncleared judgments cite the section (clearance probes)", async () => {
     const store = newStore()
     const sectionId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+    const otherSectionId = "dddddddd-eeee-ffff-0000-111111111111"
+    const judgmentId = "cccccccc-dddd-eeee-ffff-000000000001"
+    const publicJudgmentId = "eeeeeeee-ffff-0000-1111-222222222222"
+    store.sectionVersions.push({
+      sectionId,
+      versionNo: 1,
+      effectiveFrom: "2099-01-01",
+      effectiveTo: null,
+      text: "x",
+    })
+    store.judgments.set(judgmentId, {
+      id: judgmentId,
+      title: "Hidden",
+      benchType: "division",
+      citation: "2099 X 1",
+      classification: "confidential",
+    })
+    store.judgments.set(publicJudgmentId, {
+      id: publicJudgmentId,
+      title: "Visible elsewhere",
+      benchType: "division",
+      citation: "2099 Y 2",
+      classification: "public",
+    })
+    registerLawLibraryLinks(store, [
+      { sectionId, judgmentId },
+      { sectionId: otherSectionId, judgmentId: publicJudgmentId },
+    ])
+    const source = memoryLawLibrarySource(store)
+    const related = await source.relatedJudgments({ sectionId, limit: 10 }, "public")
+    expect(related.sectionCitationLinkage).toBe("partial")
+    expect(related.items).toHaveLength(0)
+  })
+
+  it("memory linkage is unavailable when every linker is above caller clearance", async () => {
+    const store = newStore()
+    const sectionId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
     const judgmentId = "cccccccc-dddd-eeee-ffff-000000000001"
     store.sectionVersions.push({
       sectionId,
@@ -60,7 +97,7 @@ describe("law library (Module 34)", () => {
     registerLawLibraryLinks(store, [{ sectionId, judgmentId }])
     const source = memoryLawLibrarySource(store)
     const related = await source.relatedJudgments({ sectionId, limit: 10 }, "public")
-    expect(related.sectionCitationLinkage).toBe("partial")
+    expect(related.sectionCitationLinkage).toBe("unavailable")
     expect(related.items).toHaveLength(0)
   })
 
