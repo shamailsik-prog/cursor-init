@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { adminDb } from "../src/admin"
 import { SYNTHETIC_SAMPLE_BANNER } from "../src/d4/contractMaker/clauseLibrary"
 import { gapPlaceholder } from "../src/d4/corporateAgreements/catalogue"
-import { ApiError, viaApi } from "./api"
+import { ApiError, apiErrorOf, viaApi } from "./api"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 
 type BriefRead = {
@@ -124,29 +124,32 @@ describe.skipIf(!EMULATORS)("L12.1 / L13.3 corporate agreements engine", () => {
     expect(Buffer.from(docx.bytesBase64, "base64").subarray(0, 2).toString()).toBe("PK")
   })
 
-  it("refuses another firm's matter and an intern", async () => {
+  it("refuses another firm's matter, an intern, and a non-member; stores nothing for them", async () => {
     const f = await newFirm()
     const other = await newFirm()
-    try {
-      await send(assembleApi, f, other.P, { matterId: f.matterId, agreementTypeId: "nda", partyA: "A", partyB: "B" })
-      throw new Error("expected denial")
-    } catch (err) {
-      expect(err).toBeInstanceOf(ApiError)
-      expectErr(err as ApiError, 404, "not_found")
-    }
-    try {
-      await send(captureApi, f, f.intern, { matterId: f.matterId, agreementTypeId: "nda" })
-      throw new Error("expected intern denial")
-    } catch (err) {
-      expect(err).toBeInstanceOf(ApiError)
-      expect((err as ApiError).status).toBeGreaterThanOrEqual(403)
-    }
-    try {
-      await send(assembleApi, f, f.outsider, { matterId: f.matterId, agreementTypeId: "nda", partyA: "A", partyB: "B" })
-      throw new Error("expected outsider denial")
-    } catch (err) {
-      expect(err).toBeInstanceOf(ApiError)
-      expect((err as ApiError).status).toBeGreaterThanOrEqual(403)
-    }
+    expectErr(
+      await apiErrorOf(send(assembleApi, other, other.P, { matterId: f.matterId, agreementTypeId: "nda", partyA: "A", partyB: "B" })),
+      404,
+      "not_found"
+    )
+    expectErr(
+      await apiErrorOf(send(captureApi, f, f.intern, { matterId: f.matterId, agreementTypeId: "nda" })),
+      403,
+      "intern_channel_denied"
+    )
+    expectErr(
+      await apiErrorOf(send(assembleApi, f, f.intern, { matterId: f.matterId, agreementTypeId: "nda", partyA: "A", partyB: "B" })),
+      403,
+      "intern_channel_denied"
+    )
+    expectErr(
+      await apiErrorOf(send(assembleApi, f, f.outsider, { matterId: f.matterId, agreementTypeId: "nda", partyA: "A", partyB: "B" })),
+      403,
+      "not_member"
+    )
+    const briefs = await adminDb().collection("agreement_briefs").where("firmId", "==", f.firmId).get()
+    const contracts = await adminDb().collection("contracts").where("firmId", "==", f.firmId).get()
+    expect(briefs.size).toBe(0)
+    expect(contracts.size).toBe(0)
   })
 })
