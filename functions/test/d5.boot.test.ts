@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const LAYER_FLAGS = ["CORE_ENABLED", "LEGACY_GOVERNANCE_CHAINS", "L17_2_ENABLED"]
 
-const D5_ROUTES = [
+const D5_LIBRARY_ROUTES = [
   "GET /api/d5/library/diffSectionVersions general",
   "GET /api/d5/library/getAmendments general",
   "GET /api/d5/library/getCitation general",
@@ -15,6 +15,19 @@ const D5_ROUTES = [
   "GET /api/d5/library/searchStatutes general",
   "POST /api/d5/library/pinCitation general",
   "POST /api/d5/library/pinStatuteSection general",
+]
+
+const D5_RESEARCH_ROUTES = [
+  "GET /api/d5/research/search general",
+  "GET /api/d5/research/searchStatutes general",
+  "GET /api/d5/research/getResearchNote general",
+  "GET /api/d5/research/listResearchNotes general",
+  "GET /api/d5/research/listResearchNoteVersions general",
+  "POST /api/d5/research/saveResearchSession general",
+  "POST /api/d5/research/subscribeTopic general",
+  "POST /api/d5/research/clarifyProposition general",
+  "POST /api/d5/research/createResearchNote general",
+  "POST /api/d5/research/runResearchNote general",
 ]
 
 describe("D5 library boot", () => {
@@ -37,6 +50,6 @@ describe("D5 library boot", () => {
     const { ROUTES, createRouter } = await import("../src/http/router")
     expect(() => createRouter(ROUTES)).not.toThrow()
     const d5 = ROUTES.filter((r) => r.path.startsWith("/api/d5/")).map((r) => `${r.method} ${r.path} ${r.kind}`)
-    expect(d5.sort()).toEqual([...D5_ROUTES].sort())
+    expect(d5.sort()).toEqual([...D5_LIBRARY_ROUTES, ...D5_RESEARCH_ROUTES].sort())
   })
 })

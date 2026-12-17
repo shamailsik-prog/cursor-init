@@ -73,6 +73,18 @@ import {
   searchStatutesOp,
 } from "../d5/ops"
 import {
+  clarifyPropositionOp,
+  createResearchNoteOp,
+  getResearchNoteOp,
+  listResearchNoteVersionsOp,
+  listResearchNotesOp,
+  researchSearchOp,
+  researchSearchStatutesOp,
+  runResearchNoteOp,
+  saveResearchSessionOp,
+  subscribeTopicOp,
+} from "../d5/researchOps"
+import {
   assignAppearanceOp,
   checkInOp,
   checkOutOp,
@@ -125,6 +137,8 @@ const D6_COURT_PRESENCE = "/api/d6/court-presence"
 const D3_VAULT = "/api/d3/vault"
 /** Module 22 Statutes Viewer (D5-2). Outside /api/d1 so the pinned d1 route count stays put. */
 const D5_LIBRARY = "/api/d5/library"
+/** Module 18 Living Research (D5-1). Outside /api/d5/library so the pinned library route count stays put. */
+const D5_RESEARCH = "/api/d5/research"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
@@ -259,6 +273,17 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_LIBRARY}/getAmendments`, getAmendmentsOp),
   get(`${D5_LIBRARY}/diffSectionVersions`, diffSectionVersionsOp),
   post(`${D5_LIBRARY}/pinStatuteSection`, pinStatuteSectionOp),
+  // Module 18: Living Research workspace (blended search, sessions, notes shelf).
+  get(`${D5_RESEARCH}/search`, researchSearchOp),
+  get(`${D5_RESEARCH}/searchStatutes`, researchSearchStatutesOp),
+  post(`${D5_RESEARCH}/saveResearchSession`, saveResearchSessionOp, { idempotency: "rebuild" }),
+  post(`${D5_RESEARCH}/subscribeTopic`, subscribeTopicOp),
+  post(`${D5_RESEARCH}/clarifyProposition`, clarifyPropositionOp),
+  post(`${D5_RESEARCH}/createResearchNote`, createResearchNoteOp, { idempotency: "rebuild" }),
+  get(`${D5_RESEARCH}/getResearchNote`, getResearchNoteOp),
+  get(`${D5_RESEARCH}/listResearchNotes`, listResearchNotesOp),
+  get(`${D5_RESEARCH}/listResearchNoteVersions`, listResearchNoteVersionsOp),
+  post(`${D5_RESEARCH}/runResearchNote`, runResearchNoteOp, { idempotency: "rebuild" }),
   post(`${D6_COURT_PRESENCE}/upsertCourtGeofence`, upsertCourtGeofenceOp),
   get(`${D6_COURT_PRESENCE}/listCourtGeofences`, listCourtGeofencesOp),
   post(`${D6_COURT_PRESENCE}/assignAppearance`, assignAppearanceOp),

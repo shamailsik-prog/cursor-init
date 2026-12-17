@@ -1,7 +1,7 @@
 {
   "location": "asia-south1",
   "database": "(default)",
-  "compositeIndexesReady": 77,
+  "compositeIndexesReady": 79,
   "policies": [
     { "collectionGroup": "idempotency_keys", "field": "expiresAt" },
     { "collectionGroup": "idempotency_effects", "field": "expiresAt" },

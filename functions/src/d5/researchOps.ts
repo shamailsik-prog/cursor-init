@@ -1,5 +1,686 @@
 /**
- * Module 18 Living Research Engine (D5-1) web routes: blended case-law search, research sessions,
- * research notes shelf (L19). P5 `research` then D5-1; the ranker is services/d5-1/research.ts only.
+ * Module 18 Living Research Engine (D5-1) web routes: blended case-law search, sessions, notes (L19).
+ * P5.checkPermission("research") then D5-1; ranking is services/d5-1/research.ts only.
  */
-export const RESEARCH_ROUTE_SKELETON = true
+import {
+  FieldPath,
+  FieldValue,
+  Timestamp,
+  type DocumentData,
+  type Transaction,
+} from "firebase-admin/firestore"
+import { SpineStore } from "@/platform/spine/store"
+import { isClassification, type Classification } from "@/platform/p1/types"
+import { visibleTo, type CitationDetail } from "@/platform/library/citationView"
+import { PublicError } from "@/platform/http/publicError"
+import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
+import {
+  RESEARCH_DEFAULT_K,
+  RESEARCH_MAX_K,
+  RESEARCH_QUERY_MAX_CHARS,
+  searchResearch,
+  type ResearchHit,
+  type ResearchResult,
+  type ResearchSource,
+} from "@/services/d5-1/research"
+import { activeResearchSource } from "@/services/d5-1/researchCorpus"
+import type { CitationVerdict } from "@/services/d4-2/citationVerdict"
+import { adminDb } from "../admin"
+import { decodeCursor, encodeCursor, parsePage } from "../d1/pagination"
+import { HttpError } from "../http/errors"
+import type { Caller } from "../p5/auth"
+import { checkPermission } from "../p5/permission"
+import { rankOf } from "../p5/classification"
+import { isSafeDocId, type Data, type FirmOperation } from "../p5/common"
+import { decide } from "@/platform/p5/permissionDecision"
+import { activeCitationCorpus, type CitationCorpus } from "./citationCorpus"
+import { searchStatutesOp } from "./ops"
+
+const SESSIONS = "research_sessions"
+const NOTES = "research_notes"
+const NOTE_VERSIONS = "research_note_versions"
+const SUBSCRIPTIONS = "research_subscriptions"
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const MAX_IN_FORCE = 12
+const PROPOSITION_MAX = 400
+const MODE_SET = new Set(["cases", "law", "both"])
+
+const badQuery = () => new HttpError(400, "invalid_query")
+const notFound = () => new HttpError(404, "not_found")
+
+let testResearchSource: ResearchSource | null = null
+
+/** Test seam (production refuses). */
+export function setResearchSourceForTests(source: ResearchSource | null): void {
+  if (process.env.NODE_ENV === "production") throw new Error("setResearchSourceForTests is test-only")
+  testResearchSource = source
+}
+
+export function resetResearchOpsForTests(): void {
+  testResearchSource = null
+}
+
+async function requireResearch(caller: Caller, matterId?: string): Promise<void> {
+  const decision = await checkPermission(caller, "research", matterId)
+  if (decision.allow) return
+  if (decision.reason === "audit_unavailable") throw new HttpError(503, "audit_unavailable")
+  throw new HttpError(403, decision.reason.replaceAll("-", "_"))
+}
+
+function parseOptionalMatter(data: Data): string | null {
+  if (data.matterId === undefined || data.matterId === null || data.matterId === "") return null
+  if (typeof data.matterId !== "string" || !isSafeDocId(data.matterId)) throw badQuery()
+  return data.matterId
+}
+
+function parseQueryText(value: unknown): string {
+  if (typeof value !== "string") throw badQuery()
+  const trimmed = value.trim().replace(/\s+/g, " ")
+  if (trimmed.length === 0) throw badQuery()
+  if ([...trimmed].length > RESEARCH_QUERY_MAX_CHARS) throw badQuery()
+  return trimmed
+}
+
+function parseProposition(value: unknown): string {
+  if (typeof value !== "string") throw badQuery()
+  const trimmed = value.trim().replace(/\s+/g, " ")
+  if (trimmed.length === 0) throw badQuery()
+  if ([...trimmed].length > PROPOSITION_MAX) throw badQuery()
+  return trimmed
+}
+
+function parseK(value: unknown): number {
+  if (value === undefined) return RESEARCH_DEFAULT_K
+  if (typeof value === "string" && /^[1-9]\d{0,1}$/.test(value)) {
+    const n = Number(value)
+    if (n >= 1 && n <= RESEARCH_MAX_K) return n
+  }
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= RESEARCH_MAX_K) return value
+  throw badQuery()
+}
+
+function parseMode(value: unknown): "cases" | "law" | "both" {
+  if (value === undefined || value === "") return "cases"
+  if (typeof value !== "string" || !MODE_SET.has(value)) throw badQuery()
+  return value as "cases" | "law" | "both"
+}
+
+function parseAsAtDate(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null
+  if (typeof value !== "string" || !ISO_DATE.test(value)) throw badQuery()
+  return value
+}
+
+function parseNoteId(value: unknown): string {
+  if (typeof value !== "string" || !isSafeDocId(value)) throw notFound()
+  return value
+}
+
+function parseRunNo(value: unknown): number {
+  if (value === undefined) return 1
+  if (typeof value === "string" && /^[1-9]\d{0,5}$/.test(value)) return Number(value)
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 999_999) return value
+  throw badQuery()
+}
+
+function withinClearance(classification: Classification, clearance: unknown): boolean {
+  return visibleTo(clearance, classification)
+}
+
+async function useCitationCorpus<T>(fn: (corpus: CitationCorpus) => Promise<T>): Promise<T> {
+  try {
+    return await fn(activeCitationCorpus())
+  } catch (err) {
+    if (err instanceof CorpusUnavailableError) throw new HttpError(503, "corpus_unavailable")
+    throw err
+  }
+}
+
+export type ResearchSearchItem = {
+  corpusId: string
+  citation: string | null
+  title: string
+  court: string | null
+  decisionDate: string | null
+  benchType: string
+  score: number
+  treatment: CitationVerdict
+  treatmentAlert: boolean
+  locator: string
+  classification: Classification
+  ratioLine: string | null
+}
+
+function locatorFor(detail: CitationDetail | null, hit: ResearchHit): string {
+  if (hit.citation) return hit.citation
+  if (detail?.citation) return detail.citation
+  return hit.entityId
+}
+
+function ratioLineFrom(detail: CitationDetail | null): string | null {
+  if (detail === null) return null
+  const text = detail.summary ?? detail.headnotes
+  if (typeof text !== "string" || text.trim() === "") return null
+  const one = text.trim().split(/\n/)[0]?.trim() ?? ""
+  return one.length > 0 ? one.slice(0, 280) : null
+}
+
+function treatmentAlert(treatment: CitationVerdict): boolean {
+  return treatment === "OVERRULED" || treatment === "UNVERIFIED"
+}
+
+async function enrichHits(caller: Caller, result: ResearchResult): Promise<ResearchSearchItem[]> {
+  const items: ResearchSearchItem[] = []
+  for (const hit of result.items) {
+    const detail = await useCitationCorpus((corpus) => corpus.get({ id: hit.entityId }))
+    if (detail === null || !visibleTo(caller.clearanceLevel, detail.classification)) continue
+    items.push({
+      corpusId: hit.entityId,
+      citation: hit.citation,
+      title: hit.title,
+      court: detail.court,
+      decisionDate: detail.decisionDate,
+      benchType: hit.benchType,
+      score: hit.score,
+      treatment: hit.treatment,
+      treatmentAlert: treatmentAlert(hit.treatment),
+      locator: locatorFor(detail, hit),
+      classification: detail.classification,
+      ratioLine: ratioLineFrom(detail),
+    })
+  }
+  return items
+}
+
+async function runCaseSearch(caller: Caller, text: string, k: number): Promise<ResearchSearchItem[]> {
+  const store = new SpineStore()
+  const source = testResearchSource ?? activeResearchSource(store)
+  try {
+    const found = await searchResearch(source, { text, k })
+    return enrichHits(caller, found)
+  } catch (err) {
+    if (err instanceof PublicError) throw new HttpError(400, "invalid_query")
+    if (err instanceof CorpusUnavailableError) throw new HttpError(503, "corpus_unavailable")
+    throw err
+  }
+}
+
+function iso(value: unknown): string | null {
+  return value instanceof Timestamp ? value.toDate().toISOString() : null
+}
+
+async function matterClassification(caller: Caller, matterId: string): Promise<Classification> {
+  const snap = await adminDb().collection("matters").doc(matterId).get()
+  const data = snap.data()
+  if (!data || data.firmId !== caller.firmId) throw notFound()
+  if (!isClassification(data.classification)) throw new HttpError(403, "permission_denied")
+  const member = await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()
+  const decision = decide(caller, "research", { firmId: caller.firmId, classification: data.classification }, member.exists)
+  if (!decision.allow) {
+    if (decision.reason === "cross_firm") throw notFound()
+    throw new HttpError(403, decision.reason.replaceAll("-", "_"))
+  }
+  return data.classification
+}
+
+async function noteClassification(caller: Caller, matterIds: readonly string[]): Promise<Classification> {
+  let max: Classification = "confidential"
+  for (const matterId of matterIds) {
+    const label = await matterClassification(caller, matterId)
+    if (rankOf(label) > rankOf(max)) max = label
+  }
+  return max
+}
+
+function canSeeNote(caller: Caller, note: DocumentData): boolean {
+  if (note.firmId !== caller.firmId) return false
+  if (!withinClearance(note.classification as Classification, caller.clearanceLevel)) return false
+  if (caller.role === "partner") return true
+  const matterIds: unknown = note.matterIds
+  if (!Array.isArray(matterIds) || matterIds.length === 0) return note.createdBy === caller.uid
+  return true
+}
+
+async function visibleNote(caller: Caller, note: DocumentData): Promise<boolean> {
+  if (!canSeeNote(caller, note)) return false
+  if (caller.role === "partner") return true
+  const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
+  if (matterIds.length === 0) return note.createdBy === caller.uid
+  for (const matterId of matterIds) {
+    if ((await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).exists) return true
+  }
+  return false
+}
+
+async function assertCanSeeNote(caller: Caller, note: DocumentData): Promise<void> {
+  if (!(await visibleNote(caller, note))) throw notFound()
+}
+
+type NoteCitation = {
+  citationNo: number
+  corpusId: string
+  citation: string | null
+  locator: string
+  score: number
+  treatment: CitationVerdict
+  treatmentAlert: boolean
+}
+
+function noteView(id: string, data: DocumentData) {
+  const citations = Array.isArray(data.citationsInForce) ? data.citationsInForce : []
+  const removed = Array.isArray(data.removed) ? data.removed : []
+  return {
+    noteId: id,
+    proposition: typeof data.proposition === "string" ? data.proposition : "",
+    area: typeof data.area === "string" ? data.area : null,
+    forum: typeof data.forum === "string" ? data.forum : null,
+    asAtDate: typeof data.asAtDate === "string" ? data.asAtDate : null,
+    matterIds: Array.isArray(data.matterIds) ? data.matterIds.filter((m): m is string => typeof m === "string") : [],
+    classification: data.classification as Classification,
+    origin: data.origin === "asked" || data.origin === "noticed" || data.origin === "drafting" ? data.origin : "asked",
+    status: data.status === "suggested" || data.status === "archived" ? data.status : "active",
+    currentVersion: typeof data.currentVersion === "number" ? data.currentVersion : 1,
+    citationsInForce: citations,
+    removed,
+    proposalsCount: Array.isArray(data.proposals) ? data.proposals.length : 0,
+    alertsCount: Array.isArray(data.alerts) ? data.alerts.length : 0,
+    createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
+    updatedAt: iso(data.updatedAt),
+    createdAt: iso(data.createdAt),
+  }
+}
+
+export const researchSearchOp: FirmOperation<{
+  items: ResearchSearchItem[]
+  k: number
+  mode: string
+  caseMode: ResearchResult["mode"] | null
+}> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    audit.target = `firms/${caller.firmId}`
+    const matterId = parseOptionalMatter(data)
+    if (matterId !== null) await matterClassification(caller, matterId)
+    await requireResearch(caller, matterId ?? undefined)
+    const text = parseQueryText(data.q ?? data.text)
+    const k = parseK(data.k)
+    const mode = parseMode(data.mode)
+    audit.classification = matterId === null ? "confidential" : await matterClassification(caller, matterId)
+    let items: ResearchSearchItem[] = []
+    let caseMode: ResearchResult["mode"] | null = null
+    if (mode === "cases" || mode === "both") {
+      const store = new SpineStore()
+      const source = testResearchSource ?? activeResearchSource(store)
+      try {
+        const found = await searchResearch(source, { text, k })
+        caseMode = found.mode
+        items = await enrichHits(caller, found)
+      } catch (err) {
+        if (err instanceof PublicError) throw new HttpError(400, "invalid_query")
+        if (err instanceof CorpusUnavailableError) throw new HttpError(503, "corpus_unavailable")
+        throw err
+      }
+    }
+    await audit.allow()
+    return { items, k, mode, caseMode }
+  },
+}
+
+/** Reuses D5-2 statute library search (Module 22); optional asAt is echoed for the workspace viewer. */
+export const researchSearchStatutesOp: FirmOperation = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "statutes",
+  run: async (ctx, data, audit) => {
+    const asAt = parseAsAtDate(data.asAt)
+    const out = await searchStatutesOp.run(ctx, data, audit)
+    return asAt === null ? out : { ...out, asAt }
+  },
+}
+
+export const clarifyPropositionOp: FirmOperation<{
+  reading: string
+  proposition: string
+  area: string | null
+  forum: string | null
+  asAtDate: string
+  mode: "cases" | "law" | "both"
+}> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller, now }, data, audit) => {
+    audit.firmId = caller.firmId
+    const matterId = parseOptionalMatter(data)
+    await requireResearch(caller, matterId ?? undefined)
+    const text = parseQueryText(data.text ?? data.q)
+    const mode = parseMode(data.mode)
+    const clock = typeof now === "number" ? now : Date.now()
+    let asAtDate = parseAsAtDate(data.asAt) ?? new Date(clock).toISOString().slice(0, 10)
+    if (matterId !== null) {
+      const matter = (await adminDb().collection("matters").doc(matterId).get()).data()
+      if (matter && typeof matter.relevantLawDate === "string" && ISO_DATE.test(matter.relevantLawDate)) {
+        asAtDate = matter.relevantLawDate
+      }
+    }
+    const proposition = text.endsWith("?") ? text : `${text.replace(/\.$/, "")}?`
+    await audit.allow()
+    return {
+      reading: proposition,
+      proposition,
+      area: typeof data.area === "string" && data.area.trim() !== "" ? data.area.trim() : null,
+      forum: typeof data.forum === "string" && data.forum.trim() !== "" ? data.forum.trim() : null,
+      asAtDate,
+      mode,
+    }
+  },
+}
+
+export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    const matterId = parseOptionalMatter(data)
+    await requireResearch(caller, matterId ?? undefined)
+    const query = parseQueryText(data.query ?? data.q)
+    const mode = parseMode(data.mode)
+    const items = Array.isArray(data.items) ? data.items : []
+    const classification =
+      matterId === null ? ("confidential" as Classification) : await noteClassification(caller, [matterId])
+    audit.classification = classification
+    const ref = adminDb().collection(SESSIONS).doc()
+    audit.target = `${SESSIONS}/${ref.id}`
+    await ref.set({
+      firmId: caller.firmId,
+      matterId,
+      query,
+      mode,
+      items,
+      classification,
+      createdBy: caller.uid,
+      createdAt: FieldValue.serverTimestamp(),
+    })
+    await audit.allow()
+    return { sessionId: ref.id }
+  },
+}
+
+export const subscribeTopicOp: FirmOperation<{ subscriptionId: string }> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    await requireResearch(caller)
+    const topic = parseQueryText(data.topic ?? data.q)
+    const matterId = parseOptionalMatter(data)
+    const ref = adminDb().collection(SUBSCRIPTIONS).doc()
+    audit.target = `${SUBSCRIPTIONS}/${ref.id}`
+    await ref.set({
+      firmId: caller.firmId,
+      matterId,
+      topic,
+      classification: "confidential",
+      createdBy: caller.uid,
+      createdAt: FieldValue.serverTimestamp(),
+      delivery: "stored_only",
+    })
+    await audit.allow()
+    return { subscriptionId: ref.id }
+  },
+}
+
+export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnType<typeof noteView> }> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    await requireResearch(caller)
+    const proposition = parseProposition(data.proposition)
+    const matterIdsRaw = data.matterIds
+    const matterIds: string[] = []
+    if (Array.isArray(matterIdsRaw)) {
+      for (const id of matterIdsRaw) {
+        if (typeof id !== "string" || !isSafeDocId(id)) throw badQuery()
+        matterIds.push(id)
+      }
+    }
+    const singleMatter = parseOptionalMatter(data)
+    if (singleMatter !== null && !matterIds.includes(singleMatter)) matterIds.push(singleMatter)
+    const classification =
+      matterIds.length === 0 ? ("confidential" as Classification) : await noteClassification(caller, matterIds)
+    audit.classification = classification
+    const asAtDate = parseAsAtDate(data.asAtDate) ?? parseAsAtDate(data.asAt)
+    const ref = adminDb().collection(NOTES).doc()
+    audit.target = `${NOTES}/${ref.id}`
+    const base = {
+      firmId: caller.firmId,
+      proposition,
+      propositionAcceptedAt: FieldValue.serverTimestamp(),
+      area: typeof data.area === "string" ? data.area.trim() || null : null,
+      forum: typeof data.forum === "string" ? data.forum.trim() || null : null,
+      asAtDate,
+      matterIds,
+      classification,
+      origin: "asked" as const,
+      status: "active" as const,
+      templateVersion: 1,
+      citationsInForce: [] as NoteCitation[],
+      removed: [] as unknown[],
+      statutes: [] as unknown[],
+      proposals: [] as unknown[],
+      alerts: [] as unknown[],
+      runLog: [] as unknown[],
+      currentVersion: 1,
+      createdBy: caller.uid,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    }
+    await adminDb().runTransaction(async (tx) => {
+      await audit.stage(tx, "allow", "ok")
+      tx.create(ref, base)
+      tx.create(adminDb().collection(NOTE_VERSIONS).doc(`${ref.id}_1`), {
+        firmId: caller.firmId,
+        noteId: ref.id,
+        version: 1,
+        author: caller.uid,
+        changedFields: ["proposition"],
+        classification,
+        proposition,
+        createdAt: FieldValue.serverTimestamp(),
+      })
+    })
+    audit.committed()
+    const saved = (await ref.get()).data()!
+    return { noteId: ref.id, note: noteView(ref.id, saved) }
+  },
+}
+
+export const getResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView> }> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    await requireResearch(caller)
+    const noteId = parseNoteId(data.noteId)
+    audit.target = `${NOTES}/${noteId}`
+    const snap = await adminDb().collection(NOTES).doc(noteId).get()
+    const row = snap.data()
+    if (!row || row.firmId !== caller.firmId) throw notFound()
+    await assertCanSeeNote(caller, row)
+    await audit.allow()
+    return { note: noteView(noteId, row) }
+  },
+}
+
+export const listResearchNotesOp: FirmOperation<{
+  items: ReturnType<typeof noteView>[]
+  nextCursor: string | null
+  counts: { notes: number; citationsInForce: number; removed: number; proposals: number; alerts: number }
+}> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    await requireResearch(caller)
+    const { limit, cursor } = parsePage(data)
+    const after = cursor === null ? null : decodeCursor(cursor)
+    let q = adminDb()
+      .collection(NOTES)
+      .where("firmId", "==", caller.firmId)
+      .orderBy("updatedAt", "desc")
+      .orderBy(FieldPath.documentId(), "desc")
+    if (after) q = q.startAfter(Timestamp.fromDate(new Date(after.sortKey)), after.id)
+    const snap = await q.limit(limit + 1).get()
+    const docs = snap.docs.slice(0, limit)
+    const items: ReturnType<typeof noteView>[] = []
+    let citationsInForce = 0
+    let removed = 0
+    let proposals = 0
+    let alerts = 0
+    for (const doc of docs) {
+      const row = doc.data()
+      if (!(await visibleNote(caller, row))) continue
+      const view = noteView(doc.id, row)
+      items.push(view)
+      citationsInForce += view.citationsInForce.length
+      removed += view.removed.length
+      proposals += view.proposalsCount
+      alerts += view.alertsCount
+    }
+    const last = docs.at(-1)
+    const next =
+      snap.size > limit && last
+        ? encodeCursor((last.data().updatedAt as Timestamp).toDate().toISOString(), last.id)
+        : null
+    await audit.allow()
+    return {
+      items,
+      nextCursor: next,
+      counts: { notes: items.length, citationsInForce, removed, proposals, alerts },
+    }
+  },
+}
+
+export const listResearchNoteVersionsOp: FirmOperation<{ items: Array<Record<string, unknown>> }> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    await requireResearch(caller)
+    const noteId = parseNoteId(data.noteId)
+    const note = (await adminDb().collection(NOTES).doc(noteId).get()).data()
+    if (!note || note.firmId !== caller.firmId) throw notFound()
+    await assertCanSeeNote(caller, note)
+    audit.target = `${NOTES}/${noteId}`
+    const snap = await adminDb().collection(NOTE_VERSIONS).where("noteId", "==", noteId).orderBy("version", "asc").get()
+    const items = snap.docs.map((doc) => {
+      const row = doc.data()
+      return {
+        version: row.version,
+        author: row.author,
+        changedFields: row.changedFields,
+        classification: row.classification,
+        createdAt: iso(row.createdAt),
+      }
+    })
+    await audit.allow()
+    return { items }
+  },
+}
+
+function mergeCitations(existing: NoteCitation[], hits: ResearchSearchItem[]): NoteCitation[] {
+  const seen = new Set(existing.map((c) => c.corpusId))
+  const out = [...existing]
+  let n = existing.length
+  for (const hit of hits) {
+    if (seen.has(hit.corpusId)) continue
+    if (out.length >= MAX_IN_FORCE) break
+    seen.add(hit.corpusId)
+    n += 1
+    out.push({
+      citationNo: n,
+      corpusId: hit.corpusId,
+      citation: hit.citation,
+      locator: hit.locator,
+      score: hit.score,
+      treatment: hit.treatment,
+      treatmentAlert: hit.treatmentAlert,
+    })
+  }
+  return out
+}
+
+export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView>; added: number }> = {
+  auth: "firm",
+  kind: "general",
+  action: "research",
+  target: "research",
+  run: async ({ caller }, data, audit) => {
+    audit.firmId = caller.firmId
+    await requireResearch(caller)
+    const noteId = parseNoteId(data.noteId)
+    const runNo = parseRunNo(data.runNo)
+    const noteRef = adminDb().collection(NOTES).doc(noteId)
+    const noteSnap = await noteRef.get()
+    const note = noteSnap.data()
+    if (!note || note.firmId !== caller.firmId) throw notFound()
+    await assertCanSeeNote(caller, note)
+    audit.target = `${NOTES}/${noteId}`
+    audit.classification = note.classification as Classification
+    const runKey = `${noteId}:${runNo}`
+    const existingRun = Array.isArray(note.runLog) ? note.runLog.find((r) => typeof r === "object" && r !== null && (r as { key?: string }).key === runKey) : null
+    if (existingRun) {
+      await audit.allow()
+      return { note: noteView(noteId, note), added: 0 }
+    }
+    const proposition = typeof note.proposition === "string" ? note.proposition : ""
+    const hits = await runCaseSearch(caller, proposition, MAX_IN_FORCE)
+    const before: NoteCitation[] = Array.isArray(note.citationsInForce) ? note.citationsInForce : []
+    const merged = mergeCitations(before, hits)
+    const added = merged.length - before.length
+    const nextVersion = (typeof note.currentVersion === "number" ? note.currentVersion : 1) + 1
+    await adminDb().runTransaction(async (tx: Transaction) => {
+      await audit.stage(tx, "allow", "ok")
+      tx.update(noteRef, {
+        citationsInForce: merged,
+        currentVersion: nextVersion,
+        updatedAt: FieldValue.serverTimestamp(),
+        runLog: FieldValue.arrayUnion({ key: runKey, at: new Date().toISOString(), added }),
+      })
+      tx.create(adminDb().collection(NOTE_VERSIONS).doc(`${noteId}_${nextVersion}`), {
+        firmId: caller.firmId,
+        noteId,
+        version: nextVersion,
+        author: caller.uid,
+        changedFields: ["citationsInForce"],
+        classification: note.classification,
+        added,
+        createdAt: FieldValue.serverTimestamp(),
+      })
+    })
+    audit.committed()
+    const saved = (await noteRef.get()).data()!
+    return { note: noteView(noteId, saved), added }
+  },
+}
