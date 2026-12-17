@@ -316,14 +316,12 @@ jobs:
     name: Cloud Functions
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    # 60, not 45: on PR #344 R3 the suite was still passing at 04:59 when the 45-minute cap cancelled it mid
-    # test:emu (last files still green). Union with Court Presence #337 and Citation Viewer #338 plus L12.1
-    # agreements emu cases pushes the job past 45 on a loaded host. Earlier: 45 not 30 on PR #128 (F42) because
-    # the suite passed (2773 tests, 1753.9 s) but hit the 30-minute cap during emulator shutdown. Main 798cf56
-    # took 23m46s. PR #128 added about six minutes to the Functions test step (22m49s on 798cf56, 28m56s at
-    # 301e65d). Each F42 e2e case that runs the whole deletion saga costs about 20-30 s on a loaded host; the
-    # large-store cases seed about 100 rows instead of 9,000 to 10,001 (FA-F42-R1-013).
-    timeout-minutes: 60
+    # 45, not 30: on PR #128 (F42) the suite passed (2773 tests, 1753.9 s) but the job hit the 30-minute cap during
+    # emulator shutdown. Main 798cf56 took 23m46s for the whole job. PR #128 added about six minutes to the Functions
+    # test step (22m49s on 798cf56, 28m56s at 301e65d), not the 100 s once noted here. Each F42 e2e case that runs the
+    # whole deletion saga (every inventoried store) costs about 20-30 s on a loaded host whatever its row count; the
+    # large-store cases now seed about 100 rows instead of 9,000 to 10,001 (FA-F42-R1-013).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
