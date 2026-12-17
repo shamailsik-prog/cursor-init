@@ -183,6 +183,12 @@ describe("route table", () => {
         "GET /api/platform/retention/getDeletionRequest general",
         "POST /api/platform/retention/placeLegalHold general",
         "POST /api/platform/retention/releaseLegalHold general",
+        "GET /api/d5/library/searchStatutes general",
+        "GET /api/d5/library/getStatute general",
+        "GET /api/d5/library/getSection general",
+        "GET /api/d5/library/getAmendments general",
+        "GET /api/d5/library/diffSectionVersions general",
+        "POST /api/d5/library/pinStatuteSection general",
         "GET /api/d1/matters general",
         "POST /api/d1/matters general",
         "GET /api/d1/documents general",
@@ -219,6 +225,7 @@ describe("router: request shape (before auth)", () => {
     const out = await send(router, { path: "/api/t/u/nope" })
     expect(out.status).toBe(404)
     expect(errorOf(out)).toBe("route_not_found")
+    expect(out.headers["cache-control"]).toBe("no-store")
   })
 
   it("known path, wrong method → 405 with Allow", async () => {

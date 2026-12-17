@@ -75,7 +75,8 @@ function committedEffectResult(err: CommittedEffectError): HttpResult {
 
 function send(res: Response, result: HttpResult, headers: Record<string, string> = {}): void {
   res.status(result.status)
-  for (const [name, value] of Object.entries({ ...result.headers, ...headers })) res.set(name, value)
+  const merged = { ...result.headers, ...headers, "cache-control": "no-store" }
+  for (const [name, value] of Object.entries(merged)) res.set(name, value)
   res.json(result.body)
 }
 

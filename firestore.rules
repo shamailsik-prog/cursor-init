@@ -1052,6 +1052,19 @@ service cloud.firestore {
     match /feature_flags/{id}  { allow read: if signedIn() && !isRegisterOnly(); allow write: if false; }
     match /firm_feature_overrides/{id} { allow read: if sameFirm() && !isRegisterOnly(); allow write: if false; }
 
+    // Module 22 / Layer 19: a pin of a corpus section onto a matter. Cloud Functions write;
+    // staff members of the matter who are cleared for the row and the live matter may read.
+    // Cross-firm rows are denied by sameFirm(). Interns may read a pin of a matter they belong
+    // to (the API still refuses intern research). Client writes stay closed.
+    match /statute_pins/{id} {
+      allow get, list: if sameFirm() && isStaff()
+        && resource.data.matterId is string
+        && isMember(resource.data.matterId)
+        && cleared(resource.data.classification)
+        && clearedLiveMatter(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

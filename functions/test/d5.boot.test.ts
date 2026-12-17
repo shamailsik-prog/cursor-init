@@ -1,0 +1,36 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const LAYER_FLAGS = ["CORE_ENABLED", "LEGACY_GOVERNANCE_CHAINS", "L17_2_ENABLED"]
+
+const D5_ROUTES = [
+  "GET /api/d5/library/searchStatutes general",
+  "GET /api/d5/library/getStatute general",
+  "GET /api/d5/library/getSection general",
+  "GET /api/d5/library/getAmendments general",
+  "GET /api/d5/library/diffSectionVersions general",
+  "POST /api/d5/library/pinStatuteSection general",
+]
+
+describe("D5-2 statutes viewer boot", () => {
+  const saved: Record<string, string | undefined> = {}
+  beforeEach(() => {
+    for (const f of LAYER_FLAGS) {
+      saved[f] = process.env[`SIKANDER_FLAG_${f}`]
+      process.env[`SIKANDER_FLAG_${f}`] = "false"
+    }
+  })
+  afterEach(() => {
+    for (const f of LAYER_FLAGS) {
+      if (saved[f] === undefined) delete process.env[`SIKANDER_FLAG_${f}`]
+      else process.env[`SIKANDER_FLAG_${f}`] = saved[f]
+    }
+  })
+
+  it("serves the library routes with every layer flag off, each kind general", async () => {
+    vi.resetModules()
+    const { ROUTES, createRouter } = await import("../src/http/router")
+    expect(() => createRouter(ROUTES)).not.toThrow()
+    const d5 = ROUTES.filter((r) => r.path.startsWith("/api/d5/")).map((r) => `${r.method} ${r.path} ${r.kind}`)
+    expect(d5.sort()).toEqual([...D5_ROUTES].sort())
+  })
+})

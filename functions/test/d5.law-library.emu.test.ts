@@ -203,7 +203,7 @@ describeEmu("D5 law library (Module 34)", () => {
 
   it("library 404 and 405 responses carry Cache-Control: no-store (MED-R3-2 discovery)", async () => {
     const router = createRouter(ROUTES)
-  for (const spec of [
+    for (const spec of [
     { method: "GET" as const, path: "/api/d5/library/noSuchOp", query: { firmId: "x" } },
     { method: "POST" as const, path: "/api/d5/library/browseLibrary", body: { firmId: "x" } },
   ]) {
@@ -230,7 +230,7 @@ describeEmu("D5 law library (Module 34)", () => {
     }
     expect([404, 405]).toContain(out.status)
     expect(out.headers["cache-control"]).toBe("no-store")
-  }
+    }
   })
 
   it("non-library discovery errors do not inherit law-library cache headers", async () => {

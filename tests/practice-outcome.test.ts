@@ -35,6 +35,32 @@ describe("judgeStep", () => {
     expect(summary).not.toContain("Recorded")
   })
 
+  it("shows Missing for a 200 corpus missing body and does not call it Recorded", () => {
+    const judged = judgeStep({
+      status: 200,
+      body: { status: "missing", reason: "unusable_confidence", sectionId: "s1" },
+      identifier: "s1",
+    })
+    expect(judged.kind).toBe("missing")
+    expect(judged.code).toBe("unusable_confidence")
+    expect(judged.summary).toBe("Missing · HTTP 200 · unusable_confidence")
+    expect(judged.summary).not.toContain("Recorded")
+    expect(
+      judgeStep({
+        status: 200,
+        body: { status: "missing", reason: "unusable_confidence" },
+        identifier: null,
+      }).kind
+    ).toBe("failure")
+    expect(
+      judgeStep({
+        status: 200,
+        body: { status: "ok", sectionId: "s1" },
+        identifier: "s1",
+      }).kind
+    ).toBe("recorded")
+  })
+
   it("reads the identifier each step must have", () => {
     expect(clientIdOf({ clientId: "c1" })).toBe("c1")
     expect(clientIdOf("<html></html>")).toBeNull()

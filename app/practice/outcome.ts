@@ -4,7 +4,7 @@
  * lock is a failure.
  */
 
-export type OutcomeKind = "recorded" | "blocked" | "failure"
+export type OutcomeKind = "recorded" | "blocked" | "missing" | "failure"
 
 export type StepJudgement = {
   kind: OutcomeKind
@@ -41,6 +41,7 @@ export function judgeStep(input: {
   body: unknown
   identifier: string | null
   blocked?: boolean
+  missing?: boolean
 }): StepJudgement {
   const { status, body } = input
   if (status < 200 || status >= 300) {
@@ -67,6 +68,11 @@ export function judgeStep(input: {
   }
   if (input.blocked) {
     return { kind: "blocked", code: "", summary: `Blocked · HTTP ${status}` }
+  }
+  const corpusMissing = input.missing === true || body.status === "missing"
+  if (corpusMissing) {
+    const reason = typeof body.reason === "string" ? safeCode(body.reason) : "missing"
+    return { kind: "missing", code: reason, summary: `Missing · HTTP ${status} · ${reason}` }
   }
   return { kind: "recorded", code: "", summary: `Recorded · HTTP ${status}` }
 }

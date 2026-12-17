@@ -33,6 +33,7 @@ import * as gateOps from "../src/d4/gateOps"
 import * as contractOps from "../src/d4/contractMaker/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as retentionOps from "../src/retention/ops"
+import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
 import * as libraryOps from "../src/d5/library/ops"
 import { alertIdFor } from "../src/alerts/model"
@@ -211,6 +212,15 @@ const PROBES: Record<string, Probe> = {
   getDeletionRequest: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },
   placeLegalHold: { data: (a) => ({ matterId: a.matterId, reasonCode: "litigation_anticipated" }), target: true },
   releaseLegalHold: { data: (a) => ({ matterId: a.matterId }), target: true },
+  // Module 22 / D5-2: corpus reads are not firm-scoped (target false so a same-firm probe
+  // never reaches Postgres). pinStatuteSection names firm A's matter; the firm check runs
+  // before the corpus reader, so a cross-firm pin is 404 not 503.
+  searchStatutes: { data: () => ({ act: "Synthetic Penal" }), target: false },
+  getStatute: { data: () => ({ statuteId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), target: false },
+  getSection: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: false },
+  getAmendments: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: false },
+  diffSectionVersions: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", fromVersion: "1", toVersion: "2" }), target: false },
+  pinStatuteSection: { data: (a) => ({ matterId: a.matterId, sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: true },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -271,6 +281,7 @@ const HANDLER_MODULES = [
   doctypeOps,
   gateOps,
   retentionOps,
+  d5Ops,
   alertOps,
   contractOps,
   templateOps,

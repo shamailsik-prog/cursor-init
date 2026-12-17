@@ -57,6 +57,14 @@ import {
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { browseLibraryOp, bookmarkAuthorityOp, getRelatedJudgmentsOp } from "../d5/library/ops"
+import {
+  diffSectionVersionsOp,
+  getAmendmentsOp,
+  getSectionOp,
+  getStatuteOp,
+  pinStatuteSectionOp,
+  searchStatutesOp,
+} from "../d5/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
 import type { Route } from "./routerRuntime"
 
@@ -92,7 +100,7 @@ const D4_TEMPLATES = "/api/d4/templates"
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
-/** D5-2 Law Library Viewer (Module 34): corpus-backed statute browse and related judgments. */
+/** D5-2 Law Library Viewer (Module 34) and Module 22 Statutes Viewer share /api/d5/library. */
 const D5_LIBRARY = "/api/d5/library"
 
 /** A POST route whose rate-limit kind is the operation's own. */
@@ -236,6 +244,12 @@ export const ROUTES: readonly Route[] = [
   libraryGet(`${D5_LIBRARY}/browseLibrary`, browseLibraryOp),
   libraryGet(`${D5_LIBRARY}/getRelatedJudgments`, getRelatedJudgmentsOp),
   libraryPost(`${D5_LIBRARY}/bookmarkAuthority`, bookmarkAuthorityOp),
+  get(`${D5_LIBRARY}/searchStatutes`, searchStatutesOp),
+  get(`${D5_LIBRARY}/getStatute`, getStatuteOp),
+  get(`${D5_LIBRARY}/getSection`, getSectionOp),
+  get(`${D5_LIBRARY}/getAmendments`, getAmendmentsOp),
+  get(`${D5_LIBRARY}/diffSectionVersions`, diffSectionVersionsOp),
+  post(`${D5_LIBRARY}/pinStatuteSection`, pinStatuteSectionOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]
