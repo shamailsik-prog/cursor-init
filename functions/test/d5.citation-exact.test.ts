@@ -170,8 +170,9 @@ describe("exact citation lookup", () => {
   it("M2: the public client puts the reporter on the search and landmark URLs", async () => {
     const seen: string[] = []
     const original = globalThis.fetch
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      seen.push(String(input))
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      seen.push(url)
       return new Response(JSON.stringify({ items: [], next_cursor: null }), {
         status: 200,
         headers: { "content-type": "application/json" },
