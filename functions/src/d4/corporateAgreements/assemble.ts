@@ -12,7 +12,14 @@ import { latestFirmClauseTemplate } from "../templatesEngine/ops"
 import { renderTemplate } from "../templatesEngine/render"
 import type { Classification } from "@/platform/p1/types"
 import type { Caller } from "../../p5/auth"
-import { getScheduleTemplate, type AgreementType, type ScheduleId } from "./catalogue"
+import {
+  GAP_PREFIX,
+  gapPlaceholder,
+  getScheduleTemplate,
+  type AgreementGap,
+  type AgreementType,
+  type ScheduleId,
+} from "./catalogue"
 import { detectGaps, defaultTitle, resolveClauseTypeIds, resolveScheduleIds, variablesForRender, type BriefInput } from "./gaps"
 
 function charsetBody(text: string): string {
@@ -48,7 +55,11 @@ export async function renderClauseSlots(
     const firm = await latestFirmClauseTemplate(caller.firmId, clauseTypeId, accessCeiling)
     if (firm && (firm.clauseTypeId === clauseTypeId || firm.clauseTypeId === null)) {
       const schema = firm.variables.length > 0 ? firm.variables : type.variables
-      const rendered = renderTemplate(firm.body, schema, values)
+      let rendered = renderTemplate(firm.body, schema, values)
+      if (!rendered.ok && rendered.error.code === "missing_variable") {
+        values[rendered.error.detail] = gapPlaceholder(rendered.error.detail)
+        rendered = renderTemplate(firm.body, schema, values)
+      }
       if (!rendered.ok) throw new HttpError(422, rendered.error.code)
       slots.push({
         clauseTypeId,
@@ -122,6 +133,17 @@ export async function assembleFromBriefInput(
   const clauseTypeIds = resolveClauseTypeIds(brief)
   const scheduleIds = resolveScheduleIds(brief)
   const slots = await renderClauseSlots(caller, clauseTypeIds, variables, accessCeiling)
+  for (const [field, value] of Object.entries(variables)) {
+    if (!value.startsWith(GAP_PREFIX) || gaps.some((g) => g.field === field)) continue
+    const extra: AgreementGap = {
+      field,
+      severity: "required",
+      message: `${field} is required by the applied firm template`,
+      clauseTypeId: null,
+      placeholder: value,
+    }
+    gaps.push(extra)
+  }
   const schedules = renderSchedules(scheduleIds, variables)
   const title = defaultTitle(brief)
   const assembledBody = joinAgreement(title, slots, schedules, type.contractTypeId, variables)

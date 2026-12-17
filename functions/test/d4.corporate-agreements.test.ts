@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { SYNTHETIC_SAMPLE_BANNER } from "../src/d4/contractMaker/clauseLibrary"
+import { getClauseType, SYNTHETIC_SAMPLE_BANNER } from "../src/d4/contractMaker/clauseLibrary"
 import { renderTemplate } from "../src/d4/templatesEngine/render"
 import {
   AGREEMENT_TYPES,
@@ -27,6 +27,16 @@ describe("L12.1 agreement type catalogue", () => {
       expect(type.contractTypeId.length).toBeGreaterThan(2)
       expect(getAgreementType(type.id)?.contractTypeId).toBe(type.contractTypeId)
     }
+  })
+
+  it("pins the governing-law and Stamp Act 1899 [REQUIRES VERIFICATION] tags on seed text", () => {
+    const governing = getClauseType("governing_law")
+    expect(governing?.syntheticBody).toContain("This Agreement is governed by the laws of Pakistan [REQUIRES VERIFICATION]")
+    expect(governing?.syntheticBody).toContain("Contract Act 1872 [REQUIRES VERIFICATION]")
+    const stamp = getClauseType("stamp_duty")
+    expect(stamp?.syntheticBody).toContain("Stamp Act 1899 [REQUIRES VERIFICATION]")
+    const shares = SCHEDULE_TEMPLATES.find((s) => s.id === "shares")
+    expect(shares?.syntheticBody).toContain("Stamp Act 1899 [REQUIRES VERIFICATION]")
   })
 
   it("labels every schedule seed as a synthetic sample and marks Pakistani-law references", () => {
@@ -88,30 +98,35 @@ describe("L13.3 brief gaps", () => {
     expect(body).toContain("KEY COMMERCIAL TERMS (from the brief)")
     expect(body).toContain("Delivery within 14 days of order")
     expect(body).toContain("GOVERNING LAW RECORDED ON THE BRIEF")
+    expect(body).toContain("Laws of Sindh [REQUIRES VERIFICATION]. Whether this displaces the governing-law clause above is for counsel. [REQUIRES VERIFICATION]")
     expect(body).toContain("DISPUTE FORUM RECORDED ON THE BRIEF")
-    expect(body).toContain("Courts of Karachi")
+    expect(body).toContain("Courts of Karachi. Distinct from any arbitration seat. [REQUIRES VERIFICATION]")
+  })
+
+  it("does not append brief-record tags when the brief fields are empty", () => {
+    const body = appendBriefRecord("PLAIN CONTRACT BODY\n", { partyA: "A Co", governingCity: "Karachi" })
+    expect(body.trim()).toBe("PLAIN CONTRACT BODY")
+    expect(body).not.toContain("RECORDED ON THE BRIEF")
   })
 
   it("joins schedules onto the assembled body without dropping the synthetic banner", () => {
-    const schedules = renderSchedules(["warranty"], {
+    const schedules = renderSchedules(["shares"], {
       partyA: "Alpha (Pvt) Ltd",
       partyB: "Beta Traders",
       effectiveDate: "1 January 2026",
-      warrantySet: "title to shares",
     })
     expect(schedules).toHaveLength(1)
     const body = joinAgreement("SPA", [], schedules, "share_purchase_agreement")
     expect(body).toContain("SCHEDULES")
     expect(body).toContain(SYNTHETIC_SAMPLE_BANNER)
-    expect(body).toContain("[REQUIRES VERIFICATION]")
+    expect(body).toContain("Stamp Act 1899 [REQUIRES VERIFICATION]")
   })
 
   it("keeps brief-record tags after a schedule rebuild", () => {
-    const schedules = renderSchedules(["warranty"], {
+    const schedules = renderSchedules(["shares"], {
       partyA: "Alpha (Pvt) Ltd",
       partyB: "Beta Traders",
       effectiveDate: "1 January 2026",
-      warrantySet: "title to shares",
     })
     const body = joinAgreement("SPA", [], schedules, "share_purchase_agreement", {
       keyTerms: "Locked box at signing",
@@ -121,8 +136,9 @@ describe("L13.3 brief gaps", () => {
     expect(body.indexOf("SCHEDULES")).toBeGreaterThan(-1)
     expect(body.indexOf("KEY COMMERCIAL TERMS (from the brief)")).toBeGreaterThan(body.indexOf("SCHEDULES"))
     expect(body).toContain("GOVERNING LAW RECORDED ON THE BRIEF")
+    expect(body).toContain("Laws of Sindh [REQUIRES VERIFICATION]. Whether this displaces the governing-law clause above is for counsel. [REQUIRES VERIFICATION]")
     expect(body).toContain("DISPUTE FORUM RECORDED ON THE BRIEF")
-    expect(body).toContain("[REQUIRES VERIFICATION]")
+    expect(body).toContain("Stamp Act 1899 [REQUIRES VERIFICATION]")
   })
 
   it("drops warranty and CP gaps once those fields are filled", () => {
@@ -156,5 +172,13 @@ describe("L12.1 does not replace Module 25/30", () => {
     expect(src).toContain("../contractMaker/ops")
     expect(src).not.toMatch(/function buildDocx/)
     expect(src).not.toMatch(/CLAUSE_TYPES\s*=/)
+  })
+
+  it("never lowers the stored brief classification on re-assemble", () => {
+    const src = readFileSync(resolve(__dirname, "../src/d4/corporateAgreements/ops.ts"), "utf8")
+    const assemble = src.slice(src.indexOf("export const assembleFromBriefOp"), src.indexOf("export const configureSchedulesAndWarrantiesOp"))
+    expect(assemble).toContain("storedBriefClassification")
+    expect(assemble).toContain("liveBriefLabel")
+    expect(assemble).toMatch(/classifyForMatter\(caller, current, requested, \[\s*\.\.\.labelsOf\(assembled\.slots\),\s*\.\.\.\(liveBriefLabel \? \[liveBriefLabel\] : \[\]\),\s*\]\)/)
   })
 })

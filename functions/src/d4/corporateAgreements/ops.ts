@@ -32,6 +32,7 @@ import {
   isAgreementTypeId,
   isScheduleId,
   getAgreementType,
+  gapPlaceholder,
   type AgreementGap,
   type AgreementTypeId,
   type ScheduleId,
@@ -442,11 +443,13 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
     let briefId = typeof data.briefId === "string" && data.briefId !== "" ? data.briefId : null
     let fields: BriefInput
     let typeId: AgreementTypeId
+    let storedBriefClassification: Classification | undefined
     if (briefId) {
       const loaded = await loadBriefForCaller(caller, briefId, "draft.create")
       if (loaded.data.matterId !== matterId) throw notFound()
       typeId = loaded.data.agreementTypeId
       if (!isAgreementTypeId(typeId)) throw bad("invalid_agreement_type")
+      if (isKnownClassification(loaded.data.classification)) storedBriefClassification = loaded.data.classification
       const stored = (loaded.data.fields ?? {}) as BriefInput
       const overlay = parseBriefFields(data, typeId)
       fields = {
@@ -461,12 +464,17 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
     }
     const type = getAgreementType(typeId)!
     const requested = data.classification === undefined ? undefined : parseRequestedClassification(data.classification)
+    const briefFloor: Classification[] = storedBriefClassification ? [storedBriefClassification] : []
     audit.target = `matters/${matterId}`
     await requireMatterAction(caller, "draft.create", matterId)
     const matter = (await matters().doc(matterId).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
-    classifyForMatter(caller, matter, requested)
-    const accessCeiling = isKnownClassification(matter.classification) ? matter.classification : FREE_TEXT_FLOOR
+    classifyForMatter(caller, matter, requested, briefFloor)
+    const accessCeiling = strictest([
+      isKnownClassification(matter.classification) ? matter.classification : FREE_TEXT_FLOOR,
+      ...briefFloor,
+      ...(requested === undefined ? [] : [requested]),
+    ])
     const assembled = await wrapCharset(() => assembleFromBriefInput(caller, type, fields, accessCeiling))
     const assembledBody = guardAssembledBody(assembled.assembledBody)
     const bodySha256 = sha256Hex(assembledBody)
@@ -479,7 +487,13 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
       const stamp = Timestamp.now()
       const current = await requireStillPermitted(tx, caller, "draft.create", matterId)
       const briefSnap = await tx.get(briefRef)
-      const classification = classifyForMatter(caller, current, requested, labelsOf(assembled.slots))
+      const liveBrief = briefSnap.data()
+      const liveBriefLabel =
+        liveBrief && isKnownClassification(liveBrief.classification) ? liveBrief.classification : storedBriefClassification
+      const classification = classifyForMatter(caller, current, requested, [
+        ...labelsOf(assembled.slots),
+        ...(liveBriefLabel ? [liveBriefLabel] : []),
+      ])
       await audit.stage(tx, "allow", "ok")
       const title = assembled.title
       const row = {
@@ -589,7 +603,18 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
     const variables = { ...((current.variables as Record<string, string>) ?? {}) }
     if (warrantySet !== undefined) variables.warrantySet = warrantySet
     if (conditionsPrecedent !== undefined) variables.conditionsPrecedent = conditionsPrecedent
-    const slots = Array.isArray(current.clauses) ? (current.clauses as ContractClauseSlot[]) : []
+    const fillStoredGap = (body: string, field: string, value: string | undefined): string => {
+      if (typeof value !== "string" || value === "" || value.startsWith("[[GAP: ")) return body
+      return body.split(gapPlaceholder(field)).join(value)
+    }
+    const slots = (Array.isArray(current.clauses) ? (current.clauses as ContractClauseSlot[]) : []).map((slot) => ({
+      ...slot,
+      body: fillStoredGap(
+        fillStoredGap(slot.body, "warrantySet", variables.warrantySet),
+        "conditionsPrecedent",
+        variables.conditionsPrecedent
+      ),
+    }))
     const schedules = await wrapCharset(() => renderSchedules(scheduleIds, variables))
     const assembledBody = guardAssembledBody(
       joinAgreement(current.title as string, slots, schedules, type.contractTypeId, variables)

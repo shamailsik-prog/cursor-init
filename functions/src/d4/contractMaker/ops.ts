@@ -264,7 +264,8 @@ function assembledOf(
   slots: readonly ContractClauseSlot[],
   contractTypeId: ContractTypeId,
   schedules: readonly { heading: string; body: string }[] = [],
-  variables: Record<string, string> = {}
+  variables: Record<string, string> = {},
+  echoBriefRecord = false
 ): string {
   const clauses: AssembledClause[] = slots.map((s) => ({
     clauseTypeId: s.clauseTypeId,
@@ -272,10 +273,8 @@ function assembledOf(
     body: s.body,
     provenance: { kind: s.provenanceKind, templateId: s.templateId, templateVersion: s.templateVersion },
   }))
-  const text = appendBriefRecord(
-    appendScheduleBlock(assembleContract(title, clauses, instrumentFormOf(contractTypeId)), schedules),
-    variables
-  )
+  let text = appendScheduleBlock(assembleContract(title, clauses, instrumentFormOf(contractTypeId)), schedules)
+  if (echoBriefRecord) text = appendBriefRecord(text, variables)
   if (Buffer.byteLength(text, "utf8") > MAX_CONTRACT_BODY_BYTES) throw new HttpError(422, "draft_too_large")
   return text
 }
@@ -450,7 +449,8 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
       nextSlots,
       contractTypeOf(loaded.data.contractTypeId),
       schedulesOf(loaded.data.schedules),
-      merged
+      merged,
+      loaded.data.engine === "l12_1"
     )
     const bodySha256 = sha256Hex(assembledBody)
     try {
@@ -534,7 +534,8 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
       nextSlots,
       contractTypeOf(loaded.data.contractTypeId),
       schedulesOf(loaded.data.schedules),
-      merged
+      merged,
+      loaded.data.engine === "l12_1"
     )
     const bodySha256 = sha256Hex(assembledBody)
     try {
