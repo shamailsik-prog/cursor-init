@@ -372,8 +372,7 @@ export const clarifyPropositionOp: FirmOperation<{
       }
     }
     const proposition = text.endsWith("?") ? text : `${text.replace(/\.$/, "")}?`
-    await audit.allow()
-    return {
+    const out = {
       reading: proposition,
       proposition,
       area: typeof data.area === "string" && data.area.trim() !== "" ? data.area.trim() : null,
@@ -381,6 +380,11 @@ export const clarifyPropositionOp: FirmOperation<{
       asAtDate,
       mode,
     }
+    await adminDb().runTransaction(async (tx) => {
+      await audit.stage(tx, "allow", "ok")
+    })
+    audit.committed()
+    return out
   },
 }
 
@@ -401,7 +405,7 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
     audit.classification = classification
     const ref = adminDb().collection(SESSIONS).doc()
     audit.target = `${SESSIONS}/${ref.id}`
-    await ref.set({
+    const row = {
       firmId: caller.firmId,
       matterId,
       query,
@@ -410,8 +414,12 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
       classification,
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp(),
+    }
+    await adminDb().runTransaction(async (tx) => {
+      await audit.stage(tx, "allow", "ok")
+      tx.set(ref, row)
     })
-    await audit.allow()
+    audit.committed()
     return { sessionId: ref.id }
   },
 }
@@ -428,16 +436,20 @@ export const subscribeTopicOp: FirmOperation<{ subscriptionId: string }> = {
     const matterId = parseOptionalMatter(data)
     const ref = adminDb().collection(SUBSCRIPTIONS).doc()
     audit.target = `${SUBSCRIPTIONS}/${ref.id}`
-    await ref.set({
+    const row = {
       firmId: caller.firmId,
       matterId,
       topic,
-      classification: "confidential",
+      classification: "confidential" as const,
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp(),
-      delivery: "stored_only",
+      delivery: "stored_only" as const,
+    }
+    await adminDb().runTransaction(async (tx) => {
+      await audit.stage(tx, "allow", "ok")
+      tx.set(ref, row)
     })
-    await audit.allow()
+    audit.committed()
     return { subscriptionId: ref.id }
   },
 }
