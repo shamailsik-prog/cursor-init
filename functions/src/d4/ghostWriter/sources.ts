@@ -100,7 +100,7 @@ async function statutePinsOf(caller: Caller, matterId: string, requested: string
 }
 
 async function vaultOf(caller: Caller, matterId: string, requested: string[]): Promise<VaultSource[]> {
-  let q = adminDb().collection("documents").where("firmId", "==", caller.firmId).where("matterId", "==", matterId).orderBy(FieldPath.documentId()).limit(MAX_VAULT + 1)
+  const q = adminDb().collection("documents").where("firmId", "==", caller.firmId).where("matterId", "==", matterId).orderBy(FieldPath.documentId()).limit(MAX_VAULT + 1)
   const snap = await q.get()
   const allow = requested.length === 0 ? null : new Set(requested)
   const out: VaultSource[] = []
