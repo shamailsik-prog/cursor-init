@@ -33,10 +33,35 @@ async def search(
     q: str = Query(..., description="2-200 characters; matched literally in the citation or title"),
     limit: int = Depends(pc.limit_param(pc.SEARCH_DEFAULT_LIMIT)),
     cursor: Optional[str] = Query(None, description="next_cursor from the previous page"),
+    reporter: Optional[str] = Query(None, description="PLD, SCMR, CLC or YLR. Filtered in SQL before the page limit."),
 ):
     query_text = pc.query_text_or_422("q", q)
     after = pc.cursor_or_400(pc.CASE_CURSOR, cursor)
-    return await pc.search_cases(query_text, after, limit, timeout_ms=_timeout_ms())
+    return await pc.search_cases(query_text, after, limit, timeout_ms=_timeout_ms(), reporter=reporter)
+
+
+@router.get("/landmarks", response_model=pc.CasePage)
+async def landmarks(
+    q: Optional[str] = Query(None, description="Optional 2-200 character literal matched in the citation or title"),
+    limit: int = Depends(pc.limit_param(pc.SEARCH_DEFAULT_LIMIT)),
+    cursor: Optional[str] = Query(None, description="next_cursor from the previous landmark page"),
+    reporter: Optional[str] = Query(None, description="PLD, SCMR, CLC or YLR. Filtered in SQL before the page limit."),
+):
+    query_text = pc.query_text_or_422("q", q) if q is not None else None
+    after = pc.cursor_or_400(pc.LANDMARK_CURSOR, cursor)
+    return await pc.list_landmarks(query_text, after, limit, timeout_ms=_timeout_ms(), reporter=reporter)
+
+
+@router.get("/cases/by-citation", response_model=pc.CaseDetail)
+async def get_case_by_citation(
+    citation: str = Query(..., description="Canonical citation. Matched by normalised equality, not as a search."),
+):
+    """One published judgment. Missing is 404. Two stored rows with the same citation is 409."""
+    key = pc.exact_citation_or_422(citation)
+    detail = await pc.case_by_citation(key, timeout_ms=_timeout_ms())
+    if detail is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return detail
 
 
 @router.get("/cases/{case_id}", response_model=pc.CaseDetail)
@@ -45,6 +70,24 @@ async def get_case(case_id: uuid.UUID):
     if detail is None:  # missing and unpublished look the same
         raise HTTPException(status_code=404, detail="not found")
     return detail
+
+
+@router.get("/cases/{case_id}/assurance", response_model=pc.CaseAssurance)
+async def get_case_assurance(case_id: uuid.UUID):
+    """Confidence and source trust for the published text. Missing and unpublished are 404."""
+    assurance = await pc.case_assurance(case_id, timeout_ms=_timeout_ms())
+    if assurance is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return assurance
+
+
+@router.get("/cases/{case_id}/links", response_model=pc.CaseLinks)
+async def get_case_links(case_id: uuid.UUID):
+    """Cited authorities, cited statutes, and published cases that cite this one. No judgment text."""
+    links = await pc.case_links(case_id, timeout_ms=_timeout_ms())
+    if links is None:  # missing and unpublished look the same
+        raise HTTPException(status_code=404, detail="not found")
+    return links
 
 
 @router.get("/statutes", response_model=pc.StatutePage)

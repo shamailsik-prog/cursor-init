@@ -6,15 +6,21 @@ const D5_ROUTES = [
   "GET /api/d5/library/browseLibrary general",
   "GET /api/d5/library/getRelatedJudgments general",
   "POST /api/d5/library/bookmarkAuthority general",
-  "GET /api/d5/library/searchStatutes general",
-  "GET /api/d5/library/getStatute general",
-  "GET /api/d5/library/getSection general",
-  "GET /api/d5/library/getAmendments general",
   "GET /api/d5/library/diffSectionVersions general",
+  "GET /api/d5/library/getAmendments general",
+  "GET /api/d5/library/getCitation general",
+  "GET /api/d5/library/getLandmarks general",
+  "GET /api/d5/library/getSection general",
+  "GET /api/d5/library/getStatute general",
+  "GET /api/d5/library/getTreatment general",
+  "GET /api/d5/library/listCitationPins general",
+  "GET /api/d5/library/searchCitations general",
+  "GET /api/d5/library/searchStatutes general",
+  "POST /api/d5/library/pinCitation general",
   "POST /api/d5/library/pinStatuteSection general",
 ]
 
-describe("D5-2 statutes viewer boot", () => {
+describe("D5 library boot", () => {
   const saved: Record<string, string | undefined> = {}
   beforeEach(() => {
     for (const f of LAYER_FLAGS) {
