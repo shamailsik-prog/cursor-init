@@ -110,7 +110,7 @@ function reviewView(id: string, d: DocumentData): ReviewView {
     reviewId: id,
     matterId: d.matterId,
     title: d.title,
-    contractTypeId: typeof d.contractTypeId === "string" ? d.contractTypeId : null,
+    contractTypeId: typeof d.contractTypeId === "string" && isContractTypeId(d.contractTypeId) ? d.contractTypeId : null,
     classification: d.classification,
     currentVersion: d.currentVersion,
     sourceSha256: d.sourceSha256,
