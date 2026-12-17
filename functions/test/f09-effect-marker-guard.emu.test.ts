@@ -15,6 +15,7 @@ import * as d1MatterOps from "../src/d1/matter/ops"
 import * as d1MatterMembers from "../src/d1/matter/members"
 import * as d3VaultExport from "../src/d3/vault/generateExport"
 import * as d3VaultViewer from "../src/d3/vault/viewer"
+import * as d3OcrOps from "../src/d3/ocr/ops"
 import * as d4ContractMaker from "../src/d4/contractMaker/ops"
 import * as d4ContractReview from "../src/d4/contractReview/ops"
 import * as d4CorporateAgreements from "../src/d4/corporateAgreements/ops"
@@ -22,6 +23,7 @@ import * as d4DoctypeOps from "../src/d4/doctypeOps"
 import * as d4Drafts from "../src/d4/drafts"
 import * as d4GateOps from "../src/d4/gateOps"
 import * as d4TemplatesEngine from "../src/d4/templatesEngine/ops"
+import * as d4GhostWriter from "../src/d4/ghostWriter/ops"
 import * as d5LibraryOps from "../src/d5/library/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as p1Ops from "../src/p1/ops"
@@ -61,6 +63,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d1/matter/members.ts", d1MatterMembers],
   ["d3/vault/generateExport.ts", d3VaultExport],
   ["d3/vault/viewer.ts", d3VaultViewer],
+  ["d3/ocr/ops.ts", d3OcrOps],
   ["d4/contractMaker/ops.ts", d4ContractMaker],
   ["d4/contractReview/ops.ts", d4ContractReview],
   ["d4/corporateAgreements/ops.ts", d4CorporateAgreements],
@@ -68,6 +71,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d4/drafts.ts", d4Drafts],
   ["d4/gateOps.ts", d4GateOps],
   ["d4/templatesEngine/ops.ts", d4TemplatesEngine],
+  ["d4/ghostWriter/ops.ts", d4GhostWriter],
   ["d5/library/ops.ts", d5LibraryOps],
   ["d5/ops.ts", d5Ops],
   ["p1/ops.ts", p1Ops],

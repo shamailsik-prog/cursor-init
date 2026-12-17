@@ -22,6 +22,7 @@ import * as matterOps from "../src/d1/matter/ops"
 import * as matterMembers from "../src/d1/matter/members"
 import * as vaultExport from "../src/d3/vault/generateExport"
 import * as vaultViewer from "../src/d3/vault/viewer"
+import * as ocrOps from "../src/d3/ocr/ops"
 import * as entityRead from "../src/d1/entity/read"
 import * as entityOps from "../src/d1/entity/ops"
 import * as entityUnmerge from "../src/d1/entity/unmerge"
@@ -33,6 +34,7 @@ import * as gateOps from "../src/d4/gateOps"
 import * as contractOps from "../src/d4/contractMaker/ops"
 import * as contractReviewOps from "../src/d4/contractReview/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
+import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
@@ -146,6 +148,11 @@ const PROBES: Record<string, Probe> = {
   setDocumentLabels: { data: (a) => ({ documentId: a.matterId, labels: ["Exhibit"] }), target: true },
   shareDocument: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
   revokeShare: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
+  getOcrText: { data: (a) => ({ documentId: a.matterId }), target: true },
+  getOcrStatus: { data: (a) => ({ documentId: a.matterId }), target: true },
+  listLowConfidenceOcr: { data: (a) => ({ matterId: a.matterId }), target: true },
+  reprocessOcr: { data: (a) => ({ documentId: a.matterId }), target: true },
+  reviewOcr: { data: (a) => ({ documentId: a.matterId }), target: true },
   listReviewQueue: { data: () => ({}), target: false },
   getEntity: { data: (a) => ({ entityId: a.entityId }), target: true },
   listAliases: { data: (a) => ({ entityId: a.entityId }), target: true },
@@ -202,6 +209,8 @@ const PROBES: Record<string, Probe> = {
   exportRiskReport: { data: (a) => ({ reviewId: a.reviewId, format: "docx" }), target: true },
   getContractReview: { data: (a) => ({ reviewId: a.reviewId }), target: true },
   listContractReviews: { data: (a) => ({ matterId: a.matterId }), target: true },
+  generateDraft: { data: (a) => ({ matterId: a.matterId, family: "memo" }), target: true },
+  listSourceMaterial: { data: (a) => ({ matterId: a.matterId }), target: true },
   listAgreementTypes: { data: () => ({}), target: false },
   captureBrief: { data: (a) => ({ matterId: a.matterId, agreementTypeId: "nda", partyA: "Alpha", partyB: "Beta" }), target: true },
   getBrief: { data: () => ({ briefId: "g2-probe-brief" }), target: false },
@@ -308,6 +317,7 @@ const HANDLER_MODULES = [
   matterMembers,
   vaultExport,
   vaultViewer,
+  ocrOps,
   entityRead,
   entityOps,
   entityUnmerge,
@@ -323,6 +333,7 @@ const HANDLER_MODULES = [
   contractOps,
   contractReviewOps,
   templateOps,
+  ghostWriterOps,
   agreementOps,
   libraryOps,
   courtPresenceOps,

@@ -120,14 +120,30 @@ test("vault screen streams a file, saves a version, and shares inside the firm",
   const documentId = json.result?.doc?.id
   expect(documentId).toBeTruthy()
 
+  await expect(page.getByTestId("ocr-panel")).toBeVisible()
+  await expect(page.getByTestId("ocr-status")).toBeVisible()
+  await expect(page.getByTestId("ocr-review-list")).toBeVisible()
+  const ocrText = page.waitForResponse((res) => res.url().includes("/api/d3/ocr/getOcrText") && res.status() === 200)
+  await page.getByRole("button", { name: "View OCR text" }).click()
+  await ocrText
+  await expect(page.getByTestId("ocr-text")).toBeVisible()
+  const rerun = page.waitForResponse((res) => res.url().includes("/api/d3/ocr/reprocessOcr") && res.status() === 200)
+  await page.getByRole("button", { name: "Re-run OCR" }).click()
+  expect((await rerun).status()).toBe(200)
+  await expect(page.getByTestId("ocr-status")).toContainText(/queued|running|done|failed|blocked|none/)
+
   await page.goto(`/practice/matters/${matterId}/vault`)
   await expect(page.getByRole("link", { name: "Vault" })).toBeVisible()
+  await expect(page.getByTestId("ocr-panel")).toBeVisible()
+  await expect(page.getByTestId("ocr-review-list")).toBeVisible()
   const opened = page.waitForResponse((res) => res.url().includes("/api/d3/vault/getVaultRecord") && res.ok())
   const streamed = page.waitForResponse(
     (res) => res.url().includes("/api/d1/documents") && res.url().includes("stream=true") && res.status() === 200
   )
   await page.getByRole("button", { name: documentId! }).click()
   await opened
+  await expect(page.getByRole("button", { name: "View OCR text" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Re-run OCR" })).toBeVisible()
   const stream = await streamed
   const streamJson = (await stream.json()) as { contentBase64?: string; storagePath?: string }
   expect(streamJson.storagePath).toBeUndefined()

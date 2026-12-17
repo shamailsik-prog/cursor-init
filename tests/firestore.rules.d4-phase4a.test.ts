@@ -224,6 +224,7 @@ describe("drafts and draft_versions: readable by a cleared member, writable by n
       { locked: true },
       { classification: "confidential" },
       { body: "smuggled" },
+      { origin: "ai", requiresHumanReview: true },
     ]
     for (const c of EVERYONE) {
       const db = await as(c)
@@ -273,6 +274,34 @@ describe("drafts and draft_versions: readable by a cleared member, writable by n
       expect(row?.filingChecklist).toBeUndefined()
       expect((await getDoc(doc(ctx.firestore(), "drafts", "forged-approved"))).exists()).toBe(false)
     })
+  })
+
+  it("Ghost Writer provenance is readable by a cleared member and writable by no client", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), "drafts", "dAi"),
+        draftRow({ origin: "ai", requiresHumanReview: true })
+      )
+      await setDoc(
+        doc(ctx.firestore(), "draft_versions", "dAi_1"),
+        versionRow({
+          draftId: "dAi",
+          kind: "generate",
+          origin: "ai",
+          requiresHumanReview: true,
+          provenance: { origin: "ai", mode: "template", familyId: "memo", generatedAt: "2099-01-01T00:00:00.000Z" },
+        })
+      )
+    })
+    const partner = await as(PARTNER)
+    await assertSucceeds(getDoc(doc(partner, "drafts", "dAi")))
+    await assertSucceeds(getDoc(doc(partner, "draft_versions", "dAi_1")))
+    await assertFails(getDoc(doc(await as(FIRM_B_PARTNER), "draft_versions", "dAi_1")))
+    await assertFails(updateDoc(doc(partner, "draft_versions", "dAi_1"), { provenance: { origin: "human" } }))
+    await assertFails(updateDoc(doc(partner, "drafts", "dAi"), { origin: "human", requiresHumanReview: false }))
+    await assertFails(
+      setDoc(doc(partner, "draft_versions", "dAi_2"), versionRow({ draftId: "dAi", version: 2, kind: "generate", origin: "ai" }))
+    )
   })
 
   it("no client overwrites or deletes a draft or a version", async () => {

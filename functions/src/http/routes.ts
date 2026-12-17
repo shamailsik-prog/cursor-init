@@ -28,6 +28,13 @@ import {
   revokeShareOp,
   shareDocumentOp,
 } from "../d3/vault/viewer"
+import {
+  getOcrStatusOp,
+  getOcrTextOp,
+  listLowConfidenceOcrOp,
+  reprocessOcrOp,
+  reviewOcrOp,
+} from "../d3/ocr/ops"
 import { maxUploadRequestBytes } from "@/platform/http/validation"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
@@ -80,6 +87,7 @@ import {
   listBriefsOp,
 } from "../d4/corporateAgreements/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
+import { generateDraftOp, listSourceMaterialOp } from "../d4/ghostWriter/ops"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { browseLibraryOp, bookmarkAuthorityOp, getRelatedJudgmentsOp } from "../d5/library/ops"
 import {
@@ -137,6 +145,8 @@ const D4_CONTRACTS = "/api/d4/contracts"
 const D4_TEMPLATES = "/api/d4/templates"
 /** Module 26 Contract Review & Risk. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_CONTRACT_REVIEWS = "/api/d4/contract-reviews"
+/** Module 12 Ghost Writer. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_GHOSTWRITER = "/api/d4/ghostwriter"
 /** L12.1 / L13.3 corporate agreements + brief-to-agreement. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_AGREEMENTS = "/api/d4/agreements"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
@@ -145,6 +155,8 @@ const PLATFORM_RETENTION = "/api/platform/retention"
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
+/** Module 8 Auto-OCR. Outside /api/d1 so the pinned d1 route count stays put. */
+const D3_OCR = "/api/d3/ocr"
 /** D5-2 Law Library Viewer (Module 34) and Module 22 Statutes Viewer share /api/d5/library. */
 const D5_LIBRARY = "/api/d5/library"
 
@@ -232,6 +244,11 @@ export const ROUTES: readonly Route[] = [
   post(`${D3_VAULT}/setDocumentLabels`, setDocumentLabelsOp),
   post(`${D3_VAULT}/shareDocument`, shareDocumentOp),
   post(`${D3_VAULT}/revokeShare`, revokeShareOp),
+  get(`${D3_OCR}/getOcrText`, getOcrTextOp),
+  get(`${D3_OCR}/getOcrStatus`, getOcrStatusOp),
+  get(`${D3_OCR}/listLowConfidenceOcr`, listLowConfidenceOcrOp),
+  post(`${D3_OCR}/reprocessOcr`, reprocessOcrOp, { redactReplay: true }),
+  post(`${D3_OCR}/reviewOcr`, reviewOcrOp, { redactReplay: true }),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),
@@ -288,6 +305,8 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_CONTRACT_REVIEWS}/exportRiskReport`, exportRiskReportOp),
   get(`${D4_CONTRACT_REVIEWS}/getContractReview`, getContractReviewOp),
   get(`${D4_CONTRACT_REVIEWS}/listContractReviews`, listContractReviewsOp),
+  post(`${D4_GHOSTWRITER}/generateDraft`, generateDraftOp, { redactReplay: true }),
+  get(`${D4_GHOSTWRITER}/listSourceMaterial`, listSourceMaterialOp),
   get(`${D4_AGREEMENTS}/listAgreementTypes`, listAgreementTypesOp),
   post(`${D4_AGREEMENTS}/captureBrief`, captureBriefOp),
   get(`${D4_AGREEMENTS}/getBrief`, getBriefOp),

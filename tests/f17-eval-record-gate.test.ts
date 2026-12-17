@@ -103,11 +103,11 @@ describe("audit F17: the committee-brain evaluation record gate (spec ruling 5)"
 
   it("fails on an unrecorded registry version, and passes once recorded", () => {
     const root = tree()
-    edit(root, "platform/p1/systemPolicy.ts", 'SYSTEM_POLICY_VERSION = "f17.1"', 'SYSTEM_POLICY_VERSION = "f17.2"')
+    edit(root, "platform/p1/systemPolicy.ts", 'SYSTEM_POLICY_VERSION = "f17.2"', 'SYSTEM_POLICY_VERSION = "f17.3"')
     const failed = gate(root)
     expect(failed.code).toBe(1)
     expect(failed.out).toContain("policy")
-    writeRecord(root, { ...record(root), policy: { policyId: "committee-brain", version: "f17.2" } })
+    writeRecord(root, { ...record(root), policy: { policyId: "committee-brain", version: "f17.3" } })
     expect(gate(root).code).toBe(0)
   })
 
@@ -213,7 +213,7 @@ describe("audit F17: the committee-brain evaluation record gate (spec ruling 5)"
 
   it.each([
     ["the routing is not a literal it can read", "functions/src/p1/costTable.ts", /Object\.freeze\(\{ committee: "[^"]+" \}\)/, "Object.freeze(buildRouting())"],
-    ["the registry version is computed", "platform/p1/systemPolicy.ts", 'SYSTEM_POLICY_VERSION = "f17.1"', "SYSTEM_POLICY_VERSION = currentVersion()"],
+    ["the registry version is computed", "platform/p1/systemPolicy.ts", 'SYSTEM_POLICY_VERSION = "f17.2"', "SYSTEM_POLICY_VERSION = currentVersion()"],
   ])("fails closed when %s", (_label, file, from, to) => {
     const root = tree()
     edit(root, file, from, to)
@@ -293,7 +293,7 @@ describe("audit F17 re-audit L3: the evaluation record gate's remaining holes", 
   it.each([
     ["the grounding rules, a line comment", GR, RULES_DECL, `// ${RULES_DECL}\nexport const GROUNDING_RULES_VERSION = "f17.99"`],
     ["the grounding rules, a block comment", GR, RULES_DECL, `/*\n${RULES_DECL}\n*/\nexport const GROUNDING_RULES_VERSION = "f17.99"`],
-    ["the registry version, a line comment", SP, 'export const SYSTEM_POLICY_VERSION = "f17.1"', '// export const SYSTEM_POLICY_VERSION = "f17.1"\nexport const SYSTEM_POLICY_VERSION = "f17.9"'],
+    ["the registry version, a line comment", SP, 'export const SYSTEM_POLICY_VERSION = "f17.2"', '// export const SYSTEM_POLICY_VERSION = "f17.2"\nexport const SYSTEM_POLICY_VERSION = "f17.9"'],
     ["the routing, a line comment", CT, ROUTING, `// ${ROUTING}\n${CHANGED_ROUTING}`],
     ["the routing, a block comment", CT, ROUTING, `/* ${ROUTING} */\n${CHANGED_ROUTING}`],
   ])("fails a changed value hidden behind a commented-out declaration: %s", (_label, file, from, to) => {

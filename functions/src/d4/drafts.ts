@@ -68,6 +68,8 @@ export type DraftView = {
   locked: boolean
   masterVersion: null
   gateResult: GateSummary | null
+  origin?: "ai"
+  requiresHumanReview?: true
   approvedBy?: string
   /** The draft author recorded when the approval was stored. */
   approvalAuthorId?: string
@@ -123,6 +125,8 @@ export function draftView(draftId: string, d: DocumentData): DraftView {
     createdBy: d.createdBy,
     createdAt: iso(d.createdAt),
     updatedAt: iso(d.updatedAt),
+    ...(d.origin === "ai" ? { origin: "ai" as const } : {}),
+    ...(d.requiresHumanReview === true ? { requiresHumanReview: true as const } : {}),
   }
 }
 
@@ -322,7 +326,7 @@ function strictest(labels: Classification[]): Classification {
  * label (monotonic, L17.3 #20), and the caller's clearance must reach that result (403 `clearance`). Returns the draft's
  * classification.
  */
-function classifyForMatter(
+export function classifyForMatter(
   caller: Caller,
   matter: DocumentData,
   documentTypeId: string,
@@ -462,14 +466,16 @@ export async function storeVersion(
   audit: CallAudit,
   ref: DocumentReference,
   baseVersion: number,
-  kind: "save" | "restore",
+  kind: "save" | "restore" | "generate",
   resolve: (tx: Transaction) => Promise<{ title: string; body: string; restoredFrom?: number; classification?: Classification }>,
   /**
    * Runs inside the version transaction after the permission re-check and before the lock check.
    * Absent for a save and a formal restore, so those paths are unchanged. The autosave restore uses it
    * to refuse an approved draft.
    */
-  guard?: (draft: DocumentData) => void
+  guard?: (draft: DocumentData) => void,
+  /** Ghost Writer: extra version fields. Absent on save and restore. */
+  fields?: { origin?: "ai"; requiresHumanReview?: true; provenance?: unknown }
 ): Promise<SavedDraft> {
   const draftId = ref.id
   let out: SavedDraft
@@ -514,12 +520,31 @@ export async function storeVersion(
           classification,
           kind,
           ...(next.restoredFrom !== undefined ? { restoredFrom: next.restoredFrom } : {}),
+          ...(fields?.origin === "ai" ? { origin: "ai", requiresHumanReview: true, provenance: fields.provenance ?? null } : {}),
           createdBy: caller.uid,
           createdAt: stamp,
         })
-        const update = { title: next.title, classification, currentVersion: version, currentBodySha256: bodySha256, gateResult: null, updatedAt: stamp }
+        const update = {
+          title: next.title,
+          classification,
+          currentVersion: version,
+          currentBodySha256: bodySha256,
+          gateResult: null,
+          updatedAt: stamp,
+          ...(fields?.origin === "ai" ? { origin: "ai", requiresHumanReview: true } : {}),
+        }
         tx.update(ref, update)
         stageDraftEvent(tx, "draft.autosaved", "autosaved", draftId, version, { ...(draft as { firmId: string; matterId: string; documentTypeId: string }), classification }, null)
+        if (kind === "generate") {
+          tx.create(adminDb().collection("events").doc(`${draftId}_${version}_generated`), {
+            name: "draft.generated",
+            firmId: caller.firmId,
+            payload: { draftId, matterId: draft.matterId, documentTypeId: draft.documentTypeId, version, neverAutoFiled: true },
+            classification,
+            occurredAt: FieldValue.serverTimestamp(),
+            idempotencyKey: `${draftId}:${version}:generated`,
+          })
+        }
         return { saved: true, draft: draftView(draftId, { ...draft, ...update }) }
       },
       { maxAttempts: CHANGE_TX_ATTEMPTS }
@@ -555,7 +580,12 @@ export const saveDraftVersionOp: FirmOperation<SavedDraft> = {
     const { ref, draft } = await loadDraftForCaller(caller, draftId, "draft.edit")
     refuseStaleEdit(draft, baseVersion)
     const text = checkedText(title, body)
-    return storeVersion(caller, audit, ref, baseVersion, "save", async () => text)
+    const prior = (await versions().doc(versionId(draftId, baseVersion)).get()).data()
+    const fields =
+      prior?.origin === "ai"
+        ? { origin: "ai" as const, requiresHumanReview: true as const, provenance: prior.provenance }
+        : undefined
+    return storeVersion(caller, audit, ref, baseVersion, "save", async () => text, undefined, fields)
   },
 }
 
@@ -617,6 +647,7 @@ export type DraftRead = DraftView & {
   contentEditedBy: string
   /** Author and editors in this version's lineage. The signed-in partner is one of them when a second partner must approve. */
   contentContributorIds: string[]
+  provenance?: unknown
 }
 
 /**
@@ -653,6 +684,8 @@ export const getDraftOp: FirmOperation<DraftRead> = {
       contentEditedBy,
       contentContributorIds,
       ...(reviewChecklist ? { reviewChecklist } : {}),
+      ...(row.origin === "ai" ? { origin: "ai" as const, requiresHumanReview: true as const } : {}),
+      ...(row.provenance !== undefined ? { provenance: row.provenance } : {}),
     }
   },
 }
