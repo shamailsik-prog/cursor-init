@@ -174,6 +174,8 @@ describe("route table", () => {
         "GET /api/d4/templates/listTemplates general",
         "GET /api/d4/templates/getTemplate general",
         "POST /api/d4/templates/applyTemplate general",
+        "POST /api/d4/ghostwriter/generateDraft general",
+        "GET /api/d4/ghostwriter/listSourceMaterial general",
         "GET /api/d6/court-presence/getAttendanceReport general",
         "GET /api/d6/court-presence/getCoverageStats general",
         "GET /api/d6/court-presence/getVisitReport general",

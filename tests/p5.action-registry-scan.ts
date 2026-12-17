@@ -102,17 +102,17 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["draft.read", "draft.edit"],
     note: "loadContractForCaller forwards action. Sources: insertClauseOp and applyTemplateOp draft.edit; getContractOp and exportContractOp draft.read.",
   },
-  "functions/src/d4/drafts.ts:157": {
+  "functions/src/d4/drafts.ts:161": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
-    note: "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:196 (loadDraftForCaller's action), :361 draft.create, :701 draft.read.",
+    note: "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:200 (loadDraftForCaller's action), :365 draft.create, :705 draft.read; ghostWriter/ops.ts listSourceMaterial draft.read and generateDraft draft.create.",
   },
-  "functions/src/d4/drafts.ts:176": {
+  "functions/src/d4/drafts.ts:180": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
-    note: "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:376 draft.create, :483 draft.edit; gateOps.ts:531 (rereadDraft's action), :856 draft.override.",
+    note: "requireStillPermitted calls decide() with action: DraftAction. Sources: drafts.ts:380 draft.create, :489 draft.edit; gateOps.ts:531 (rereadDraft's action), :856 draft.override; ghostWriter writeNewGeneratedDraft draft.create.",
   },
-  "functions/src/d4/drafts.ts:196": {
+  "functions/src/d4/drafts.ts:200": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
-    note: "loadDraftForCaller forwards `action`. Sources: drafts.ts:555 and :579 draft.edit, :639 and :763 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :985 draft.approve.",
+    note: "loadDraftForCaller forwards `action`. Sources: drafts.ts:559 and :583 draft.edit, :665 and :767 draft.read; gateOps.ts:727 draft.gate, :782 draft.read, :843 draft.override, :985 draft.approve; ghostWriter generateDraft draft.edit.",
   },
   "functions/src/d4/gateOps.ts:531": {
     actions: ["draft.gate", "draft.approve"],

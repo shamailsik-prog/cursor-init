@@ -55,6 +55,7 @@ import {
   updateTemplateOp,
 } from "../d4/templatesEngine/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
+import { generateDraftOp, listSourceMaterialOp } from "../d4/ghostWriter/ops"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import {
   diffSectionVersionsOp,
@@ -109,6 +110,8 @@ const D4_INTELLIGENCE = "/api/d4/intelligence"
 const D4_CONTRACTS = "/api/d4/contracts"
 /** Module 30 Templates Engine. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_TEMPLATES = "/api/d4/templates"
+/** Module 12 Ghost Writer. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_GHOSTWRITER = "/api/d4/ghostwriter"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** Module 41 / L2.1 court presence and time-log. Outside /api/d1 so the pinned d1 route count stays put. */
@@ -231,6 +234,8 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_TEMPLATES}/listTemplates`, listTemplatesOp),
   get(`${D4_TEMPLATES}/getTemplate`, getTemplateOp),
   post(`${D4_TEMPLATES}/applyTemplate`, applyTemplateOp),
+  post(`${D4_GHOSTWRITER}/generateDraft`, generateDraftOp),
+  get(`${D4_GHOSTWRITER}/listSourceMaterial`, listSourceMaterialOp),
   // Audit F42: a partner requests a matter's deletion, a second partner approves it; holds stop it.
   post(`${PLATFORM_RETENTION}/requestMatterDeletion`, requestMatterDeletionOp),
   post(`${PLATFORM_RETENTION}/approveMatterDeletion`, approveMatterDeletionOp),

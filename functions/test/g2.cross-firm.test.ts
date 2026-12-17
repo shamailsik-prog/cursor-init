@@ -32,6 +32,7 @@ import * as doctypeOps from "../src/d4/doctypeOps"
 import * as gateOps from "../src/d4/gateOps"
 import * as contractOps from "../src/d4/contractMaker/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
+import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -193,6 +194,8 @@ const PROBES: Record<string, Probe> = {
   listTemplates: { data: () => ({}), target: false },
   getTemplate: { data: () => ({ templateId: "g2-probe-template" }), target: false },
   applyTemplate: { data: () => ({ contractId: "g2-probe-contract", templateId: "g2-probe-template", baseVersion: 1 }), target: false },
+  generateDraft: { data: (a) => ({ matterId: a.matterId, family: "memo" }), target: true },
+  listSourceMaterial: { data: (a) => ({ matterId: a.matterId }), target: true },
   // Audit F42: the retention routes, aimed at firm A's matter and its pending deletion request.
   requestMatterDeletion: { data: (a) => ({ matterId: a.matterId, reasonCode: "client_instruction" }), target: true },
   approveMatterDeletion: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },
@@ -261,7 +264,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, contractOps, templateOps, courtPresenceOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, contractOps, templateOps, ghostWriterOps, courtPresenceOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined

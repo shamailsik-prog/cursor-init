@@ -10,6 +10,7 @@ import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
 import { draftIdOf, judgeStep } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
+import { GenerateDraftForm } from "@/app/practice/generate-draft-form"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 const CLASSIFICATIONS = ["public", "internal", "confidential", "privileged", "privileged-restricted"]
@@ -68,6 +69,7 @@ function DraftsScreen() {
     <main className="flex flex-col gap-4">
       <MatterNav matterId={matterId} />
       <h1 className="font-heading text-2xl">Drafts</h1>
+      <GenerateDraftForm auth={auth} matterId={matterId} signedIn={signedIn} />
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
       {list && listJudged?.kind === "failure" ? (
