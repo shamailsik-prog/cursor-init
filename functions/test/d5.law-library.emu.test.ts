@@ -248,7 +248,7 @@ describeEmu("D5 law library (Module 34)", () => {
       res as never
     )
     expect(out.status).toBe(404)
-    expect(out.headers["cache-control"]).toBeUndefined()
+    expect(out.headers["cache-control"]).toBe("no-store")
   })
 
   it("browseLibrary rejects a cross-firm X-Firm-Id", async () => {

@@ -243,7 +243,7 @@ describe("router: request shape (before auth)", () => {
     const out = await send(router, { path: "/api/t/u/nope" })
     expect(out.status).toBe(404)
     expect(errorOf(out)).toBe("route_not_found")
-    expect(out.headers["cache-control"]).toBeUndefined()
+    expect(out.headers["cache-control"]).toBe("no-store")
   })
 
   it("known path, wrong method → 405 with Allow", async () => {
