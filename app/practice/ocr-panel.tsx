@@ -97,23 +97,36 @@ export function OcrPanel({
   }, [auth, matterId])
 
   const loadDocument = useCallback(async () => {
-    if (!documentId) {
-      setStatus(null)
-      setTextOpen(false)
-      return
-    }
+    if (!documentId) return
     const result = await getFunction(auth, "/api/d3/ocr/getOcrStatus", { documentId })
     setCall(result)
     setStatus(result.ok ? asOcr(result.body) : null)
   }, [auth, documentId])
 
   useEffect(() => {
-    void loadList()
-  }, [loadList])
+    let cancelled = false
+    void getFunction(auth, "/api/d3/ocr/listLowConfidenceOcr", { matterId }).then((listed) => {
+      if (cancelled) return
+      setCall(listed)
+      if (listed.ok) setItems(asItems(listed.body))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [auth, matterId])
 
   useEffect(() => {
-    void loadDocument()
-  }, [loadDocument])
+    if (!documentId) return
+    let cancelled = false
+    void getFunction(auth, "/api/d3/ocr/getOcrStatus", { documentId }).then((result) => {
+      if (cancelled) return
+      setCall(result)
+      setStatus(result.ok ? asOcr(result.body) : null)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [auth, documentId])
 
   async function viewText() {
     if (!documentId) return
@@ -147,14 +160,16 @@ export function OcrPanel({
     setBusy(false)
   }
 
+  const shown = status && status.documentId === documentId ? status : null
+
   return (
     <section className="flex flex-col gap-3" data-testid="ocr-panel">
       <h2 className="text-lg">OCR</h2>
       {documentId ? (
         <div className="flex flex-col gap-2">
           <p className="text-sm" data-testid="ocr-status">
-            Status {statusLine(status)}
-            {status?.unavailableReason ? ` — ${status.unavailableReason}` : ""}
+            Status {statusLine(shown)}
+            {shown?.unavailableReason ? ` — ${shown.unavailableReason}` : ""}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" disabled={busy} onClick={() => void viewText()}>
@@ -164,11 +179,11 @@ export function OcrPanel({
               Re-run OCR
             </Button>
           </div>
-          {textOpen ? (
+          {textOpen && shown ? (
             <pre className="max-h-64 overflow-auto border p-3 text-sm" data-testid="ocr-text">
-              {status?.unavailableReason && !status.text
-                ? status.unavailableReason
-                : (status?.text ?? "No extracted text stored for this version.")}
+              {shown.unavailableReason && !shown.text
+                ? shown.unavailableReason
+                : (shown.text ?? "No extracted text stored for this version.")}
             </pre>
           ) : null}
         </div>
