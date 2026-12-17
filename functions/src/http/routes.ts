@@ -279,7 +279,7 @@ export const ROUTES: readonly Route[] = [
   post(`${D5_RESEARCH}/saveResearchSession`, saveResearchSessionOp, { idempotency: "rebuild" }),
   post(`${D5_RESEARCH}/subscribeTopic`, subscribeTopicOp),
   post(`${D5_RESEARCH}/clarifyProposition`, clarifyPropositionOp),
-  post(`${D5_RESEARCH}/createResearchNote`, createResearchNoteOp, { idempotency: "rebuild" }),
+  post(`${D5_RESEARCH}/createResearchNote`, createResearchNoteOp),
   get(`${D5_RESEARCH}/getResearchNote`, getResearchNoteOp),
   get(`${D5_RESEARCH}/listResearchNotes`, listResearchNotesOp),
   get(`${D5_RESEARCH}/listResearchNoteVersions`, listResearchNoteVersionsOp),

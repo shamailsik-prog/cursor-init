@@ -116,12 +116,12 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     const firmId = uniq("firm")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
     const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
-    const partnerOut = await call(partner.token, firmId, "GET", "/api/d5/research/search", { q: "bail 497", k: 5 })
+    const partnerOut = await call(partner.token, firmId, "GET", "/api/d5/research/search", { q: "bail 497", k: "5" })
     expect(partnerOut.status).toBe(200)
     const partnerItems = (partnerOut.body as { items?: Array<{ corpusId: string; treatmentAlert: boolean }> }).items ?? []
     expect(partnerItems.some((row) => row.corpusId === PUBLIC_ID)).toBe(true)
     expect(partnerItems.some((row) => row.corpusId === SECRET_ID)).toBe(true)
-    const associateOut = await call(associate.token, firmId, "GET", "/api/d5/research/search", { q: "bail 497", k: 5 })
+    const associateOut = await call(associate.token, firmId, "GET", "/api/d5/research/search", { q: "bail 497", k: "5" })
     expect(associateOut.status).toBe(200)
     const associateItems = (associateOut.body as { items?: Array<{ corpusId: string }> }).items ?? []
     expect(associateItems.some((row) => row.corpusId === PUBLIC_ID)).toBe(true)
@@ -178,7 +178,7 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
       second.res as never
     )
     expect((second.out.body as { noteId?: string }).noteId).toBe(noteId)
-    const listed = await call(partner.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: 10 })
+    const listed = await call(partner.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: "10" })
     expect(listed.status).toBe(200)
     expect((listed.body as { items?: unknown[] }).items?.length).toBeGreaterThan(0)
   })
