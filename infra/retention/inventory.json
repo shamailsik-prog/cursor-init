@@ -57,6 +57,18 @@
       "deleter": "nobody on matter deletion (the trail of the deletion survives)",
       "acknowledgement": "deletion_acks/{requestId}_{storeKey} and the request's acked map: not_applicable (not keyed by matter) or retained"
     },
+    "court_presence_record": {
+      "classification": "client confidential: hearing appearance and visit rows of a matter (who appeared, bench, outcome). Deleted with the matter.",
+      "retentionClass": "court_presence_record",
+      "deleter": "retention saga (P2 retention.store.purge) after a two-partner approval",
+      "acknowledgement": "deletion_acks/{requestId}_{storeKey} and the request's acked map: purged, count and id hash"
+    },
+    "court_location_fix": {
+      "classification": "precise location fix at a court check-in or check-out. Kept for 90 days (COURT_LOCATION_RETENTION_DAYS) then deleted. The 90-day period is [REQUIRES VERIFICATION] and is not a cited limitation period.",
+      "retentionClass": "court_location_fix",
+      "deleter": "retention.apply after COURT_LOCATION_RETENTION_DAYS (90); the saga also purges a fix keyed to a deleted matter",
+      "acknowledgement": "deletion_acks/{requestId}_{storeKey} and the request's acked map: purged, count and id hash"
+    },
     "operational_ttl": {
       "classification": "operational keys and counters; an idempotency effect may hold a response body",
       "retentionClass": "operational_ttl",
@@ -122,6 +134,13 @@
     {"id": "firestore:contract_versions", "kind": "firestore", "name": "contract_versions", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:contracts", "kind": "firestore", "name": "contracts", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:counters", "kind": "firestore", "name": "counters", "profile": "operational_ttl", "key": {"kind": "none"}},
+    {"id": "firestore:court_appearances", "kind": "firestore", "name": "court_appearances", "profile": "court_presence_record", "key": {"kind": "field", "field": "matterId"}},
+    {"id": "firestore:court_attendance_locations", "kind": "firestore", "name": "court_attendance_locations", "profile": "court_location_fix", "key": {"kind": "field", "field": "matterId", "alsoContains": ["matterIds"]}, "ageField": {"field": "recordedAt", "type": "timestamp"}},
+    {"id": "firestore:court_attendance_logs", "kind": "firestore", "name": "court_attendance_logs", "profile": "audit_trail", "key": {"kind": "none"}},
+    {"id": "firestore:court_geofences", "kind": "firestore", "name": "court_geofences", "profile": "firm_governance", "key": {"kind": "none"}},
+    {"id": "firestore:court_open_visits", "kind": "firestore", "name": "court_open_visits", "profile": "firm_governance", "key": {"kind": "none"}},
+    {"id": "firestore:court_presence_events", "kind": "firestore", "name": "court_presence_events", "profile": "audit_trail", "key": {"kind": "none"}},
+    {"id": "firestore:court_visits", "kind": "firestore", "name": "court_visits", "profile": "court_presence_record", "key": {"kind": "field", "field": "matterId", "alsoContains": ["casesAttended"]}},
     {"id": "firestore:custody_events", "kind": "firestore", "name": "custody_events", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:deletion_acks", "kind": "firestore", "name": "deletion_acks", "profile": "audit_trail", "key": {"kind": "none"}},
     {"id": "firestore:deletion_external_requests", "kind": "firestore", "name": "deletion_external_requests", "profile": "audit_trail", "key": {"kind": "none"}},

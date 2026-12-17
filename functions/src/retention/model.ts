@@ -23,7 +23,21 @@ export const PREPARE_JOB_TYPE = "retention.matter.prepare"
 export const PURGE_JOB_TYPE = "retention.store.purge"
 
 /** `expired`: pending past the approval window, ended by the next call that finds it (a final status, like `refused`). */
-export type RequestStatus = "pending_approval" | "refused" | "expired" | "in_progress" | "completed"
+export type RequestStatus =
+  | "pending_approval"
+  | "refused"
+  | "expired"
+  | "in_progress"
+  | "completed"
+  | "held_pending_retention_ratification"
+
+/**
+ * The shipped policy is still proposed (`ratifiedBy` is null). A deletion requested under it is not a
+ * refusal and not an approval: it is held until the owner ratifies. The purge stays gated.
+ */
+export const HELD_PENDING_RETENTION_RATIFICATION = "held_pending_retention_ratification"
+export const HELD_PENDING_RETENTION_MESSAGE =
+  "Deletion is held until the owner ratifies the retention policy. No purge runs while the policy stays proposed."
 
 /** What a store's acknowledgement says happened to the matter's copies in it (spec R8). */
 export type AckOutcome = "purged" | "anonymised" | "retained" | "not_applicable" | "expiry" | "lock_pending" | "external_requested"

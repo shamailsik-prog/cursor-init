@@ -102,7 +102,18 @@ describe.skipIf(!EMULATORS)("F42: retention execution and the unacknowledged-del
   it("the shipped policy deletes nothing", async () => {
     const firmId = firmFor("f42ret")
     const ids = await seed(firmId, uniq("m"), uniq("held"))
+    const locId = uniq("loc")
+    await adminDb().collection("court_attendance_locations").doc(locId).set({
+      firmId,
+      matterId: uniq("m"),
+      matterIds: [uniq("m")],
+      recordedAt: Timestamp.fromMillis(Date.now() - 200 * DAY),
+      lat: 24.8,
+      lng: 67,
+      accuracyMeters: 5,
+    })
     expect(await runApply(firmId, "2026-10-24")).toBe("done")
+    expect(await exists("court_attendance_locations", locId)).toBe(true)
     for (const key of Object.keys(ids)) expect(await exists(COLLECTION_OF[key], ids[key]), key).toBe(true)
     const usage = (await adminDb().collection("ai_usage_logs").doc(ids.oldUsage).get()).data()
     expect(typeof usage?.matterId).toBe("string")
