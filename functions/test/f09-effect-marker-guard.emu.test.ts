@@ -388,7 +388,7 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
     expect(checkOperation(real.src, mutant, real.file).nonTransactionalWrites).toContain("run: ref.set")
   })
 
-  it("the only rerun POSTs are the identity heal routes and the nine F02 Next-authority routes", () => {
+  it("the only rerun POSTs are the identity heal routes, the nine F02 Next-authority routes, and Module 26 compareVersions", () => {
     const rerun = ROUTES.filter((r) => r.method !== "GET" && r.idempotency === "rerun").map((r) => `${r.method} ${r.path}`)
     expect(rerun.sort()).toEqual(
       [
@@ -403,6 +403,7 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
         "POST /api/d1/reporting",
         "POST /api/d2/court-ops",
         "POST /api/d2/ops-reporting",
+        "POST /api/d4/contract-reviews/compareVersions",
         "POST /api/d4/drafts",
         "POST /api/d4/filings",
         "POST /api/p5/tenancy",

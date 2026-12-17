@@ -1,8 +1,8 @@
 /**
  * Optional AI mapping hints. Every call that would leave the process is gated
- * by the P1 provider table and minimisation check. Tests clear provider keys.
- * This slice does not open a new P1 spend path: without a test seam the
- * deterministic rule map is used.
+ * by the P1 provider table and minimisation check. Tests clear provider keys
+ * via PROVIDER_KEY_ENV_NAMES. This slice does not open a new P1 spend path:
+ * without a test seam the deterministic rule map is used.
  */
 
 import { assertMinimised, providerAllowedFor } from "@/platform/p1/providerPolicy"
@@ -18,35 +18,6 @@ let testHints: MappingHint[] | null = null
 export function setReviewAiHintsForTests(hints: MappingHint[] | null): void {
   if (process.env.NODE_ENV === "production") throw new Error("setReviewAiHintsForTests is test-only")
   testHints = hints
-}
-
-export function clearReviewProviderKeysForTests(env: NodeJS.ProcessEnv = process.env): void {
-  if (process.env.NODE_ENV === "production") throw new Error("clearReviewProviderKeysForTests is test-only")
-  for (const name of [
-    "AI_GATEWAY_API_KEY",
-    "VERCEL_AI_GATEWAY_API_KEY",
-    "OPENAI_API_KEY",
-    "AZURE_API_KEY",
-    "AZURE_OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "GOOGLE_GENERATIVE_AI_API_KEY",
-    "GEMINI_API_KEY",
-    "GROQ_API_KEY",
-    "MISTRAL_API_KEY",
-    "COHERE_API_KEY",
-    "TOGETHER_AI_API_KEY",
-    "TOGETHER_API_KEY",
-    "PERPLEXITY_API_KEY",
-    "XAI_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "FIREWORKS_API_KEY",
-    "OPENROUTER_API_KEY",
-    "REPLICATE_API_TOKEN",
-    "ELEVENLABS_API_KEY",
-    "DEEPL_AUTH_KEY",
-  ]) {
-    delete env[name]
-  }
 }
 
 /**

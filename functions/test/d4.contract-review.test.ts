@@ -5,7 +5,7 @@ import { detectRiskFlags } from "../src/d4/contractReview/flags"
 import { buildMemorandum } from "../src/d4/contractReview/memorandum"
 import { segmentAndMap } from "../src/d4/contractReview/segment"
 import { REVIEW_VERIFICATION_LABEL } from "../src/d4/contractReview/types"
-import { applyHints, clearReviewProviderKeysForTests, optionalMappingHints } from "../src/d4/contractReview/aiFallback"
+import { applyHints, optionalMappingHints } from "../src/d4/contractReview/aiFallback"
 
 const RISKY = `THIS AGREEMENT is made BETWEEN Alpha (Pvt) Ltd AND Beta Traders.
 
@@ -26,7 +26,6 @@ The Company may terminate this Agreement immediately without cause and without n
 `
 
 function clearKeys(): void {
-  clearReviewProviderKeysForTests()
   for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
 }
 
