@@ -452,14 +452,14 @@ function ContractReviewScreen() {
                 {sideLines(compared.sourceDiff ?? [], "right")}
               </pre>
             </div>
-            <ul className="flex flex-col gap-1 text-sm" data-testid="compare-flag-changes">
+            <ul className="flex min-h-6 flex-col gap-1 text-sm" data-testid="compare-flag-changes">
               {(compared.flagChanges ?? []).map((row, index) => (
                 <li key={`${row.kind}-${row.change}-${index}`}>
                   {row.change} {row.kind}: {row.excerpt}
                 </li>
               ))}
             </ul>
-            <ul className="flex flex-col gap-1 text-sm" data-testid="compare-clause-map-changes">
+            <ul className="flex min-h-6 flex-col gap-1 text-sm" data-testid="compare-clause-map-changes">
               {(compared.clauseMapChanges ?? []).map((row, index) => (
                 <li key={`${row.clauseTypeId}-${row.change}-${index}`}>
                   {row.change} {row.clauseTypeId}: {row.leftHeading ?? "—"} → {row.rightHeading ?? "—"}

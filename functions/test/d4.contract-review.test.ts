@@ -197,6 +197,31 @@ describe("Module 26 risk flags", () => {
   })
 })
 
+describe("Module 26 clause map compare", () => {
+  it("the lawyer-journey compare pair reports a removed non_compete mapping", () => {
+    const left = segmentAndMap(
+      "1. Indemnity\nThe Consultant shall indemnify the Company against all losses without limit.\n2. Term\nThis Agreement shall automatically renew for successive one-year terms.\n3. Non-compete\nThe Consultant shall not compete worldwide and in perpetuity."
+    )
+    const right = segmentAndMap(
+      "1. Indemnity\nEach Party shall indemnify the other against third-party claims.\n2. Term\nThis Agreement continues until 31 December 2027."
+    )
+    const leftTypes = new Map(left.map((c) => [c.clauseTypeId, c]))
+    const rightTypes = new Map(right.map((c) => [c.clauseTypeId, c]))
+    const changes: Array<{ clauseTypeId: string | null; change: string }> = []
+    for (const [id, clause] of leftTypes) {
+      const other = rightTypes.get(id)
+      if (!other) changes.push({ clauseTypeId: id, change: "removed" })
+      else if (other.heading !== clause.heading) changes.push({ clauseTypeId: id, change: "heading_changed" })
+    }
+    for (const [id] of rightTypes) {
+      if (!leftTypes.has(id)) changes.push({ clauseTypeId: id, change: "added" })
+    }
+    expect(left.map((c) => c.clauseTypeId)).toContain("non_compete")
+    expect(right.map((c) => c.clauseTypeId)).not.toContain("non_compete")
+    expect(changes.some((row) => row.clauseTypeId === "non_compete" && row.change === "removed")).toBe(true)
+  })
+})
+
 describe("Module 26 redline diff", () => {
   it("renders a unified diff of current text against a firm template", () => {
     const hunks = unifiedDiff("The Consultant shall indemnify the Company.", "Each Party shall indemnify the other.")

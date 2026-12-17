@@ -509,7 +509,7 @@ test("lawyer journey: contract review compares two versions side by side", async
   )
   await page.getByLabel("Title").fill("Left instrument")
   await page.getByLabel("Instrument text").fill(
-    "1. Indemnity\nThe Consultant shall indemnify the Company against all losses without limit.\n2. Term\nThis Agreement shall automatically renew for successive one-year terms."
+    "1. Indemnity\nThe Consultant shall indemnify the Company against all losses without limit.\n2. Term\nThis Agreement shall automatically renew for successive one-year terms.\n3. Non-compete\nThe Consultant shall not compete worldwide and in perpetuity."
   )
   const firstCreated = page.waitForResponse(
     (res) => res.url().includes("/api/d4/contract-reviews/reviewContract") && res.request().method() === "POST"
@@ -544,14 +544,19 @@ test("lawyer journey: contract review compares two versions side by side", async
   await page.getByRole("button", { name: "Compare versions" }).click()
   const compareRes = await compared
   expect(compareRes.status()).toBe(200)
-  const diff = (await compareRes.json()) as { flagChanges?: Array<{ kind?: string; change?: string }>; sourceDiff?: unknown[] }
+  const diff = (await compareRes.json()) as {
+    flagChanges?: Array<{ kind?: string; change?: string }>
+    clauseMapChanges?: Array<{ clauseTypeId?: string | null; change?: string }>
+    sourceDiff?: unknown[]
+  }
   expect((diff.sourceDiff ?? []).length).toBeGreaterThan(0)
   expect((diff.flagChanges ?? []).some((row) => row.kind === "auto_renewal" && row.change === "removed")).toBe(true)
+  expect((diff.clauseMapChanges ?? []).some((row) => row.clauseTypeId === "non_compete" && row.change === "removed")).toBe(true)
   await expect(page.getByTestId("review-compare")).toBeVisible()
   await expect(page.getByTestId("compare-left")).toBeVisible()
   await expect(page.getByTestId("compare-right")).toBeVisible()
   await expect(page.getByTestId("compare-flag-changes")).toContainText("auto_renewal")
-  await expect(page.getByTestId("compare-clause-map-changes")).toBeVisible()
+  await expect(page.getByTestId("compare-clause-map-changes")).toContainText("non_compete")
   await expect(page.getByTestId("outcome-compareVersions")).toHaveAttribute("data-outcome", "recorded")
 })
 
