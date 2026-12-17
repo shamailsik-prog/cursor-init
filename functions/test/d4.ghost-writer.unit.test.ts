@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { DRAFT_FAMILIES, getDraftFamily, familySummaries } from "../src/d4/ghostWriter/families"
-import { markUngrounded } from "../src/d4/ghostWriter/ground"
+import { markUngrounded, originalCitationSpan } from "../src/d4/ghostWriter/ground"
 import { parseCitationPins, parseIdList, sourceClassificationCeiling } from "../src/d4/ghostWriter/sources"
 import { providerPrompt, renderFallback } from "../src/d4/ghostWriter/templates"
 import { HUMAN_REVIEW_BANNER, REQUIRES_VERIFICATION, type GenerationSources } from "../src/d4/ghostWriter/types"
@@ -85,6 +85,14 @@ describe("Ghost Writer grounding", () => {
     expect(marked.body).toContain("Section 151")
     expect(marked.body).toContain(`section 499 ${REQUIRES_VERIFICATION}`)
     expect(marked.body).not.toContain(`PLD 2099 SC 1 ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("marks the original dotted span, not only the canonical form", () => {
+    const body = "Counsel relies on P.L.D. 2099 SC 99 at the hearing."
+    expect(originalCitationSpan(body, "PLD 2099 SC 99")).toBe("P.L.D. 2099 SC 99")
+    const marked = markUngrounded(body, empty)
+    expect(marked.body).toContain(`P.L.D. 2099 SC 99 ${REQUIRES_VERIFICATION}`)
+    expect(marked.body).not.toContain("PLD 2099 SC 99")
   })
 })
 

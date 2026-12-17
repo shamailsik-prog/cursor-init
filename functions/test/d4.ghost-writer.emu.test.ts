@@ -205,6 +205,29 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
     expect(result.body).toContain(`Section 499 ${REQUIRES_VERIFICATION}`)
   })
 
+  it("empty document and statute selections send nothing; listSourceMaterial still discovers them", async () => {
+    const f = await newFirm()
+    const docId = uniq("doc")
+    const pinId = await pinStatute(f)
+    await adminDb().collection("documents").doc(docId).set({
+      firmId: f.firmId,
+      matterId: f.matterId,
+      classification: "internal",
+      createdAt: Timestamp.now(),
+    })
+    await adminDb().collection("document_vault_meta").doc(docId).set({
+      firmId: f.firmId,
+      title: "Demand letter 2099",
+      filename: "demand.pdf",
+    })
+    const listed = await send(listApi, f, f.P, { matterId: f.matterId })
+    expect(listed.documents.map((row) => row.documentId)).toContain(docId)
+    expect(listed.statutePins.map((row) => row.pinId)).toContain(pinId)
+    const generated = await send(generateApi, f, f.P, { matterId: f.matterId, family: "memo" })
+    expect(generated.provenance.sources.vaultDocumentIds).toEqual([])
+    expect(generated.provenance.sources.statutePinIds).toEqual([])
+  })
+
   it("restricted vault material is refused without clearance and never sent when omitted", async () => {
     const f = await newFirm()
     const low = await mintIdToken(claims(f.firmId, "associate", "internal"))
@@ -226,6 +249,45 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
     expectErr(denied, 403, "clearance")
     const ok = await send(generateApi, f, { uid: low.uid, token: low.token }, { matterId: f.matterId, family: "memo" })
     expect(ok.provenance.sources.vaultDocumentIds).not.toContain(secretId)
+
+    await adminDb().collection("document_vault_meta").doc(secretId).set({
+      firmId: f.firmId,
+      title: "Privileged note 2099",
+      filename: "note.pdf",
+    })
+    const raised = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      documentIds: [secretId],
+    })
+    expect(raised.provenance.sources.vaultDocumentIds).toContain(secretId)
+    const stored = (await adminDb().collection("drafts").doc(raised.draft.draftId).get()).data()
+    expect(stored?.classification).toBe("privileged-restricted")
+    const hidden = await apiErrorOf(send(getApi, f, { uid: low.uid, token: low.token }, { draftId: raised.draft.draftId }))
+    expect(hidden.status).toBeGreaterThanOrEqual(400)
+  })
+
+  it("a privileged requested label is applied before the provider is contacted", async () => {
+    const f = await newFirm()
+    await firmConfigRef(f.firmId).set({ monthlyBudgetMicroUsd: 1_000_000_000 })
+    let contacted = false
+    setP1TransportForTests({
+      async send() {
+        contacted = true
+        return { text: "should not run", inputTokens: 1, outputTokens: 1 }
+      },
+    })
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      classification: "privileged-restricted",
+      factsText: "Privileged chronology 2099.",
+      citationPins: [PIN],
+    })
+    expect(contacted).toBe(false)
+    expect(result.provenance.mode).toBe("template")
+    const stored = (await adminDb().collection("drafts").doc(result.draft.draftId).get()).data()
+    expect(stored?.classification).toBe("privileged-restricted")
   })
 
   it("an intern is refused, and another firm cannot generate on this matter", async () => {

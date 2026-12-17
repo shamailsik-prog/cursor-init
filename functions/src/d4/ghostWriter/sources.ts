@@ -66,7 +66,13 @@ async function partiesOf(firmId: string, matterId: string): Promise<string[]> {
   return [...names]
 }
 
-async function statutePinsOf(caller: Caller, matterId: string, requested: string[]): Promise<StatutePinSource[]> {
+async function statutePinsOf(
+  caller: Caller,
+  matterId: string,
+  requested: string[],
+  discover: boolean
+): Promise<StatutePinSource[]> {
+  if (requested.length === 0 && !discover) return []
   const snap = await adminDb().collection(STATUTE_PINS).where("firmId", "==", caller.firmId).where("matterId", "==", matterId).get()
   const allow = requested.length === 0 ? null : new Set(requested)
   const out: StatutePinSource[] = []
@@ -99,7 +105,8 @@ async function statutePinsOf(caller: Caller, matterId: string, requested: string
   return out
 }
 
-async function vaultOf(caller: Caller, matterId: string, requested: string[]): Promise<VaultSource[]> {
+async function vaultOf(caller: Caller, matterId: string, requested: string[], discover: boolean): Promise<VaultSource[]> {
+  if (requested.length === 0 && !discover) return []
   const q = adminDb().collection("documents").where("firmId", "==", caller.firmId).where("matterId", "==", matterId).orderBy(FieldPath.documentId()).limit(MAX_VAULT + 1)
   const snap = await q.get()
   const allow = requested.length === 0 ? null : new Set(requested)
@@ -137,12 +144,20 @@ export async function loadSources(
   caller: Caller,
   matter: DocumentData,
   matterId: string,
-  opts: { includeFacts: boolean; factsExtra: string; documentIds: string[]; statutePinIds: string[]; citationPins: CitationPin[] }
+  opts: {
+    includeFacts: boolean
+    factsExtra: string
+    documentIds: string[]
+    statutePinIds: string[]
+    citationPins: CitationPin[]
+    /** Discovery lists every accessible row. Generation treats an empty id list as selecting none. */
+    discover: boolean
+  }
 ): Promise<GenerationSources> {
   const [parties, statutePins, vault] = await Promise.all([
     partiesOf(caller.firmId, matterId),
-    statutePinsOf(caller, matterId, opts.statutePinIds),
-    vaultOf(caller, matterId, opts.documentIds),
+    statutePinsOf(caller, matterId, opts.statutePinIds, opts.discover),
+    vaultOf(caller, matterId, opts.documentIds, opts.discover),
   ])
   const factsTitle = opts.includeFacts && typeof matter.title === "string" ? matter.title : ""
   const extra = opts.factsExtra.trim().slice(0, MAX_EXCERPT)

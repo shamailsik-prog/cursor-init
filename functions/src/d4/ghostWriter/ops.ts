@@ -8,7 +8,7 @@
  * is used.
  */
 
-import { FieldValue, Timestamp } from "firebase-admin/firestore"
+import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore"
 import { providerAllowedFor } from "@/platform/p1/providerPolicy"
 import type { Classification } from "@/platform/p1/types"
 import { callP1 } from "@/functions/src/p1/gateway"
@@ -45,10 +45,23 @@ const matters = () => adminDb().collection("matters")
 
 const bad = (code: string) => new HttpError(400, code)
 const notFound = () => new HttpError(404, "not_found")
-const FREE_TEXT_FLOOR: Classification = "internal"
 
 function strictest(labels: Classification[]): Classification {
   return labels.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a))
+}
+
+/** Strictest of the matter, selected vault rows, and the caller's requested label. Applied before any provider call. */
+function generationLabel(
+  caller: Caller,
+  matter: DocumentData,
+  documentTypeId: string,
+  sources: GenerationSources,
+  requested: Classification | undefined
+): Classification {
+  if (!isKnownClassification(matter.classification)) throw new HttpError(403, "clearance")
+  const ceiling = sourceClassificationCeiling(matter.classification, sources)
+  const floor = requested === undefined ? ceiling : strictest([ceiling, requested])
+  return classifyForMatter(caller, matter, documentTypeId, floor)
 }
 
 function parseFamily(value: unknown): DraftFamilyId {
@@ -149,6 +162,7 @@ export const listSourceMaterialOp: FirmOperation<{
       documentIds: [],
       statutePinIds: [],
       citationPins: [],
+      discover: true,
     })
     await audit.allow()
     return {
@@ -297,10 +311,9 @@ export const generateDraftOp: FirmOperation<GenerateDraftResult> = {
         documentIds,
         statutePinIds,
         citationPins,
+        discover: false,
       })
-      const ceiling = sourceClassificationCeiling(matter.classification as Classification, sources)
-      const requested = classification === undefined ? ceiling : strictest([ceiling, FREE_TEXT_FLOOR, classification])
-      if (rankOf(caller.clearanceLevel) < rankOf(requested)) throw new HttpError(403, "clearance")
+      const requested = generationLabel(caller, matter, loaded.draft.documentTypeId as string, sources, classification)
       const composed = await composeBody(caller, matterIdOf, requested, familyId, sources)
       const marked = markUngrounded(composed.body, sources)
       const text = checkedText(composed.title, marked.body)
@@ -332,7 +345,7 @@ export const generateDraftOp: FirmOperation<GenerateDraftResult> = {
         loaded.ref,
         baseVersion,
         "generate",
-        async () => text,
+        async () => ({ ...text, classification: requested }),
         undefined,
         {
           origin: "ai",
@@ -364,15 +377,16 @@ export const generateDraftOp: FirmOperation<GenerateDraftResult> = {
       documentIds,
       statutePinIds,
       citationPins,
+      discover: false,
     })
-    const ceiling = sourceClassificationCeiling(isKnownClassification(matter.classification) ? matter.classification : "internal", sources)
-    const composed = await composeBody(caller, mid, ceiling, familyId, sources)
+    const requested = generationLabel(caller, matter, family.documentTypeId, sources, classification)
+    const composed = await composeBody(caller, mid, requested, familyId, sources)
     const marked = markUngrounded(composed.body, sources)
     return writeNewGeneratedDraft(caller, audit, {
       matterId: mid,
       familyId,
       documentTypeId: family.documentTypeId,
-      classification,
+      classification: requested,
       title: composed.title,
       body: marked.body,
       provenance: {

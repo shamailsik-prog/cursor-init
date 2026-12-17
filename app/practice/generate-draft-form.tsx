@@ -186,7 +186,7 @@ export function GenerateDraftForm({
         </label>
         {sources?.documents && sources.documents.length > 0 ? (
           <fieldset className="flex flex-col gap-1 text-sm">
-            <legend>Vault documents</legend>
+            <legend>Vault documents (only checked items are sent)</legend>
             {sources.documents.map((doc) => (
               <label key={doc.documentId} className="flex items-center gap-2">
                 <input
@@ -206,7 +206,7 @@ export function GenerateDraftForm({
         ) : null}
         {sources?.statutePins && sources.statutePins.length > 0 ? (
           <fieldset className="flex flex-col gap-1 text-sm">
-            <legend>Statute pins</legend>
+            <legend>Statute pins (only checked items are sent)</legend>
             {sources.statutePins.map((pin) => (
               <label key={pin.pinId} className="flex items-center gap-2">
                 <input

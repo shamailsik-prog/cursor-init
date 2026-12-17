@@ -5,13 +5,34 @@
  * is run on the marked text.
  */
 
-import { extractCitations, normaliseCitation } from "@/services/d4-2/citations"
+import { extractCitations, normaliseCitation, UNRECOGNISED_PREFIX } from "@/services/d4-2/citations"
 import { activeAuthorityStore } from "../authority"
 import { runGate } from "../gate"
 import type { GateStatus } from "../types"
 import { REQUIRES_VERIFICATION, type GenerationSources } from "./types"
 
 const SECTION_RE = /\b(?:section|s\.|sec\.)\s*([0-9]+[A-Za-z]*)\b/gi
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** Recover the original draft span for a canonical or UNRECOGNISED citation. */
+export function originalCitationSpan(body: string, raw: string): string | null {
+  if (raw !== "" && !raw.startsWith(UNRECOGNISED_PREFIX) && body.includes(raw)) return raw
+  const stripped = raw.startsWith(UNRECOGNISED_PREFIX) ? raw.slice(UNRECOGNISED_PREFIX.length).trim() : raw.trim()
+  if (stripped !== "" && body.includes(stripped)) return stripped
+  const canonical = normaliseCitation(stripped)
+  const key = canonical ?? stripped
+  if (key === "") return null
+  if (body.includes(key)) return key
+  const flex = key
+    .split(/\s+/u)
+    .map((token) => {
+      if (/^[0-9]+$/u.test(token)) return token
+      return [...token].map((ch) => `${escapeRe(ch)}[.\\s]{0,2}`).join("") + "\\.?"
+    })
+    .join("\\s+")
+  const hit = new RegExp(flex, "iu").exec(body)
+  return hit ? hit[0] : null
+}
 
 function pinKeys(sources: GenerationSources): Set<string> {
   const keys = new Set<string>()
@@ -42,11 +63,13 @@ export function markUngrounded(body: string, sources: GenerationSources): { body
   const marked: string[] = []
   const allowed = pinKeys(sources)
   for (const raw of extractCitations(body)) {
-    const canonical = normaliseCitation(raw.replace(/^UNRECOGNISED:\s*/u, ""))
-    const key = (canonical ?? raw).trim().toLowerCase()
+    const stripped = raw.startsWith(UNRECOGNISED_PREFIX) ? raw.slice(UNRECOGNISED_PREFIX.length).trim() : raw
+    const canonical = normaliseCitation(stripped)
+    const key = (canonical ?? stripped).trim().toLowerCase()
     if (allowed.has(key) || (canonical !== null && allowed.has(canonical.toLowerCase()))) continue
     marked.push(raw)
-    out = markOnce(out, raw)
+    const span = originalCitationSpan(out, raw)
+    if (span) out = markOnce(out, span)
   }
   const sections = sectionKeys(sources)
   out = out.replace(SECTION_RE, (full, num: string) => {
