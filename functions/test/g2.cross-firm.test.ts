@@ -269,7 +269,7 @@ const PROBES: Record<string, Probe> = {
   pinStatuteSection: { data: (a) => ({ matterId: a.matterId, sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: true },
   // Module 18: corpus reads are not firm-scoped (target false). searchStatutes shares a
   // path tail with the library route, so the research probe key is method + path.
-  "GET /api/d5/research/search": { data: () => ({ q: "bail 497", k: "5" }), target: false },
+  search: { data: () => ({ q: "bail 497", k: "5" }), target: false },
   "GET /api/d5/research/searchStatutes": { data: () => ({ act: "Synthetic Penal" }), target: false },
   saveResearchSession: { data: (a) => ({ query: "bail", mode: "cases", items: [], matterId: a.matterId }), target: true },
   subscribeTopic: { data: (a) => ({ topic: "bail updates", matterId: a.matterId }), target: true },
