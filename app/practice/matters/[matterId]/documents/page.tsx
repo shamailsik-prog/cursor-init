@@ -7,6 +7,7 @@ import { ApiOutcome } from "@/app/practice/api-outcome"
 import { postNext, type LawyerCall } from "@/app/practice/calls"
 import { documentIdOf } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
+import { OcrPanel } from "@/app/practice/ocr-panel"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 const CLASSIFICATIONS = ["public", "internal", "confidential", "privileged", "privileged-restricted"]
@@ -85,6 +86,7 @@ export default function DocumentsPage() {
           Document id <span data-testid="document-id">{documentId}</span>
         </p>
       ) : null}
+      {signedIn ? <OcrPanel auth={auth} matterId={matterId} documentId={documentId || undefined} /> : null}
     </main>
   )
 }
