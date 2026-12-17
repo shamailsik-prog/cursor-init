@@ -3,6 +3,7 @@ import { reprocessLegacyJobId } from "../src/d3/ocr/reprocess"
 import {
   OCR_UNAVAILABLE_REVIEW,
   ocrUnavailableReason,
+  publishedLawyerOcrText,
   summarizeLawyerOcr,
 } from "../src/d3/ocr/status"
 
@@ -118,6 +119,12 @@ describe("Module 8 lawyer OCR status", () => {
         reason: "provider_unsupported",
       })
     ).toBe(OCR_UNAVAILABLE_REVIEW)
+  })
+
+  it("drops stub byte fragments when the unavailable reason is set", () => {
+    expect(publishedLawyerOcrText(OCR_UNAVAILABLE_REVIEW, "IHDR\nIDAT")).toBe(null)
+    expect(publishedLawyerOcrText(OCR_UNAVAILABLE_REVIEW, "%PDF-1.4")).toBe(null)
+    expect(publishedLawyerOcrText(null, "Synthetic plaint 2099.")).toBe("Synthetic plaint 2099.")
   })
 })
 

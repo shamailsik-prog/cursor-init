@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const LAYER_FLAGS = ["CORE_ENABLED", "LEGACY_GOVERNANCE_CHAINS", "L17_2_ENABLED"]
 
 const D5_ROUTES = [
+  "GET /api/d5/library/browseLibrary general",
+  "GET /api/d5/library/getRelatedJudgments general",
+  "POST /api/d5/library/bookmarkAuthority general",
   "GET /api/d5/library/diffSectionVersions general",
   "GET /api/d5/library/getAmendments general",
   "GET /api/d5/library/getCitation general",

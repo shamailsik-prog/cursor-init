@@ -77,3 +77,8 @@ export function ocrUnavailableReason(opts: {
   if (textLike && opts.text.length > 0) return null
   return OCR_UNAVAILABLE_REVIEW
 }
+
+/** Lawyer-facing OCR text. Stub byte fragments stay off the wire when the scan is unavailable. */
+export function publishedLawyerOcrText(unavailableReason: string | null, storedText: string): string | null {
+  return unavailableReason ? null : storedText
+}

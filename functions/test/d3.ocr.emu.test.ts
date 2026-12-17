@@ -250,6 +250,101 @@ describe.skipIf(!EMULATORS)("Module 8 Auto-OCR lawyer routes (emulator)", () => 
     expect(empty.items).toEqual([])
   })
 
+  it("listLowConfidenceOcr omits blocked scans and reviewOcr still marks a listed item", async () => {
+    const listedSeed = await seed({ lowConfidence: true, mimeType: "image/png", ocrText: "IHDR\nIDAT" })
+    const blockedId = uniq("ocr-doc-blocked")
+    await adminDb().collection("documents").doc(blockedId).set({
+      id: blockedId,
+      firmId: listedSeed.firmId,
+      matterId: listedSeed.matterId,
+      contentHash: HASH,
+      sourceChannel: "web",
+      classification: "internal",
+      storagePath: `memory://${listedSeed.firmId}/${blockedId}`,
+      isImmutable: true,
+      byteSize: 1,
+      mimeType: "image/png",
+      objectVersion: 1,
+      uploadedBy: listedSeed.partner.uid,
+      objectBytesStatus: "available",
+    })
+    const blockedOcr = ocrTextId(listedSeed.firmId, blockedId, HASH)
+    await adminDb().collection("ocr_texts").doc(blockedOcr).set({
+      firmId: listedSeed.firmId,
+      documentId: blockedId,
+      matterId: listedSeed.matterId,
+      classification: "internal",
+      contentHash: HASH,
+      text: "",
+      truncated: false,
+      provider: "local-ocr-stub",
+      confidence: 0.2,
+      lowConfidence: true,
+      mimeType: "image/png",
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    })
+    await adminDb().collection("jobs").doc(uniq("ocr-job-blocked")).set({
+      jobType: "ocr",
+      firmId: listedSeed.firmId,
+      documentId: blockedId,
+      matterId: listedSeed.matterId,
+      classification: "internal",
+      idempotencyKey: `idem-${blockedId}`,
+      ocrStatus: "failed",
+      ocrFailureCode: "provider_unsupported",
+      ocrResultId: blockedOcr,
+    })
+    const noRowId = uniq("ocr-doc-blocked-norow")
+    await adminDb().collection("documents").doc(noRowId).set({
+      id: noRowId,
+      firmId: listedSeed.firmId,
+      matterId: listedSeed.matterId,
+      contentHash: HASH,
+      sourceChannel: "web",
+      classification: "internal",
+      storagePath: `memory://${listedSeed.firmId}/${noRowId}`,
+      isImmutable: true,
+      byteSize: 1,
+      mimeType: "image/png",
+      objectVersion: 1,
+      uploadedBy: listedSeed.partner.uid,
+      objectBytesStatus: "available",
+    })
+    await adminDb().collection("jobs").doc(uniq("ocr-job-norow")).set({
+      jobType: "ocr",
+      firmId: listedSeed.firmId,
+      documentId: noRowId,
+      matterId: listedSeed.matterId,
+      classification: "internal",
+      idempotencyKey: `idem-${noRowId}`,
+      ocrStatus: "failed",
+      ocrFailureCode: "provider_unsupported",
+      ocrResultId: null,
+    })
+    const listed = await listLow({
+      token: listedSeed.partner.token,
+      data: { firmId: listedSeed.firmId, matterId: listedSeed.matterId },
+    })
+    expect(listed.items.map((item) => item.documentId)).toEqual([listedSeed.documentId])
+    expect(listed.items.some((item) => item.documentId === blockedId || item.documentId === noRowId)).toBe(false)
+    const marked = await review({
+      token: listedSeed.partner.token,
+      data: { firmId: listedSeed.firmId, documentId: listed.items[0]!.documentId },
+    })
+    expect(marked.reviewed).toBe(true)
+    expect(marked.documentId).toBe(listedSeed.documentId)
+  })
+
+  it("getOcrText returns null text for image-only scans that need review, not stub fragments", async () => {
+    const s = await seed({ lowConfidence: true, mimeType: "image/png", ocrText: "IHDR\nIDAT" })
+    const body = await getText({ token: s.partner.token, data: { firmId: s.firmId, documentId: s.documentId } })
+    expect(body.unavailableReason).toBe(OCR_UNAVAILABLE_REVIEW)
+    expect(body.text).toBe(null)
+    expect(JSON.stringify(body)).not.toContain("IHDR")
+    expect(JSON.stringify(body)).not.toContain("IDAT")
+  })
+
   it("listLowConfidenceOcr skips an above-clearance OCR row and still returns the rest", async () => {
     const s = await seed({
       classification: "internal",

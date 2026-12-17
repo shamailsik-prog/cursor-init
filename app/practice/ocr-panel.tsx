@@ -181,7 +181,7 @@ export function OcrPanel({
           </div>
           {textOpen && shown ? (
             <pre className="max-h-64 overflow-auto border p-3 text-sm" data-testid="ocr-text">
-              {shown.unavailableReason && !shown.text
+              {shown.unavailableReason
                 ? shown.unavailableReason
                 : (shown.text ?? "No extracted text stored for this version.")}
             </pre>

@@ -16,7 +16,7 @@ import {
   requireOcrRole,
 } from "./access"
 import { createReprocessLegacyJob } from "./reprocess"
-import { ocrUnavailableReason, summarizeLawyerOcr, type LawyerOcrJobLike } from "./status"
+import { ocrUnavailableReason, publishedLawyerOcrText, summarizeLawyerOcr, type LawyerOcrJobLike } from "./status"
 
 const LIST_CAP = 100
 
@@ -123,7 +123,7 @@ async function publicOcr(callerFirm: string, documentId: string, contentHash: st
     documentId,
     ocrTextId: resultId,
     contentHash: row.contentHash || contentHash,
-    text: row.text,
+    text: publishedLawyerOcrText(unavailableReason, row.text),
     confidence: row.confidence,
     lowConfidence: row.lowConfidence,
     truncated: row.truncated,
@@ -220,7 +220,9 @@ export const listLowConfidenceOcrOp: FirmOperation<Record<string, unknown>> = {
         if (err instanceof HttpError && err.status === 404) continue
         throw err
       }
-      const flagged = view.lowConfidence === true || view.unavailableReason !== null || view.ocrStatus === "blocked"
+      if (view.ocrStatus === "blocked") continue
+      if (view.lowConfidence === null) continue
+      const flagged = view.lowConfidence === true || view.unavailableReason !== null
       if (!flagged) continue
       if (view.reviewed) continue
       items.push({
