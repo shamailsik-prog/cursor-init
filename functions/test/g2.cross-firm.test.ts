@@ -357,6 +357,9 @@ function opFor(route: { method: string; path: string; handler: Operation }): Ope
   if (route.method === "GET" && route.path === "/api/d5/research/search") {
     return researchOps.researchSearchOp
   }
+  if (route.method === "GET" && route.path === "/api/d5/research/searchStatutes") {
+    return researchOps.researchSearchStatutesOp
+  }
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${tail}Op`] as Operation | undefined
     if (op && typeof op === "object" && "run" in op) return op
