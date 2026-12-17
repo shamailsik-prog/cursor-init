@@ -2678,7 +2678,7 @@
     },
     {
       "file": "functions/src/d4/contractReview/ops.ts",
-      "line": 145,
+      "line": 150,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2690,7 +2690,7 @@
     },
     {
       "file": "functions/src/d4/contractReview/ops.ts",
-      "line": 177,
+      "line": 182,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2701,7 +2701,7 @@
     },
     {
       "file": "functions/src/d4/contractReview/ops.ts",
-      "line": 213,
+      "line": 219,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2712,7 +2712,7 @@
     },
     {
       "file": "functions/src/d4/contractReview/ops.ts",
-      "line": 294,
+      "line": 300,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",

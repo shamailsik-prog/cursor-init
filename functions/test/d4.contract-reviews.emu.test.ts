@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { adminDb } from "../src/admin"
 import { ocrTextId } from "../src/p1/ocrCall"
+import { buildDocx, exportBytes } from "../src/d4/contractMaker/exportBinary"
 import { REVIEW_VERIFICATION_LABEL } from "../src/d4/contractReview/types"
 import { ApiError, apiErrorOf, viaApi } from "./api"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
@@ -27,7 +28,7 @@ type TemplateView = { templateId: string }
 const reviewApi = viaApi<ReviewRead>("reviewContract")
 const getApi = viaApi<ReviewRead>("getContractReview")
 const listApi = viaApi<{ items: ReviewView[]; nextCursor: string | null }>("listContractReviews")
-const compareApi = viaApi<{ sourceDiff: unknown[]; flagChanges: unknown[] }>("compareVersions")
+const compareApi = viaApi<{ sourceDiff: unknown[]; flagChanges: Array<{ kind: string; change: string; excerpt: string }> }>("compareVersions")
 const exportApi = viaApi<{ filename: string; mediaType: string; bytesBase64: string; format: string }>("exportRiskReport")
 const createTemplateApi = viaApi<TemplateView>("createTemplate")
 const approveTemplateApi = viaApi<{ saved: boolean }>("approveTemplate")
@@ -229,5 +230,67 @@ describe.skipIf(!EMULATORS)("Module 26 contract review", () => {
     expectErr(await apiErrorOf(send(getApi, f, { uid: low.uid, token: low.token }, { reviewId: created.reviewId })), 404, "not_found")
     const listed = await send(listApi, f, { uid: low.uid, token: low.token }, { matterId: f.matterId })
     expect(listed.items.map((item) => item.reviewId)).not.toContain(created.reviewId)
+  })
+
+  it("reviews an uploaded DOCX and PDF through the existing upload path", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const docx = buildDocx("Instrument", RISKY)
+    const fromDocx = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Uploaded DOCX",
+      contractTypeId: "services_agreement",
+      sourceKind: "upload",
+      filename: "other-side.docx",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      bytesBase64: docx.toString("base64"),
+    })
+    expect(fromDocx.reviewId).toMatch(/^[A-Za-z0-9]{20}$/)
+    expect(fromDocx.flags.some((flag) => flag.kind === "one_sided_indemnity")).toBe(true)
+    expect(fromDocx.memorandumBody).toContain(REVIEW_VERIFICATION_LABEL)
+    const pdf = exportBytes("pdf", "Instrument", RISKY)
+    const fromPdf = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Uploaded PDF",
+      contractTypeId: "services_agreement",
+      sourceKind: "upload",
+      filename: "other-side.pdf",
+      mimeType: "application/pdf",
+      bytesBase64: pdf.bytes.toString("base64"),
+    })
+    expect(fromPdf.reviewId).toMatch(/^[A-Za-z0-9]{20}$/)
+    expect(fromPdf.memorandumBody).toContain("CONTRACT REVIEW MEMORANDUM")
+    expect(fromPdf.flags.length).toBeGreaterThan(0)
+  })
+
+  it("diffs two reviews and reports flag and source changes", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const left = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Left instrument",
+      contractTypeId: "services_agreement",
+      text: RISKY,
+    })
+    const right = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Right instrument",
+      contractTypeId: "services_agreement",
+      text: `THIS AGREEMENT is made BETWEEN Alpha (Pvt) Ltd AND Beta Traders.
+
+1. Indemnity
+Each Party shall indemnify the other against third-party claims arising from its own breach.
+
+2. Term
+This Agreement continues until 31 December 2027.
+
+3. Governing law
+This Agreement is governed by the laws of Pakistan. The courts of Karachi shall have exclusive jurisdiction.
+`,
+    })
+    const compared = await send(compareApi, f, f.P, { leftReviewId: left.reviewId, rightReviewId: right.reviewId })
+    expect(compared.sourceDiff.length).toBeGreaterThan(0)
+    expect(compared.flagChanges.some((row) => row.kind === "auto_renewal" && row.change === "removed")).toBe(true)
+    expect(compared.flagChanges.some((row) => row.kind === "one_sided_indemnity" && row.change === "removed")).toBe(true)
   })
 })
