@@ -38,9 +38,10 @@ Re-audit round (FAIL 7/10), spec section "Re-audit round":
   sent; one wall-clock deadline (``EXPORT_DEADLINE_SECONDS``) bounds the database reads and the
   response sends together (scraper.routers.export).
 * L5: the routers use only the public API below (``search_cases``, ``case_detail``,
-  ``list_statutes``, ``statute_detail``, ``export_is_truncated``, ``stream_export_cases``, the DTOs,
-  the parameter checks and the export gate). Statement builders, column tuples and the raw reader
-  are internal; ``tests/test_trust_policy.py`` enforces this.
+  ``case_by_citation``, ``case_assurance``, ``list_landmarks``, ``case_links``, ``list_statutes``,
+  ``statute_detail``, ``export_is_truncated``, ``stream_export_cases``, the DTOs, the parameter
+  checks and the export gate). Statement builders,
+  column tuples and the raw reader are internal; ``tests/test_trust_policy.py`` enforces this.
 """
 
 from __future__ import annotations
@@ -55,11 +56,11 @@ import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date
-from typing import AsyncIterator, Callable, Final, List, Optional, Sequence, Tuple
+from typing import AsyncIterator, Callable, Final, List, Literal, Optional, Sequence, Tuple
 
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import Select, and_, exists, or_, select, text
+from sqlalchemy import Select, and_, exists, func, literal, or_, select, text
 from sqlalchemy import exc as sa_exc
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,7 +68,50 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from scraper import database
 from scraper.config import settings
 from scraper.models import CaseLawMaster, ScraperSource, StatutesMaster
-from scraper.trust import REVIEW, TRUSTED
+from scraper.trust import PROMOTION_MIN_CONFIDENCE, REVIEW, TRUSTED
+
+# One match key for the exact lookup. Applied in SQL to the query and to the stored
+# citation, so a raw extracted string and the TypeScript canonical form compare equal.
+# Longer court phrases come first. Karachi and Sindh are one court, as in the
+# TypeScript normaliser (services/d4-2/citations.ts). The key is uppercase.
+_MATCH_COURTS: Final = (
+    ("SUPREME COURT OF PAKISTAN SC", "SC"),
+    ("SUPREME COURT OF PAKISTAN", "SC"),
+    ("SUPREME COURT", "SC"),
+    ("FEDERAL SHARIAT COURT", "FSC"),
+    ("AZAD JAMMU AND KASHMIR", "AJ&K"),
+    ("AZAD JAMMU & KASHMIR", "AJ&K"),
+    ("AZAD J&K", "AJ&K"),
+    ("AZAD J & K", "AJ&K"),
+    ("GILGIT-BALTISTAN", "GB"),
+    ("GILGIT BALTISTAN", "GB"),
+    ("BALOCHISTAN HIGH COURT", "QUETTA"),
+    ("PESHAWAR HIGH COURT", "PESHAWAR"),
+    ("ISLAMABAD HIGH COURT", "ISLAMABAD"),
+    ("LAHORE HIGH COURT", "LAHORE"),
+    ("SINDH HIGH COURT", "SINDH"),
+    ("BALOCHISTAN", "QUETTA"),
+    ("KARACHI", "SINDH"),
+    ("ISLAMABAD", "ISLAMABAD"),
+    ("ISL", "ISLAMABAD"),
+    ("PESHAWAR", "PESHAWAR"),
+    ("LAHORE", "LAHORE"),
+    ("QUETTA", "QUETTA"),
+    ("SINDH", "SINDH"),
+    ("PESH", "PESHAWAR"),
+    ("LAH", "LAHORE"),
+    ("KAR", "SINDH"),
+    ("BAL", "QUETTA"),
+    ("SHC", "SINDH"),
+    ("LHC", "LAHORE"),
+    ("PHC", "PESHAWAR"),
+    ("BHC", "QUETTA"),
+    ("IHC", "ISLAMABAD"),
+    ("FSC", "FSC"),
+    ("AJK", "AJ&K"),
+    ("GB", "GB"),
+    ("SC", "SC"),
+)
 
 # -- contract constants (ruling 10: the API's contract, not operator settings) ---------------------
 MAX_PAGE_SIZE: Final = 100
@@ -77,7 +121,10 @@ MIN_QUERY_CHARS: Final = 2
 MAX_QUERY_CHARS: Final = 200
 MAX_CURSOR_CHARS: Final = 128
 CASE_CURSOR: Final = "cl"
+LANDMARK_CURSOR: Final = "lm"
 STATUTE_CURSOR: Final = "st"
+CITING_CAP: Final = 20
+LINK_LIST_CAP: Final = 100
 LIKE_ESCAPE: Final = "\\"
 STATEMENT_TIMEOUT_SQLSTATE: Final = "57014"  # query_canceled
 
@@ -157,6 +204,29 @@ class CasePage(_PublicDTO):
     next_cursor: Optional[str]
 
 
+class CaseAssurance(_PublicDTO):
+    """How much trust the published text deserves. This is the only public DTO that
+    carries ``confidence_score``. Case detail stays free of it."""
+
+    confidence_score: float
+    source_trust: Literal["trusted", "review", "unknown"]
+    text_caution: Literal["none", "low_confidence", "review"]
+
+
+class CaseLinks(_PublicDTO):
+    """Cited authorities and statutes, and the published cases that cite this one.
+
+    ``cases_cited`` and ``statutes_cited`` are the strings stored on the row.
+    ``citing`` is a summary page, not the judgment text. ``citing_truncated`` is
+    true when more than ``CITING_CAP`` published cases cite it.
+    """
+
+    cases_cited: List[str]
+    statutes_cited: List[str]
+    citing: List[CaseSummary]
+    citing_truncated: bool
+
+
 class StatutePage(_PublicDTO):
     items: List[StatuteSummary]
     next_cursor: Optional[str]
@@ -205,6 +275,84 @@ def escape_like(value: str) -> str:
 
 def like_contains(value: str) -> str:
     return f"%{escape_like(value)}%"
+
+
+def citation_match_key(raw: str) -> str:
+    """The match key for one citation string. The SQL expression uses the same steps.
+
+    Whitespace is collapsed, dots are removed, and court aliases are folded.
+    ``2019 PLC(CS) 45`` and ``2019 PLC (C.S.) 45`` share a key. ``Karachi`` and
+    ``Sindh`` share a key. This does not call the extractor's normaliser.
+    """
+    if not isinstance(raw, str):
+        return ""
+    folded = re.sub(r"\s+", " ", raw.strip()).upper().replace(".", "")
+    for source, canonical in _MATCH_COURTS:
+        folded = re.sub(rf"\b{re.escape(source)}\b", canonical, folded)
+    folded = re.sub(r"\s*\(\s*", "(", folded)
+    folded = re.sub(r"\s*\)", ")", folded)
+    return re.sub(r"\s+", " ", folded).strip()
+
+
+def citation_match_expr(value):
+    """SQL for ``citation_match_key``. The subject may be the column or the bound query."""
+    expr = func.replace(func.upper(func.regexp_replace(func.btrim(value), r"\s+", " ", "g")), ".", "")
+    for source, canonical in _MATCH_COURTS:
+        expr = func.regexp_replace(expr, rf"\y{re.escape(source)}\y", canonical, "g")
+    expr = func.regexp_replace(expr, r"\s*\(\s*", "(", "g")
+    expr = func.regexp_replace(expr, r"\s*\)", ")", "g")
+    return func.btrim(func.regexp_replace(expr, r"\s+", " ", "g"))
+
+
+def exact_citation_or_422(raw: str) -> str:
+    """The citation text for an exact lookup, or 422. Not a LIKE search.
+
+    Whitespace is collapsed. Court and reporter folding happens in the SQL match
+    key, on this string and on the stored citation together. A value this
+    function refuses never becomes a query.
+    """
+    if not isinstance(raw, str):
+        raise HTTPException(status_code=422, detail="citation must be text")
+    if any(unicodedata.category(ch) == "Cc" for ch in raw):
+        raise HTTPException(status_code=422, detail="citation must contain no control characters")
+    citation = re.sub(r"\s+", " ", raw.strip())
+    if not MIN_QUERY_CHARS <= len(citation) <= MAX_QUERY_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"citation must be {MIN_QUERY_CHARS}-{MAX_QUERY_CHARS} characters after normalisation",
+        )
+    return citation
+
+
+def assurance_from_values(confidence: object, trust: object) -> CaseAssurance:
+    """The reading flag for one published row. Low confidence wins over a review source.
+    An unusable confidence or an unknown trust fails closed to low_confidence."""
+    usable = None
+    if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+        value = float(confidence)
+        if value == value and 0.0 <= value <= 1.0:  # NaN fails value == value
+            usable = value
+    source: Literal["trusted", "review", "unknown"]
+    if trust == TRUSTED:
+        source = "trusted"
+    elif trust == REVIEW:
+        source = "review"
+    else:
+        source = "unknown"
+    caution: Literal["none", "low_confidence", "review"]
+    if usable is None or usable < PROMOTION_MIN_CONFIDENCE:
+        caution = "low_confidence"
+    elif source == "review":
+        caution = "review"
+    elif source == "trusted":
+        caution = "none"
+    else:
+        caution = "low_confidence"
+    return CaseAssurance(
+        confidence_score=usable if usable is not None else 0.0,
+        source_trust=source,
+        text_caution=caution,
+    )
 
 
 def query_text_or_422(name: str, raw: str) -> str:
@@ -302,22 +450,47 @@ def include_repealed_param(
 
 
 # -- statements -----------------------------------------------------------------------------------------
-def search_cases_stmt(query_text: str, after: Optional[uuid.UUID], limit: int) -> Select:
+_PAGE_REPORTERS: Final = frozenset({"PLD", "SCMR", "CLC", "YLR"})
+
+
+def checked_reporter(raw: Optional[str]) -> Optional[str]:
+    """A page reporter, or None. Anything else is 422 and never reaches SQL."""
+    if raw is None:
+        return None
+    token = raw.strip().upper()
+    if token not in _PAGE_REPORTERS:
+        raise HTTPException(status_code=422, detail="reporter must be PLD, SCMR, CLC or YLR")
+    return token
+
+
+def _reporter_clause(reporter: str):
+    """PLD is a prefix. The other reporters are a spaced token. Applied before LIMIT.
+
+    Same shape as the research citation page, so a reporter page is not a walk
+    through rows the caller will discard.
+    """
+    if reporter == "PLD":
+        return CaseLawMaster.citation.like("PLD %")
+    return CaseLawMaster.citation.like(f"% {reporter} %")
+
+
+def search_cases_stmt(query_text: str, after: Optional[uuid.UUID], limit: int, reporter: Optional[str] = None) -> Select:
     """Published case-law summaries whose citation or title contains ``query_text`` literally, in id
-    order after ``after``; ``limit + 1`` rows so the caller can tell whether a next page exists."""
+    order after ``after``; ``limit + 1`` rows so the caller can tell whether a next page exists.
+
+    ``reporter``, when set, is part of the WHERE, before ORDER BY and LIMIT.
+    """
     pattern = like_contains(query_text)
-    stmt = (
-        select(*CASE_SUMMARY_COLUMNS)
-        .where(
-            published_case_law(),
-            or_(
-                CaseLawMaster.citation.ilike(pattern, escape=LIKE_ESCAPE),
-                CaseLawMaster.case_title.ilike(pattern, escape=LIKE_ESCAPE),
-            ),
-        )
-        .order_by(CaseLawMaster.id)
-        .limit(limit + 1)
-    )
+    clauses = [
+        published_case_law(),
+        or_(
+            CaseLawMaster.citation.ilike(pattern, escape=LIKE_ESCAPE),
+            CaseLawMaster.case_title.ilike(pattern, escape=LIKE_ESCAPE),
+        ),
+    ]
+    if reporter is not None:
+        clauses.append(_reporter_clause(reporter))
+    stmt = select(*CASE_SUMMARY_COLUMNS).where(*clauses).order_by(CaseLawMaster.id).limit(limit + 1)
     if after is not None:
         stmt = stmt.where(CaseLawMaster.id > after)
     return stmt
@@ -349,6 +522,107 @@ def list_statutes_stmt(
 
 def case_detail_stmt(case_id: uuid.UUID) -> Select:
     return select(*CASE_DETAIL_COLUMNS).where(CaseLawMaster.id == case_id, published_case_law())
+
+
+def case_by_citation_stmt(citation: str) -> Select:
+    """Published cases whose match key equals the query's match key. Not LIKE.
+
+    The same expression folds the stored citation and the bound query, so a raw
+    extracted string matches the canonical form. ``limit`` 2 so two rows are
+    visible and the caller can refuse to guess.
+    """
+    return (
+        select(*CASE_DETAIL_COLUMNS)
+        .where(published_case_law(), citation_match_expr(CaseLawMaster.citation) == citation_match_expr(literal(citation)))
+        .limit(2)
+    )
+
+
+def case_assurance_stmt(case_id: uuid.UUID) -> Select:
+    """Confidence and source trust for one published case. No judgment text and no embedding.
+
+    The trust predicate is the join, not ``published_case_law()``. That helper is an
+    EXISTS on the same source table, and SQLAlchemy then auto-correlates the outer
+    FROM away.
+    """
+    return (
+        select(CaseLawMaster.confidence_score, ScraperSource.trust_level)
+        .select_from(CaseLawMaster)
+        .join(ScraperSource, ScraperSource.source_name == CaseLawMaster.source_site)
+        .where(
+            CaseLawMaster.id == case_id,
+            CaseLawMaster.is_promoted.is_(True),
+            ScraperSource.trust_level.in_(CASE_LAW_PUBLISHED_TRUST),
+        )
+        .limit(1)
+    )
+
+
+def landmarks_stmt(query_text: Optional[str], after: Optional[uuid.UUID], limit: int, reporter: Optional[str] = None) -> Select:
+    """Published landmark summaries, optionally filtered by a literal in the citation or title.
+
+    ``reporter``, when set, is part of the WHERE, before ORDER BY and LIMIT.
+    """
+    stmt = select(*CASE_SUMMARY_COLUMNS).where(published_case_law(), CaseLawMaster.is_landmark.is_(True))
+    if reporter is not None:
+        stmt = stmt.where(_reporter_clause(reporter))
+    if query_text is not None:
+        pattern = like_contains(query_text)
+        stmt = stmt.where(
+            or_(
+                CaseLawMaster.citation.ilike(pattern, escape=LIKE_ESCAPE),
+                CaseLawMaster.case_title.ilike(pattern, escape=LIKE_ESCAPE),
+            )
+        )
+    if after is not None:
+        stmt = stmt.where(CaseLawMaster.id > after)
+    return stmt.order_by(CaseLawMaster.id).limit(limit + 1)
+
+
+CASE_LINK_COLUMNS: Final = (
+    CaseLawMaster.citation,
+    CaseLawMaster.cases_cited,
+    CaseLawMaster.citations_cited,
+    CaseLawMaster.statutes_cited,
+)
+
+
+def case_link_identity_stmt(case_id: uuid.UUID) -> Select:
+    """The citation and the stored cited-authority strings of one published case. No judgment text."""
+    return select(*CASE_LINK_COLUMNS).where(CaseLawMaster.id == case_id, published_case_law())
+
+
+def citing_stmt(citation: str) -> Select:
+    """Published summaries, other than this citation, that store it in cases_cited or citations_cited."""
+    return (
+        select(*CASE_SUMMARY_COLUMNS)
+        .where(
+            published_case_law(),
+            CaseLawMaster.citation.is_distinct_from(citation),
+            or_(
+                CaseLawMaster.cases_cited.contains([citation]),
+                CaseLawMaster.citations_cited.contains([citation]),
+            ),
+        )
+        .order_by(CaseLawMaster.id)
+        .limit(CITING_CAP + 1)
+    )
+
+
+def _link_strings(value: object, cap: int) -> tuple[list[str], bool]:
+    if not isinstance(value, list):
+        return [], False
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        label = item.strip()
+        if not label or len(label) > 500:
+            continue
+        out.append(label)
+        if len(out) >= cap:
+            return out, len(value) > cap
+    return out, False
 
 
 def statute_detail_stmt(statute_id: uuid.UUID) -> Select:
@@ -504,14 +778,81 @@ async def fetch_rows(stmt: Select, *, timeout_ms: int) -> list:
 
 
 # -- the routers' API (L5: routers use nothing else from this module) --------------------------------
-async def search_cases(query_text: str, after: Optional[uuid.UUID], limit: int, *, timeout_ms: int) -> CasePage:
-    rows = await fetch_rows(search_cases_stmt(query_text, after, limit), timeout_ms=timeout_ms)
+async def search_cases(
+    query_text: str,
+    after: Optional[uuid.UUID],
+    limit: int,
+    *,
+    timeout_ms: int,
+    reporter: Optional[str] = None,
+) -> CasePage:
+    rows = await fetch_rows(search_cases_stmt(query_text, after, limit, checked_reporter(reporter)), timeout_ms=timeout_ms)
     return page_of(rows, limit, CASE_CURSOR, CaseSummary, CasePage)
 
 
 async def case_detail(case_id: uuid.UUID, *, timeout_ms: int) -> Optional[CaseDetail]:
     rows = await fetch_rows(case_detail_stmt(case_id), timeout_ms=timeout_ms)
     return CaseDetail.model_validate(dict(rows[0]._mapping)) if rows else None
+
+
+async def case_by_citation(citation: str, *, timeout_ms: int) -> Optional[CaseDetail]:
+    """The published case whose citation equals ``citation``, or None when there is no such row.
+    Two rows is 409: the caller must not be told the citation is missing."""
+    rows = await fetch_rows(case_by_citation_stmt(citation), timeout_ms=timeout_ms)
+    if not rows:
+        return None
+    if len(rows) > 1:
+        raise HTTPException(status_code=409, detail="ambiguous citation")
+    return CaseDetail.model_validate(dict(rows[0]._mapping))
+
+
+async def case_assurance(case_id: uuid.UUID, *, timeout_ms: int) -> Optional[CaseAssurance]:
+    rows = await fetch_rows(case_assurance_stmt(case_id), timeout_ms=timeout_ms)
+    if not rows:
+        return None
+    mapping = dict(rows[0]._mapping)
+    return assurance_from_values(mapping.get("confidence_score"), mapping.get("trust_level"))
+
+
+async def list_landmarks(
+    query_text: Optional[str],
+    after: Optional[uuid.UUID],
+    limit: int,
+    *,
+    timeout_ms: int,
+    reporter: Optional[str] = None,
+) -> CasePage:
+    rows = await fetch_rows(landmarks_stmt(query_text, after, limit, checked_reporter(reporter)), timeout_ms=timeout_ms)
+    return page_of(rows, limit, LANDMARK_CURSOR, CaseSummary, CasePage)
+
+
+async def case_links(case_id: uuid.UUID, *, timeout_ms: int) -> Optional[CaseLinks]:
+    """Cited strings and citing summaries for one published case. Missing and unpublished are None."""
+    rows = await fetch_rows(case_link_identity_stmt(case_id), timeout_ms=timeout_ms)
+    if not rows:
+        return None
+    identity = dict(rows[0]._mapping)
+    cases, cases_more = _link_strings(identity.get("cases_cited"), LINK_LIST_CAP)
+    also, also_more = _link_strings(identity.get("citations_cited"), LINK_LIST_CAP)
+    statutes, statutes_more = _link_strings(identity.get("statutes_cited"), LINK_LIST_CAP)
+    merged: list[str] = list(cases)
+    for item in also:
+        if item not in merged:
+            merged.append(item)
+    citation = identity.get("citation")
+    citing: list[CaseSummary] = []
+    citing_truncated = False
+    if isinstance(citation, str) and citation.strip():
+        citing_rows = await fetch_rows(citing_stmt(citation), timeout_ms=timeout_ms)
+        citing_truncated = len(citing_rows) > CITING_CAP
+        kept = citing_rows[:CITING_CAP]
+        citing = [CaseSummary.model_validate(dict(row._mapping)) for row in kept]
+    return CaseLinks(
+        cases_cited=merged[:LINK_LIST_CAP],
+        statutes_cited=statutes,
+        citing=citing,
+        citing_truncated=citing_truncated or cases_more or also_more or statutes_more or len(merged) > LINK_LIST_CAP,
+    )
 
 
 async def list_statutes(

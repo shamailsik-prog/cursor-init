@@ -219,6 +219,8 @@ def test_list_sql_reads_no_text_or_vector_column():
         (pc.search_cases_stmt("ab", after, 10), CASE_SUMMARY_FIELDS),
         (pc.list_statutes_stmt(None, None, 10), STATUTE_SUMMARY_FIELDS),
         (pc.list_statutes_stmt("ab", after, 10), STATUTE_SUMMARY_FIELDS),
+        (pc.landmarks_stmt(None, None, 10), CASE_SUMMARY_FIELDS),
+        (pc.landmarks_stmt("ab", after, 10), CASE_SUMMARY_FIELDS),
     ):
         assert _selected(stmt) == fields
         sql = compiled(stmt)
@@ -226,6 +228,75 @@ def test_list_sql_reads_no_text_or_vector_column():
             assert f".{column}" not in sql and f" {column}," not in sql, (column, sql)
         assert "LIMIT 11" in sql  # limit + 1 decides next_cursor
         assert "ORDER BY" in sql and ".id" in sql.split("ORDER BY", 1)[1]
+
+
+def test_landmark_and_link_sql_do_not_read_the_embedding_or_full_text():
+    landmark = compiled(pc.landmarks_stmt("2099", None, 10))
+    assert "is_landmark IS true" in landmark
+    assert "full_text" not in landmark and "embedding" not in landmark
+    identity = compiled(pc.case_link_identity_stmt(uuid.uuid4()))
+    citing = compiled(pc.citing_stmt("2099 SCMR 1001"))
+    for sql in (identity, citing):
+        assert "embedding" not in sql and "full_text" not in sql
+    assert "cases_cited" in identity and "statutes_cited" in identity
+    assert "LIMIT 21" in citing  # CITING_CAP + 1
+
+
+def test_exact_citation_sql_is_equality_and_assurance_has_no_text():
+    key = pc.exact_citation_or_422("  2099   scmr   5 ")
+    assert key == "2099 scmr 5"
+    assert pc.citation_match_key("2099 PLC(CS) 45") == pc.citation_match_key("2099 PLC (C.S.) 45")
+    assert pc.citation_match_key("2099 plc(cs) 45") == "2099 PLC(CS) 45"
+    assert pc.citation_match_key("PLD 2099 Karachi 5") == pc.citation_match_key("PLD 2099 Sindh 5")
+    assert pc.citation_match_key("pld 2099 kar. 5") == pc.citation_match_key("PLD 2099 Sindh 5")
+    assert pc.citation_match_key("PLD 2099 Isl. 5") == pc.citation_match_key("PLD 2099 Islamabad 5")
+    assert pc.citation_match_key("PLD 2099 Azad J&K 5") == pc.citation_match_key("PLD 2099 AJK 5")
+    assert pc.citation_match_key("PLD 2099 Azad J & K 5") == pc.citation_match_key("PLD 2099 AJ&K 5")
+    assert pc.citation_match_key("PLD 2099 Supreme Court 5") == pc.citation_match_key("PLD 2099 SC 5")
+    assert pc.citation_match_key("PLD 2099 Supreme Court of Pakistan 5") == pc.citation_match_key("PLD 2099 SC 5")
+    assert pc.citation_match_key("PLD 2099 Supreme Court of Pakistan SC 5") == pc.citation_match_key("PLD 2099 SC 5")
+    assert pc.citation_match_key("2099 SCMR 5") != pc.citation_match_key("2099 SC 5")
+    folded_sql = compiled(pc.case_by_citation_stmt("2099 SCMR 5"))
+    assert r"\ySUPREME\ COURT\ OF\ PAKISTAN\ SC\y" in folded_sql
+    assert r"\yAZAD\ J\&K\y" in folded_sql
+    assert r"\yISL\y" in folded_sql
+    sql = compiled(pc.case_by_citation_stmt(key))
+    assert sql.lower().count("regexp_replace") >= 2
+    assert "KARACHI" in sql and "SINDH" in sql
+    assert "citation =" not in sql
+    assert "ILIKE" not in sql
+    assert "LIMIT 2" in sql
+    filtered = compiled(pc.search_cases_stmt("2099", None, 1, "PLD"))
+    assert "LIKE 'PLD %'" in filtered or 'LIKE \'PLD %\'' in filtered
+    assert filtered.index("PLD") < filtered.index("LIMIT")
+    assert "LIMIT 2" in filtered
+    spaced = compiled(pc.search_cases_stmt("2099", None, 1, "SCMR"))
+    assert "SCMR" in spaced and spaced.index("SCMR") < spaced.index("LIMIT")
+    marks = compiled(pc.landmarks_stmt("2099", None, 1, "YLR"))
+    assert "YLR" in marks and marks.index("YLR") < marks.index("LIMIT")
+    with pytest.raises(Exception):
+        pc.checked_reporter("PCrLJ")
+    assert "full_text" in sql  # the detail row, so the open can return the text
+    assurance = compiled(pc.case_assurance_stmt(uuid.uuid4()))
+    assert "confidence_score" in assurance and "trust_level" in assurance
+    assert "full_text" not in assurance and "embedding" not in assurance
+    low = pc.assurance_from_values(0.10, "trusted")
+    assert low.text_caution == "low_confidence" and low.source_trust == "trusted"
+    review = pc.assurance_from_values(0.9, "review")
+    assert review.text_caution == "review" and review.source_trust == "review"
+    trusted = pc.assurance_from_values(0.9, "trusted")
+    assert trusted.text_caution == "none"
+    assert pc.assurance_from_values(0.1, "review").text_caution == "low_confidence"
+    # M5: the floor is strict. 0.5 stays none; 0.49 is low_confidence.
+    assert pc.assurance_from_values(0.5, "trusted").text_caution == "none"
+    assert pc.assurance_from_values(0.49, "trusted").text_caution == "low_confidence"
+    # N8: an unknown trust at a passing score is low_confidence, not none.
+    unknown = pc.assurance_from_values(0.9, "not-a-listed-trust")
+    assert unknown.text_caution == "low_confidence" and unknown.source_trust == "unknown"
+    # N10: a boolean is not a confidence score.
+    assert pc.assurance_from_values(True, "trusted").text_caution == "low_confidence"
+    # N11: NaN is not a confidence score.
+    assert pc.assurance_from_values(float("nan"), "trusted").text_caution == "low_confidence"
 
 
 def test_detail_sql_reads_text_but_never_the_embedding():

@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 323,
+  "inventoryCount": 324,
   "uniqueLiveActionCount": 59,
-  "literalCount": 304,
+  "literalCount": 305,
   "parameterCount": 19,
   "genericActions": [
     "research",
@@ -2993,6 +2993,17 @@
       "action": "doctype.read",
       "actions": [
         "doctype.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/citationOps.ts",
+      "line": 38,
+      "via": "checkPermission",
+      "binding": "literal",
+      "action": "research",
+      "actions": [
+        "research"
       ],
       "note": null
     },
