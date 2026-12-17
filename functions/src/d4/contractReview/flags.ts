@@ -114,21 +114,36 @@ function unusualTermination(text: string): boolean {
   return oneSidedConvenience || noNotice
 }
 
+const PAKISTAN_PLACE =
+  /\b(?:karachi|lahore|islamabad|rawalpindi|peshawar|quetta|multan|faisalabad|hyderabad|sukkur|sindh|punjab|balochistan|baluchistan|khyber pakhtunkhwa|\bkp\b|k\.p\.|kpk|n\.?w\.?f\.?p|islamabad capital territory|\bict\b|pakistan|pakistani|islamic republic of pakistan)\b/i
+const ENGLAND_PLACE = /\b(?:england(?: and wales)?|english law|\bwales\b|united kingdom|\buk\b)\b/i
+const SINGAPORE_PLACE = /\bsingapore\b/i
+const GULF_PLACE = /\b(?:dubai|difc|uae|united arab emirates|abu dhabi)\b/i
+
+/** Map a governing-law or forum phrase onto a jurisdiction bucket before comparing. */
+export function jurisdictionBucket(phrase: string): string {
+  const t = phrase.toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim()
+  if (PAKISTAN_PLACE.test(t)) return "pakistan"
+  if (ENGLAND_PLACE.test(t)) return "england"
+  if (SINGAPORE_PLACE.test(t)) return "singapore"
+  if (GULF_PLACE.test(t)) return "gulf"
+  return t.split(" ")[0] ?? t
+}
+
 function lawForumMismatch(text: string): boolean {
-  const england = /england(?: and wales)?|english law/i.test(text)
-  const pakistan = /pakistan/i.test(text)
-  const karachi = /karachi|lahore|islamabad|sindh|punjab|islamabad high/i.test(text)
-  const singapore = /singapore/i.test(text)
-  const dubai = /dubai|difc/i.test(text)
+  const england = ENGLAND_PLACE.test(text)
+  const pakistan = PAKISTAN_PLACE.test(text)
+  const singapore = SINGAPORE_PLACE.test(text)
+  const gulf = GULF_PLACE.test(text)
   const courts = /courts? of ([a-z ]+)/i.exec(text)
   const lawOf = /governed by (?:the )?laws? of ([a-z ]+)/i.exec(text)
-  if (england && karachi) return true
-  if (singapore && karachi) return true
-  if (dubai && pakistan) return true
+  if (england && pakistan) return true
+  if (singapore && pakistan) return true
+  if (gulf && pakistan) return true
   if (lawOf && courts) {
-    const a = lawOf[1]!.trim().toLowerCase()
-    const b = courts[1]!.trim().toLowerCase()
-    if (a && b && !b.includes(a.split(" ")[0]!) && !a.includes(b.split(" ")[0]!)) return true
+    const a = jurisdictionBucket(lawOf[1]!)
+    const b = jurisdictionBucket(courts[1]!)
+    if (a && b && a !== b) return true
   }
   return england && pakistan && /exclusive jurisdiction/i.test(text)
 }
@@ -286,7 +301,7 @@ export function detectRiskFlags(
         "non_compete",
         nonCompete.excerpt,
         "The non-compete is worldwide, perpetual, indefinite, or not limited by duration, territory or a defined business.",
-        law("Restraints of trade (including any Contract Act 1872 provisions on agreements in restraint of trade [REQUIRES VERIFICATION]) are assessed for reasonableness of duration, geography and scope. [REQUIRES VERIFICATION]")
+        law("Whether a restraint of trade is void under the Contract Act 1872 s.27 [REQUIRES VERIFICATION] is a question of that provision and of any saving that actually applies. [REQUIRES VERIFICATION]")
       )
     )
   }

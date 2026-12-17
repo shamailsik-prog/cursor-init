@@ -152,13 +152,13 @@ async function loadReviewForCaller(
   return { id: snap.id, data }
 }
 
-function parseTimeCursor(cursor: string): { updatedAt: Timestamp; id: string } {
+function parseTimeCursor(cursor: string): { updatedAt: Timestamp; id: string; matterId: string } {
   const { sortKey, id } = decodeCursor(cursor)
-  const parts = /^(\d{1,12})\.(\d{1,9})$/.exec(sortKey)
-  if (!parts || !isSafeDocId(id)) throw bad("invalid_cursor")
+  const parts = /^(\d{1,12})\.(\d{1,9}):([A-Za-z0-9_-]+)$/.exec(sortKey)
+  if (!parts || !isSafeDocId(id) || !isSafeDocId(parts[3])) throw bad("invalid_cursor")
   const [seconds, nanos] = [Number(parts[1]), Number(parts[2])]
   try {
-    return { updatedAt: new Timestamp(seconds, nanos), id }
+    return { updatedAt: new Timestamp(seconds, nanos), id, matterId: parts[3]! }
   } catch {
     throw bad("invalid_cursor")
   }
@@ -295,21 +295,23 @@ export const listContractReviewsOp: FirmOperation<Page<ReviewView>> = {
     const matterId = data.matterId
     if (typeof matterId !== "string" || matterId === "") throw bad("matter_required")
     const { limit, cursor } = parsePage(data)
-    const afterId = cursor === null ? null : parseTimeCursor(cursor).id
+    const after = cursor === null ? null : parseTimeCursor(cursor)
+    if (after && after.matterId !== matterId) throw bad("invalid_cursor")
     audit.target = `matters/${matterId}`
     await requireMatterAction(caller, "draft.read", matterId)
-    // Single-field firmId scan; matterId and sort are in-memory so this wave adds no composite.
-    const snap = await reviews().where("firmId", "==", caller.firmId).get()
+    // Single-field matterId equality (auto-index); firmId and sort stay in-memory so this wave adds no composite.
+    const snap = await reviews().where("matterId", "==", matterId).get()
     const ranked = snap.docs
       .map((doc) => ({ id: doc.id, row: doc.data() }))
-      .filter((item) => item.row.matterId === matterId && withinClearance(item.row.classification, caller.clearanceLevel))
+      .filter((item) => item.row.firmId === caller.firmId && withinClearance(item.row.classification, caller.clearanceLevel))
       .sort((a, b) => {
         const at = a.row.updatedAt instanceof Timestamp ? a.row.updatedAt.toMillis() : 0
         const bt = b.row.updatedAt instanceof Timestamp ? b.row.updatedAt.toMillis() : 0
         return bt - at || b.id.localeCompare(a.id)
       })
-    const start = afterId ? ranked.findIndex((item) => item.id === afterId) + 1 : 0
-    const window = ranked.slice(Math.max(start, 0))
+    const start = after === null ? 0 : ranked.findIndex((item) => item.id === after.id)
+    if (after !== null && start < 0) throw bad("invalid_cursor")
+    const window = ranked.slice(after === null ? 0 : start + 1)
     const items = window.slice(0, limit)
     const more = window.length > limit
     await audit.allow()
@@ -317,7 +319,7 @@ export const listContractReviewsOp: FirmOperation<Page<ReviewView>> = {
     const lastStamp = last?.row.updatedAt as Timestamp | undefined
     return {
       items: items.map(({ id, row }) => reviewView(id, row)),
-      nextCursor: more && last && lastStamp ? encodeCursor(`${lastStamp.seconds}.${lastStamp.nanoseconds}`, last.id) : null,
+      nextCursor: more && last && lastStamp ? encodeCursor(`${lastStamp.seconds}.${lastStamp.nanoseconds}:${matterId}`, last.id) : null,
     }
   },
 }

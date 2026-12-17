@@ -132,7 +132,7 @@ const D5_LIBRARY = "/api/d5/library"
 const post = (
   path: string,
   handler: Operation,
-  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes"> = {}
+  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay"> = {}
 ): Route => ({
   method: "POST",
   path,
@@ -241,8 +241,11 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_TEMPLATES}/listTemplates`, listTemplatesOp),
   get(`${D4_TEMPLATES}/getTemplate`, getTemplateOp),
   post(`${D4_TEMPLATES}/applyTemplate`, applyTemplateOp),
-  post(`${D4_CONTRACT_REVIEWS}/reviewContract`, reviewContractOp, { maxBodyBytes: REVIEW_UPLOAD_MAX_BODY_BYTES }),
-  post(`${D4_CONTRACT_REVIEWS}/compareVersions`, compareVersionsOp, RERUN),
+  post(`${D4_CONTRACT_REVIEWS}/reviewContract`, reviewContractOp, {
+    maxBodyBytes: REVIEW_UPLOAD_MAX_BODY_BYTES,
+    revalidateReplay: true,
+  }),
+  get(`${D4_CONTRACT_REVIEWS}/compareVersions`, compareVersionsOp),
   get(`${D4_CONTRACT_REVIEWS}/exportRiskReport`, exportRiskReportOp),
   get(`${D4_CONTRACT_REVIEWS}/getContractReview`, getContractReviewOp),
   get(`${D4_CONTRACT_REVIEWS}/listContractReviews`, listContractReviewsOp),

@@ -21,6 +21,7 @@ const FIRM = "cr-firm"
 const OTHER_FIRM = "cr-firm-b"
 const MATTER = "cr-matter"
 const RAISED = "cr-matter-raised"
+const TOMB = "cr-matter-tomb"
 const MAX = "privileged-restricted"
 
 type Caller = { uid: string; claims: Record<string, unknown> }
@@ -96,6 +97,13 @@ beforeAll(async () => {
     await setDoc(doc(db, "contract_review_versions", "rRaised_1"), versionRow({ matterId: RAISED, reviewId: "rRaised" }))
     await setDoc(doc(db, "contract_reviews", "r1"), reviewRow())
     await setDoc(doc(db, "contract_review_versions", "r1_1"), versionRow())
+    await setDoc(doc(db, "matters", TOMB), { firmId: FIRM, title: "Tomb", classification: "internal" })
+    for (const c of READERS) {
+      await setDoc(doc(db, "matter_members", `${TOMB}_${c.uid}`), { firmId: FIRM, matterId: TOMB, userId: c.uid })
+    }
+    await setDoc(doc(db, "matter_tombstones", TOMB), { firmId: FIRM, matterId: TOMB })
+    await setDoc(doc(db, "contract_reviews", "rTomb"), reviewRow({ matterId: TOMB }))
+    await setDoc(doc(db, "contract_review_versions", "rTomb_1"), versionRow({ matterId: TOMB, reviewId: "rTomb" }))
   })
 })
 
@@ -105,15 +113,21 @@ afterAll(async () => {
 
 describe("firestore.rules names the contract review collections", () => {
   it.each(["contract_reviews", "contract_review_versions"])(
-    "%s: reads need an author role, membership and clearance on the row and the matter; writes are false",
+    "%s: get needs membership, clearance and notDeleted; list keeps the previous shape; writes are false",
     (name) => {
       const text = block(name)
-      const read = /allow read: if ([^;]+);/.exec(text)?.[1] ?? ""
-      expect(read).toMatch(/^sameFirm\(\) && /)
-      expect(read).toMatch(/\bisAuthor\(\)/)
-      expect(read).toMatch(/\bisMember\(resource\.data\.matterId\)/)
-      expect(read).toMatch(/cleared\(resource\.data\.classification\)/)
-      expect(read).toMatch(/cleared\(get\(\/databases\/\$\(database\)\/documents\/matters\/\$\(resource\.data\.matterId\)\)\.data\.classification\)/)
+      const get = /allow get: if ([^;]+);/.exec(text)?.[1] ?? ""
+      const list = /allow list: if ([^;]+);/.exec(text)?.[1] ?? ""
+      expect(get).toMatch(/^sameFirm\(\) && /)
+      expect(get).toMatch(/\bisAuthor\(\)/)
+      expect(get).toMatch(/\bisMember\(resource\.data\.matterId\)/)
+      expect(get).toMatch(/cleared\(resource\.data\.classification\)/)
+      expect(get).toMatch(/cleared\(get\(\/databases\/\$\(database\)\/documents\/matters\/\$\(resource\.data\.matterId\)\)\.data\.classification\)/)
+      expect(get).toMatch(/notDeleted\(resource\.data\.matterId\)/)
+      expect(list).toMatch(/^sameFirm\(\) && /)
+      expect(list).toMatch(/\bisAuthor\(\)/)
+      expect(list).toMatch(/\bisMember\(resource\.data\.matterId\)/)
+      expect(list).not.toMatch(/notDeleted/)
       const writes = [...text.matchAll(/allow ((?:create|update|delete|write)[a-z, ]*):\s*if ([^;]+);/g)]
       expect(writes.map((m) => m[2]!.trim())).toEqual(writes.map(() => "false"))
     }
@@ -162,5 +176,12 @@ describe("contract reviews: readable by a cleared author member, writable by no 
     await assertFails(setDoc(doc(db, "contract_reviews", "forged"), reviewRow()))
     await assertFails(updateDoc(doc(db, "contract_reviews", "r1"), { title: "hijack" }))
     await assertFails(deleteDoc(doc(db, "contract_reviews", "r1")))
+  })
+
+  it("get_tomb: a member cannot read a review whose matter is tombstoned", async () => {
+    const db = await as(PARTNER)
+    await assertSucceeds(getDoc(doc(db, "contract_reviews", "r1")))
+    await assertFails(getDoc(doc(db, "contract_reviews", "rTomb")))
+    await assertFails(getDoc(doc(db, "contract_review_versions", "rTomb_1")))
   })
 })

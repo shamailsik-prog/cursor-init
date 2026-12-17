@@ -1,12 +1,15 @@
+import { randomUUID } from "node:crypto"
 import { Timestamp, type DocumentData } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { adminDb } from "../src/admin"
+import { encodeCursor } from "../src/d1/pagination"
 import { ocrTextId } from "../src/p1/ocrCall"
 import { buildDocx, exportBytes } from "../src/d4/contractMaker/exportBinary"
 import { REVIEW_VERIFICATION_LABEL } from "../src/d4/contractReview/types"
+import { ROUTES, createRouter } from "../src/http/router"
 import { ApiError, apiErrorOf, viaApi } from "./api"
-import { EMULATORS, mintIdToken, uniq } from "./emu"
+import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
 
 type ReviewRead = {
   reviewId: string
@@ -28,7 +31,11 @@ type TemplateView = { templateId: string }
 const reviewApi = viaApi<ReviewRead>("reviewContract")
 const getApi = viaApi<ReviewRead>("getContractReview")
 const listApi = viaApi<{ items: ReviewView[]; nextCursor: string | null }>("listContractReviews")
-const compareApi = viaApi<{ sourceDiff: unknown[]; flagChanges: Array<{ kind: string; change: string; excerpt: string }> }>("compareVersions")
+const compareApi = viaApi<{
+  sourceDiff: unknown[]
+  flagChanges: Array<{ kind: string; change: string; excerpt: string }>
+  clauseMapChanges: Array<{ clauseTypeId: string | null; change: string }>
+}>("compareVersions")
 const exportApi = viaApi<{ filename: string; mediaType: string; bytesBase64: string; format: string }>("exportRiskReport")
 const createTemplateApi = viaApi<TemplateView>("createTemplate")
 const approveTemplateApi = viaApi<{ saved: boolean }>("approveTemplate")
@@ -292,5 +299,194 @@ This Agreement is governed by the laws of Pakistan. The courts of Karachi shall 
     expect(compared.sourceDiff.length).toBeGreaterThan(0)
     expect(compared.flagChanges.some((row) => row.kind === "auto_renewal" && row.change === "removed")).toBe(true)
     expect(compared.flagChanges.some((row) => row.kind === "one_sided_indemnity" && row.change === "removed")).toBe(true)
+    expect(compared.clauseMapChanges.length).toBeGreaterThan(0)
+  })
+
+  it("M19: a vault document of another matter is 404, not 400 matter_mismatch", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const otherMatter = uniq("other-matter")
+    await adminDb()
+      .collection("matters")
+      .doc(otherMatter)
+      .set({ firmId: f.firmId, classification: "internal", title: "Other", stage: "pre_filing", status: "open", createdAt: Timestamp.now() })
+    await addMember(f.firmId, otherMatter, f.P.uid)
+    const documentId = uniq("doc")
+    await adminDb()
+      .collection("documents")
+      .doc(documentId)
+      .set({
+        id: documentId,
+        firmId: f.firmId,
+        matterId: otherMatter,
+        contentHash: "hash-other-matter",
+        sourceChannel: "web",
+        classification: "internal",
+        storagePath: `memory://${f.firmId}/${documentId}`,
+        isImmutable: true,
+        byteSize: 32,
+        mimeType: "text/plain",
+        objectVersion: 1,
+        uploadedBy: "system",
+        objectBytesStatus: "available",
+      })
+    expectErr(
+      await apiErrorOf(
+        send(reviewApi, f, f.P, { matterId: f.matterId, title: "Cross matter", sourceKind: "vault", documentId })
+      ),
+      404,
+      "not_found"
+    )
+  })
+
+  it("M20: an executable upload MIME is 415", async () => {
+    clearKeys()
+    const f = await newFirm()
+    expectErr(
+      await apiErrorOf(
+        send(reviewApi, f, f.P, {
+          matterId: f.matterId,
+          title: "Exe",
+          sourceKind: "upload",
+          filename: "payload.exe",
+          mimeType: "application/x-msdownload",
+          bytesBase64: Buffer.from("MZ").toString("base64"),
+        })
+      ),
+      415,
+      "unsupported_media_type"
+    )
+  })
+
+  it("binds the list cursor to the matter and rejects an unknown cursor", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const first = await send(reviewApi, f, f.P, { matterId: f.matterId, title: "First review", text: RISKY })
+    await send(reviewApi, f, f.P, { matterId: f.matterId, title: "Second review", text: RISKY })
+    const page = await send(listApi, f, f.P, { matterId: f.matterId, limit: "1" })
+    expect(page.items).toHaveLength(1)
+    expect(page.nextCursor).toEqual(expect.any(String))
+    const next = await send(listApi, f, f.P, { matterId: f.matterId, limit: "1", cursor: page.nextCursor })
+    expect(next.items).toHaveLength(1)
+    expect(next.items[0]?.reviewId).not.toBe(page.items[0]?.reviewId)
+    const unknown = encodeCursor(`1.0:${f.matterId}`, "no-such-review-id")
+    expectErr(await apiErrorOf(send(listApi, f, f.P, { matterId: f.matterId, cursor: unknown })), 400, "invalid_cursor")
+    const otherMatter = uniq("matter")
+    await adminDb()
+      .collection("matters")
+      .doc(otherMatter)
+      .set({ firmId: f.firmId, classification: "internal", title: "Other", stage: "pre_filing", status: "open", createdAt: Timestamp.now() })
+    await addMember(f.firmId, otherMatter, f.P.uid)
+    const foreign = encodeCursor(`1.0:${otherMatter}`, first.reviewId)
+    expectErr(await apiErrorOf(send(listApi, f, f.P, { matterId: f.matterId, cursor: foreign })), 400, "invalid_cursor")
+  })
+
+  it("refuses a reviewContract replay after a clearance drop or a membership removal, with no contract text", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const key = randomUUID()
+    const payload = { matterId: f.matterId, title: "Replay review", text: RISKY }
+    const created = await reviewApi({
+      token: f.P.token,
+      data: { firmId: f.firmId, ...payload },
+      headers: { "idempotency-key": key },
+    } as never)
+    expect(created.sourceText).toContain("Consultant shall indemnify")
+    const replay = await reviewApi({
+      token: f.P.token,
+      data: { firmId: f.firmId, ...payload },
+      headers: { "idempotency-key": key },
+    } as never)
+    expect(replay.reviewId).toBe(created.reviewId)
+    expect((replay as ReviewRead & { reused?: boolean }).reused).toBe(true)
+
+    await adminDb().collection("users").doc(f.P.uid).set({ firmId: f.firmId, role: "partner", clearanceLevel: "public", active: true })
+    const afterClearance = await routeReview(f, f.P.token, payload, key)
+    expect([403, 404]).toContain(afterClearance.status)
+    expect(JSON.stringify(afterClearance.body)).not.toContain("Consultant shall indemnify")
+    expect(JSON.stringify(afterClearance.body)).not.toContain(created.sourceText)
+
+    await adminDb()
+      .collection("users")
+      .doc(f.P.uid)
+      .set({ firmId: f.firmId, role: "partner", clearanceLevel: "privileged-restricted", active: true })
+    await adminDb().collection("matter_members").doc(`${f.matterId}_${f.P.uid}`).delete()
+    const afterMember = await routeReview(f, f.P.token, payload, key)
+    expect([403, 404]).toContain(afterMember.status)
+    expect(JSON.stringify(afterMember.body)).not.toContain("Consultant shall indemnify")
+    expect(JSON.stringify(afterMember.body)).not.toContain(created.sourceText)
+  })
+
+  it("compareVersions GET re-checks clearance and membership and never returns the cached instrument", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const left = await send(reviewApi, f, f.P, { matterId: f.matterId, title: "Live compare left", text: RISKY })
+    const right = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Live compare right",
+      text: `1. Indemnity\nEach Party shall indemnify the other against third-party claims.\n`,
+    })
+    const ok = await send(compareApi, f, f.P, { leftReviewId: left.reviewId, rightReviewId: right.reviewId })
+    expect(JSON.stringify(ok)).toContain("Consultant shall indemnify")
+
+    await adminDb().collection("users").doc(f.P.uid).set({ firmId: f.firmId, role: "partner", clearanceLevel: "public", active: true })
+    const afterClearance = await routeComparePair(f, f.P.token, left.reviewId, right.reviewId)
+    expect([403, 404]).toContain(afterClearance.status)
+    expect(JSON.stringify(afterClearance.body)).not.toContain("Consultant shall indemnify")
+
+    await adminDb()
+      .collection("users")
+      .doc(f.P.uid)
+      .set({ firmId: f.firmId, role: "partner", clearanceLevel: "privileged-restricted", active: true })
+    await adminDb().collection("matter_members").doc(`${f.matterId}_${f.P.uid}`).delete()
+    const afterMember = await routeComparePair(f, f.P.token, left.reviewId, right.reviewId)
+    expect([403, 404]).toContain(afterMember.status)
+    expect(JSON.stringify(afterMember.body)).not.toContain("Consultant shall indemnify")
   })
 })
+
+const reviewRouter = createRouter(ROUTES)
+
+async function routeReview(f: Firm, token: string, data: Record<string, unknown>, key: string) {
+  const { res, out } = mockRes()
+  await reviewRouter(
+    {
+      method: "POST",
+      path: "/api/d4/contract-reviews/reviewContract",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-firm-id": f.firmId,
+        "content-type": "application/json",
+        "idempotency-key": key,
+        "x-forwarded-for": `203.0.113.${Math.floor(Math.random() * 200) + 1}`,
+      },
+      body: data,
+      rawBody: Buffer.from(JSON.stringify(data)),
+      ip: "127.0.0.1",
+    } as never,
+    res as never
+  )
+  return out
+}
+
+async function routeComparePair(f: Firm, token: string, leftReviewId: string, rightReviewId: string) {
+  const { res, out } = mockRes()
+  const query = { leftReviewId, rightReviewId }
+  await reviewRouter(
+    {
+      method: "GET",
+      path: "/api/d4/contract-reviews/compareVersions",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-firm-id": f.firmId,
+        "x-forwarded-for": `203.0.113.${Math.floor(Math.random() * 200) + 1}`,
+      },
+      body: {},
+      query,
+      rawBody: Buffer.from(""),
+      ip: "127.0.0.1",
+    } as never,
+    res as never
+  )
+  return out
+}

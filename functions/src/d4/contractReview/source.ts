@@ -21,6 +21,26 @@ import type { ReviewSource, ReviewSourceKind } from "./types"
 const MAX_SOURCE_BYTES = 900_000
 const bad = (code: string) => new HttpError(400, code)
 const notFound = () => new HttpError(404, "not_found")
+
+/** Upload MIME types that must never be treated as a contract instrument. */
+export const EXECUTABLE_UPLOAD_MIME = new Set([
+  "application/x-msdownload",
+  "application/x-msdos-program",
+  "application/x-executable",
+  "application/x-dosexec",
+  "application/vnd.microsoft.portable-executable",
+  "application/x-sh",
+  "application/x-bat",
+  "application/x-csh",
+  "application/javascript",
+  "application/x-javascript",
+  "text/javascript",
+])
+
+export function assertSafeReviewUpload(mimeType: string): void {
+  const mime = mimeType.split(";")[0]!.trim().toLowerCase()
+  if (EXECUTABLE_UPLOAD_MIME.has(mime)) throw new HttpError(415, "unsupported_media_type")
+}
 const hashStore = newStore()
 const localOcr = new DeterministicLocalOcrEngine()
 
@@ -107,7 +127,7 @@ async function fromVault(
   const snap = await adminDb().collection("documents").doc(documentId).get()
   const data = snap.data()
   if (!data || data.firmId !== firmId || isRetiredDocumentRow(data)) throw notFound()
-  if (data.matterId !== matterId) throw bad("matter_mismatch")
+  if (data.matterId !== matterId) throw notFound()
   if (!isKnownClassification(data.classification) || rankOf(data.classification) > rankOf(clearance)) throw notFound()
   const mimeType = typeof data.mimeType === "string" ? data.mimeType : "application/octet-stream"
   const contentHash = typeof data.contentHash === "string" ? data.contentHash : ""
@@ -176,6 +196,7 @@ export async function loadReviewSource(
   if (kind === "upload") {
     const mimeType = typeof data.mimeType === "string" && data.mimeType !== "" ? data.mimeType : "text/plain"
     const filename = typeof data.filename === "string" ? data.filename : null
+    assertSafeReviewUpload(mimeType)
     return fromBytes(decodeUpload(data.bytesBase64), mimeType, "upload", { documentId: null, contractId: null, filename })
   }
   if (kind === "vault") {

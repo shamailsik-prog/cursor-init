@@ -394,6 +394,16 @@ test("lawyer journey: contract review flags risk and exports a memorandum", asyn
   expect((json.flags ?? []).some((flag) => flag.kind === "one_sided_indemnity")).toBe(true)
   await expect(page.getByTestId("review-id")).toHaveText(json.reviewId!)
   await expect(page.getByTestId("outcome-reviewContract")).toHaveAttribute("data-outcome", "recorded")
+  await expect(page.getByRole("button", { name: "Open review" })).toBeVisible()
+  const reopened = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/getContractReview") && res.request().method() === "GET"
+  )
+  await page.getByRole("button", { name: "Open review" }).click()
+  const reopenRes = await reopened
+  expect(reopenRes.status()).toBe(200)
+  const reopenedJson = (await reopenRes.json()) as { reviewId?: string; memorandumBody?: string }
+  expect(reopenedJson.reviewId).toBe(json.reviewId)
+  expect(reopenedJson.memorandumBody).toContain("CONTRACT REVIEW MEMORANDUM")
   const exported = page.waitForResponse(
     (res) => res.url().includes("/api/d4/contract-reviews/exportRiskReport") && res.request().method() === "GET"
   )
@@ -529,7 +539,7 @@ test("lawyer journey: contract review compares two versions side by side", async
   await page.getByLabel("Left review").selectOption(first.reviewId!)
   await page.getByLabel("Right review").selectOption(second.reviewId!)
   const compared = page.waitForResponse(
-    (res) => res.url().includes("/api/d4/contract-reviews/compareVersions") && res.request().method() === "POST"
+    (res) => res.url().includes("/api/d4/contract-reviews/compareVersions") && res.request().method() === "GET"
   )
   await page.getByRole("button", { name: "Compare versions" }).click()
   const compareRes = await compared
@@ -541,6 +551,7 @@ test("lawyer journey: contract review compares two versions side by side", async
   await expect(page.getByTestId("compare-left")).toBeVisible()
   await expect(page.getByTestId("compare-right")).toBeVisible()
   await expect(page.getByTestId("compare-flag-changes")).toContainText("auto_renewal")
+  await expect(page.getByTestId("compare-clause-map-changes")).toBeVisible()
   await expect(page.getByTestId("outcome-compareVersions")).toHaveAttribute("data-outcome", "recorded")
 })
 

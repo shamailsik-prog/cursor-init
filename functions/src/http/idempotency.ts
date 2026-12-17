@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto"
 import { FieldValue, Timestamp, type DocumentData, type DocumentReference, type DocumentSnapshot, type Transaction } from "firebase-admin/firestore"
+import type { Classification } from "@/platform/p1/types"
 import { matterExportReplayDigest } from "@/platform/d1/matterExport"
 import { matterIdsToCheck, recordedMatterFields, runRecordingMatters } from "@/platform/retention/operationMatters"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
 import { adminDb } from "../admin"
 import { FUNCTION_TIMEOUT_SECONDS } from "../functionTimeout"
 import { logFailure } from "../log"
+import { isKnownClassification, rankOf } from "../p5/classification"
 import { EFFECT_COMMITTED_HEADER, effectCommittedOperationId, HttpError } from "./errors"
 
 /**
@@ -154,6 +156,13 @@ export type IdempotencyScope = {
   redact?: boolean
   /** The route's mode (default `once`). */
   mode?: IdempotencyMode
+  /**
+   * Replays of a stored 2xx re-check membership and clearance before returning the cached body
+   * (a clearance drop or a membership removal must not replay contract text).
+   */
+  revalidateReplay?: boolean
+  /** The caller's current clearance (used only when `revalidateReplay` is set). */
+  clearanceLevel?: Classification
 }
 
 /**
@@ -274,6 +283,8 @@ type Claim =
   | { kind: "reused" }
   | { kind: "matter_deleted" }
   | { kind: "replay_unavailable" }
+  | { kind: "not_found" }
+  | { kind: "clearance" }
 
 /**
  * Audit F42 (FA-F42-R1-001, spec R21): whether a stored answer may still be replayed. It names the matters its operation
@@ -287,6 +298,38 @@ async function replayVerdict(tx: Transaction, firmId: string, record: DocumentDa
   if (ids.length === 0 || firmId === "") return "replay"
   const tombs = await tx.getAll(...ids.map((id) => adminDb().collection(MATTER_TOMBSTONES).doc(id)))
   return tombs.some((t, i) => isTombstoneFor(t.data(), firmId, ids[i])) ? "matter_deleted" : "replay"
+}
+
+function replayMatterId(body: Record<string, unknown>): string | null {
+  const raw = body.matterId
+  if (typeof raw !== "string" || raw === "" || raw.length > 128 || raw.includes("/") || raw === "." || raw === ".." || /^__.*__$/.test(raw)) {
+    return null
+  }
+  return raw
+}
+
+/**
+ * A stored 2xx may still be refused when the caller is no longer a member of the named matter,
+ * or when the stored classification now exceeds their clearance.
+ */
+async function replayAccess(
+  tx: Transaction,
+  scope: IdempotencyScope,
+  response: HttpResult
+): Promise<"replay" | "not_found" | "clearance"> {
+  const matterId = replayMatterId(response.body)
+  if (matterId === null) return "not_found"
+  const member = await tx.get(adminDb().collection("matter_members").doc(`${matterId}_${scope.uid}`))
+  if (!member.exists) return "not_found"
+  const stored = response.body.classification
+  if (
+    isKnownClassification(stored) &&
+    scope.clearanceLevel !== undefined &&
+    rankOf(stored) > rankOf(scope.clearanceLevel)
+  ) {
+    return "clearance"
+  }
+  return "replay"
 }
 
 function isHttpResult(value: unknown): value is HttpResult {
@@ -386,7 +429,12 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
         }
         if (existing.status === "done" && isHttpResult(existing.response)) {
           const verdict = await replayVerdict(tx, scope.firmId, existing, existing.response)
-          return verdict === "replay" ? { kind: "replay", response: existing.response } : { kind: verdict }
+          if (verdict !== "replay") return { kind: verdict }
+          if (scope.revalidateReplay === true && existing.response.status >= 200 && existing.response.status < 300) {
+            const access = await replayAccess(tx, scope, existing.response)
+            if (access !== "replay") return { kind: access }
+          }
+          return { kind: "replay", response: existing.response }
         }
         if (existing.status !== "in_progress") return { kind: "in_progress" }
         const leaseEnded = existing.resumable === true || existing.released === true
@@ -452,6 +500,8 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
   if (claim.kind === "in_progress") throw new HttpError(409, "idempotency_in_progress")
   if (claim.kind === "matter_deleted") throw new HttpError(403, "matter_deleted")
   if (claim.kind === "replay_unavailable") throw new HttpError(409, "idempotency_replay_unavailable")
+  if (claim.kind === "not_found") throw new HttpError(404, "not_found")
+  if (claim.kind === "clearance") throw new HttpError(403, "clearance")
   if (claim.kind === "replay") {
     const body = { ...claim.response.body, reused: true }
     // Stored results keep no headers (storedForm). A committed-write refusal

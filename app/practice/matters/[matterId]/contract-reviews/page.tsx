@@ -193,12 +193,28 @@ function ContractReviewScreen() {
     setBusy(false)
   }
 
+  async function onOpenReview(reviewId: string) {
+    setBusy(true)
+    setCall(null)
+    setExportCall(null)
+    const result = await getFunction(auth, "/api/d4/contract-reviews/getContractReview", { reviewId })
+    setCall(result)
+    if (result.ok && result.body && typeof result.body === "object") {
+      const id = (result.body as { reviewId?: string }).reviewId
+      if (id) {
+        setLeftReviewId((current) => current || id)
+        setRightReviewId(id)
+      }
+    }
+    setBusy(false)
+  }
+
   async function onCompare(event: FormEvent) {
     event.preventDefault()
     if (!leftReviewId.trim() || !rightReviewId.trim()) return
     setBusy(true)
     setCompareCall(null)
-    const result = await postFunction(auth, "/api/d4/contract-reviews/compareVersions", {
+    const result = await getFunction(auth, "/api/d4/contract-reviews/compareVersions", {
       leftReviewId: leftReviewId.trim(),
       rightReviewId: rightReviewId.trim(),
     })
@@ -224,8 +240,17 @@ function ContractReviewScreen() {
         <ul className="flex flex-col gap-2 text-sm">
           {items.map((item) =>
             item.reviewId ? (
-              <li key={item.reviewId}>
-                {item.title || item.reviewId} · v{item.currentVersion}
+              <li key={item.reviewId} className="flex flex-wrap items-center gap-2">
+                <span>
+                  {item.title || item.reviewId} · v{item.currentVersion}
+                </span>
+                <Button
+                  type="button"
+                  disabled={!signedIn || busy}
+                  onClick={() => void onOpenReview(item.reviewId!)}
+                >
+                  Open review
+                </Button>
               </li>
             ) : null
           )}
@@ -431,6 +456,13 @@ function ContractReviewScreen() {
               {(compared.flagChanges ?? []).map((row, index) => (
                 <li key={`${row.kind}-${row.change}-${index}`}>
                   {row.change} {row.kind}: {row.excerpt}
+                </li>
+              ))}
+            </ul>
+            <ul className="flex flex-col gap-1 text-sm" data-testid="compare-clause-map-changes">
+              {(compared.clauseMapChanges ?? []).map((row, index) => (
+                <li key={`${row.clauseTypeId}-${row.change}-${index}`}>
+                  {row.change} {row.clauseTypeId}: {row.leftHeading ?? "—"} → {row.rightHeading ?? "—"}
                 </li>
               ))}
             </ul>

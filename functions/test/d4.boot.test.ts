@@ -35,7 +35,7 @@ const D4_ROUTES = [
   "GET /api/d4/templates/getTemplate general",
   "POST /api/d4/templates/applyTemplate general",
   "POST /api/d4/contract-reviews/reviewContract general",
-  "POST /api/d4/contract-reviews/compareVersions general",
+  "GET /api/d4/contract-reviews/compareVersions general",
   "GET /api/d4/contract-reviews/exportRiskReport general",
   "GET /api/d4/contract-reviews/getContractReview general",
   "GET /api/d4/contract-reviews/listContractReviews general",

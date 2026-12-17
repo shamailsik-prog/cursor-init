@@ -19,6 +19,11 @@ export type Route = {
   /** Replays of a 2xx response return `{ redacted: true }`: the body carries secrets that are never stored. */
   redactReplay?: boolean
   /**
+   * Replays of a stored 2xx re-check membership and clearance before returning the cached body
+   * (a clearance drop or a membership removal must not replay contract text).
+   */
+  revalidateReplay?: boolean
+  /**
    * What a same-key request gets once the operation's effect committed without a stored answer (audit F09, spec §2.2):
    * `once` (the default) 409 idempotency_effect_committed; `resume` a takeover that resumes the operation from its
    * marker (committeeBrain); `rerun` no effect marker and a re-run, for an operation idempotent by construction whose
@@ -146,6 +151,8 @@ const IDEMPOTENCY_REFUSALS: ReadonlySet<string> = new Set([
   // call's own matter_deleted is audited once, by its handler, and never here.
   "matter_deleted",
   "idempotency_replay_unavailable",
+  "not_found",
+  "clearance",
 ])
 
 async function auditRefusal(op: Operation, uid: string, firmId: string, err: unknown): Promise<never> {
@@ -251,9 +258,21 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
       const run = (operation?: IdempotentOperation) =>
         execute(op, auth, body, now, idempotencyKey, hasBody ? routeName : undefined, startedAtMs, operation)
       const firmId = auth.kind === "firm" ? auth.session.caller.firmId : ""
+      const clearanceLevel = auth.kind === "firm" ? auth.session.caller.clearanceLevel : undefined
       const result = hasBody
         ? await withIdempotency(
-            { firmId, uid, route: routeName, key: idempotencyKey, body, now, redact: route.redactReplay, mode: route.idempotency ?? "once" },
+            {
+              firmId,
+              uid,
+              route: routeName,
+              key: idempotencyKey,
+              body,
+              now,
+              redact: route.redactReplay,
+              mode: route.idempotency ?? "once",
+              revalidateReplay: route.revalidateReplay,
+              clearanceLevel,
+            },
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))
         : await run()
