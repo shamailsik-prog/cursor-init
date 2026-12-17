@@ -430,7 +430,7 @@ export const clarifyPropositionOp: FirmOperation<{
   kind: "general",
   action: "research",
   target: "research",
-  run: async ({ caller, now }, data, audit) => {
+  run: async ({ caller }, data, audit) => {
     audit.firmId = caller.firmId
     const matterId = parseOptionalMatter(data)
     if (matterId !== null) recordOperationMatter(matterId)

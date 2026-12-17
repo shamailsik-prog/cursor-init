@@ -308,10 +308,6 @@ function validReplayMatterId(raw: unknown): string | null {
   return raw
 }
 
-function replayMatterId(body: Record<string, unknown>): string | null {
-  return validReplayMatterId(body.matterId)
-}
-
 function replayMatterIds(body: Record<string, unknown>): string[] {
   const ids = new Set<string>()
   const single = validReplayMatterId(body.matterId)

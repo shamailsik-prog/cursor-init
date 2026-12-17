@@ -1106,7 +1106,8 @@ service cloud.firestore {
     }
     function researchNoteDocReadable(note) {
       return note != null
-        && note.firmId == firmId()
+        && signedIn()
+        && tok().firmId == note.firmId
         && cleared(note.get('classification', 'confidential'))
         && (
           role() == 'partner'

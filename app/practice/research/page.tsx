@@ -181,7 +181,7 @@ export default function ResearchWorkspacePage() {
     setSessionCall(next)
   }
 
-  async function openNote(noteId: string) {
+  async function loadNoteDetail(noteId: string) {
     if (!signedIn) return
     setOpenNoteId(noteId)
     const next = await getFunction(auth, "/api/d5/research/getResearchNote", { noteId })
@@ -193,7 +193,7 @@ export default function ResearchWorkspacePage() {
     setBusy(true)
     const next = await postFunction(auth, "/api/d5/research/runResearchNote", { noteId: openNoteId, runNo: 1 })
     setRunCall(next)
-    if (next.ok) await openNote(openNoteId)
+    if (next.ok) await loadNoteDetail(openNoteId)
     await loadShelf()
     setBusy(false)
   }
@@ -406,7 +406,7 @@ export default function ResearchWorkspacePage() {
         <ul className="mt-2 flex flex-col gap-2 text-sm">
           {shelfItems?.map((row) => (
             <li key={row.noteId}>
-              <button type="button" className="text-left underline" onClick={() => void openNote(row.noteId)}>
+              <button type="button" className="text-left underline" onClick={() => void loadNoteDetail(row.noteId)}>
                 {row.proposition}
               </button>
               <span className="ml-2 text-muted-foreground">
