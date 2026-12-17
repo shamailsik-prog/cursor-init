@@ -262,6 +262,71 @@ describe("Ghost Writer grounding", () => {
       `First PLD 2099 SC 99 ${REQUIRES_VERIFICATION} and again PLD 2099 SC 99 ${REQUIRES_VERIFICATION}.`
     )
   })
+
+  it("R4 MED-1: hyphenated and sub-clause suffixes stay on the section token", () => {
+    const sources: GenerationSources = {
+      ...empty,
+      statutePins: [
+        statutePin({ sectionNumber: "489-F", instrument: "PPC" }),
+        statutePin({ sectionNumber: "22-A", instrument: "CrPC" }),
+        statutePin({ sectionNumber: "10-A", instrument: "constitution" }),
+        statutePin({ sectionNumber: "9(c)", instrument: "CNSA" }),
+        statutePin({ sectionNumber: "302(b)", instrument: "PPC" }),
+      ],
+    }
+    expect(markUngrounded("Section 489-F PPC", sources).body).toBe("Section 489-F PPC")
+    expect(markUngrounded("Section 22-A CrPC", sources).body).toBe("Section 22-A CrPC")
+    expect(markUngrounded("Section 10-A Constitution", sources).body).toBe("Section 10-A Constitution")
+    expect(markUngrounded("u/s 9(c) CNSA", sources).body).toBe("u/s 9(c) CNSA")
+    expect(markUngrounded("u/s 302(b) PPC", sources).body).toBe("u/s 302(b) PPC")
+    expect(markUngrounded("Section 489-F PPC", empty).body).toBe(`Section 489-F PPC ${REQUIRES_VERIFICATION}`)
+    expect(markUngrounded("Section 22-A CrPC", empty).body).toBe(`Section 22-A CrPC ${REQUIRES_VERIFICATION}`)
+    expect(markUngrounded("Section 10-A Constitution", empty).body).toBe(`Section 10-A Constitution ${REQUIRES_VERIFICATION}`)
+    expect(markUngrounded("u/s 9(c) CNSA", empty).body).toBe(`u/s 9(c) CNSA ${REQUIRES_VERIFICATION}`)
+    expect(markUngrounded("u/s 302(b) PPC", empty).body).toBe(`u/s 302(b) PPC ${REQUIRES_VERIFICATION}`)
+    expect(markUngrounded("Section 489-F PPC", empty).body).not.toContain(`Section 489 ${REQUIRES_VERIFICATION}`)
+    expect(markUngrounded("u/s 9(c) CNSA", empty).body).not.toContain(`u/s 9 ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("R4 MED-1: a bare Section 302 does not split a pinned Section 302 PPC", () => {
+    const sources: GenerationSources = {
+      ...empty,
+      statutePins: [statutePin({ sectionNumber: "302", instrument: "PPC" })],
+    }
+    expect(markUngrounded("Section 302 PPC and Section 302.", sources).body).toBe(
+      `Section 302 PPC and Section 302 ${REQUIRES_VERIFICATION}.`
+    )
+    expect(markUngrounded("Section 302 PPC and Section 302.", sources).body).not.toContain(
+      `Section 302 ${REQUIRES_VERIFICATION} PPC`
+    )
+  })
+
+  it("R4 MED-2: comma, slash and and-separated section lists tag every ungrounded section", () => {
+    expect(markUngrounded("Sections 324, 302 and 34 PPC", empty).body).toBe(
+      `Sections 324 ${REQUIRES_VERIFICATION}, 302 ${REQUIRES_VERIFICATION} and 34 PPC ${REQUIRES_VERIFICATION}`
+    )
+    expect(markUngrounded("u/s 302/34 PPC", empty).body).toBe(
+      `u/s 302 ${REQUIRES_VERIFICATION}/34 PPC ${REQUIRES_VERIFICATION}`
+    )
+    expect(markUngrounded("Articles 4, 9 and 10-A", empty).body).toBe(
+      `Articles 4 ${REQUIRES_VERIFICATION}, 9 ${REQUIRES_VERIFICATION} and 10-A ${REQUIRES_VERIFICATION}`
+    )
+    expect(markUngrounded("Sections 22-A and 22-B CrPC", empty).body).toBe(
+      `Sections 22-A ${REQUIRES_VERIFICATION} and 22-B CrPC ${REQUIRES_VERIFICATION}`
+    )
+  })
+
+  it("R4 MED-2: a fully pinned section list is not tagged", () => {
+    const sources: GenerationSources = {
+      ...empty,
+      statutePins: [
+        statutePin({ sectionNumber: "324", instrument: "PPC" }),
+        statutePin({ sectionNumber: "302", instrument: "PPC" }),
+        statutePin({ sectionNumber: "34", instrument: "PPC" }),
+      ],
+    }
+    expect(markUngrounded("Sections 324, 302 and 34 PPC", sources).body).toBe("Sections 324, 302 and 34 PPC")
+  })
 })
 
 describe("Ghost Writer source parsers", () => {

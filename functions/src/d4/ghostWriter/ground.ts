@@ -175,39 +175,90 @@ function spliceMarks(text: string, hits: SpanHit[]): { body: string; marked: str
   return { body: out, marked }
 }
 
-const US_RE =
-  /\b(?:u\s*\/\s*s\.?|under\s+sections?|sections?|sec\.|s\.)\s*([0-9]+[A-Za-z]*)(?:\s*(?:of\s+(?:the\s+)?)?(PPC|CrPC|CPC|P\.?\s*P\.?\s*C\.?|Cr\.?\s*P\.?\s*C\.?|C\.?\s*P\.?\s*C\.?))?/giu
-const ARTICLE_RE = /\bArticles?\s+([0-9]+[A-Za-z]*)\b/giu
+/** Digit section plus optional -A/-F or 489F and (b)/(c) sub-clauses. */
+const SECTION_TOKEN = String.raw`[0-9]+(?:-[A-Za-z][A-Za-z0-9]*|[A-Za-z]+)?(?:\([A-Za-z0-9]+\))?`
+const SECTION_SEP = String.raw`(?:\s*,\s*and\s+|\s+and\s+|\s*,\s*|\s*/\s*)`
+const SECTION_LIST = String.raw`${SECTION_TOKEN}(?:${SECTION_SEP}${SECTION_TOKEN})*`
+const SECTION_INTRO = String.raw`(?:u\s*\/\s*s\.?|under\s+sections?|sections?|sec\.|s\.)`
+const STATUTE_INSTRUMENT = String.raw`PPC|CrPC|CPC|CNSA|Constitution|P\.?\s*P\.?\s*C\.?|Cr\.?\s*P\.?\s*C\.?|C\.?\s*P\.?\s*C\.?`
+
+const US_RE = new RegExp(
+  String.raw`\b(${SECTION_INTRO})\s*(${SECTION_LIST})(?:\s*(?:of\s+(?:the\s+)?)?(${STATUTE_INSTRUMENT}))?`,
+  "giu"
+)
+const ARTICLE_RE = new RegExp(String.raw`\b(Articles?)\s*(${SECTION_LIST})\b`, "giu")
 const ORDER_RE =
   /\bOrder\s+([IVXLCDM]+|\d+)\s+Rules?\s+([0-9]+(?:\s+and\s+[0-9]+)*)(?:\s+(CPC|C\.?\s*P\.?\s*C\.?))?/giu
+type StatuteHit = SpanHit & { mention: StatuteKey }
 
-function collectStatuteMentions(body: string): Array<{ span: string; mention: StatuteKey }> {
-  const hits: Array<{ span: string; mention: StatuteKey; start: number }> = []
+function tokensInList(list: string, listStart: number): Array<{ token: string; start: number; end: number }> {
+  const out: Array<{ token: string; start: number; end: number }> = []
+  for (const m of list.matchAll(new RegExp(SECTION_TOKEN, "giu"))) {
+    const token = m[0]
+    const start = listStart + (m.index ?? 0)
+    out.push({ token, start, end: start + token.length })
+  }
+  return out
+}
+
+function mentionsFromSectionList(
+  body: string,
+  match: string,
+  matchStart: number,
+  list: string,
+  instrumentRaw: string | null,
+  defaultInstrument: string | null
+): StatuteHit[] {
+  const listStart = matchStart + match.indexOf(list)
+  const tokens = tokensInList(list, listStart)
+  if (tokens.length === 0) return []
+  const matchEnd = matchStart + match.length
+  const instrument = canonicalInstrument(instrumentRaw) ?? defaultInstrument
+  if (tokens.length === 1) {
+    const token = tokens[0]!
+    return [
+      {
+        start: matchStart,
+        end: matchEnd,
+        span: match,
+        mention: { section: token.token.toLowerCase(), instrument, order: null, rules: [] },
+      },
+    ]
+  }
+  return tokens.map((token, i) => {
+    const isLast = i === tokens.length - 1
+    const end = isLast && instrumentRaw !== null ? matchEnd : token.end
+    return {
+      start: token.start,
+      end,
+      span: body.slice(token.start, end),
+      mention: { section: token.token.toLowerCase(), instrument, order: null, rules: [] },
+    }
+  })
+}
+
+function collectStatuteMentions(body: string): StatuteHit[] {
+  const hits: StatuteHit[] = []
   for (const m of body.matchAll(US_RE)) {
-    const span = m[0]
-    const section = String(m[1] ?? "").toLowerCase()
-    const instrument = canonicalInstrument(m[2] ?? null)
-    hits.push({
-      span,
-      start: m.index ?? 0,
-      mention: { section, instrument, order: null, rules: [] },
-    })
+    hits.push(
+      ...mentionsFromSectionList(body, m[0], m.index ?? 0, String(m[2] ?? ""), m[3] ?? null, null)
+    )
   }
   for (const m of body.matchAll(ARTICLE_RE)) {
-    hits.push({
-      span: m[0],
-      start: m.index ?? 0,
-      mention: { section: String(m[1] ?? "").toLowerCase(), instrument: "constitution", order: null, rules: [] },
-    })
+    hits.push(
+      ...mentionsFromSectionList(body, m[0], m.index ?? 0, String(m[2] ?? ""), null, "constitution")
+    )
   }
   for (const m of body.matchAll(ORDER_RE)) {
     const rules = String(m[2] ?? "")
       .split(/\s+and\s+/iu)
       .map((n) => n.trim().toLowerCase())
       .filter((n) => n !== "")
+    const start = m.index ?? 0
     hits.push({
+      start,
+      end: start + m[0].length,
       span: m[0],
-      start: m.index ?? 0,
       mention: {
         section: "",
         instrument: canonicalInstrument(m[3] ?? "cpc"),
@@ -217,12 +268,12 @@ function collectStatuteMentions(body: string): Array<{ span: string; mention: St
     })
   }
   hits.sort((a, b) => a.start - b.start || b.span.length - a.span.length)
-  const kept: Array<{ span: string; mention: StatuteKey }> = []
+  const kept: StatuteHit[] = []
   let cursor = -1
   for (const hit of hits) {
     if (hit.start < cursor) continue
-    kept.push({ span: hit.span, mention: hit.mention })
-    cursor = hit.start + hit.span.length
+    kept.push(hit)
+    cursor = hit.end
   }
   return kept
 }
@@ -242,9 +293,9 @@ export function markUngrounded(body: string, sources: GenerationSources): { body
     hits.push(...findBounded(body, pin.citation.trim()))
   }
   const pins = statuteKeys(sources)
-  for (const { span, mention } of collectStatuteMentions(body)) {
-    if (pins.some((pin) => pinCovers(pin, mention))) continue
-    hits.push(...findBounded(body, span))
+  for (const hit of collectStatuteMentions(body)) {
+    if (pins.some((pin) => pinCovers(pin, hit.mention))) continue
+    hits.push({ start: hit.start, end: hit.end, span: hit.span })
   }
   return spliceMarks(body, hits)
 }
