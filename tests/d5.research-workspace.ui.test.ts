@@ -9,6 +9,11 @@ import { JSDOM } from "jsdom"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
+const { postFunction, getFunction } = vi.hoisted(() => ({
+  postFunction: vi.fn(),
+  getFunction: vi.fn(),
+}))
+
 vi.mock("@/app/practice/use-lawyer-auth", () => ({
   useLawyerAuth: () => ({
     auth: { idToken: "synthetic-token", firmId: "firm-a", uid: "uid-research" },
@@ -18,8 +23,8 @@ vi.mock("@/app/practice/use-lawyer-auth", () => ({
 }))
 
 vi.mock("@/app/practice/calls", () => ({
-  getFunction: vi.fn(async () => ({ ok: true, status: 200, body: { items: [] } })),
-  postFunction: vi.fn(async () => ({ ok: true, status: 200, body: {} })),
+  getFunction,
+  postFunction,
 }))
 
 import ResearchWorkspacePage from "@/app/practice/research/page"
@@ -54,6 +59,13 @@ function installDom(): HTMLElement {
 }
 
 describe("research workspace page", () => {
+  beforeEach(() => {
+    postFunction.mockReset()
+    getFunction.mockReset()
+    getFunction.mockResolvedValue({ ok: true, status: 200, body: { items: [] } })
+    postFunction.mockResolvedValue({ ok: true, status: 200, body: { subscriptionId: "sub-1" } })
+  })
+
   afterEach(() => {
     act(() => root?.unmount())
     root = null
@@ -76,5 +88,29 @@ describe("research workspace page", () => {
     expect(source).toContain("/api/d5/research/clarifyProposition")
     expect(source).toContain("/api/d5/research/search")
     expect(source).toContain("/api/d5/research/listResearchNotes")
+    expect(source).toContain("nextRunNo")
+    expect(source).toContain("openNote?.nextRunNo")
+    expect(source).toContain('data-testid="research-statute-results"')
+    expect(source).toContain("yearEnacted")
+    expect(source).toContain("currentTitle")
+    expect(source).toContain("/api/d5/research/subscribeTopic")
+    expect(source).toContain('data-testid="research-subscribe"')
+  })
+
+  it("wires runResearchNote to openNote.nextRunNo in page source", () => {
+    const source = readFileSync(resolve(__dirname, "../app/practice/research/page.tsx"), "utf8")
+    expect(source).toMatch(/runNo\s*=\s*openNote\?\.nextRunNo/)
+    expect(source).toContain('postFunction(auth, "/api/d5/research/runResearchNote"')
+  })
+
+  it("subscribe control is on the workspace surface", async () => {
+    const mount = installDom()
+    root = createRoot(mount)
+    await act(async () => {
+      root!.render(createElement(ResearchWorkspacePage))
+    })
+    expect(document.querySelector("[data-testid='research-subscribe-form']")).toBeTruthy()
+    expect(document.querySelector("[data-testid='research-subscribe-topic']")).toBeTruthy()
+    expect(document.querySelector("[data-testid='research-subscribe']")).toBeTruthy()
   })
 })

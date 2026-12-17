@@ -89,6 +89,98 @@ async function corpusClassifications(caller: Caller, corpusIds: readonly string[
   return out
 }
 
+async function corpusLabelUnchecked(corpusId: string): Promise<Classification | null> {
+  if (!isSafeDocId(corpusId)) return null
+  const detail = await useCitationCorpus((corpus) => corpus.get({ id: corpusId }))
+  if (detail === null || !isClassification(detail.classification)) return null
+  return detail.classification
+}
+
+function labelFromStoredCitationRow(row: unknown): Classification | null {
+  if (row === null || typeof row !== "object") return null
+  const direct = (row as { classification?: unknown }).classification
+  if (isClassification(direct)) return direct
+  return null
+}
+
+function citationCorpusIds(note: DocumentData): string[] {
+  const ids = new Set<string>()
+  for (const list of [note.citationsInForce, note.removed]) {
+    if (!Array.isArray(list)) continue
+    for (const row of list) {
+      if (row === null || typeof row !== "object") continue
+      const corpusId = (row as { corpusId?: unknown }).corpusId
+      if (typeof corpusId === "string" && isSafeDocId(corpusId)) ids.add(corpusId)
+    }
+  }
+  return [...ids]
+}
+
+/** Non-decreasing note label: current note, stored citation labels, live corpus labels, and matters. */
+async function noteMonotonicClassification(
+  note: DocumentData,
+  matterIds: readonly string[],
+  extraCorpusIds: readonly string[] = []
+): Promise<Classification> {
+  const parts: Classification[] = []
+  if (isClassification(note.classification)) parts.push(note.classification)
+  for (const list of [note.citationsInForce, note.removed]) {
+    if (!Array.isArray(list)) continue
+    for (const row of list) {
+      const stored = labelFromStoredCitationRow(row)
+      if (stored !== null) {
+        parts.push(stored)
+        continue
+      }
+      if (row === null || typeof row !== "object") continue
+      const corpusId = (row as { corpusId?: unknown }).corpusId
+      if (typeof corpusId === "string" && isSafeDocId(corpusId)) {
+        const live = await corpusLabelUnchecked(corpusId)
+        if (live !== null) parts.push(live)
+      }
+    }
+  }
+  const corpusIds = new Set(citationCorpusIds(note))
+  for (const id of extraCorpusIds) corpusIds.add(id)
+  for (const corpusId of corpusIds) {
+    const live = await corpusLabelUnchecked(corpusId)
+    if (live !== null) parts.push(live)
+  }
+  if (matterIds.length > 0) {
+    parts.push(await noteClassificationUnscoped(matterIds))
+  } else if (parts.length === 0) {
+    parts.push("confidential")
+  }
+  return maxClassification(...parts)
+}
+
+async function noteClassificationUnscoped(matterIds: readonly string[]): Promise<Classification> {
+  let max: Classification = "confidential"
+  for (const matterId of matterIds) {
+    const snap = await adminDb().collection("matters").doc(matterId).get()
+    const data = snap.data()
+    if (data && isClassification(data.classification) && rankOf(data.classification) > rankOf(max)) {
+      max = data.classification
+    }
+  }
+  return max
+}
+
+function nextRunNoFromNote(note: DocumentData): number {
+  let max = 0
+  const log = Array.isArray(note.runLog) ? note.runLog : []
+  for (const entry of log) {
+    if (entry === null || typeof entry !== "object") continue
+    const key = (entry as { key?: unknown }).key
+    if (typeof key !== "string") continue
+    const colon = key.lastIndexOf(":")
+    if (colon < 0) continue
+    const n = Number(key.slice(colon + 1))
+    if (Number.isInteger(n) && n >= 1 && n > max) max = n
+  }
+  return max + 1
+}
+
 async function effectiveClassification(
   caller: Caller,
   matterId: string | null,
@@ -341,6 +433,7 @@ type NoteCitation = {
   score: number
   treatment: CitationVerdict
   treatmentAlert: boolean
+  classification?: Classification
 }
 
 function noteView(id: string, data: DocumentData) {
@@ -364,6 +457,7 @@ function noteView(id: string, data: DocumentData) {
     createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
     updatedAt: iso(data.updatedAt),
     createdAt: iso(data.createdAt),
+    nextRunNo: nextRunNoFromNote(data),
   }
 }
 
@@ -518,8 +612,11 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
     audit.committed()
     if (reused) {
       const prior = (await ref.get()).data()
-      const storedMatter = typeof prior?.matterId === "string" ? prior.matterId : matterId
+      if (!prior || prior.firmId !== caller.firmId || prior.createdBy !== caller.uid) throw notFound()
+      const storedMatter = typeof prior.matterId === "string" ? prior.matterId : matterId
       const storedClass = isKnownClassification(prior?.classification) ? prior.classification : classification
+      if (!withinClearance(storedClass, caller.clearanceLevel)) throw notFound()
+      if (storedMatter !== null) await matterClassification(caller, storedMatter)
       return { sessionId: ref.id, matterId: storedMatter, classification: storedClass, reused: true as const }
     }
     return { sessionId: ref.id, matterId, classification }
@@ -743,6 +840,7 @@ function mergeCitations(existing: NoteCitation[], hits: ResearchSearchItem[]): N
     if (out.length >= MAX_IN_FORCE) break
     seen.add(hit.corpusId)
     n += 1
+    const prior = existing.find((row) => row.corpusId === hit.corpusId)
     out.push({
       citationNo: n,
       corpusId: hit.corpusId,
@@ -751,6 +849,7 @@ function mergeCitations(existing: NoteCitation[], hits: ResearchSearchItem[]): N
       score: hit.score,
       treatment: hit.treatment,
       treatmentAlert: hit.treatmentAlert,
+      classification: prior?.classification ?? hit.classification,
     })
   }
   return out
@@ -765,11 +864,11 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     audit.firmId = caller.firmId
     await requireResearch(caller)
     const noteId = parseNoteId(data.noteId)
-    const runNo = parseRunNo(data.runNo)
     const noteRef = adminDb().collection(NOTES).doc(noteId)
     const noteSnap = await noteRef.get()
     const note = noteSnap.data()
     if (!note || note.firmId !== caller.firmId) throw notFound()
+    const runNo = data.runNo === undefined ? nextRunNoFromNote(note) : parseRunNo(data.runNo)
     await assertCanSeeNote(caller, note)
     audit.target = `${NOTES}/${noteId}`
     audit.classification = (note.classification as Classification) ?? "confidential"
@@ -785,8 +884,8 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     const merged = mergeCitations(before, hits)
     const added = merged.length - before.length
     const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
-    const corpusIds = [...before, ...merged].map((c) => c.corpusId)
-    const nextClassification = await effectiveClassification(caller, null, matterIds, corpusIds)
+    const newIds = merged.filter((row) => !before.some((b) => b.corpusId === row.corpusId)).map((c) => c.corpusId)
+    const nextClassification = await noteMonotonicClassification(note, matterIds, newIds)
     const nextVersion = (typeof note.currentVersion === "number" ? note.currentVersion : 1) + 1
     await adminDb().runTransaction(async (tx: Transaction) => {
       await audit.stage(tx, "allow", "ok")

@@ -79,6 +79,14 @@ describe("research note rules", () => {
         matterId: null,
         topic: "bail",
       })
+      await setDoc(doc(db, "users", "peer-associate"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
+      await setDoc(doc(db, "research_subscriptions", "sub-matter"), {
+        firmId: "firm-a",
+        classification: "confidential",
+        createdBy: "cleared-partner",
+        matterId: "matter-1",
+        topic: "matter bail",
+      })
     })
   })
 
@@ -116,5 +124,22 @@ describe("research note rules", () => {
     await assertSucceeds(getDoc(doc(author, "research_subscriptions", "sub-owner")))
     await assertFails(getDoc(doc(partner, "research_sessions", "sess-owner")))
     await assertFails(getDoc(doc(author, "research_sessions", "sess-other")))
+  })
+
+  it("mutant 6 guard: no-matter notes are owner-scoped for non-partners", async () => {
+    const peer = env.authenticatedContext("peer-associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(peer, "research_notes", "note-a")))
+  })
+
+  it("mutant 7 guard: no-matter subscriptions are not firm-wide", async () => {
+    const partner = env.authenticatedContext("cleared-partner", { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted" }).firestore()
+    await assertFails(getDoc(doc(partner, "research_subscriptions", "sub-owner")))
+  })
+
+  it("mutant 8 guard: matter-scoped subscriptions require matter membership", async () => {
+    const author = env.authenticatedContext("author", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(author, "research_subscriptions", "sub-matter")))
+    const member = env.authenticatedContext("matter-member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertSucceeds(getDoc(doc(member, "research_subscriptions", "sub-matter")))
   })
 })

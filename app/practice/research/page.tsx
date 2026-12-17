@@ -47,6 +47,7 @@ type NoteDetail = {
   alertsCount: number
   asAtDate: string | null
   updatedAt: string | null
+  nextRunNo?: number
 }
 
 type NoteRow = {
@@ -191,7 +192,8 @@ export default function ResearchWorkspacePage() {
   async function runOpenNote() {
     if (!signedIn || !openNoteId) return
     setBusy(true)
-    const next = await postFunction(auth, "/api/d5/research/runResearchNote", { noteId: openNoteId, runNo: 1 })
+    const runNo = openNote?.nextRunNo ?? 1
+    const next = await postFunction(auth, "/api/d5/research/runResearchNote", { noteId: openNoteId, runNo })
     setRunCall(next)
     if (next.ok) await loadNoteDetail(openNoteId)
     await loadShelf()

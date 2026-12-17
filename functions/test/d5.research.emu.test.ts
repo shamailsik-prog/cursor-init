@@ -288,6 +288,66 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(row.data()?.delivery).toBe("stored_only")
   })
 
+  it("getResearchNote nextRunNo advances after each runResearchNote", async () => {
+    setCitationCorpusForTests(citationCorpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const created = await call(partner.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether bail is grantable under section 497 CrPC?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    const before = await call(partner.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect((before.body as { note?: { nextRunNo?: number } }).note?.nextRunNo).toBe(1)
+    await call(partner.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    const mid = await call(partner.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect((mid.body as { note?: { nextRunNo?: number } }).note?.nextRunNo).toBe(2)
+    await call(partner.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 2 })
+    const after = await call(partner.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect((after.body as { note?: { nextRunNo?: number } }).note?.nextRunNo).toBe(3)
+  })
+
+  it("runNo 2 keeps privileged classification when corpus withdraws 2099 SCMR 4402 (monotonic)", async () => {
+    let privilegedCorpusVisible = true
+    const mutableCorpus: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        const items = privilegedCorpusVisible ? rows : rows.filter((r) => r.id !== SECRET_ID)
+        return { source: "public_corpus", items, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === SECRET_ID && !privilegedCorpusVisible) return null
+        return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(mutableCorpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const elevated = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const confidentialPartner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "confidential" })
+    const created = await call(elevated.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether privileged bail under 2099 SCMR 4402 applies?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    const run1 = await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    expect(run1.status).toBe(200)
+    const after1 = await adminDb().collection("research_notes").doc(noteId).get()
+    expect(after1.data()?.classification).toBe("privileged")
+    expect(
+      (after1.data()?.citationsInForce as Array<{ corpusId?: string }> | undefined)?.some((c) => c.corpusId === SECRET_ID)
+    ).toBe(true)
+    privilegedCorpusVisible = false
+    const run2 = await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 2 })
+    expect(run2.status).toBe(200)
+    const after2 = await adminDb().collection("research_notes").doc(noteId).get()
+    expect(after2.data()?.classification).toBe("privileged")
+    const denied = await call(confidentialPartner.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect(denied.status).toBe(404)
+  })
+
   it("replay after membership removal refuses clarify with no cached proposition bytes", async () => {
     const firmId = uniq("firm")
     const matterId = uniq("matter")
