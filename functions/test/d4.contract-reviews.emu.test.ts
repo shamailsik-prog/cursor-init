@@ -417,6 +417,58 @@ This Agreement is governed by the laws of Pakistan. The courts of Karachi shall 
     expect(JSON.stringify(afterMember.body)).not.toContain(created.sourceText)
   })
 
+  it("refuses a reviewContract replay after the matter's label is raised above the caller's clearance, with no contract text", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const key = randomUUID()
+    const payload = { matterId: f.matterId, title: "Raised-label review", text: RISKY }
+    const created = await reviewApi({
+      token: f.P.token,
+      data: { firmId: f.firmId, ...payload },
+      headers: { "idempotency-key": key },
+    } as never)
+    expect(created.sourceText).toContain("Consultant shall indemnify")
+    expect(created.memorandumBody).toContain("CONTRACT REVIEW MEMORANDUM")
+
+    await adminDb().collection("users").doc(f.P.uid).set({ firmId: f.firmId, role: "partner", clearanceLevel: "confidential", active: true })
+    await adminDb().collection("matters").doc(f.matterId).update({ classification: "privileged" })
+
+    const replay = await routeReview(f, f.P.token, payload, key)
+    expect(replay.status).toBe(403)
+    expect(replay.body).toEqual({ error: { code: "clearance" } })
+    const leaked = JSON.stringify(replay.body)
+    expect(leaked).not.toContain("Consultant shall indemnify")
+    expect(leaked).not.toContain(created.sourceText)
+    expect(leaked).not.toContain(created.memorandumBody)
+
+    expectErr(await apiErrorOf(send(getApi, f, f.P, { reviewId: created.reviewId })), 403, "clearance")
+    expectErr(await apiErrorOf(send(reviewApi, f, f.P, { ...payload, title: "Fresh review after raise" })), 403, "clearance")
+    expectErr(await apiErrorOf(send(listApi, f, f.P, { matterId: f.matterId })), 403, "clearance")
+  })
+
+  it("refuses a reviewContract replay after the matter moves to another firm, with no contract text", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const key = randomUUID()
+    const payload = { matterId: f.matterId, title: "Firm-mismatch review", text: RISKY }
+    const created = await reviewApi({
+      token: f.P.token,
+      data: { firmId: f.firmId, ...payload },
+      headers: { "idempotency-key": key },
+    } as never)
+    expect(created.sourceText).toContain("Consultant shall indemnify")
+
+    await adminDb().collection("matters").doc(f.matterId).update({ firmId: uniq("other-firm") })
+
+    const replay = await routeReview(f, f.P.token, payload, key)
+    expect(replay.status).toBe(404)
+    expect(replay.body).toEqual({ error: { code: "not_found" } })
+    const leaked = JSON.stringify(replay.body)
+    expect(leaked).not.toContain("Consultant shall indemnify")
+    expect(leaked).not.toContain(created.sourceText)
+    expect(leaked).not.toContain(created.memorandumBody)
+  })
+
   it("compareVersions GET re-checks clearance and membership and never returns the cached instrument", async () => {
     clearKeys()
     const f = await newFirm()

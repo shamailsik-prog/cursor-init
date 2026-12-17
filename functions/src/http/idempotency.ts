@@ -157,8 +157,9 @@ export type IdempotencyScope = {
   /** The route's mode (default `once`). */
   mode?: IdempotencyMode
   /**
-   * Replays of a stored 2xx re-check membership and clearance before returning the cached body
-   * (a clearance drop or a membership removal must not replay contract text).
+   * Replays of a stored 2xx re-check membership, the live matter (firm and classification),
+   * and the stored classification before returning the cached body (a clearance drop, a
+   * membership removal, a raised matter label, or a firm move must not replay contract text).
    */
   revalidateReplay?: boolean
   /** The caller's current clearance (used only when `revalidateReplay` is set). */
@@ -310,7 +311,9 @@ function replayMatterId(body: Record<string, unknown>): string | null {
 
 /**
  * A stored 2xx may still be refused when the caller is no longer a member of the named matter,
- * or when the stored classification now exceeds their clearance.
+ * when the live matter is gone or in another firm, or when the live matter's classification
+ * (or the stored response's) now exceeds their clearance. Reads the matter in this transaction
+ * so a raise of the label is visible on replay, not only the label cached in the 2xx body.
  */
 async function replayAccess(
   tx: Transaction,
@@ -319,14 +322,18 @@ async function replayAccess(
 ): Promise<"replay" | "not_found" | "clearance"> {
   const matterId = replayMatterId(response.body)
   if (matterId === null) return "not_found"
-  const member = await tx.get(adminDb().collection("matter_members").doc(`${matterId}_${scope.uid}`))
+  const [member, matterSnap] = await tx.getAll(
+    adminDb().collection("matter_members").doc(`${matterId}_${scope.uid}`),
+    adminDb().collection("matters").doc(matterId)
+  )
   if (!member.exists) return "not_found"
-  const stored = response.body.classification
-  if (
-    isKnownClassification(stored) &&
+  const matter = matterSnap.data()
+  if (!matter || matter.firmId !== scope.firmId) return "not_found"
+  const exceeds = (label: unknown): boolean =>
+    isKnownClassification(label) &&
     scope.clearanceLevel !== undefined &&
-    rankOf(stored) > rankOf(scope.clearanceLevel)
-  ) {
+    rankOf(label) > rankOf(scope.clearanceLevel)
+  if (!isKnownClassification(matter.classification) || exceeds(matter.classification) || exceeds(response.body.classification)) {
     return "clearance"
   }
   return "replay"
