@@ -416,7 +416,6 @@ export type TenancyExternalSessionIdentityBridgeRow = {
   notes: string[]
   updatedAt: number
 }
-
 export interface StatuteSectionVersion {
   sectionId: string
   versionNo: number
@@ -431,6 +430,7 @@ export type Judgment = {
   benchType: "single" | "division" | "full" | "larger"
   /** Reported citation (e.g. "2019 SCMR 1234"); Module 33 matches extracted citations on it. */
   citation?: string
+  classification?: Classification
 }
 
 export type TreatmentRow = {

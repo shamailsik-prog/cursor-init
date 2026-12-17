@@ -227,6 +227,7 @@
     {"id": "firestore:intimation_register", "kind": "firestore", "name": "intimation_register", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:jobs", "kind": "firestore", "name": "jobs", "profile": "job_record", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:legal_holds", "kind": "firestore", "name": "legal_holds", "profile": "audit_trail", "key": {"kind": "none"}},
+    {"id": "firestore:library_bookmarks", "kind": "firestore", "name": "library_bookmarks", "profile": "firm_governance", "key": {"kind": "none"}, "ageField": {"field": "createdAt", "type": "timestamp"}, "pending": "F34"},
     {"id": "firestore:master_versions", "kind": "firestore", "name": "master_versions", "profile": "firm_governance", "key": {"kind": "none"}},
     {"id": "firestore:matter_client_search_index", "kind": "firestore", "name": "matter_client_search_index", "profile": "derived_index", "key": {"kind": "field", "field": "linkedMatterId"}},
     {"id": "firestore:matter_events", "kind": "firestore", "name": "matter_events", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
