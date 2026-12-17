@@ -2799,7 +2799,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 604,
+      "line": 609,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.edit",
@@ -2810,7 +2810,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 665,
+      "line": 670,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -2821,7 +2821,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 729,
+      "line": 734,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2832,7 +2832,7 @@
     },
     {
       "file": "functions/src/d4/drafts.ts",
-      "line": 791,
+      "line": 796,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -2932,7 +2932,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 143,
+      "line": 156,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2943,7 +2943,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 200,
+      "line": 214,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2954,7 +2954,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 290,
+      "line": 304,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.edit",
@@ -2965,7 +2965,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 358,
+      "line": 379,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",

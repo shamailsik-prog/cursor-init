@@ -23,15 +23,22 @@ function factsBlock(sources: GenerationSources): string {
   return lines.length > 0 ? lines.join("\n") : `No pleaded facts were supplied from the matter file. ${REQUIRES_VERIFICATION}`
 }
 
+function casePinLine(pin: GenerationSources["citationPins"][number]): string {
+  const core = `${pin.citation} at ${pin.locator}.`
+  if (pin.verified === true) return core
+  return `${core} ${REQUIRES_VERIFICATION}`
+}
+
+function statutePinLine(pin: GenerationSources["statutePins"][number]): string {
+  const asAt = pin.asAt ? ` as at ${pin.asAt}` : ""
+  const instrument = pin.instrument ? ` ${pin.instrument}` : ""
+  return `Section ${pin.sectionNumber}${instrument} (statute ${pin.statuteId}${asAt}), locator ${pin.locator}.`
+}
+
 function authorityBlock(sources: GenerationSources): string {
   const rows: string[] = []
-  for (const pin of sources.citationPins) {
-    rows.push(`${pin.citation} at ${pin.locator}.`)
-  }
-  for (const pin of sources.statutePins) {
-    const asAt = pin.asAt ? ` as at ${pin.asAt}` : ""
-    rows.push(`Section ${pin.sectionNumber} (statute ${pin.statuteId}${asAt}), locator ${pin.locator}.`)
-  }
+  for (const pin of sources.citationPins) rows.push(casePinLine(pin))
+  for (const pin of sources.statutePins) rows.push(statutePinLine(pin))
   if (rows.length === 0) {
     return `No case-law or statute pin with a locator was selected. No authority is cited. ${REQUIRES_VERIFICATION}`
   }
@@ -46,9 +53,13 @@ function groundsFromPins(sources: GenerationSources): string {
   return pins
     .map((pin, i) => {
       if ("citation" in pin) {
-        return `That the ${ordinal(i + 1)} ground rests on ${pin.citation} at ${pin.locator}, as pinned on this matter.`
+        if (pin.verified === true) {
+          return `That the ${ordinal(i + 1)} ground rests on ${pin.citation} at ${pin.locator}, as pinned on this matter.`
+        }
+        return `That the ${ordinal(i + 1)} ground rests on ${pin.citation} at ${pin.locator}. ${REQUIRES_VERIFICATION}`
       }
-      return `That the ${ordinal(i + 1)} ground rests on section ${pin.sectionNumber} (locator ${pin.locator}), as pinned on this matter.`
+      const instrument = pin.instrument ? ` ${pin.instrument}` : ""
+      return `That the ${ordinal(i + 1)} ground rests on Section ${pin.sectionNumber}${instrument} (locator ${pin.locator}), as pinned on this matter.`
     })
     .join("\n")
 }
@@ -142,7 +153,7 @@ export function renderFallback(familyId: DraftFamilyId, sources: GenerationSourc
             facts,
             "",
             "GROUNDS",
-            "That the Applicant is a law-abiding and respectable citizen with no prior antecedents on the matter file.",
+            `That the Applicant is a law-abiding and respectable citizen with no prior antecedents on the matter file. ${REQUIRES_VERIFICATION}`,
             grounds,
             "",
             "AUTHORITIES RELIED UPON (pinned, with locators)",

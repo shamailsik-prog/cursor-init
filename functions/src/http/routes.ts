@@ -242,7 +242,7 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_TEMPLATES}/listTemplates`, listTemplatesOp),
   get(`${D4_TEMPLATES}/getTemplate`, getTemplateOp),
   post(`${D4_TEMPLATES}/applyTemplate`, applyTemplateOp),
-  post(`${D4_GHOSTWRITER}/generateDraft`, generateDraftOp),
+  post(`${D4_GHOSTWRITER}/generateDraft`, generateDraftOp, { redactReplay: true }),
   get(`${D4_GHOSTWRITER}/listSourceMaterial`, listSourceMaterialOp),
   // Audit F42: a partner requests a matter's deletion, a second partner approves it; holds stop it.
   post(`${PLATFORM_RETENTION}/requestMatterDeletion`, requestMatterDeletionOp),

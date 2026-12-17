@@ -1,11 +1,13 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { Timestamp } from "firebase-admin/firestore"
 import { afterEach, describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { adminDb } from "../src/admin"
 import { firmConfigRef } from "../src/p1/config"
 import { setP1TransportForTests } from "../src/p1/transport"
-import { REQUIRES_VERIFICATION } from "../src/d4/ghostWriter/types"
+import { GHOST_WRITER_PURPOSE, REQUIRES_VERIFICATION } from "../src/d4/ghostWriter/types"
+import { SYSTEM_POLICIES } from "@/platform/p1/systemPolicy"
+import type { P1Message } from "../src/p1/transport"
 import { ApiError, apiErrorOf, viaApi } from "./api"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
 
@@ -32,6 +34,7 @@ type Generated = {
 }
 
 const generateApi = viaApi<Generated>("generateDraft")
+const saveApi = viaApi<{ saved: boolean; draft: { currentVersion: number; origin?: string } }>("saveDraftVersion")
 const listApi = viaApi<{
   matterId: string
   families: Array<{ id: string }>
@@ -77,7 +80,22 @@ function expectErr(err: ApiError, status: number, code: string): void {
 
 const PIN = { citation: "PLD 2099 SC 1", locator: "p. 12" }
 
-async function pinStatute(f: Firm, sectionNumber = "151"): Promise<string> {
+async function pinCase(f: Firm, citation = PIN.citation): Promise<void> {
+  await adminDb()
+    .collection("citation_pins")
+    .doc(uniq("cpin"))
+    .set({
+      firmId: f.firmId,
+      matterId: f.matterId,
+      classification: "internal",
+      citation,
+      judgmentId: "11111111-1111-4111-8111-111111111111",
+      caseTitle: "Synthetic 2099",
+      createdBy: f.P.uid,
+    })
+}
+
+async function pinStatute(f: Firm, sectionNumber = "151", extra: Record<string, unknown> = {}): Promise<string> {
   const pinId = uniq("pin")
   await adminDb()
     .collection("statute_pins")
@@ -92,6 +110,8 @@ async function pinStatute(f: Firm, sectionNumber = "151"): Promise<string> {
       createdBy: f.P.uid,
       createdAt: Timestamp.now(),
       classification: "internal",
+      instrument: extra.instrument ?? "CPC",
+      ...extra,
     })
   return pinId
 }
@@ -105,6 +125,7 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
   it("writes a new AI draft version from the template fallback, with provenance, audit and no filing", async () => {
     const f = await newFirm()
     const pinId = await pinStatute(f)
+    await pinCase(f)
     const result = await send(generateApi, f, f.P, {
       matterId: f.matterId,
       family: "memo",
@@ -165,7 +186,6 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
     const second = await send(generateApi, f, f.A, {
       draftId,
       baseVersion: 1,
-      family: "memo",
       citationPins: [PIN],
       factsText: "Second generation 2099.",
     })
@@ -181,6 +201,7 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
 
   it("the mocked provider path grounds unpinned citations and still requires human review", async () => {
     const f = await newFirm()
+    await pinCase(f)
     await firmConfigRef(f.firmId).set({ monthlyBudgetMicroUsd: 1_000_000_000 })
     setP1TransportForTests({
       async send() {
@@ -201,6 +222,7 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
     expect(result.requiresHumanReview).toBe(true)
     expect(result.neverAutoFiled).toBe(true)
     expect(result.body).toContain("PLD 2099 SC 1")
+    expect(result.body).not.toContain(`PLD 2099 SC 1 ${REQUIRES_VERIFICATION}`)
     expect(result.body).toContain(`PLD 2099 SC 99 ${REQUIRES_VERIFICATION}`)
     expect(result.body).toContain(`Section 499 ${REQUIRES_VERIFICATION}`)
   })
@@ -246,7 +268,7 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
         documentIds: [secretId],
       })
     )
-    expectErr(denied, 403, "clearance")
+    expectErr(denied, 404, "not_found")
     const ok = await send(generateApi, f, { uid: low.uid, token: low.token }, { matterId: f.matterId, family: "memo" })
     expect(ok.provenance.sources.vaultDocumentIds).not.toContain(secretId)
 
@@ -308,8 +330,216 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
     const f = await newFirm()
     const listed = await send(listApi, f, f.P, { matterId: f.matterId })
     expect(listed.families.map((row) => row.id)).toContain("plaint")
+    expect(listed.families.map((row) => row.id)).not.toContain("application_crpc")
     expect(listed.facts.title).toBe("Synthetic recovery 2099")
     expect(listed.documents).toEqual([])
+  })
+
+  it("an unverified free-text pin is tagged and is not described as pinned", async () => {
+    const f = await newFirm()
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      citationPins: [{ citation: "Fake Citation XYZ 1999", locator: "p. 1" }],
+    })
+    expect(result.body).toContain("Fake Citation XYZ 1999")
+    expect(result.body).toContain(REQUIRES_VERIFICATION)
+    expect(result.body).not.toContain("as pinned on this matter")
+  })
+
+  it("M09: a same-matter vault document above clearance is 404 not_found, not 403", async () => {
+    const f = await newFirm()
+    const low = await mintIdToken(claims(f.firmId, "associate", "internal"))
+    await addMember(f.firmId, f.matterId, low.uid)
+    const secretId = uniq("doc")
+    await adminDb().collection("documents").doc(secretId).set({
+      firmId: f.firmId,
+      matterId: f.matterId,
+      classification: "privileged-restricted",
+      createdAt: Timestamp.now(),
+    })
+    const denied = await apiErrorOf(
+      send(generateApi, f, { uid: low.uid, token: low.token }, {
+        matterId: f.matterId,
+        family: "memo",
+        documentIds: [secretId],
+      })
+    )
+    expectErr(denied, 404, "not_found")
+  })
+
+  it("M13: regen locks the family and requires baseVersion", async () => {
+    const f = await newFirm()
+    const first = await send(generateApi, f, f.P, { matterId: f.matterId, family: "affidavit", citationPins: [PIN] })
+    const draftId = first.draft.draftId
+    const missing = await apiErrorOf(send(generateApi, f, f.P, { draftId, family: "affidavit" }))
+    expectErr(missing, 400, "base_version_required")
+    const mismatch = await apiErrorOf(
+      send(generateApi, f, f.P, { draftId, baseVersion: 1, family: "memo" })
+    )
+    expect(mismatch.status).toBe(422)
+    expect(mismatch.code).toBe("family_mismatch")
+    const locked = await send(generateApi, f, f.P, { draftId, baseVersion: 1, factsText: "Regen 2099." })
+    expect(locked.version).toBe(2)
+    expect(locked.provenance.familyId).toBe("affidavit")
+    expect(locked.provenance.documentTypeId).toBe("affidavit")
+  })
+
+  it("M23: a High Court matter refuses a CrPC application; a District matter accepts it", async () => {
+    const f = await newFirm()
+    const refused = await apiErrorOf(send(generateApi, f, f.P, { matterId: f.matterId, family: "application_crpc" }))
+    expect(refused.status).toBe(422)
+    expect(refused.code).toBe("court_mismatch")
+    const districtId = uniq("matter")
+    await adminDb()
+      .collection("matters")
+      .doc(districtId)
+      .set({
+        firmId: f.firmId,
+        classification: "internal",
+        title: "District FIR 2099",
+        stage: "pre_filing",
+        status: "open",
+        courtId: "DSJ_KHI_EAST",
+        createdAt: Timestamp.now(),
+      })
+    await addMember(f.firmId, districtId, f.P.uid)
+    const listed = await send(listApi, f, f.P, { matterId: districtId })
+    expect(listed.families.map((row) => row.id)).toContain("application_crpc")
+    const ok = await send(generateApi, f, f.P, { matterId: districtId, family: "application_crpc" })
+    expect(ok.provenance.familyId).toBe("application_crpc")
+  })
+
+  it("M14: eleven requested vault ids are 400; requested ids beyond the first ten stored docs are still read", async () => {
+    const f = await newFirm()
+    const tooMany = await apiErrorOf(
+      send(generateApi, f, f.P, {
+        matterId: f.matterId,
+        family: "memo",
+        documentIds: Array.from({ length: 11 }, (_, i) => `doc${String(i).padStart(2, "0")}`),
+      })
+    )
+    expectErr(tooMany, 400, "too_many_documents")
+    const ids: string[] = []
+    for (let i = 0; i < 12; i += 1) {
+      const id = `${f.firmId}_v${String(i).padStart(2, "0")}`
+      ids.push(id)
+      await adminDb().collection("documents").doc(id).set({
+        firmId: f.firmId,
+        matterId: f.matterId,
+        classification: "internal",
+        createdAt: Timestamp.now(),
+      })
+      await adminDb().collection("document_vault_meta").doc(id).set({
+        firmId: f.firmId,
+        title: `Vault ${i} 2099`,
+        filename: `v${i}.pdf`,
+      })
+    }
+    const generated = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      documentIds: [ids[10], ids[11]],
+    })
+    expect(generated.provenance.sources.vaultDocumentIds).toEqual([ids[10], ids[11]])
+  })
+
+  it("a privileged statute pin raises the draft classification", async () => {
+    const f = await newFirm()
+    const pinId = await pinStatute(f, "151", { classification: "privileged", instrument: "CPC" })
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      statutePinIds: [pinId],
+    })
+    const stored = (await adminDb().collection("drafts").doc(result.draft.draftId).get()).data()
+    expect(stored?.classification).toBe("privileged")
+  })
+
+  it("M20: a manual save of an AI draft keeps origin and provenance on the new version", async () => {
+    const f = await newFirm()
+    const first = await send(generateApi, f, f.P, { matterId: f.matterId, family: "memo", citationPins: [PIN] })
+    const saved = await send(saveApi, f, f.P, {
+      draftId: first.draft.draftId,
+      baseVersion: 1,
+      title: first.title,
+      body: `${first.body}\nEdited by counsel in 2099.`,
+    })
+    expect(saved.saved).toBe(true)
+    expect(saved.draft.currentVersion).toBe(2)
+    const v2 = (await adminDb().collection("draft_versions").doc(`${first.draft.draftId}_2`).get()).data()
+    expect(v2?.kind).toBe("save")
+    expect(v2?.origin).toBe("ai")
+    expect(v2?.provenance).toMatchObject({ origin: "ai", mode: "template", familyId: "memo" })
+    const read = await send(getApi, f, f.P, { draftId: first.draft.draftId })
+    expect(read.origin).toBe("ai")
+    expect(read.provenance?.mode).toBe("template")
+  })
+
+  it("M17: the mocked provider is called with the ghost-writer prose system message", async () => {
+    const f = await newFirm()
+    await firmConfigRef(f.firmId).set({ monthlyBudgetMicroUsd: 1_000_000_000 })
+    let captured: P1Message[] | null = null
+    setP1TransportForTests({
+      async send({ messages }) {
+        captured = messages
+        return { text: "Working draft of the memo for 2099.", inputTokens: 20, outputTokens: 12 }
+      },
+    })
+    const result = await send(generateApi, f, f.P, { matterId: f.matterId, family: "memo", citationPins: [PIN] })
+    expect(result.provenance.mode).toBe("provider")
+    expect(captured).not.toBeNull()
+    expect(captured![0]?.role).toBe("system")
+    expect(captured![0]?.content).toBe(SYSTEM_POLICIES[GHOST_WRITER_PURPOSE].text)
+    expect(captured![0]?.content).toContain("continuous prose")
+    expect(captured![0]?.content).not.toContain("Reply with one JSON object and nothing else")
+    for (const name of PROVIDER_KEY_ENV_NAMES) expect(process.env[name], name).toBeUndefined()
+  })
+})
+
+describe.skipIf(!EMULATORS)("Ghost Writer generateDraft idempotency (MED-2)", () => {
+  afterEach(() => {
+    for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
+    setP1TransportForTests(null)
+  })
+
+  it("M08: after a clearance drop the same key replays redacted and never the draft body", async () => {
+    const f = await newFirm()
+    const key = randomUUID()
+    const data = {
+      firmId: f.firmId,
+      matterId: f.matterId,
+      family: "memo",
+      classification: "privileged",
+      factsText: "SECRET_CHRONOLOGY_TOKEN_2099",
+    }
+    const first = await generateApi({ token: f.P.token, data, headers: { "idempotency-key": key } } as never)
+    expect(first.body).toContain("SECRET_CHRONOLOGY_TOKEN_2099")
+    const stored = (await adminDb().collection("idempotency_keys").doc(`${f.firmId}_${key}`).get()).data()
+    expect(JSON.stringify(stored)).not.toContain("SECRET_CHRONOLOGY_TOKEN_2099")
+    expect(JSON.stringify(stored)).not.toContain(first.body.slice(40, 120))
+    await adminDb().collection("users").doc(f.P.uid).update({ clearanceLevel: "internal" })
+    const replay = await generateApi({ token: f.P.token, data, headers: { "idempotency-key": key } } as never)
+    expect(replay).toEqual({ redacted: true, reused: true })
+  })
+
+  it("after membership removal the same key replays redacted and never the draft body", async () => {
+    const f = await newFirm()
+    const key = randomUUID()
+    const data = {
+      firmId: f.firmId,
+      matterId: f.matterId,
+      family: "memo",
+      classification: "privileged",
+      factsText: "MEMBERSHIP_REVOKE_TOKEN_2099",
+    }
+    const first = await generateApi({ token: f.P.token, data, headers: { "idempotency-key": key } } as never)
+    expect(first.body).toContain("MEMBERSHIP_REVOKE_TOKEN_2099")
+    const stored = (await adminDb().collection("idempotency_keys").doc(`${f.firmId}_${key}`).get()).data()
+    expect(JSON.stringify(stored)).not.toContain("MEMBERSHIP_REVOKE_TOKEN_2099")
+    await adminDb().collection("matter_members").doc(`${f.matterId}_${f.P.uid}`).delete()
+    const replay = await generateApi({ token: f.P.token, data, headers: { "idempotency-key": key } } as never)
+    expect(replay).toEqual({ redacted: true, reused: true })
   })
 })
 

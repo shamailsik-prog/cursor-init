@@ -32,12 +32,12 @@ import {
   versionId,
   type DraftView,
 } from "../drafts"
-import { familySummaries, getDraftFamily, type DraftFamilyId } from "./families"
+import { familiesForCourt, familyForDocumentType, getDraftFamily, type DraftFamilyId } from "./families"
 import { gateGenerated, markUngrounded } from "./ground"
 import { parseCitationPins, parseFactsExtra, parseIdList, loadSources, sourceClassificationCeiling } from "./sources"
 import { providerPrompt, renderFallback } from "./templates"
 import type { GenerateDraftResult, GenerationMode, GenerationProvenance, GenerationSources } from "./types"
-import { HUMAN_REVIEW_BANNER } from "./types"
+import { GHOST_WRITER_PURPOSE, HUMAN_REVIEW_BANNER } from "./types"
 
 const drafts = () => adminDb().collection("drafts")
 const versions = () => adminDb().collection("draft_versions")
@@ -118,7 +118,7 @@ async function composeBody(
       taskType: "committee",
       classification,
       body: providerPrompt(familyId, sources),
-      purpose: "committee-brain",
+      purpose: GHOST_WRITER_PURPOSE,
       partyNames: sources.facts.parties,
     })
     if (result.outcome === "ok" && typeof result.text === "string" && result.text.trim() !== "") {
@@ -139,7 +139,7 @@ async function composeBody(
 
 export const listSourceMaterialOp: FirmOperation<{
   matterId: string
-  families: ReturnType<typeof familySummaries>
+  families: ReturnType<typeof familiesForCourt>
   facts: { title: string; parties: string[] }
   documents: Array<{ documentId: string; title: string; filename: string; classification: Classification }>
   statutePins: Array<{ pinId: string; sectionId: string; sectionNumber: string; locator: string }>
@@ -167,7 +167,7 @@ export const listSourceMaterialOp: FirmOperation<{
     await audit.allow()
     return {
       matterId,
-      families: familySummaries(),
+      families: familiesForCourt(typeof matter.courtId === "string" ? matter.courtId : undefined),
       facts: { title: sources.facts.title, parties: sources.facts.parties },
       documents: sources.vault.map((d) => ({
         documentId: d.documentId,
@@ -284,10 +284,9 @@ export const generateDraftOp: FirmOperation<GenerateDraftResult> = {
   run: async ({ caller }, data, audit) => {
     audit.firmId = caller.firmId
     audit.target = `firms/${caller.firmId}`
-    const familyId = parseFamily(data.family)
-    const family = getDraftFamily(familyId)!
     const includeFacts = parseBool(data.includeFacts, true)
     const factsExtra = parseFactsExtra(data.factsText)
+    if (Array.isArray(data.documentIds) && data.documentIds.length > 10) throw bad("too_many_documents")
     const documentIds = parseIdList(data.documentIds, "invalid_document_ids", 10)
     const statutePinIds = parseIdList(data.statutePinIds, "invalid_statute_pin_ids", 20)
     const citationPins = parseCitationPins(data.citationPins)
@@ -301,7 +300,14 @@ export const generateDraftOp: FirmOperation<GenerateDraftResult> = {
 
     if (draftId) {
       audit.target = `drafts/${draftId}`
+      if (data.baseVersion === undefined) throw bad("base_version_required")
       const loaded = await loadDraftForCaller(caller, draftId, "draft.edit")
+      const locked = familyForDocumentType(loaded.draft.documentTypeId as string)
+      if (!locked) throw bad("invalid_family")
+      if (data.family !== undefined && data.family !== "" && parseFamily(data.family) !== locked.id) {
+        throw new HttpError(422, "family_mismatch")
+      }
+      const familyId = locked.id
       const matterIdOf = loaded.draft.matterId as string
       const matter = (await matters().doc(matterIdOf).get()).data()
       if (!matter || matter.firmId !== caller.firmId) throw notFound()
@@ -338,7 +344,7 @@ export const generateDraftOp: FirmOperation<GenerateDraftResult> = {
         requiresHumanReview: true,
         generatedAt,
       }
-      const baseVersion = data.baseVersion === undefined ? (loaded.draft.currentVersion as number) : parseVersionNumber(data.baseVersion)
+      const baseVersion = parseVersionNumber(data.baseVersion)
       const saved = await storeVersion(
         caller,
         audit,
@@ -368,9 +374,13 @@ export const generateDraftOp: FirmOperation<GenerateDraftResult> = {
 
     const mid = matterId as string
     audit.target = `matters/${mid}`
+    const familyId = parseFamily(data.family)
+    const family = getDraftFamily(familyId)!
     await requireMatterAction(caller, "draft.create", mid)
     const matter = (await matters().doc(mid).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
+    const offered = familiesForCourt(typeof matter.courtId === "string" ? matter.courtId : undefined)
+    if (!offered.some((row) => row.id === familyId)) throw new HttpError(422, "court_mismatch")
     const sources = await loadSources(caller, matter, mid, {
       includeFacts,
       factsExtra,

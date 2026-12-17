@@ -28,6 +28,7 @@ function DraftsScreen() {
   const [classification, setClassification] = useState("internal")
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [list, setList] = useState<LawyerCall | null>(null)
+  const [listTick, setListTick] = useState(0)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -39,7 +40,7 @@ function DraftsScreen() {
     return () => {
       cancelled = true
     }
-  }, [signedIn, matterId, auth, call])
+  }, [signedIn, matterId, auth, call, listTick])
 
   const draftId = call ? draftIdOf(call.body) ?? "" : ""
   const listIdentifier =
@@ -69,7 +70,7 @@ function DraftsScreen() {
     <main className="flex flex-col gap-4">
       <MatterNav matterId={matterId} />
       <h1 className="font-heading text-2xl">Drafts</h1>
-      <GenerateDraftForm auth={auth} matterId={matterId} signedIn={signedIn} />
+      <GenerateDraftForm auth={auth} matterId={matterId} signedIn={signedIn} onGenerated={() => setListTick((n) => n + 1)} />
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
       {list && listJudged?.kind === "failure" ? (

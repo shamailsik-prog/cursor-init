@@ -3,6 +3,8 @@
  * Each family binds to one VERIFIED row of data/documentTypes.json (E-15).
  */
 
+import { courtAllowed, getDocumentType } from "../doctypes"
+
 export const DRAFT_FAMILIES = [
   { id: "plaint", label: "Plaint", documentTypeId: "civil_suit" },
   { id: "written_statement", label: "Written statement", documentTypeId: "written_statement_civil" },
@@ -18,11 +20,24 @@ export const DRAFT_FAMILIES = [
 export type DraftFamilyId = (typeof DRAFT_FAMILIES)[number]["id"]
 
 const BY_ID = new Map<string, (typeof DRAFT_FAMILIES)[number]>(DRAFT_FAMILIES.map((row) => [row.id, row]))
+const BY_DOCTYPE = new Map<string, (typeof DRAFT_FAMILIES)[number]>(DRAFT_FAMILIES.map((row) => [row.documentTypeId, row]))
 
 export function getDraftFamily(id: string): (typeof DRAFT_FAMILIES)[number] | null {
   return BY_ID.get(id) ?? null
 }
 
+export function familyForDocumentType(documentTypeId: string): (typeof DRAFT_FAMILIES)[number] | null {
+  return BY_DOCTYPE.get(documentTypeId) ?? null
+}
+
 export function familySummaries(): Array<{ id: DraftFamilyId; label: string; documentTypeId: string }> {
   return DRAFT_FAMILIES.map((row) => ({ id: row.id, label: row.label, documentTypeId: row.documentTypeId }))
+}
+
+/** Families whose verified document type is allowed in this court (CrPC applications stay off High Court matters). */
+export function familiesForCourt(courtId: string | undefined): Array<{ id: DraftFamilyId; label: string; documentTypeId: string }> {
+  return DRAFT_FAMILIES.filter((row) => {
+    const type = getDocumentType(row.documentTypeId)
+    return type !== null && courtAllowed(type, courtId)
+  }).map((row) => ({ id: row.id, label: row.label, documentTypeId: row.documentTypeId }))
 }

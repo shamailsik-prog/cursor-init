@@ -3,8 +3,11 @@ import type { DraftView } from "../drafts"
 import type { GateStatus } from "../types"
 import type { DraftFamilyId } from "./families"
 
+/** P1 system-policy purpose: continuous prose, never the committee JSON contract. */
+export const GHOST_WRITER_PURPOSE = "ghost-writer"
+
 /** A case-law pin the drafter selected: the citation as reported, and a locator (page, paragraph, or pin-cite). */
-export type CitationPin = { citation: string; locator: string }
+export type CitationPin = { citation: string; locator: string; verified?: boolean }
 
 /** A statute pin already stored on the matter (`statute_pins`). */
 export type StatutePinSource = {
@@ -14,6 +17,10 @@ export type StatutePinSource = {
   sectionNumber: string
   locator: string
   asAt: string | null
+  instrument: string | null
+  orderNumber: string | null
+  ruleNumbers: string[]
+  classification: Classification
 }
 
 export type VaultSource = {

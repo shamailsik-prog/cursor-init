@@ -24,7 +24,7 @@
 
 export const SYSTEM_POLICY_VERSION = "f17.1"
 
-export const SYSTEM_POLICY_IDS = ["committee-brain", "summarise", "research", "translate", "ops-audit"] as const
+export const SYSTEM_POLICY_IDS = ["committee-brain", "summarise", "research", "translate", "ops-audit", "ghost-writer"] as const
 export type SystemPolicyId = (typeof SYSTEM_POLICY_IDS)[number]
 export type SystemPolicy = Readonly<{ id: SystemPolicyId; version: string; text: string }>
 
@@ -54,6 +54,8 @@ const REMITS: Readonly<Record<SystemPolicyId, string>> = Object.freeze({
     "You are a translator for the lawyers of a law firm. Translate the text the user gives you faithfully into the language the user asks for, or into English when no language is named. Return only the translation.",
   "ops-audit":
     "You are an assistant to the operators of a law firm's case management system. You help review operational records and explain what they show, without changing anything.",
+  "ghost-writer":
+    "You draft Pakistani legal instruments as continuous prose for lawyers of a law firm. Reply with the draft text only: no JSON object, no code fence, and no text before or after the draft. Cite only authorities that appear in the user material, each with its locator. Never invent a case, a section or a citation. When a proposition needs an authority that is not in the material, write [REQUIRES VERIFICATION] beside it. Do not treat the draft as sent or transmitted; a lawyer must review it before any use.",
 })
 
 /** Version f16.1 (audit F16), kept verbatim so that every record naming it resolves to what was sent. */
@@ -63,6 +65,7 @@ const F16_1_POLICIES: Readonly<Record<SystemPolicyId, SystemPolicy>> = Object.fr
   research: policy("research", "f16.1", REMITS.research),
   translate: policy("translate", "f16.1", REMITS.translate),
   "ops-audit": policy("ops-audit", "f16.1", REMITS["ops-audit"]),
+  "ghost-writer": policy("ghost-writer", "f16.1", REMITS["ghost-writer"]),
 })
 
 /**
@@ -87,6 +90,7 @@ export const SYSTEM_POLICIES: Readonly<Record<SystemPolicyId, SystemPolicy>> = O
   research: policy("research", SYSTEM_POLICY_VERSION, REMITS.research),
   translate: policy("translate", SYSTEM_POLICY_VERSION, REMITS.translate),
   "ops-audit": policy("ops-audit", SYSTEM_POLICY_VERSION, REMITS["ops-audit"]),
+  "ghost-writer": policy("ghost-writer", SYSTEM_POLICY_VERSION, REMITS["ghost-writer"]),
 })
 
 const IDS: ReadonlySet<string> = new Set(SYSTEM_POLICY_IDS)

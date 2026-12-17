@@ -18,7 +18,10 @@ const FAMILIES: Array<{ id: string; label: string }> = [
   { id: "memo", label: "Memo" },
 ]
 
+type FamilyOption = { id: string; label: string }
+
 type SourceList = {
+  families?: FamilyOption[]
   facts?: { title?: string; parties?: string[] }
   documents?: Array<{ documentId: string; title?: string; filename?: string }>
   statutePins?: Array<{ pinId: string; sectionNumber?: string; locator?: string }>
@@ -63,6 +66,7 @@ export function GenerateDraftForm({
   onGenerated?: (generated: GeneratedDraft) => void
 }) {
   const [family, setFamily] = useState("memo")
+  const [families, setFamilies] = useState<FamilyOption[]>(FAMILIES)
   const [factsText, setFactsText] = useState("")
   const [includeFacts, setIncludeFacts] = useState(true)
   const [pinText, setPinText] = useState("")
@@ -71,13 +75,19 @@ export function GenerateDraftForm({
   const [sources, setSources] = useState<SourceList | null>(null)
   const [call, setCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
+  const lockFamily = Boolean(draftId)
 
   useEffect(() => {
     if (!signedIn || !matterId || !auth.uid) return
     let cancelled = false
     void getFunction(auth, "/api/d4/ghostwriter/listSourceMaterial", { matterId }).then((result) => {
       if (cancelled || !result.ok || !result.body || typeof result.body !== "object") return
-      setSources(result.body as SourceList)
+      const listed = result.body as SourceList
+      setSources(listed)
+      if (Array.isArray(listed.families) && listed.families.length > 0) {
+        setFamilies(listed.families)
+        setFamily((current) => (listed.families!.some((row) => row.id === current) ? current : listed.families![0]!.id))
+      }
     })
     return () => {
       cancelled = true
@@ -91,7 +101,6 @@ export function GenerateDraftForm({
     setBusy(true)
     setCall(null)
     const body: Record<string, unknown> = {
-      family,
       includeFacts,
       factsText,
       citationPins: parsePins(pinText),
@@ -103,6 +112,7 @@ export function GenerateDraftForm({
       if (baseVersion !== null && baseVersion !== undefined) body.baseVersion = baseVersion
     } else {
       body.matterId = matterId
+      body.family = family
     }
     const result = await postFunction(auth, "/api/d4/ghostwriter/generateDraft", body)
     setCall(result)
@@ -144,10 +154,10 @@ export function GenerateDraftForm({
             className="h-8 border px-2"
             data-testid="generate-family"
             value={family}
-            disabled={!signedIn}
+            disabled={!signedIn || lockFamily}
             onChange={(event) => setFamily(event.target.value)}
           >
-            {FAMILIES.map((row) => (
+            {families.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.label}
               </option>

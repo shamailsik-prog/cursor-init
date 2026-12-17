@@ -18,6 +18,7 @@ const F16_1: Readonly<Record<string, string>> = {
   research: "bbcc04d0717726122f8ef7259b22f3f765c03e1db8e7753eb7b60bb60b8f45bc",
   translate: "6d871584988fca8c0fdb17f50c0180d5df1800c534b2fb23ebffeb2023d3d279",
   "ops-audit": "8ebfb430733e62f284300fd7b62615d40befe48ec619fc0d187a9d3dd4f4219b",
+  "ghost-writer": "268f9f0290cef9dfda0f32447226af80b4738808866024cb047c430b6e3debca",
 }
 
 describe("audit F17: registry version f17.1 (spec ruling 1, R1a)", () => {
@@ -33,7 +34,7 @@ describe("audit F17: registry version f17.1 (spec ruling 1, R1a)", () => {
     }
   })
 
-  it("only the committee-brain text changed; the four others are re-issued as they were", () => {
+  it("only the committee-brain text changed; the other remits are re-issued as they were", () => {
     expect(sha256(SYSTEM_POLICIES["committee-brain"].text)).not.toBe(F16_1["committee-brain"])
     for (const id of SYSTEM_POLICY_IDS.filter((p) => p !== "committee-brain")) {
       expect(SYSTEM_POLICIES[id].text, id).toBe(systemPolicyText(id, "f16.1"))

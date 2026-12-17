@@ -580,7 +580,12 @@ export const saveDraftVersionOp: FirmOperation<SavedDraft> = {
     const { ref, draft } = await loadDraftForCaller(caller, draftId, "draft.edit")
     refuseStaleEdit(draft, baseVersion)
     const text = checkedText(title, body)
-    return storeVersion(caller, audit, ref, baseVersion, "save", async () => text)
+    const prior = (await versions().doc(versionId(draftId, baseVersion)).get()).data()
+    const fields =
+      prior?.origin === "ai"
+        ? { origin: "ai" as const, requiresHumanReview: true as const, provenance: prior.provenance }
+        : undefined
+    return storeVersion(caller, audit, ref, baseVersion, "save", async () => text, undefined, fields)
   },
 }
 

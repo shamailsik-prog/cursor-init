@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest"
+import { SYSTEM_POLICIES } from "@/platform/p1/systemPolicy"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
-import { DRAFT_FAMILIES, getDraftFamily, familySummaries } from "../src/d4/ghostWriter/families"
-import { markUngrounded, originalCitationSpan } from "../src/d4/ghostWriter/ground"
+import { DRAFT_FAMILIES, familiesForCourt, getDraftFamily, familySummaries } from "../src/d4/ghostWriter/families"
+import { markUngrounded, originalCitationSpan, originalCitationSpans } from "../src/d4/ghostWriter/ground"
 import { parseCitationPins, parseIdList, sourceClassificationCeiling } from "../src/d4/ghostWriter/sources"
 import { providerPrompt, renderFallback } from "../src/d4/ghostWriter/templates"
-import { HUMAN_REVIEW_BANNER, REQUIRES_VERIFICATION, type GenerationSources } from "../src/d4/ghostWriter/types"
+import {
+  GHOST_WRITER_PURPOSE,
+  HUMAN_REVIEW_BANNER,
+  REQUIRES_VERIFICATION,
+  type GenerationSources,
+  type StatutePinSource,
+} from "../src/d4/ghostWriter/types"
 
 for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
 
@@ -15,19 +22,25 @@ const empty: GenerationSources = {
   citationPins: [],
 }
 
+function statutePin(partial: Partial<StatutePinSource> & Pick<StatutePinSource, "sectionNumber">): StatutePinSource {
+  return {
+    pinId: partial.pinId ?? `pin-${partial.sectionNumber}`,
+    sectionId: partial.sectionId ?? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    statuteId: partial.statuteId ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    locator: partial.locator ?? `section ${partial.sectionNumber}`,
+    asAt: partial.asAt === undefined ? "2099-01-01" : partial.asAt,
+    instrument: partial.instrument === undefined ? "CPC" : partial.instrument,
+    orderNumber: partial.orderNumber === undefined ? null : partial.orderNumber,
+    ruleNumbers: partial.ruleNumbers ?? [],
+    classification: partial.classification ?? "internal",
+    sectionNumber: partial.sectionNumber,
+  }
+}
+
 const pinned: GenerationSources = {
   ...empty,
-  citationPins: [{ citation: "PLD 2099 SC 1", locator: "p. 12" }],
-  statutePins: [
-    {
-      pinId: "pin-151",
-      sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      statuteId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      sectionNumber: "151",
-      locator: "section 151",
-      asAt: "2099-01-01",
-    },
-  ],
+  citationPins: [{ citation: "PLD 2099 SC 1", locator: "p. 12", verified: true }],
+  statutePins: [statutePin({ pinId: "pin-151", sectionNumber: "151" })],
 }
 
 describe("Ghost Writer families", () => {
@@ -47,6 +60,16 @@ describe("Ghost Writer families", () => {
     expect(getDraftFamily("plaint")?.documentTypeId).toBe("civil_suit")
     expect(familySummaries()).toHaveLength(9)
   })
+
+  it("M23: CrPC applications are offered on District matters and withheld on High Court matters", () => {
+    const shc = familiesForCourt("SHC").map((row) => row.id)
+    expect(shc).toContain("plaint")
+    expect(shc).toContain("memo")
+    expect(shc).not.toContain("application_crpc")
+    const district = familiesForCourt("DSJ_KHI_EAST").map((row) => row.id)
+    expect(district).toContain("application_crpc")
+    expect(district).toContain("bail_application")
+  })
 })
 
 describe("Ghost Writer template fallback", () => {
@@ -64,8 +87,27 @@ describe("Ghost Writer template fallback", () => {
   it("inserts only pinned authorities with locators", () => {
     const out = renderFallback("plaint", pinned)
     expect(out.body).toContain("PLD 2099 SC 1 at p. 12")
-    expect(out.body).toContain("Section 151")
+    expect(out.body).toContain("Section 151 CPC")
     expect(out.body).not.toContain("PLD 2099 SC 99")
+  })
+
+  it("M04: a free-text case pin that is not on citation_pins is tagged and is never described as pinned", () => {
+    const fake: GenerationSources = {
+      ...empty,
+      citationPins: [{ citation: "Fake Citation XYZ 1999", locator: "p. 1", verified: false }],
+    }
+    const out = renderFallback("memo", fake)
+    expect(out.body).toContain("Fake Citation XYZ 1999")
+    expect(out.body).toContain(REQUIRES_VERIFICATION)
+    expect(out.body).not.toContain("as pinned on this matter")
+    const marked = markUngrounded("The file relies on Fake Citation XYZ 1999 as pinned on this matter.", fake)
+    expect(marked.body).toContain(`Fake Citation XYZ 1999 ${REQUIRES_VERIFICATION}`)
+    expect(marked.body).toContain("as pinned on this matter")
+  })
+
+  it("the bail template tags the no-prior-antecedents line", () => {
+    const out = renderFallback("bail_application", empty)
+    expect(out.body).toContain(`no prior antecedents on the matter file. ${REQUIRES_VERIFICATION}`)
   })
 
   it("the provider prompt forbids invented citations", () => {
@@ -78,12 +120,12 @@ describe("Ghost Writer template fallback", () => {
 
 describe("Ghost Writer grounding", () => {
   it("keeps a pinned citation and marks an unpinned one", () => {
-    const body = "The file relies on PLD 2099 SC 1 and also PLD 2099 SC 99. Section 151 and section 499 apply."
+    const body = "The file relies on PLD 2099 SC 1 and also PLD 2099 SC 99. Section 151 CPC and section 499 CPC apply."
     const marked = markUngrounded(body, pinned)
     expect(marked.body).toContain("PLD 2099 SC 1")
     expect(marked.body).toContain(`PLD 2099 SC 99 ${REQUIRES_VERIFICATION}`)
-    expect(marked.body).toContain("Section 151")
-    expect(marked.body).toContain(`section 499 ${REQUIRES_VERIFICATION}`)
+    expect(marked.body).toContain("Section 151 CPC")
+    expect(marked.body).toContain(`section 499 CPC ${REQUIRES_VERIFICATION}`)
     expect(marked.body).not.toContain(`PLD 2099 SC 1 ${REQUIRES_VERIFICATION}`)
   })
 
@@ -94,6 +136,79 @@ describe("Ghost Writer grounding", () => {
     expect(marked.body).toContain(`P.L.D. 2099 SC 99 ${REQUIRES_VERIFICATION}`)
     expect(marked.body).not.toContain("PLD 2099 SC 99")
   })
+
+  it("M06: every occurrence of an unpinned case citation is tagged", () => {
+    const body = "First PLD 2099 SC 99 and again PLD 2099 SC 99 before the court."
+    expect(originalCitationSpans(body, "PLD 2099 SC 99").length).toBeGreaterThan(0)
+    const marked = markUngrounded(body, empty)
+    const hits = marked.body.split(`PLD 2099 SC 99 ${REQUIRES_VERIFICATION}`)
+    expect(hits.length - 1).toBe(2)
+  })
+
+  it("tags u/s 497 CrPC unless a CrPC s.497 pin is present", () => {
+    const body = "The Applicant seeks bail u/s 497 CrPC."
+    const unpinned = markUngrounded(body, empty)
+    expect(unpinned.body).toContain(`u/s 497 CrPC ${REQUIRES_VERIFICATION}`)
+    const grounded = markUngrounded(body, {
+      ...empty,
+      statutePins: [statutePin({ sectionNumber: "497", instrument: "CrPC" })],
+    })
+    expect(grounded.body).toContain("u/s 497 CrPC")
+    expect(grounded.body).not.toContain(`u/s 497 CrPC ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("tags u/s 302 PPC unless a PPC s.302 pin is present", () => {
+    const body = "The FIR alleges an offence u/s 302 PPC."
+    const unpinned = markUngrounded(body, empty)
+    expect(unpinned.body).toContain(`u/s 302 PPC ${REQUIRES_VERIFICATION}`)
+    const grounded = markUngrounded(body, {
+      ...empty,
+      statutePins: [statutePin({ sectionNumber: "302", instrument: "PPC" })],
+    })
+    expect(grounded.body).not.toContain(`u/s 302 PPC ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("tags Article 199 unless a Constitution art.199 pin is present", () => {
+    const body = "This petition invokes Article 199."
+    const unpinned = markUngrounded(body, empty)
+    expect(unpinned.body).toContain(`Article 199 ${REQUIRES_VERIFICATION}`)
+    const grounded = markUngrounded(body, {
+      ...empty,
+      statutePins: [statutePin({ sectionNumber: "199", instrument: "constitution" })],
+    })
+    expect(grounded.body).not.toContain(`Article 199 ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("tags Order XXXIX Rules 1 and 2 CPC unless that order-and-rule pin is present", () => {
+    const body = "The Plaintiff seeks an injunction under Order XXXIX Rules 1 and 2 CPC."
+    const unpinned = markUngrounded(body, empty)
+    expect(unpinned.body).toContain(`Order XXXIX Rules 1 and 2 CPC ${REQUIRES_VERIFICATION}`)
+    const grounded = markUngrounded(body, {
+      ...empty,
+      statutePins: [
+        statutePin({
+          sectionNumber: "39",
+          instrument: "CPC",
+          orderNumber: "39",
+          ruleNumbers: ["1", "2"],
+        }),
+      ],
+    })
+    expect(grounded.body).not.toContain(`Order XXXIX Rules 1 and 2 CPC ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("M05: a section number without its statute does not ground a different instrument, and Section 497 PPC is not grounded by a CrPC s.497 pin", () => {
+    const crpcOnly: GenerationSources = {
+      ...empty,
+      statutePins: [statutePin({ sectionNumber: "497", instrument: "CrPC" })],
+    }
+    const ppcMention = markUngrounded("Counsel relies on Section 497 PPC.", crpcOnly)
+    expect(ppcMention.body).toContain(`Section 497 PPC ${REQUIRES_VERIFICATION}`)
+    const bare = markUngrounded("Counsel relies on Section 497.", crpcOnly)
+    expect(bare.body).toContain(`Section 497 ${REQUIRES_VERIFICATION}`)
+    const matching = markUngrounded("Counsel relies on Section 497 CrPC.", crpcOnly)
+    expect(matching.body).not.toContain(`Section 497 CrPC ${REQUIRES_VERIFICATION}`)
+  })
 })
 
 describe("Ghost Writer source parsers", () => {
@@ -101,9 +216,10 @@ describe("Ghost Writer source parsers", () => {
     expect(() => parseCitationPins([{ citation: "PLD 2099 SC 1" }])).toThrow()
     expect(() => parseCitationPins([{ citation: "PLD 2099 SC 1", locator: "" }])).toThrow()
     expect(parseCitationPins([{ citation: "PLD 2099 SC 1", locator: "p. 12" }])).toEqual([
-      { citation: "PLD 2099 SC 1", locator: "p. 12" },
+      { citation: "PLD 2099 SC 1", locator: "p. 12", verified: false },
     ])
     expect(() => parseIdList(["bad/id"], "invalid_document_ids", 10)).toThrow()
+    expect(() => parseIdList(Array.from({ length: 11 }, (_, i) => `id${i}`), "invalid_document_ids", 10)).toThrow()
   })
 
   it("the classification ceiling follows the strictest vault label", () => {
@@ -115,6 +231,27 @@ describe("Ghost Writer source parsers", () => {
         ],
       })
     ).toBe("confidential")
+  })
+
+  it("a statute-pin classification raises the ceiling", () => {
+    expect(
+      sourceClassificationCeiling("internal", {
+        ...empty,
+        statutePins: [statutePin({ sectionNumber: "151", classification: "privileged" })],
+      })
+    ).toBe("privileged")
+  })
+})
+
+describe("Ghost Writer P1 purpose", () => {
+  it("M17: ghost-writer is a prose purpose, not the committee JSON contract", () => {
+    expect(GHOST_WRITER_PURPOSE).toBe("ghost-writer")
+    const text = SYSTEM_POLICIES["ghost-writer"].text
+    expect(text).toContain("continuous prose")
+    expect(text).toContain("[REQUIRES VERIFICATION]")
+    expect(text).not.toContain("Reply with one JSON object and nothing else")
+    expect(text).not.toMatch(/\{"sections"/)
+    expect(SYSTEM_POLICIES["committee-brain"].text).toContain("Reply with one JSON object and nothing else")
   })
 })
 
