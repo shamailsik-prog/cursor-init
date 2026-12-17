@@ -12,7 +12,6 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import { providerAllowedFor } from "@/platform/p1/providerPolicy"
 import type { Classification } from "@/platform/p1/types"
 import { callP1 } from "@/functions/src/p1/gateway"
-import { activeTransport } from "@/functions/src/p1/transport"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
@@ -93,8 +92,8 @@ async function composeBody(
 ): Promise<{ title: string; body: string; mode: GenerationMode; model: string | null; provider: string | null; usageLogId: string | null }> {
   const fallback = renderFallback(familyId, sources)
   const policy = providerAllowedFor("ai-gateway", classification)
-  const transport = activeTransport()
-  if (!policy.allowed || transport === null) {
+  // Do not import a P1 transport here (G-0 F34). callP1 refuses when credentials are absent.
+  if (!policy.allowed) {
     return { ...fallback, mode: "template", model: null, provider: null, usageLogId: null }
   }
   try {

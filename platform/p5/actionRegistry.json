@@ -2932,7 +2932,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 144,
+      "line": 143,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2943,7 +2943,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 201,
+      "line": 200,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2954,7 +2954,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 291,
+      "line": 290,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.edit",
@@ -2965,7 +2965,7 @@
     },
     {
       "file": "functions/src/d4/ghostWriter/ops.ts",
-      "line": 359,
+      "line": 358,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
