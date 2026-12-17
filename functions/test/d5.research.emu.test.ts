@@ -3,6 +3,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
+import { adminDb } from "../src/admin"
 import type { CitationCorpus, CitationLookup } from "../src/d5/citationCorpus"
 import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
 import { resetResearchOpsForTests, setResearchSourceForTests } from "../src/d5/researchOps"
@@ -81,7 +82,14 @@ function bailStore(): SpineStore {
   return store
 }
 
-async function call(token: string, firmId: string, method: "GET" | "POST", path: string, data: Record<string, unknown>) {
+async function call(
+  token: string,
+  firmId: string,
+  method: "GET" | "POST",
+  path: string,
+  data: Record<string, unknown>,
+  idempotencyKey = ""
+) {
   const { res, out } = mockRes()
   await createRouter(ROUTES)(
     {
@@ -91,7 +99,7 @@ async function call(token: string, firmId: string, method: "GET" | "POST", path:
         authorization: `Bearer ${token}`,
         "x-firm-id": firmId,
         "content-type": "application/json",
-        "idempotency-key": method === "POST" ? randomUUID() : "",
+        "idempotency-key": method === "POST" ? idempotencyKey || randomUUID() : "",
         "x-forwarded-for": `10.22.0.${Math.floor(Math.random() * 200) + 1}`,
       },
       body: method === "POST" ? data : undefined,
@@ -102,6 +110,26 @@ async function call(token: string, firmId: string, method: "GET" | "POST", path:
     res as never
   )
   return out
+}
+
+async function seedMatter(firmId: string, partnerUid: string, associateUid: string, matterId: string) {
+  await adminDb().collection("firms").doc(firmId).set({ name: "Research firm", dataResidency: "PK", plan: "internal" })
+  await adminDb()
+    .collection("matters")
+    .doc(matterId)
+    .set({ firmId, title: "Bail matter", classification: "confidential", matterNo: "M-1" })
+  for (const [uid, role] of [
+    [partnerUid, "partner"],
+    [associateUid, "associate"],
+  ] as const) {
+    await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({
+      firmId,
+      matterId,
+      userId: uid,
+      role,
+      classification: "confidential",
+    })
+  }
 }
 
 describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
@@ -128,7 +156,7 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(associateItems.some((row) => row.corpusId === SECRET_ID)).toBe(false)
   })
 
-  it("clarifyProposition returns a reading and createResearchNote stores a note", async () => {
+  it("clarifyProposition returns a reading and createResearchNote is idempotent per key", async () => {
     const firmId = uniq("firm")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
     const clarified = await call(partner.token, firmId, "POST", "/api/d5/research/clarifyProposition", {
@@ -138,48 +166,156 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(clarified.status).toBe(200)
     expect((clarified.body as { reading?: string }).reading).toContain("Whether bail")
     const key = randomUUID()
-    const first = mockRes()
-    await createRouter(ROUTES)(
-      {
-        method: "POST",
-        path: "/api/d5/research/createResearchNote",
-        headers: {
-          authorization: `Bearer ${partner.token}`,
-          "x-firm-id": firmId,
-          "content-type": "application/json",
-          "idempotency-key": key,
-          "x-forwarded-for": "10.22.0.5",
-        },
-        body: { proposition: (clarified.body as { proposition: string }).proposition },
-        rawBody: Buffer.from(JSON.stringify({ proposition: (clarified.body as { proposition: string }).proposition })),
-        ip: "127.0.0.1",
-      } as never,
-      first.res as never
+    const first = await call(
+      partner.token,
+      firmId,
+      "POST",
+      "/api/d5/research/createResearchNote",
+      { proposition: (clarified.body as { proposition: string }).proposition },
+      key
     )
-    expect(first.out.status).toBe(200)
-    const noteId = (first.out.body as { noteId?: string }).noteId
-    expect(noteId).toBeTruthy()
-    const second = mockRes()
-    await createRouter(ROUTES)(
-      {
-        method: "POST",
-        path: "/api/d5/research/createResearchNote",
-        headers: {
-          authorization: `Bearer ${partner.token}`,
-          "x-firm-id": firmId,
-          "content-type": "application/json",
-          "idempotency-key": key,
-          "x-forwarded-for": "10.22.0.6",
-        },
-        body: { proposition: (clarified.body as { proposition: string }).proposition },
-        rawBody: Buffer.from(JSON.stringify({ proposition: (clarified.body as { proposition: string }).proposition })),
-        ip: "127.0.0.1",
-      } as never,
-      second.res as never
+    expect(first.status).toBe(200)
+    const noteIdResolved = (first.body as { noteId?: string }).noteId
+    expect(noteIdResolved).toBeTruthy()
+    const second = await call(
+      partner.token,
+      firmId,
+      "POST",
+      "/api/d5/research/createResearchNote",
+      { proposition: (clarified.body as { proposition: string }).proposition },
+      key
     )
-    expect((second.out.body as { noteId?: string }).noteId).toBe(noteId)
+    expect(second.status).toBe(200)
+    expect((second.body as { noteId?: string; reused?: boolean }).noteId).toBe(noteIdResolved)
+    expect((second.body as { reused?: boolean }).reused).toBe(true)
     const listed = await call(partner.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: "10" })
     expect(listed.status).toBe(200)
     expect((listed.body as { items?: unknown[] }).items?.length).toBeGreaterThan(0)
+  })
+
+  it("saveResearchSession is idempotent (three same keys → one session doc)", async () => {
+    setCitationCorpusForTests(citationCorpus)
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const key = randomUUID()
+  const body = { query: "bail 497", mode: "cases", items: [{ corpusId: PUBLIC_ID, citation: "FAKE", verified: true }] }
+    const a = await call(partner.token, firmId, "POST", "/api/d5/research/saveResearchSession", body, key)
+    const b = await call(partner.token, firmId, "POST", "/api/d5/research/saveResearchSession", body, key)
+    const c = await call(partner.token, firmId, "POST", "/api/d5/research/saveResearchSession", body, key)
+    expect(a.status).toBe(200)
+    expect(b.status).toBe(200)
+    expect(c.status).toBe(200)
+    const sessionId = (a.body as { sessionId: string }).sessionId
+    expect((b.body as { sessionId: string }).sessionId).toBe(sessionId)
+    expect((c.body as { sessionId: string; reused?: boolean }).reused).toBe(true)
+    const snap = await adminDb().collection("research_sessions").where("firmId", "==", firmId).get()
+    expect(snap.size).toBe(1)
+    const stored = snap.docs[0]!.data()
+    expect(stored.items?.[0]?.citation).toBe("2099 SCMR 4401")
+    expect(stored.items?.[0]?.verified).toBeUndefined()
+  })
+
+  it("privileged corpus in a no-matter session upgrades classification and blocks cleared associates", async () => {
+    setCitationCorpusForTests(citationCorpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const saved = await call(partner.token, firmId, "POST", "/api/d5/research/saveResearchSession", {
+      query: "privileged bail",
+      mode: "cases",
+      items: [{ corpusId: SECRET_ID }],
+    })
+    expect(saved.status).toBe(200)
+    const sessionId = (saved.body as { sessionId: string }).sessionId
+    const doc = await adminDb().collection("research_sessions").doc(sessionId).get()
+    expect(doc.data()?.classification).toBe("privileged")
+    const created = await call(partner.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether privileged bail applies?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    await call(partner.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    const upgraded = await adminDb().collection("research_notes").doc(noteId).get()
+    expect(upgraded.data()?.classification).toBe("privileged")
+    const denied = await call(associate.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect(denied.status).toBe(404)
+  })
+
+  it("runResearchNote adds corpus citations from the proposition search", async () => {
+    setCitationCorpusForTests(citationCorpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const created = await call(partner.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether bail is grantable under section 497 CrPC?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    const ran = await call(partner.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    expect(ran.status).toBe(200)
+    const note = (ran.body as { note?: { citationsInForce?: unknown[] } }).note
+    expect((note?.citationsInForce ?? []).length).toBeGreaterThan(0)
+  })
+
+  it("cross-firm matter id returns uniform 404", async () => {
+    const firmA = uniq("firm-a")
+    const firmB = uniq("firm-b")
+    const matterId = uniq("matter")
+    const partnerA = await mintIdToken({ firmId: firmA, role: "partner", clearanceLevel: "privileged" })
+    const partnerB = await mintIdToken({ firmId: firmB, role: "partner", clearanceLevel: "privileged" })
+    await seedMatter(firmA, partnerA.uid, partnerA.uid, matterId)
+    const out = await call(partnerB.token, firmB, "POST", "/api/d5/research/clarifyProposition", {
+      text: "Cross firm probe",
+      matterId,
+    })
+    expect(out.status).toBe(404)
+  })
+
+  it("subscribeTopic uses live matter classification", async () => {
+    const firmId = uniq("firm")
+    const matterId = uniq("matter")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    await seedMatter(firmId, partner.uid, associate.uid, matterId)
+    await adminDb().collection("matters").doc(matterId).update({ classification: "privileged" })
+    const sub = await call(partner.token, firmId, "POST", "/api/d5/research/subscribeTopic", {
+      topic: "Bail updates",
+      matterId,
+    })
+    expect(sub.status).toBe(200)
+    const subscriptionId = (sub.body as { subscriptionId: string }).subscriptionId
+    const row = await adminDb().collection("research_subscriptions").doc(subscriptionId).get()
+    expect(row.data()?.classification).toBe("privileged")
+    expect(row.data()?.delivery).toBe("stored_only")
+  })
+
+  it("replay after membership removal refuses clarify with no cached proposition bytes", async () => {
+    const firmId = uniq("firm")
+    const matterId = uniq("matter")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    await seedMatter(firmId, partner.uid, associate.uid, matterId)
+    const key = randomUUID()
+    const first = await call(
+      associate.token,
+      firmId,
+      "POST",
+      "/api/d5/research/clarifyProposition",
+      { text: "Whether bail applies on the facts", matterId, mode: "cases" },
+      key
+    )
+    expect(first.status).toBe(200)
+    expect((first.body as { proposition?: string }).proposition).toContain("Whether")
+    await adminDb().collection("matter_members").doc(`${matterId}_${associate.uid}`).delete()
+    const replay = await call(
+      associate.token,
+      firmId,
+      "POST",
+      "/api/d5/research/clarifyProposition",
+      { text: "Whether bail applies on the facts", matterId, mode: "cases" },
+      key
+    )
+    expect(replay.status).toBe(404)
+    const prop = (replay.body as { proposition?: string }).proposition
+    expect(prop === undefined || prop === "").toBe(true)
   })
 })

@@ -271,14 +271,14 @@ const PROBES: Record<string, Probe> = {
   // path tail with the library route, so the research probe key is method + path.
   search: { data: () => ({ q: "bail 497", k: "5" }), target: false },
   "GET /api/d5/research/searchStatutes": { data: () => ({ act: "Synthetic Penal" }), target: false },
-  saveResearchSession: { data: () => ({ query: "bail", mode: "cases", items: [] }), target: false },
-  subscribeTopic: { data: () => ({ topic: "bail updates" }), target: false },
-  clarifyProposition: { data: () => ({ text: "Whether bail is grantable", mode: "cases" }), target: false },
-  createResearchNote: { data: () => ({ proposition: "Whether bail is grantable under section 497" }), target: false },
-  getResearchNote: { data: () => ({ noteId: "g2-probe-note" }), target: false },
+  saveResearchSession: { data: (a) => ({ query: "bail", mode: "cases", items: [], matterId: a.matterId }), target: true },
+  subscribeTopic: { data: (a) => ({ topic: "bail updates", matterId: a.matterId }), target: true },
+  clarifyProposition: { data: (a) => ({ text: "Whether bail is grantable", mode: "cases", matterId: a.matterId }), target: true },
+  createResearchNote: { data: (a) => ({ proposition: "Whether bail is grantable under section 497", matterId: a.matterId }), target: true },
+  getResearchNote: { data: (a) => ({ noteId: a.matterId }), target: true },
   listResearchNotes: { data: () => ({ limit: "10" }), target: false },
-  listResearchNoteVersions: { data: () => ({ noteId: "g2-probe-note" }), target: false },
-  runResearchNote: { data: () => ({ noteId: "g2-probe-note", runNo: 1 }), target: false },
+  listResearchNoteVersions: { data: (a) => ({ noteId: a.matterId }), target: true },
+  runResearchNote: { data: (a) => ({ noteId: a.matterId, runNo: 1 }), target: true },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -358,15 +358,6 @@ function opFor(name: string): Operation | undefined {
     if (op && typeof op === "object" && "run" in op) return op
   }
   return undefined
-}
-
-function handlerRegistered(handler: Operation): boolean {
-  for (const mod of HANDLER_MODULES) {
-    for (const val of Object.values(mod)) {
-      if (val === handler) return true
-    }
-  }
-  return false
 }
 
 /** Deployed exports other than the HTTP router, the health probe and the job runtime (must be none: U-1). */
@@ -666,7 +657,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: the P5 HTTP api", () => {
     expect(OTHER_EXPORTS).toEqual([])
     expect(ROUTES.map((route) => probeKey(route)).sort()).toEqual(Object.keys(PROBES).sort())
     for (const route of ROUTES) {
-      const real = opFor(routeTail(route)) === route.handler || handlerRegistered(route.handler) || isF02AuthorityRoute(route)
+      const real = opFor(routeTail(route)) === route.handler || isF02AuthorityRoute(route)
       expect([route.method, route.path, real]).toEqual([route.method, route.path, true])
     }
   })

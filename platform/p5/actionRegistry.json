@@ -3255,7 +3255,7 @@
     },
     {
       "file": "functions/src/d5/researchOps.ts",
-      "line": 65,
+      "line": 67,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",
@@ -3266,7 +3266,7 @@
     },
     {
       "file": "functions/src/d5/researchOps.ts",
-      "line": 219,
+      "line": 297,
       "via": "decide",
       "binding": "literal",
       "action": "research",
