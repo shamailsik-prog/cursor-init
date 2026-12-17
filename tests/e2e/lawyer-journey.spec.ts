@@ -375,6 +375,7 @@ test("lawyer journey: contract review flags risk and exports a memorandum", asyn
   await listed
   await expect(page.getByRole("heading", { name: "Contract Review" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Contract Maker" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Corporate agreements" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Contract Review" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Vault" })).toBeVisible()
   await page.getByLabel("Title").fill("Other side NDA")
@@ -408,6 +409,58 @@ test("lawyer journey: contract review flags risk and exports a memorandum", asyn
     (res) => res.url().includes("/api/d4/contract-reviews/exportRiskReport") && res.request().method() === "GET"
   )
   await page.getByRole("button", { name: "Export memorandum DOCX" }).click()
+  const exportRes = await exported
+  expect(exportRes.status()).toBe(200)
+  const exportedJson = (await exportRes.json()) as { bytesBase64?: string; filename?: string }
+  expect(exportedJson.filename).toMatch(/\.docx$/)
+  expect(exportedJson.bytesBase64).toBeTruthy()
+  expect(Buffer.from(exportedJson.bytesBase64!, "base64").subarray(0, 2).toString()).toBe("PK")
+})
+
+test("lawyer journey: corporate agreements assemble a brief with gaps and export", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  const listed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/agreements/listBriefs") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
+  )
+  await page.goto(`/practice/matters/${matterId}/agreements`)
+  await listed
+  await expect(page.getByRole("heading", { name: "Corporate agreements" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Maker" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Corporate agreements" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Review" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Vault" })).toBeVisible()
+  await page.getByLabel("Agreement type").selectOption("spa")
+  await page.getByLabel("First party").fill("Alpha (Pvt) Ltd")
+  await page.getByLabel("Governing city").fill("Karachi")
+  const assembled = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/agreements/assembleFromBrief") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Assemble from brief" }).click()
+  const assembleRes = await assembled
+  expect(assembleRes.status()).toBe(200)
+  const json = (await assembleRes.json()) as {
+    contractId?: string
+    briefId?: string
+    assembledBody?: string
+    gaps?: Array<{ field?: string }>
+  }
+  expect(json.contractId).toBeTruthy()
+  expect(json.briefId).toBeTruthy()
+  expect(json.assembledBody).toContain("[SYNTHETIC SAMPLE")
+  expect(json.assembledBody).toContain("[REQUIRES VERIFICATION]")
+  expect(json.assembledBody).toContain("[[GAP:")
+  expect((json.gaps ?? []).length).toBeGreaterThan(0)
+  await expect(page.getByTestId("agreement-contract-id")).toHaveText(json.contractId!)
+  await expect(page.getByTestId("agreement-brief-id")).toHaveText(json.briefId!)
+  await expect(page.getByTestId("agreement-gaps")).toBeVisible()
+  await expect(page.getByTestId("outcome-assembleFromBrief")).toHaveAttribute("data-outcome", "recorded")
+  const exported = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/agreements/exportAgreement") && res.request().method() === "GET"
+  )
+  await page.getByRole("button", { name: "Export DOCX" }).click()
   const exportRes = await exported
   expect(exportRes.status()).toBe(200)
   const exportedJson = (await exportRes.json()) as { bytesBase64?: string; filename?: string }

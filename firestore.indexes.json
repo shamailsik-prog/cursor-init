@@ -789,6 +789,26 @@
       "indexes": []
     },
     {
+      "collectionGroup": "agreement_briefs",
+      "fieldPath": "fields",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "agreement_briefs",
+      "fieldPath": "gaps",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contracts",
+      "fieldPath": "gaps",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contracts",
+      "fieldPath": "schedules",
+      "indexes": []
+    },
+    {
       "collectionGroup": "audit_outbox",
       "fieldPath": "rows",
       "indexes": []

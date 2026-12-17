@@ -70,6 +70,15 @@ import {
   reviewContractOp,
   REVIEW_UPLOAD_MAX_BODY_BYTES,
 } from "../d4/contractReview/ops"
+import {
+  assembleFromBriefOp,
+  captureBriefOp,
+  configureSchedulesAndWarrantiesOp,
+  exportAgreementOp,
+  getBriefOp,
+  listAgreementTypesOp,
+  listBriefsOp,
+} from "../d4/corporateAgreements/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import {
@@ -127,6 +136,8 @@ const D4_CONTRACTS = "/api/d4/contracts"
 const D4_TEMPLATES = "/api/d4/templates"
 /** Module 26 Contract Review & Risk. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_CONTRACT_REVIEWS = "/api/d4/contract-reviews"
+/** L12.1 / L13.3 corporate agreements + brief-to-agreement. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_AGREEMENTS = "/api/d4/agreements"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** Module 41 / L2.1 court presence and time-log. Outside /api/d1 so the pinned d1 route count stays put. */
@@ -257,6 +268,13 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_CONTRACT_REVIEWS}/exportRiskReport`, exportRiskReportOp),
   get(`${D4_CONTRACT_REVIEWS}/getContractReview`, getContractReviewOp),
   get(`${D4_CONTRACT_REVIEWS}/listContractReviews`, listContractReviewsOp),
+  get(`${D4_AGREEMENTS}/listAgreementTypes`, listAgreementTypesOp),
+  post(`${D4_AGREEMENTS}/captureBrief`, captureBriefOp),
+  get(`${D4_AGREEMENTS}/getBrief`, getBriefOp),
+  get(`${D4_AGREEMENTS}/listBriefs`, listBriefsOp),
+  post(`${D4_AGREEMENTS}/assembleFromBrief`, assembleFromBriefOp),
+  post(`${D4_AGREEMENTS}/configureSchedulesAndWarranties`, configureSchedulesAndWarrantiesOp),
+  get(`${D4_AGREEMENTS}/exportAgreement`, exportAgreementOp),
   // Audit F42: a partner requests a matter's deletion, a second partner approves it; holds stop it.
   post(`${PLATFORM_RETENTION}/requestMatterDeletion`, requestMatterDeletionOp),
   post(`${PLATFORM_RETENTION}/approveMatterDeletion`, approveMatterDeletionOp),

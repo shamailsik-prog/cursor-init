@@ -313,15 +313,27 @@ jobs:
         run: npm run test:e2e:lawyer-journey
 
   functions:
-    name: Cloud Functions
+    # Distinct from the aggregate check name below. A matrix value is appended by
+    # Actions when the job name omits it; spelling the shard here keeps the
+    # "Cloud Functions" check for the aggregate only.
+    name: Cloud Functions shard ${{ matrix.shard }}
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/3", "2/3", "3/3"]
     # 45, not 30: on PR #128 (F42) the suite passed (2773 tests, 1753.9 s) but the job hit the 30-minute cap during
     # emulator shutdown. Main 798cf56 took 23m46s for the whole job. PR #128 added about six minutes to the Functions
     # test step (22m49s on 798cf56, 28m56s at 301e65d), not the 100 s once noted here. Each F42 e2e case that runs the
     # whole deletion saga (every inventoried store) costs about 20-30 s on a loaded host whatever its row count; the
     # large-store cases now seed about 100 rows instead of 9,000 to 10,001 (FA-F42-R1-013).
+    # The undivided test:emu run then reached this 45-minute cap on #337 and passed at 43 minutes on rerun.
+    # Each matrix leg runs one vitest --shard of that same file list (VITEST_SHARD) on its own emulators.
+    # No file is excluded beyond the filters test:emu already uses. The aggregate job is the Cloud Functions check.
     timeout-minutes: 45
+    env:
+      VITEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -359,6 +371,22 @@ jobs:
       # After the suite, check_data_inventory.py --runtime lists emulator root collections (G-0 F42 backstop).
       - name: Functions tests (Auth + Firestore emulators)
         run: npm --prefix functions run test:emu
+
+  # Same check name the undivided job used. G-0 watches "Cloud Functions"; the shard
+  # legs above use a different name. This job passes only when every shard does.
+  functions-result:
+    name: Cloud Functions
+    needs: functions
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every emulator shard
+        run: |
+          set -euo pipefail
+          result="${{ needs.functions.result }}"
+          echo "emulator shards: ${result}"
+          test "${result}" = "success"
 
   gates:
     name: Gates G-0, G-1, G-2, G-3
