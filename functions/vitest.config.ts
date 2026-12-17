@@ -12,7 +12,9 @@ export default defineConfig({
     // plan D14); there a missing SIKANDER_POSTGRES_URL fails the run (test/corpusPg.ts), it never skips.
     exclude: [
       ...(process.env.G2_GATE === "1" ? [] : ["test/g2.cross-firm.test.ts"]),
-      ...(process.env.F05_AUTHORITY_SUITE === "1" ? [] : ["test/**/*.pg.test.ts", "test/f05-*.e2e.emu.test.ts"]),
+      ...(process.env.F05_AUTHORITY_SUITE === "1"
+        ? []
+        : ["test/**/*.pg.test.ts", "test/**/*.pg-http.emu.test.ts", "test/f05-*.e2e.emu.test.ts"]),
     ],
     // Vitest 3's default pool was forks. Keep it. poolOptions was removed in Vitest 4;
     // execArgv is now a top-level option. firebase-tools and the client SDK import

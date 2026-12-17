@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 333,
-  "uniqueLiveActionCount": 59,
-  "literalCount": 313,
+  "inventoryCount": 336,
+  "uniqueLiveActionCount": 61,
+  "literalCount": 316,
   "parameterCount": 20,
   "genericActions": [
     "research",
@@ -71,6 +71,8 @@
     "job.queue",
     "job.read",
     "job.retry",
+    "library.bookmark",
+    "library.read",
     "list_matters",
     "matter.advance_stage",
     "matter.close",
@@ -3108,6 +3110,39 @@
       "note": null
     },
     {
+      "file": "functions/src/d5/library/ops.ts",
+      "line": 69,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "library.read",
+      "actions": [
+        "library.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/library/ops.ts",
+      "line": 86,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "library.read",
+      "actions": [
+        "library.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/library/ops.ts",
+      "line": 113,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "library.bookmark",
+      "actions": [
+        "library.bookmark"
+      ],
+      "note": null
+    },
+    {
       "file": "functions/src/d5/ops.ts",
       "line": 58,
       "via": "checkPermission",
@@ -3488,7 +3523,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 82,
+      "line": 94,
       "via": "checkPermission",
       "binding": "parameter",
       "action": null,
@@ -3497,7 +3532,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 123,
+      "line": 135,
       "via": "decide",
       "binding": "parameter",
       "action": null,
