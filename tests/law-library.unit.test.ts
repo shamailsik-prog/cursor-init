@@ -49,10 +49,6 @@ describe("law library (Module 34)", () => {
       effectiveFrom: "2099-01-01",
       effectiveTo: null,
       text: "x",
-      actName: "Act",
-      statuteId: "dddddddd-eeee-ffff-0000-111111111111",
-      jurisdiction: "J",
-      sectionTitle: "§1",
     })
     store.judgments.set(judgmentId, {
       id: judgmentId,
