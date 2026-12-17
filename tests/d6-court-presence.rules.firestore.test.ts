@@ -69,6 +69,10 @@ beforeAll(async () => {
     await setDoc(doc(db, "court_visits", "visit-sealed"), linked(MATTER, [MATTER, MATTER_SEALED]))
     await setDoc(doc(db, "court_visits", "visit-tomb"), linked(MATTER, [MATTER, MATTER_TOMB]))
     await setDoc(doc(db, "court_visits", "visit-null-gap"), { firmId: FIRM, matterId: null, casesAttended: [MATTER_GAP], classification: "internal" })
+    await setDoc(doc(db, "court_visits", "visit-cases-string"), { firmId: FIRM, matterId: MATTER, casesAttended: "not-a-list", classification: "internal" })
+    await setDoc(doc(db, "court_attendance_logs", "log-cases-string"), { firmId: FIRM, matterId: MATTER, casesAttended: "not-a-list", classification: "internal" })
+    await setDoc(doc(db, "court_visits", "visit-matters-map"), { firmId: FIRM, matterId: MATTER, matterIds: { leaked: MATTER_GAP }, classification: "internal" })
+    await setDoc(doc(db, "court_attendance_logs", "log-matters-string"), { firmId: FIRM, matterId: MATTER, matterIds: "not-a-list", classification: "internal" })
     await setDoc(doc(db, "court_geofences", "fence"), { firmId: FIRM, classification: "internal", courtKey: "city-courts" })
     await setDoc(doc(db, "court_appearances", "app"), { firmId: FIRM, matterId: MATTER, classification: "internal" })
     await setDoc(doc(db, "court_attendance_logs", "log"), {
@@ -139,5 +143,14 @@ describe("court presence rules", () => {
     const low = await as(LOW)
     await assertFails(getDoc(doc(low, "court_visits", "visit-sealed")))
     await assertSucceeds(getDoc(doc(low, "court_visits", "visit")))
+  })
+
+  it("LOW-12: a present casesAttended or matterIds that is not a list fails closed", async () => {
+    const partner = await as(PARTNER)
+    await assertFails(getDoc(doc(partner, "court_visits", "visit-cases-string")))
+    await assertFails(getDoc(doc(partner, "court_attendance_logs", "log-cases-string")))
+    await assertFails(getDoc(doc(partner, "court_visits", "visit-matters-map")))
+    await assertFails(getDoc(doc(partner, "court_attendance_logs", "log-matters-string")))
+    await assertSucceeds(getDoc(doc(partner, "court_visits", "visit")))
   })
 })

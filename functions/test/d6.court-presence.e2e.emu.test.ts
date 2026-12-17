@@ -27,7 +27,8 @@ const OUT = Date.parse("2026-07-07T08:15:00.000Z")
 let nowMs = IN
 
 const upsert = viaApi<{ geofenceId: string }>("upsertCourtGeofence", { now: () => nowMs })
-const assign = viaApi<{ appearanceId: string }>("assignAppearance", { now: () => nowMs })
+const assign = viaApi<{ appearanceId: string; briefHolderId: string }>("assignAppearance", { now: () => nowMs })
+const brief = viaApi<{ appearanceId: string; briefHolderId: string }>("recordBriefHolder", { now: () => nowMs })
 const outcome = viaApi<{ appearanceId: string; outcome: string }>("recordHearingOutcome", { now: () => nowMs })
 const calendar = viaApi<{ days: Array<{ date: string; items: unknown[] }> }>("listAppearances")
 const coverage = viaApi<{ hearings: number; uncovered: number; byLawyer: Array<{ advocateId: string; appeared: number }> }>("getCoverageStats")
@@ -792,5 +793,152 @@ describe.skipIf(!EMULATORS)("court presence over the emulators", () => {
     }
     const listed = await send(calendar, firmId, partner, { from: "2026-07-07", to: "2026-07-07" })
     expect(listed).toMatchObject({ truncated: false })
+  }, 60_000)
+
+  it("LOW-5: a partner cannot name a non-member associate as brief holder on a restricted matter", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Brief", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const matterId = uniq("matter")
+    await adminDb().collection("matters").doc(matterId).set({
+      firmId,
+      classification: "privileged-restricted",
+      title: "Restricted file",
+      stage: "pre_filing",
+      status: "open",
+    })
+    const partner = await mintIdToken(claims(firmId, "partner"))
+    const associate = await mintIdToken(claims(firmId, "associate"))
+    await adminDb().collection("users").doc(partner.uid).set({ initials: "SS" }, { merge: true })
+    await adminDb().collection("users").doc(associate.uid).set({ initials: "AK" }, { merge: true })
+    await adminDb().collection("matter_members").doc(`${matterId}_${partner.uid}`).set({ firmId, matterId, userId: partner.uid })
+    const when = "2026-07-07T04:30:00.000Z"
+    await expect(
+      send(assign, firmId, partner, { matterId, court: "City Courts", bench: "SB-I", scheduledAt: when, briefHolderId: associate.uid })
+    ).rejects.toMatchObject({ status: 403, code: "not_member" })
+    expect((await adminDb().collection("court_appearances").where("firmId", "==", firmId).get()).size).toBe(0)
+    const own = await send(assign, firmId, partner, { matterId, court: "City Courts", bench: "SB-I", scheduledAt: when })
+    expect(own.briefHolderId).toBe(partner.uid)
+    await expect(send(brief, firmId, partner, { appearanceId: own.appearanceId, briefHolderId: associate.uid })).rejects.toMatchObject({
+      status: 403,
+      code: "not_member",
+    })
+    expect((await adminDb().collection("court_appearances").doc(own.appearanceId).get()).get("briefHolderId")).toBe(partner.uid)
+    await adminDb().collection("matter_members").doc(`${matterId}_${associate.uid}`).set({ firmId, matterId, userId: associate.uid })
+    const named = await send(brief, firmId, partner, { appearanceId: own.appearanceId, briefHolderId: associate.uid })
+    expect(named.briefHolderId).toBe(associate.uid)
+  }, 60_000)
+
+  it("N1: a non-member does not see a restricted matter", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Allow", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const sealedId = uniq("matter")
+    await adminDb().collection("matters").doc(sealedId).set({
+      firmId,
+      classification: "privileged-restricted",
+      title: "Sealed",
+      stage: "pre_filing",
+      status: "open",
+    })
+    const partner = await mintIdToken(claims(firmId, "partner"))
+    const associate = await mintIdToken(claims(firmId, "associate"))
+    await adminDb().collection("users").doc(partner.uid).set({ initials: "SS" }, { merge: true })
+    await adminDb().collection("users").doc(associate.uid).set({ initials: "AK" }, { merge: true })
+    await adminDb().collection("matter_members").doc(`${sealedId}_${partner.uid}`).set({ firmId, matterId: sealedId, userId: partner.uid })
+    const when = "2026-07-07T04:30:00.000Z"
+    await send(assign, firmId, partner, {
+      matterId: sealedId,
+      court: "Sealed Court N1",
+      bench: "Sealed Bench N1",
+      scheduledAt: when,
+    })
+    const hidden = await send(calendar, firmId, associate, { from: "2026-07-07", to: "2026-07-07" })
+    expect(JSON.stringify(hidden)).not.toContain("Sealed Court N1")
+    expect(hidden).toMatchObject({ truncated: false })
+    const seen = await send(calendar, firmId, partner, { from: "2026-07-07", to: "2026-07-07" })
+    expect(JSON.stringify(seen)).toContain("Sealed Court N1")
+  }, 60_000)
+
+  it("LOW-13: a hidden first page does not drop later visible rows or report truncated false", async () => {
+    const firmId = uniq("firm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Page", mfaEnforcedRoles: [], rateLimits: { general: 5000 } })
+    const openId = uniq("matter")
+    const sealedId = uniq("matter")
+    await adminDb().collection("matters").doc(openId).set({ firmId, classification: "internal", title: "Open", stage: "pre_filing", status: "open" })
+    await adminDb().collection("matters").doc(sealedId).set({
+      firmId,
+      classification: "privileged-restricted",
+      title: "Sealed",
+      stage: "pre_filing",
+      status: "open",
+    })
+    const partner = await mintIdToken(claims(firmId, "partner"))
+    await adminDb().collection("users").doc(partner.uid).set({ initials: "SS" }, { merge: true })
+    await adminDb().collection("matter_members").doc(`${openId}_${partner.uid}`).set({ firmId, matterId: openId, userId: partner.uid })
+    const at = (minute: number) => Timestamp.fromMillis(Date.parse("2026-07-07T04:00:00.000Z") + minute * 60_000)
+    const appearance = (matterId: string, court: string, minute: number) => ({
+      firmId,
+      matterId,
+      court,
+      bench: "SB-I",
+      scheduledAt: at(minute),
+      dayKey: "2026-07-07",
+      briefHolderId: partner.uid,
+      briefHolderInitials: "SS",
+      classification: "internal",
+    })
+    await adminDb().collection("court_appearances").doc(uniq("app")).set(appearance(sealedId, "Hidden One", 1))
+    await adminDb().collection("court_appearances").doc(uniq("app")).set(appearance(sealedId, "Hidden Two", 2))
+    await adminDb().collection("court_appearances").doc(uniq("app")).set(appearance(sealedId, "Hidden Three", 3))
+    await adminDb().collection("court_appearances").doc(uniq("app")).set(appearance(openId, "Visible One", 4))
+    await adminDb().collection("court_appearances").doc(uniq("app")).set(appearance(openId, "Visible Two", 5))
+    await adminDb().collection("court_appearances").doc(uniq("app")).set(appearance(openId, "Visible Three", 6))
+    const log = (matterId: string, court: string, minute: number) => ({
+      firmId,
+      matterId,
+      casesAttended: [matterId],
+      court,
+      courtKey: court.toLowerCase().replace(/ /g, "-"),
+      bench: "SB-I",
+      advocateId: partner.uid,
+      initials: "SS",
+      visitId: uniq("visit"),
+      kind: "check_in",
+      source: "manual",
+      disposition: "accepted",
+      flagged: false,
+      at: at(minute),
+      dayKey: "2026-07-07",
+      classification: "internal",
+      actorId: partner.uid,
+    })
+    await adminDb().collection("court_attendance_logs").doc(uniq("log")).set(log(sealedId, "Hidden Yard", 1))
+    await adminDb().collection("court_attendance_logs").doc(uniq("log")).set(log(sealedId, "Hidden Yard Two", 2))
+    await adminDb().collection("court_attendance_logs").doc(uniq("log")).set(log(sealedId, "Hidden Yard Three", 3))
+    await adminDb().collection("court_attendance_logs").doc(uniq("log")).set(log(openId, "Visible Yard", 4))
+    await adminDb().collection("court_attendance_logs").doc(uniq("log")).set(log(openId, "Visible Yard Two", 5))
+    await adminDb().collection("court_attendance_logs").doc(uniq("log")).set(log(openId, "Visible Yard Three", 6))
+    courtPresenceTestSeam.maxRows = 2
+    try {
+      const days = await send(calendar, firmId, partner, { from: "2026-07-07", to: "2026-07-07" })
+      const stats = await send(coverage, firmId, partner, { from: "2026-07-07", to: "2026-07-07" })
+      const day = await send(report, firmId, partner, { date: "2026-07-07" })
+      const calendarText = JSON.stringify(days)
+      const coverageText = JSON.stringify(stats)
+      const reportText = JSON.stringify(day)
+      for (const [body, text] of [[days, calendarText], [stats, coverageText], [day, reportText]] as const) {
+        expect(body).toMatchObject({ truncated: true })
+        expect(text).not.toContain("Hidden")
+      }
+      expect(calendarText).toContain("Visible One")
+      expect(calendarText).toContain("Visible Two")
+      expect(calendarText).not.toContain("Visible Three")
+      expect(coverageText).toContain("Visible One")
+      expect(coverageText).toContain("Visible Two")
+      expect(coverageText).not.toContain("Visible Three")
+      expect(reportText.split("Visible Yard").length - 1).toBe(2)
+      expect(reportText).not.toContain("Visible Yard Three")
+    } finally {
+      courtPresenceTestSeam.maxRows = undefined
+    }
   }, 60_000)
 })

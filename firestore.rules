@@ -1011,7 +1011,8 @@ service cloud.firestore {
     // are the caller and the firm, and each matter costs a membership exists, a tombstone
     // exists and a matter get. Two matters is the cap that fits. A longer list fails closed.
     // A repeated get of the same matter is cached, so matterId and casesAttended[0] share a call
-    // when the writer set them to the same id. A null id is firm-level. A missing list is not a list.
+    // when the writer set them to the same id. A null id is firm-level. A missing list is absent.
+    // A value that is present and is not a list fails closed: it is not treated as no list.
     function courtMatterOne(matterId) {
       return matterId == null
         || (matterId is string
@@ -1020,8 +1021,9 @@ service cloud.firestore {
           && clearedForMatterNow(matterId, resource.data.firmId));
     }
     function courtIdList(ids) {
-      return !(ids is list)
-        || (ids.size() <= 2
+      return ids == null
+        || (ids is list
+          && ids.size() <= 2
           && (ids.size() < 1 || courtMatterOne(ids[0]))
           && (ids.size() < 2 || courtMatterOne(ids[1])));
     }

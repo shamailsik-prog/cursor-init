@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { Timestamp, type DocumentData, type Transaction } from "firebase-admin/firestore"
+import { Timestamp, type DocumentData, type QueryDocumentSnapshot, type Transaction } from "firebase-admin/firestore"
+import { isClassification } from "@/platform/p1/types"
 import { decide } from "@/platform/p5/permissionDecision"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
 import {
@@ -165,6 +166,42 @@ async function advocateOf(caller: Session["caller"], data: Data): Promise<{ advo
   if (!user || user.firmId !== caller.firmId || user.active !== true) throw notFound()
   if (typeof user.role !== "string" || !STAFF.has(user.role)) throw new HttpError(403, "role_not_permitted")
   return { advocateId, initials: profileInitials(user) }
+}
+
+/**
+ * The brief holder is named on the matter. A partner may not name a lawyer the matter wall
+ * would hide the file from: not a member, under-cleared, or the matter is gone.
+ */
+async function requireHolderOnMatter(caller: Session["caller"], holderId: string, matterId: string): Promise<void> {
+  const db = adminDb()
+  const [userSnap, matterSnap, tombSnap, memberSnap] = await Promise.all([
+    usersRef().doc(holderId).get(),
+    db.collection("matters").doc(matterId).get(),
+    db.collection(MATTER_TOMBSTONES).doc(matterId).get(),
+    db.collection("matter_members").doc(`${matterId}_${holderId}`).get(),
+  ])
+  const user = userSnap.data()
+  const data = matterSnap.data()
+  const deleted = isTombstoneFor(tombSnap.data(), caller.firmId, matterId)
+  const matter = data
+    ? { firmId: String(data.firmId ?? ""), classification: data.classification, deleted }
+    : deleted
+      ? { firmId: caller.firmId, classification: tombSnap.data()?.classification, deleted: true }
+      : null
+  const isMember = Boolean(matter && matter.firmId === caller.firmId && !deleted && memberSnap.exists)
+  if (!isClassification(user?.clearanceLevel)) throw new HttpError(403, "clearance")
+  const decision = decide(
+    {
+      role: typeof user?.role === "string" ? user.role : "",
+      firmId: caller.firmId,
+      clearanceLevel: user.clearanceLevel,
+    },
+    "court.appearance.read",
+    matter,
+    isMember
+  )
+  if (decision.allow) return
+  throw new HttpError(403, decision.reason === "partner-only" ? "partner_only" : decision.reason.replaceAll("-", "_"))
 }
 
 /**
@@ -413,15 +450,23 @@ function visitView(row: ReturnType<typeof visitsFromLogs>[number]) {
   }
 }
 
-async function logsInRange(firmId: string, start: Timestamp, end: Timestamp): Promise<AttendanceFact[]> {
-  const snap = await col(COURT_ATTENDANCE_LOGS_COLLECTION)
+async function nextDayLogs(
+  firmId: string,
+  start: Timestamp,
+  end: Timestamp,
+  pageSize: number,
+  cursor: QueryDocumentSnapshot | undefined
+): Promise<{ facts: AttendanceFact[]; cursor: QueryDocumentSnapshot | undefined; full: boolean }> {
+  let query = col(COURT_ATTENDANCE_LOGS_COLLECTION)
     .where("firmId", "==", firmId)
     .where("at", ">=", start)
     .where("at", "<", end)
     .orderBy("at", "asc")
-    .limit(MAX_ROWS)
-    .get()
-  return snap.docs.map((doc) => factOf(doc.id, doc.data()))
+    .limit(pageSize)
+  if (cursor) query = query.startAfter(cursor)
+  const snap = await query.get()
+  const last = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : undefined
+  return { facts: snap.docs.map((doc) => factOf(doc.id, doc.data())), cursor: last, full: snap.size === pageSize }
 }
 
 const IN_QUERY = 30
@@ -639,6 +684,7 @@ export const assignAppearanceOp: FirmOperation = {
     const scheduledMs = zonedMs(scheduledRaw)
     await requirePermission(caller, "court.appearance.write", matterId)
     const holder = await advocateOf(caller, { ...data, advocateId: data.briefHolderId ?? caller.uid, initials: data.briefHolderInitials ?? data.initials })
+    await requireHolderOnMatter(caller, holder.advocateId, matterId)
     const matter = (await adminDb().collection("matters").doc(matterId).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
     const id = randomUUID()
@@ -695,6 +741,7 @@ export const recordBriefHolderOp: FirmOperation = {
     const existing = await loadAppearance(caller.firmId, appearanceId)
     await requirePermission(caller, "court.appearance.write", String(existing.row.matterId))
     const holder = await advocateOf(caller, { advocateId: data.briefHolderId, initials: data.briefHolderInitials ?? data.initials })
+    await requireHolderOnMatter(caller, holder.advocateId, String(existing.row.matterId))
     audit.target = `${COURT_APPEARANCES_COLLECTION}/${appearanceId}`
     const at = Timestamp.fromMillis(nowOf(session))
     await adminDb().runTransaction(async (tx) => {
@@ -762,15 +809,39 @@ export const recordHearingOutcomeOp: FirmOperation = {
   },
 }
 
-async function appearancesInRange(firmId: string, start: Timestamp, end: Timestamp): Promise<AppearanceFact[]> {
-  const snap = await col(COURT_APPEARANCES_COLLECTION)
-    .where("firmId", "==", firmId)
-    .where("scheduledAt", ">=", start)
-    .where("scheduledAt", "<", end)
-    .orderBy("scheduledAt", "asc")
-    .limit(rowLimit())
-    .get()
-  return snap.docs.map((doc) => appearanceFact(doc.id, doc.data()))
+/**
+ * Read scheduled appearances until the caller has a full page of rows they may see,
+ * or the range is exhausted. A first page of hidden rows does not drop a later
+ * visible row, and it does not report the page as cut when nothing visible remains.
+ */
+async function visibleAppearancePage(
+  caller: Session["caller"],
+  start: Timestamp,
+  end: Timestamp
+): Promise<{ items: AppearanceFact[]; truncated: boolean }> {
+  const limit = rowLimit()
+  const kept: AppearanceFact[] = []
+  let cursor: QueryDocumentSnapshot | undefined
+  for (;;) {
+    let query = col(COURT_APPEARANCES_COLLECTION)
+      .where("firmId", "==", caller.firmId)
+      .where("scheduledAt", ">=", start)
+      .where("scheduledAt", "<", end)
+      .orderBy("scheduledAt", "asc")
+      .limit(limit)
+    if (cursor) query = query.startAfter(cursor)
+    const snap = await query.get()
+    if (snap.empty) break
+    cursor = snap.docs[snap.docs.length - 1]
+    const visible = await visibleAppearances(
+      caller,
+      snap.docs.map((doc) => appearanceFact(doc.id, doc.data()))
+    )
+    kept.push(...visible)
+    if (kept.length > limit || snap.size < limit) break
+  }
+  const truncated = kept.length > limit
+  return { items: truncated ? kept.slice(0, limit) : kept, truncated }
 }
 
 /** listAppearances: calendar rows for a Pakistan-date range. No coordinates. */
@@ -784,11 +855,9 @@ export const listAppearancesOp: FirmOperation = {
     audit.target = COURT_APPEARANCES_COLLECTION
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
-    const loaded = await appearancesInRange(caller.firmId, range.start, range.end)
-    const items = await visibleAppearances(caller, loaded)
-    const truncated = items.length >= rowLimit()
+    const page = await visibleAppearancePage(caller, range.start, range.end)
     await audit.allow()
-    return { from: range.from, to: range.to, days: calendarOf(items), truncated }
+    return { from: range.from, to: range.to, days: calendarOf(page.items), truncated: page.truncated }
   },
 }
 
@@ -803,11 +872,9 @@ export const getCoverageStatsOp: FirmOperation = {
     audit.target = COURT_APPEARANCES_COLLECTION
     await requirePermission(caller, "court.appearance.read")
     const range = rangeOf(data)
-    const loaded = await appearancesInRange(caller.firmId, range.start, range.end)
-    const items = await visibleAppearances(caller, loaded)
-    const truncated = items.length >= rowLimit()
+    const page = await visibleAppearancePage(caller, range.start, range.end)
     await audit.allow()
-    return { from: range.from, to: range.to, ...coverageOf(items), truncated }
+    return { from: range.from, to: range.to, ...coverageOf(page.items), truncated: page.truncated }
   },
 }
 
@@ -1305,24 +1372,40 @@ export const getAttendanceReportOp: FirmOperation = {
     const dayEnd = pktDayEndMs(date)
     const start = Timestamp.fromMillis(dayStart)
     const end = Timestamp.fromMillis(dayEnd)
-    const movements = await logsInRange(caller.firmId, start, end)
-    const corrections = await correctionsFor(
-      caller.firmId,
-      movements.filter((fact) => fact.kind !== "correction").map((fact) => fact.logId)
-    )
-    let facts = mergeFacts([movements, corrections])
-    const later = await logsForVisits(caller.firmId, stillOpen(facts))
-    const laterCorrections = await correctionsFor(
-      caller.firmId,
-      later.filter((fact) => fact.kind !== "correction").map((fact) => fact.logId)
-    )
-    facts = mergeFacts([facts, later, laterCorrections])
-    const visits = await visibleVisits(
-      caller,
-      visitsFromLogs(facts).filter((visit) => visit.inMs !== null && visit.inMs >= dayStart && visit.inMs < dayEnd)
-    )
+    const limit = rowLimit()
+    const movements: AttendanceFact[] = []
+    let cursor: QueryDocumentSnapshot | undefined
+    let shown: ReturnType<typeof visitsFromLogs> = []
+    let truncated = false
+    for (;;) {
+      const page = await nextDayLogs(caller.firmId, start, end, limit, cursor)
+      cursor = page.cursor
+      movements.push(...page.facts)
+      const corrections = await correctionsFor(
+        caller.firmId,
+        movements.filter((fact) => fact.kind !== "correction").map((fact) => fact.logId)
+      )
+      let facts = mergeFacts([movements, corrections])
+      const later = await logsForVisits(caller.firmId, stillOpen(facts))
+      const laterCorrections = await correctionsFor(
+        caller.firmId,
+        later.filter((fact) => fact.kind !== "correction").map((fact) => fact.logId)
+      )
+      facts = mergeFacts([facts, later, laterCorrections])
+      const visits = await visibleVisits(
+        caller,
+        visitsFromLogs(facts).filter((visit) => visit.inMs !== null && visit.inMs >= dayStart && visit.inMs < dayEnd)
+      )
+      if (visits.length > limit) {
+        truncated = true
+        shown = visits.slice(0, limit)
+        break
+      }
+      shown = visits
+      if (!page.full) break
+    }
     const byAdvocate = new Map<string, { advocateId: string; initials: string; visits: ReturnType<typeof visitView>[] }>()
-    for (const visit of visits) {
+    for (const visit of shown) {
       const bucket = byAdvocate.get(visit.advocateId) ?? { advocateId: visit.advocateId, initials: visit.initials, visits: [] }
       bucket.visits.push(visitView(visit))
       byAdvocate.set(visit.advocateId, bucket)
@@ -1331,7 +1414,7 @@ export const getAttendanceReportOp: FirmOperation = {
     return {
       date,
       rows: [...byAdvocate.values()].sort((a, b) => a.advocateId.localeCompare(b.advocateId)),
-      truncated: visits.length >= rowLimit(),
+      truncated,
     }
   },
 }
