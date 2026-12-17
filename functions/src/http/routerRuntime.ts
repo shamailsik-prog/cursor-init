@@ -31,6 +31,8 @@ export type Route = {
    * (audit F02); a function is read per request so SIKANDER_MAX_UPLOAD_BYTES stays live.
    */
   maxBodyBytes?: number | (() => number)
+  /** Applied to every response for this route (success and handled errors). */
+  cacheControl?: string
 }
 
 export const MAX_BODY_BYTES = 1024 * 1024
@@ -86,6 +88,11 @@ function courtCacheHeaders(path: string): Record<string, string> {
 function normalisePath(path: string): string {
   const trimmed = path.length > 1 ? path.replace(/\/+$/, "") : path
   return trimmed.startsWith("/api/") ? trimmed : `/api${trimmed}`
+}
+
+/** Law-library discovery errors must not be cached at the edge (Module 34, re-audit R4). */
+function libraryDiscoveryCacheHeaders(path: string): Record<string, string> {
+  return path.startsWith("/api/d5/library") ? { "Cache-Control": "no-store" } : {}
 }
 
 function isJson(contentType: string | undefined): boolean {
@@ -211,16 +218,24 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
     // The real clock, never the injectable one: an operation bounds its pre-work against it (re-audit R3-D2).
     const startedAtMs = Date.now()
     let courtHeaders: Record<string, string> = {}
-    const reply = (result: HttpResult, headers: Record<string, string> = {}) => send(res, result, { ...courtHeaders, ...headers })
+    let cacheHeaders: Record<string, string> = {}
+    const reply = (result: HttpResult, headers: Record<string, string> = {}) =>
+      send(res, result, { ...courtHeaders, ...cacheHeaders, ...headers })
     try {
       const path = normalisePath(req.path)
       courtHeaders = courtCacheHeaders(path)
       const byMethod = table.get(path)
-      if (!byMethod) return reply({ status: 404, body: errorBody("route_not_found") })
+      if (!byMethod) {
+        return reply({ status: 404, body: errorBody("route_not_found") }, libraryDiscoveryCacheHeaders(path))
+      }
       const route = byMethod.get(req.method.toUpperCase() as Method)
       if (!route) {
-        return reply({ status: 405, body: errorBody("method_not_allowed") }, { Allow: [...byMethod.keys()].join(", ") })
+        return reply(
+          { status: 405, body: errorBody("method_not_allowed") },
+          { Allow: [...byMethod.keys()].join(", "), ...libraryDiscoveryCacheHeaders(path) }
+        )
       }
+      if (route.cacheControl) cacheHeaders = { "Cache-Control": route.cacheControl }
       const headers = req.headers as Headers
       const hasBody = route.method !== "GET"
       let body: Data = {}

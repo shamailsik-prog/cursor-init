@@ -37,6 +37,7 @@ import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
+import * as libraryOps from "../src/d5/library/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import { alertIdFor } from "../src/alerts/model"
@@ -205,6 +206,19 @@ const PROBES: Record<string, Probe> = {
   assembleFromBrief: { data: (a) => ({ matterId: a.matterId, agreementTypeId: "nda", partyA: "Alpha", partyB: "Beta", effectiveDate: "2026-01-01", governingCity: "Karachi" }), target: true },
   configureSchedulesAndWarranties: { data: () => ({ contractId: "g2-probe-contract", baseVersion: 1, includeScheduleIds: [] }), target: false },
   exportAgreement: { data: () => ({ contractId: "g2-probe-contract", format: "docx" }), target: false },
+  // Module 34: law library reads and bookmarks; firm-bound, no cross-firm target in the payload.
+  browseLibrary: { data: () => ({ limit: "5" }), target: false },
+  getRelatedJudgments: {
+    data: () => ({ sectionId: "00000000-0000-4000-8000-000000000001", limit: "5" }),
+    target: false,
+  },
+  bookmarkAuthority: {
+    data: () => ({
+      authorityKind: "statute_section",
+      authorityId: "00000000-0000-4000-8000-000000000002",
+    }),
+    target: false,
+  },
   // Audit F42: the retention routes, aimed at firm A's matter and its pending deletion request.
   requestMatterDeletion: { data: (a) => ({ matterId: a.matterId, reasonCode: "client_instruction" }), target: true },
   approveMatterDeletion: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },
@@ -280,7 +294,36 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, citationOps, contractOps, templateOps, ghostWriterOps, agreementOps, courtPresenceOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [
+  identity,
+  mfa,
+  gates,
+  numbering,
+  clientOps,
+  conflictOps,
+  matterOps,
+  matterMembers,
+  vaultExport,
+  vaultViewer,
+  entityRead,
+  entityOps,
+  entityUnmerge,
+  jobOps,
+  p1Ops,
+  draftOps,
+  doctypeOps,
+  gateOps,
+  retentionOps,
+  d5Ops,
+  alertOps,
+  citationOps,
+  contractOps,
+  templateOps,
+  ghostWriterOps,
+  agreementOps,
+  libraryOps,
+  courtPresenceOps,
+] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined

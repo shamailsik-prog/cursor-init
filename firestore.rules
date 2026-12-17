@@ -584,6 +584,15 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
       allow create, update, delete: if false;
     }
+    match /library_bookmarks/{id} {
+      allow get: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid
+        && (cleared(resource.data.classification)
+          || rank(resource.data.classification) <= rank('internal'));
+      allow list: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid
+        && (cleared(resource.data.classification)
+          || rank(resource.data.classification) <= rank('internal'));
+      allow create, update, delete: if false;
+    }
     match /draft_versions/{id} {
       // Append-only, including kind generate and provenance. Written by Cloud Functions only.
       allow read: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
