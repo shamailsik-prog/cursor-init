@@ -119,17 +119,20 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
     }
   }
 
-  private async corpusHasSectionCitationLinks(client: pg.PoolClient): Promise<boolean> {
+  private async corpusHasSectionCitationLinks(client: pg.PoolClient, maxRank: number): Promise<boolean> {
     const probe = await client.query<{ ok: boolean }>(
       `SELECT EXISTS (
          SELECT 1 FROM public.v_judgment j
-          WHERE jsonb_typeof(COALESCE(j.statutes_cited, '[]'::jsonb)) = 'array'
+          WHERE (${CLASSIFICATION_RANK_SQL}) IS NOT NULL
+            AND (${CLASSIFICATION_RANK_SQL}) <= $1
+            AND jsonb_typeof(COALESCE(j.statutes_cited, '[]'::jsonb)) = 'array'
             AND jsonb_array_length(COALESCE(j.statutes_cited, '[]'::jsonb)) > 0
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements(COALESCE(j.statutes_cited, '[]'::jsonb)) elem
                WHERE COALESCE(elem->>'section_id', elem->>'sectionId', '') <> ''
             )
-       ) AS ok`
+       ) AS ok`,
+      [maxRank]
     )
     return Boolean(probe.rows[0]?.ok)
   }
@@ -155,7 +158,7 @@ export class PgLawLibraryCorpus implements LawLibrarySource {
     sectionId: string,
     maxRank: number
   ): Promise<"available" | "partial" | "unavailable"> {
-    const global = await this.corpusHasSectionCitationLinks(client)
+    const global = await this.corpusHasSectionCitationLinks(client, maxRank)
     if (!global) return "unavailable"
     const forSection = await this.sectionHasCitationLinks(client, sectionId, maxRank)
     return forSection ? "available" : "partial"

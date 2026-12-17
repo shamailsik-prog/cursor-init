@@ -105,11 +105,13 @@ describe("PgLawLibraryCorpus (Module 34, F05 harness)", () => {
     ])
   })
 
-  it("relatedJudgments omits judgments above the caller clearance without breaking paging", async () => {
+  it("public caller gets unavailable not partial when every corpus linker is above clearance", async () => {
     await db.admin.query(`UPDATE public.judgment SET classification = 'privileged-restricted' WHERE id = $1::uuid`, [judgmentId])
     const low = await corpus().relatedJudgments({ sectionId, limit: 10 }, "public")
-    expect(low.sectionCitationLinkage).toBe("partial")
+    expect(low.sectionCitationLinkage).toBe("unavailable")
     expect(low.items).toHaveLength(0)
+    const orphan = await corpus().relatedJudgments({ sectionId: orphanSectionId, limit: 10 }, "public")
+    expect(orphan.sectionCitationLinkage).toBe("unavailable")
     expect(low.items.some((i) => i.judgmentId === judgmentId)).toBe(false)
     expect(low.nextCursor).toBeNull()
     const high = await corpus().relatedJudgments({ sectionId, limit: 10 }, "privileged-restricted")

@@ -32,6 +32,17 @@ env:
   EVE_NODE_VERSION: "24"
   JAVA_VERSION: "21"
   PYTHON_VERSION: "3.12"
+  # pgvector/pgvector:pg16 linux/amd64, same manifest Docker Hub serves at this digest
+  # (PG_MAJOR=16, PG_VERSION=16.15-1.pgdg12+2). These jobs pass no registry credentials.
+  # Anonymous pulls of docker.io/pgvector/pgvector on hosted runners fail with
+  # "authentication required - incorrect username or password" and with HTTP 429 from
+  # auth.docker.io; the runner already retries that pull and it still fails.
+  # public.ecr.aws/docker/library has official Postgres, not this image, and
+  # ghcr.io/pgvector/pgvector refuses an anonymous pull. mirror.gcr.io returns this
+  # digest. The service image is pulled before any step, so a step cannot add another
+  # retry around it. `services.*.image` cannot read the env context, so the reference
+  # is repeated on each job. FA-DATA-002-DEPLOY-001 also runs that digest under the
+  # Docker Hub name; the Postgres DDL job maps that one reference onto this mirror.
 
 jobs:
   # Which path-gated jobs a PR needs, from `git diff --name-only` against the PR base (no third-party action). On a
@@ -582,7 +593,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -662,7 +673,47 @@ jobs:
       - name: Annex A + platform DDL tests (real Postgres + pgvector)
         env:
           SIKANDER_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/sikander_ci
-        run: npm run test:postgres-ddl
+        run: |
+          set -euo pipefail
+          # The provisioned-database test starts a second container from the Docker Hub
+          # name of this digest. The service container is already the mirror copy. Map
+          # that one argument onto mirror.gcr.io and retry the pull. Other docker
+          # commands keep /usr/bin/docker.
+          bindir="${RUNNER_TEMP}/pgvector-docker-bin"
+          mkdir -p "$bindir"
+          cat > "$bindir/docker" <<'EOF'
+          #!/bin/bash
+          set -euo pipefail
+          hub="pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
+          mirror="mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
+          args=()
+          needs_pull=0
+          for a in "$@"; do
+            if [ "$a" = "$hub" ]; then
+              args+=("$mirror")
+              needs_pull=1
+            else
+              args+=("$a")
+            fi
+          done
+          if [ "$needs_pull" = 1 ] && ! /usr/bin/docker image inspect "$mirror" >/dev/null 2>&1; then
+            ok=0
+            for attempt in 1 2 3 4 5; do
+              if /usr/bin/docker pull "$mirror"; then
+                ok=1
+                break
+              fi
+              sleep $((attempt * 5))
+            done
+            [ "$ok" = 1 ]
+          fi
+          exec /usr/bin/docker "${args[@]}"
+          EOF
+          chmod +x "$bindir/docker"
+          export PATH="$bindir:$PATH"
+          hash -r
+          command -v docker
+          npm run test:postgres-ddl
       - name: FA-DATA-001 probe (runtime bypass check)
         env:
           SIKANDER_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/sikander_ci
@@ -679,7 +730,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -752,7 +803,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -805,7 +856,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -844,7 +895,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30
+        image: "mirror.gcr.io/pgvector/pgvector:pg16@sha256:a97d77306ff47cc1d8add4d000cec2207da2e110746318df3137ce53c337ca30"
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

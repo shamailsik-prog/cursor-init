@@ -116,7 +116,7 @@ describe("Law library PG via HTTP (Module 34)", () => {
     expect(citeSnap.data()?.classification).toBe(higherClassification("public", "internal"))
   })
 
-  it("getRelatedJudgments is partial not available when the linker is above clearance", async () => {
+  it("getRelatedJudgments is unavailable not partial when every linker is above clearance", async () => {
     await db!.admin.query(`UPDATE public.judgment SET classification = 'privileged-restricted' WHERE id = $1::uuid`, [
       judgmentId,
     ])
@@ -124,7 +124,7 @@ describe("Law library PG via HTTP (Module 34)", () => {
     const { token } = await mintIdToken({ firmId, role: "associate", clearanceLevel: "public" })
     const related = viaApi<{ sectionCitationLinkage: string; items: unknown[] }>("getRelatedJudgments")
     const body = await related(apiCall(token, { firmId, sectionId, limit: "10" }))
-    expect(body.sectionCitationLinkage).toBe("partial")
+    expect(body.sectionCitationLinkage).toBe("unavailable")
     expect(body.items).toHaveLength(0)
     await db!.admin.query(`SELECT declassify($1::uuid, 'public', $2, $3)`, [
       judgmentId,

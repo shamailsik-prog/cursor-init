@@ -99,8 +99,8 @@ describe("per-document bytes refuse an intern and a gone document", () => {
     const matterId = seed()
     const docId = await ingest(matterId)
     const intern = await getBytes(docId, "intern_a")
-    expect(intern.status).toBe(403)
-    expect(await intern.json()).toEqual({ error: "document access denied" })
+    expect(intern.status).toBe(404)
+    expect(await intern.json()).toEqual({ error: "unknown document" })
     const associate = await getBytes(docId, "associate_a")
     expect(associate.status).toBe(200)
     const body = (await associate.json()) as { contentBase64: string }

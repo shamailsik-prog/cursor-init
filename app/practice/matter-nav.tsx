@@ -8,6 +8,7 @@ export function MatterNav({ matterId, draftId }: { matterId: string; draftId?: s
     <nav className="flex flex-wrap gap-3 border-b pb-3 text-sm" aria-label="Matter steps">
       <Link href={base}>Matter</Link>
       <Link href={`${base}/documents`}>Documents</Link>
+      <Link href={`${base}/vault`}>Vault</Link>
       <Link href={`${base}/drafts`}>Drafts</Link>
       <Link href={`${base}/contracts`}>Contract Maker</Link>
       {draftId ? <Link href={`${base}/drafts/${draftId}/gate`}>Citation gate</Link> : null}

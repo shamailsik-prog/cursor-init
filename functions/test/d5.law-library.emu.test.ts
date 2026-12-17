@@ -109,12 +109,12 @@ describeEmu("D5 law library (Module 34)", () => {
     ).rejects.toMatchObject({ status: 403 })
   })
 
-  it("public caller gets partial linkage when the only linker is above clearance", async () => {
+  it("public caller gets unavailable not partial when the only linker is above clearance", async () => {
     const firmId = uniq("firm")
     const { token } = await mintIdToken({ firmId, role: "associate", clearanceLevel: "public" })
     const related = viaApi<{ sectionCitationLinkage: string; items: unknown[] }>("getRelatedJudgments")
     const body = await related(apiCall(token, { firmId, sectionId, limit: "10" }))
-    expect(body.sectionCitationLinkage).toBe("partial")
+    expect(body.sectionCitationLinkage).toBe("unavailable")
     expect(body.items).toHaveLength(0)
   })
 
@@ -199,6 +199,56 @@ describeEmu("D5 law library (Module 34)", () => {
       expect(out.status).toBeLessThan(300)
       expect(out.headers["cache-control"]).toBe("no-store")
     }
+  })
+
+  it("library 404 and 405 responses carry Cache-Control: no-store (MED-R3-2 discovery)", async () => {
+    const router = createRouter(ROUTES)
+  for (const spec of [
+    { method: "GET" as const, path: "/api/d5/library/noSuchOp", query: { firmId: "x" } },
+    { method: "POST" as const, path: "/api/d5/library/browseLibrary", body: { firmId: "x" } },
+  ]) {
+    const { res, out } = mockRes()
+    const headers: Record<string, string> = { "x-forwarded-for": uniq("ip") }
+    if (spec.method === "POST") {
+      headers["content-type"] = "application/json"
+      await router(
+        {
+          method: spec.method,
+          path: spec.path,
+          headers,
+          body: spec.body,
+          rawBody: Buffer.from(JSON.stringify(spec.body)),
+          ip: "127.0.0.1",
+        } as never,
+        res as never
+      )
+    } else {
+      await router(
+        { method: spec.method, path: spec.path, headers, body: {}, query: spec.query, ip: "127.0.0.1" } as never,
+        res as never
+      )
+    }
+    expect([404, 405]).toContain(out.status)
+    expect(out.headers["cache-control"]).toBe("no-store")
+  }
+  })
+
+  it("non-library discovery errors do not inherit law-library cache headers", async () => {
+    const router = createRouter(ROUTES)
+    const { res, out } = mockRes()
+    await router(
+      {
+        method: "GET",
+        path: "/api/d4/contracts/noSuchOp",
+        headers: { "x-forwarded-for": uniq("ip") },
+        body: {},
+        query: {},
+        ip: "127.0.0.1",
+      } as never,
+      res as never
+    )
+    expect(out.status).toBe(404)
+    expect(out.headers["cache-control"]).toBeUndefined()
   })
 
   it("browseLibrary rejects a cross-firm X-Firm-Id", async () => {

@@ -84,6 +84,11 @@ function normalisePath(path: string): string {
   return trimmed.startsWith("/api/") ? trimmed : `/api${trimmed}`
 }
 
+/** Law-library discovery errors must not be cached at the edge (Module 34, re-audit R4). */
+function libraryDiscoveryCacheHeaders(path: string): Record<string, string> {
+  return path.startsWith("/api/d5/library") ? { "Cache-Control": "no-store" } : {}
+}
+
 function isJson(contentType: string | undefined): boolean {
   return /^application\/json\s*(;|$)/i.test(contentType ?? "")
 }
@@ -210,10 +215,14 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
     try {
       const path = normalisePath(req.path)
       const byMethod = table.get(path)
-      if (!byMethod) return send(res, { status: 404, body: errorBody("route_not_found") })
+      if (!byMethod) return send(res, { status: 404, body: errorBody("route_not_found") }, libraryDiscoveryCacheHeaders(path))
       const route = byMethod.get(req.method.toUpperCase() as Method)
       if (!route) {
-        return send(res, { status: 405, body: errorBody("method_not_allowed") }, { Allow: [...byMethod.keys()].join(", ") })
+        return send(
+          res,
+          { status: 405, body: errorBody("method_not_allowed") },
+          { Allow: [...byMethod.keys()].join(", "), ...libraryDiscoveryCacheHeaders(path) }
+        )
       }
       if (route.cacheControl) cacheHeaders = { "Cache-Control": route.cacheControl }
       const headers = req.headers as Headers
