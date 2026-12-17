@@ -21,6 +21,6 @@ export const DOCUMENTS_SURFACE = defineSurface({
   views: [],
   actions: Object.keys(bodyFieldsOf(BodySchema)),
   bodyFields: bodyFieldsOf(BodySchema),
-  queryParams: ["userId", "matterId", "limit", "cursor", "actorId", "firmId", "docId", "includeContent"],
+  queryParams: ["userId", "matterId", "limit", "cursor", "actorId", "firmId", "docId", "includeContent", "stream", "versionId"],
   headers: SESSION_HEADERS,
 })
