@@ -30,7 +30,7 @@ import { decodeCursor, encodeCursor, parsePage } from "../d1/pagination"
 import { HttpError } from "../http/errors"
 import type { Caller } from "../p5/auth"
 import { checkPermission } from "../p5/permission"
-import { rankOf } from "../p5/classification"
+import { isKnownClassification, rankOf } from "../p5/classification"
 import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { isSafeDocId, type Data, type FirmOperation } from "../p5/common"
 import { decide } from "@/platform/p5/permissionDecision"
@@ -471,7 +471,7 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
   kind: "general",
   action: "research",
   target: "research",
-  run: async ({ caller }, data, audit) => {
+  run: async ({ caller, operation }, data, audit) => {
     audit.firmId = caller.firmId
     const matterId = parseOptionalMatter(data)
     if (matterId !== null) recordOperationMatter(matterId)
@@ -482,7 +482,8 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
     const items = await resolveSessionItems(caller, corpusIds)
     const classification = await effectiveClassification(caller, matterId, [], corpusIds)
     audit.classification = classification
-    const ref = adminDb().collection(SESSIONS).doc()
+    const sessionDocId = operation?.docId ?? adminDb().collection(SESSIONS).doc().id
+    const ref = adminDb().collection(SESSIONS).doc(sessionDocId)
     audit.target = `${SESSIONS}/${ref.id}`
     const row = {
       firmId: caller.firmId,
@@ -501,11 +502,26 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp(),
     }
+    let reused = false
     await adminDb().runTransaction(async (tx) => {
+      const existing = await tx.get(ref)
+      if (existing.exists) {
+        const prior = existing.data()
+        if (!prior || prior.firmId !== caller.firmId || prior.createdBy !== caller.uid) throw notFound()
+        reused = true
+        await audit.stage(tx, "allow", "ok")
+        return
+      }
       await audit.stage(tx, "allow", "ok")
       tx.set(ref, row)
     })
     audit.committed()
+    if (reused) {
+      const prior = (await ref.get()).data()
+      const storedMatter = typeof prior?.matterId === "string" ? prior.matterId : matterId
+      const storedClass = isKnownClassification(prior?.classification) ? prior.classification : classification
+      return { sessionId: ref.id, matterId: storedMatter, classification: storedClass, reused: true as const }
+    }
     return { sessionId: ref.id, matterId, classification }
   },
 }

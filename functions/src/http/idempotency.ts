@@ -192,9 +192,36 @@ function seam(): typeof idempotencyTestSeam {
   return process.env.NODE_ENV === "production" ? {} : idempotencyTestSeam
 }
 
+/** Fields kept on a redacted 2xx so replay can re-check membership, clearance, and stable resource ids. */
+const REPLAY_META_KEYS = [
+  "matterId",
+  "matterIds",
+  "classification",
+  "noteId",
+  "sessionId",
+  "subscriptionId",
+] as const
+
+function redactedStoredBody(body: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { redacted: true }
+  for (const key of REPLAY_META_KEYS) {
+    if (body[key] !== undefined) out[key] = body[key]
+  }
+  const note = body.note
+  if (note !== null && typeof note === "object" && !Array.isArray(note)) {
+    const nested = note as Record<string, unknown>
+    const shallow: Record<string, unknown> = {}
+    if (nested.matterIds !== undefined) shallow.matterIds = nested.matterIds
+    if (nested.classification !== undefined) shallow.classification = nested.classification
+    if (Object.keys(shallow).length > 0) out.note = shallow
+  }
+  return out
+}
+
 /** The stored form of a result: status and the JSON round trip of its body (redacted for a secret-bearing 2xx). */
 function storedForm(result: HttpResult, redact: boolean | undefined): HttpResult {
-  const body = redact && result.status < 300 ? { redacted: true } : result.body
+  const raw = result.body as Record<string, unknown>
+  const body = redact && result.status < 300 ? redactedStoredBody(raw) : result.body
   // JSON round trip: drops undefined values Firestore would reject; the client got the same JSON.
   return { status: result.status, body: JSON.parse(JSON.stringify(body)) as Record<string, unknown> }
 }
