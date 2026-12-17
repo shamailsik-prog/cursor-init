@@ -619,6 +619,28 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
       allow create, update, delete: if false;
     }
+    // Module 26 Contract Review & Risk: Functions write only. Matter-bound like contracts.
+    // get_tomb: notDeleted is on get (it reads the matter id). A list keeps the previous shape.
+    match /contract_reviews/{id} {
+      allow get: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId
+        && notDeleted(resource.data.matterId);
+      allow list: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
+      allow create, update, delete: if false;
+    }
+    match /contract_review_versions/{id} {
+      allow get: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId
+        && notDeleted(resource.data.matterId);
+      allow list: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
+      allow create, update, delete: if false;
+    }
     match /agreement_briefs/{id} {
       allow read: if sameFirm() && isAuthor() && isMember(resource.data.matterId) && cleared(resource.data.classification)
         && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)

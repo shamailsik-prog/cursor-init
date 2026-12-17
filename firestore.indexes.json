@@ -734,6 +734,56 @@
       "indexes": []
     },
     {
+      "collectionGroup": "contract_reviews",
+      "fieldPath": "sourceText",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_reviews",
+      "fieldPath": "clauses",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_reviews",
+      "fieldPath": "flags",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_reviews",
+      "fieldPath": "redlines",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_reviews",
+      "fieldPath": "memorandumBody",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_review_versions",
+      "fieldPath": "sourceText",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_review_versions",
+      "fieldPath": "clauses",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_review_versions",
+      "fieldPath": "flags",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_review_versions",
+      "fieldPath": "redlines",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "contract_review_versions",
+      "fieldPath": "memorandumBody",
+      "indexes": []
+    },
+    {
       "collectionGroup": "firm_template_versions",
       "fieldPath": "body",
       "indexes": []

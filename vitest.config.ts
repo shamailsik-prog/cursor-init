@@ -67,6 +67,7 @@ export default defineConfig({
             "tests/firestore.rules.p1-phase3d.test.ts",
             "tests/firestore.rules.d4-phase4a.test.ts",
             "tests/firestore.rules.d4-contracts.test.ts",
+            "tests/firestore.rules.d4-contract-reviews.test.ts",
             "tests/firestore.rules.d5-law-library.test.ts",
             "tests/firestore.rules.d5-statutes.test.ts",
             "tests/persistence.repositories.test.ts",

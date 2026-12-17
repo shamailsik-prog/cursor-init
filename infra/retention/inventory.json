@@ -133,6 +133,8 @@
     {"id": "firestore:conflict_events", "kind": "firestore", "name": "conflict_events", "profile": "conflict_register", "key": {"kind": "none"}},
     {"id": "firestore:conflict_index_breaks", "kind": "firestore", "name": "conflict_index_breaks", "profile": "operational_ttl", "key": {"kind": "none"}},
     {"id": "firestore:conflict_name_index", "kind": "firestore", "name": "conflict_name_index", "profile": "conflict_register", "key": {"kind": "none"}},
+    {"id": "firestore:contract_review_versions", "kind": "firestore", "name": "contract_review_versions", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
+    {"id": "firestore:contract_reviews", "kind": "firestore", "name": "contract_reviews", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:contract_versions", "kind": "firestore", "name": "contract_versions", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:contracts", "kind": "firestore", "name": "contracts", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:counters", "kind": "firestore", "name": "counters", "profile": "operational_ttl", "key": {"kind": "none"}},

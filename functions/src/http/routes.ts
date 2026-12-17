@@ -70,6 +70,14 @@ import {
   updateTemplateOp,
 } from "../d4/templatesEngine/ops"
 import {
+  compareVersionsOp,
+  exportRiskReportOp,
+  getContractReviewOp,
+  listContractReviewsOp,
+  reviewContractOp,
+  REVIEW_UPLOAD_MAX_BODY_BYTES,
+} from "../d4/contractReview/ops"
+import {
   assembleFromBriefOp,
   captureBriefOp,
   configureSchedulesAndWarrantiesOp,
@@ -135,6 +143,8 @@ const D4_INTELLIGENCE = "/api/d4/intelligence"
 const D4_CONTRACTS = "/api/d4/contracts"
 /** Module 30 Templates Engine. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_TEMPLATES = "/api/d4/templates"
+/** Module 26 Contract Review & Risk. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_CONTRACT_REVIEWS = "/api/d4/contract-reviews"
 /** Module 12 Ghost Writer. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_GHOSTWRITER = "/api/d4/ghostwriter"
 /** L12.1 / L13.3 corporate agreements + brief-to-agreement. Outside /api/d4/drafting so the pinned drafting route count stays put. */
@@ -154,7 +164,7 @@ const D5_LIBRARY = "/api/d5/library"
 const post = (
   path: string,
   handler: Operation,
-  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes"> = {}
+  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay"> = {}
 ): Route => ({
   method: "POST",
   path,
@@ -287,6 +297,14 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_TEMPLATES}/listTemplates`, listTemplatesOp),
   get(`${D4_TEMPLATES}/getTemplate`, getTemplateOp),
   post(`${D4_TEMPLATES}/applyTemplate`, applyTemplateOp),
+  post(`${D4_CONTRACT_REVIEWS}/reviewContract`, reviewContractOp, {
+    maxBodyBytes: REVIEW_UPLOAD_MAX_BODY_BYTES,
+    revalidateReplay: true,
+  }),
+  get(`${D4_CONTRACT_REVIEWS}/compareVersions`, compareVersionsOp),
+  get(`${D4_CONTRACT_REVIEWS}/exportRiskReport`, exportRiskReportOp),
+  get(`${D4_CONTRACT_REVIEWS}/getContractReview`, getContractReviewOp),
+  get(`${D4_CONTRACT_REVIEWS}/listContractReviews`, listContractReviewsOp),
   post(`${D4_GHOSTWRITER}/generateDraft`, generateDraftOp, { redactReplay: true }),
   get(`${D4_GHOSTWRITER}/listSourceMaterial`, listSourceMaterialOp),
   get(`${D4_AGREEMENTS}/listAgreementTypes`, listAgreementTypesOp),

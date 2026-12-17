@@ -1,9 +1,9 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 341,
+  "inventoryCount": 345,
   "uniqueLiveActionCount": 61,
-  "literalCount": 321,
-  "parameterCount": 20,
+  "literalCount": 324,
+  "parameterCount": 21,
   "genericActions": [
     "research",
     "draft",
@@ -2688,6 +2688,51 @@
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
       "line": 639,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/contractReview/ops.ts",
+      "line": 150,
+      "via": "requireMatterAction",
+      "binding": "parameter",
+      "action": null,
+      "actions": [
+        "draft.read",
+        "draft.create"
+      ],
+      "note": "loadReviewForCaller forwards action. Sources: getContractReviewOp, compareVersionsOp and exportRiskReportOp draft.read; reviewContractOp uses draft.create on the write path."
+    },
+    {
+      "file": "functions/src/d4/contractReview/ops.ts",
+      "line": 182,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/contractReview/ops.ts",
+      "line": 219,
+      "via": "requireStillPermitted",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/contractReview/ops.ts",
+      "line": 301,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",

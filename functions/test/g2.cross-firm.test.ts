@@ -32,6 +32,7 @@ import * as draftOps from "../src/d4/drafts"
 import * as doctypeOps from "../src/d4/doctypeOps"
 import * as gateOps from "../src/d4/gateOps"
 import * as contractOps from "../src/d4/contractMaker/ops"
+import * as contractReviewOps from "../src/d4/contractReview/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
@@ -203,6 +204,11 @@ const PROBES: Record<string, Probe> = {
   listTemplates: { data: () => ({}), target: false },
   getTemplate: { data: () => ({ templateId: "g2-probe-template" }), target: false },
   applyTemplate: { data: () => ({ contractId: "g2-probe-contract", templateId: "g2-probe-template", baseVersion: 1 }), target: false },
+  reviewContract: { data: (a) => ({ matterId: a.matterId, title: "G2 probe review", text: "G2 probe instrument." }), target: true },
+  compareVersions: { data: (a) => ({ leftReviewId: a.reviewId, rightReviewId: a.reviewId }), target: true },
+  exportRiskReport: { data: (a) => ({ reviewId: a.reviewId, format: "docx" }), target: true },
+  getContractReview: { data: (a) => ({ reviewId: a.reviewId }), target: true },
+  listContractReviews: { data: (a) => ({ matterId: a.matterId }), target: true },
   generateDraft: { data: (a) => ({ matterId: a.matterId, family: "memo" }), target: true },
   listSourceMaterial: { data: (a) => ({ matterId: a.matterId }), target: true },
   listAgreementTypes: { data: () => ({}), target: false },
@@ -325,6 +331,7 @@ const HANDLER_MODULES = [
   alertOps,
   citationOps,
   contractOps,
+  contractReviewOps,
   templateOps,
   ghostWriterOps,
   agreementOps,
@@ -345,7 +352,7 @@ const OTHER_EXPORTS = Object.keys(index)
   .sort()
 
 type Member = { uid: string; token: string; email: string }
-type FirmA = { firmId: string; partner: Member; victim: string; victimEmail: string; approvalId: string; users: string[]; clientId: string; matterId: string; checkId: string; entityId: string; linkId: string; deadJobId: string; queuedJobId: string; draftId: string; deletionRequestId: string; alertId: string }
+type FirmA = { firmId: string; partner: Member; victim: string; victimEmail: string; approvalId: string; users: string[]; clientId: string; matterId: string; checkId: string; entityId: string; linkId: string; deadJobId: string; queuedJobId: string; draftId: string; reviewId: string; deletionRequestId: string; alertId: string }
 type FirmB = { firmId: string; members: Record<Role, Member> }
 
 async function seedFirm(firmId: string, name: string): Promise<Record<Role, Member>> {
@@ -406,6 +413,7 @@ async function snapshotFirmA(a: FirmA): Promise<unknown> {
   const draftVersionRows = (await adminDb().collection("draft_versions").where("firmId", "==", a.firmId).count().get()).data().count
   const contractRows = (await adminDb().collection("contracts").where("firmId", "==", a.firmId).count().get()).data().count
   const templateRows = (await adminDb().collection("firm_templates").where("firmId", "==", a.firmId).count().get()).data().count
+  const reviewRows = (await adminDb().collection("contract_reviews").where("firmId", "==", a.firmId).count().get()).data().count
   const briefRows = (await adminDb().collection("agreement_briefs").where("firmId", "==", a.firmId).count().get()).data().count
   const draftEventRows = (await adminDb().collection("events").where("firmId", "==", a.firmId).count().get()).data().count
   // P4-6..P4-8: a cross-firm gate, override or approval that wrote anything (a result, an override, the summary, the lock) fails "unchanged".
@@ -421,12 +429,12 @@ async function snapshotFirmA(a: FirmA): Promise<unknown> {
   // Audit F43: a cross-firm acknowledge, resolve or operator action that wrote anything fails "unchanged".
   const alert = (await adminDb().collection("ops_alerts").doc(a.alertId).get()).data()
   const alertState = { state: alert?.state, level: alert?.level, actions: alert?.actions, escalateAt: alert?.escalateAt?.toMillis?.(), updatedAt: alert?.updatedAt?.toMillis?.() }
-  return { users, firm: { ...firm }, approval: { used: approval?.used, codeAttempts: approval?.codeAttempts ?? 0 }, firmUsers, link: { ...link }, mergeEvents, jobs, ai: { config: aiConfig, outputs: aiOutputs, usageRows: aiUsageRows, platform: aiPlatform }, drafts: { draft: { ...draft }, draftRows, draftVersionRows, draftEventRows, gateResult: { ...gateResult }, gateResultRows, gateOverrideRows }, contracts: { contractRows, templateRows, briefRows }, alert: alertState, retention }
+  return { users, firm: { ...firm }, approval: { used: approval?.used, codeAttempts: approval?.codeAttempts ?? 0 }, firmUsers, link: { ...link }, mergeEvents, jobs, ai: { config: aiConfig, outputs: aiOutputs, usageRows: aiUsageRows, platform: aiPlatform }, drafts: { draft: { ...draft }, draftRows, draftVersionRows, draftEventRows, gateResult: { ...gateResult }, gateResultRows, gateOverrideRows }, contracts: { contractRows, templateRows, reviewRows, briefRows }, alert: alertState, retention }
 }
 
 /** Every identifier and name of firm A that must never appear in a firm-B response. */
 function firmATokens(a: FirmA): string[] {
-  return [a.firmId, a.victim, a.victimEmail, a.approvalId, a.partner.uid, a.partner.email, ...a.users, a.clientId, a.matterId, a.checkId, a.entityId, a.linkId, a.deadJobId, a.queuedJobId, a.draftId, a.deletionRequestId, a.alertId, "G2 Alpha Draft Title", "G2 ALPHA DRAFT BODY", "G2 ALPHA USED TEXT", G2_RESULT_ID, "G2 Alpha Chambers", "G2 Alpha Client", "G2 Alpha Matter", "ALPHA-0001", "G2 Alpha Entity"]
+  return [a.firmId, a.victim, a.victimEmail, a.approvalId, a.partner.uid, a.partner.email, ...a.users, a.clientId, a.matterId, a.checkId, a.entityId, a.linkId, a.deadJobId, a.queuedJobId, a.draftId, a.reviewId, a.deletionRequestId, a.alertId, "G2 Alpha Draft Title", "G2 ALPHA DRAFT BODY", "G2 ALPHA USED TEXT", "G2 ALPHA REVIEW TEXT", "G2 ALPHA REVIEW MEMO", "G2 Alpha Review", G2_RESULT_ID, "G2 Alpha Chambers", "G2 Alpha Client", "G2 Alpha Matter", "ALPHA-0001", "G2 Alpha Entity"]
 }
 
 function leaked(body: unknown, tokens: string[]): string[] {
@@ -563,6 +571,28 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: the P5 HTTP api", () => {
         gateRuns: 1,
         resultId: G2_RESULT_ID,
       })
+    const reviewId = uniq("g2reviewA")
+    const reviewText = "G2 ALPHA REVIEW TEXT"
+    await adminDb()
+      .collection("contract_reviews")
+      .doc(reviewId)
+      .set({
+        ...stamp,
+        matterId,
+        title: "G2 Alpha Review",
+        contractTypeId: "nda",
+        currentVersion: 1,
+        sourceSha256: createHash("sha256").update(reviewText, "utf8").digest("hex"),
+        source: { kind: "text", documentId: null, contractId: null, filename: null, mimeType: "text/plain", extraction: "plain_text" },
+        sourceText: reviewText,
+        clauses: [],
+        flags: [],
+        redlines: [],
+        memorandumBody: "G2 ALPHA REVIEW MEMO",
+        analysisSource: "rule_fallback",
+        createdBy: aMembers.partner.uid,
+        updatedAt: Timestamp.now(),
+      })
     // Audit F42: a pending firm-A deletion request (as requestMatterDeletion writes one), for the approve and status probes.
     const deletionRequestId = uniq("g2delA")
     await adminDb().collection("deletion_requests").doc(deletionRequestId).set({
@@ -596,6 +626,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: the P5 HTTP api", () => {
       linkId,
       deadJobId,
       queuedJobId,
+      reviewId,
       partner: aMembers.partner,
       victim: victim.uid,
       victimEmail: victim.email,
@@ -687,6 +718,10 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: the P5 HTTP api", () => {
       ["/api/d4/intelligence/listDocumentTypes", { q: "Art. 199" }, "constitutional_petition_199"],
       ["/api/d4/intelligence/getTypeProfile", { typeId: "constitutional_petition_199" }, "template_cp_199_v1"],
       ["/api/d4/intelligence/getVerificationReport", { draftId: A.draftId }, "G2 ALPHA USED TEXT"],
+      ["/api/d4/contract-reviews/getContractReview", { reviewId: A.reviewId }, "G2 ALPHA REVIEW MEMO"],
+      ["/api/d4/contract-reviews/compareVersions", { leftReviewId: A.reviewId, rightReviewId: A.reviewId }, A.reviewId],
+      ["/api/d4/contract-reviews/exportRiskReport", { reviewId: A.reviewId, format: "docx" }, A.reviewId],
+      ["/api/d4/contract-reviews/listContractReviews", { matterId: A.matterId }, "G2 Alpha Review"],
       ["/api/platform/retention/getDeletionRequest", { requestId: A.deletionRequestId }, A.deletionRequestId],
     ]
     for (const [i, [path, query, token]] of reads.entries()) {
