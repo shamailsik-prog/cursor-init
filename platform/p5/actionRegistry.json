@@ -1,9 +1,9 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 325,
+  "inventoryCount": 334,
   "uniqueLiveActionCount": 59,
-  "literalCount": 306,
-  "parameterCount": 19,
+  "literalCount": 314,
+  "parameterCount": 20,
   "genericActions": [
     "research",
     "draft",
@@ -2618,7 +2618,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 276,
+      "line": 296,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2630,7 +2630,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 289,
+      "line": 309,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -2641,7 +2641,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 339,
+      "line": 359,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2652,7 +2652,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 357,
+      "line": 377,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2663,7 +2663,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 434,
+      "line": 461,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2674,7 +2674,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 512,
+      "line": 546,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2685,12 +2685,112 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 605,
+      "line": 639,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
       "actions": [
         "draft.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 239,
+      "via": "requireMatterAction",
+      "binding": "parameter",
+      "action": null,
+      "actions": [
+        "draft.read",
+        "draft.create"
+      ],
+      "note": "loadBriefForCaller forwards action. Sources: getBriefOp draft.read; assembleFromBriefOp draft.create."
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 272,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "doctype.read",
+      "actions": [
+        "doctype.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 308,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 317,
+      "via": "requireStillPermitted",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 372,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 469,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 488,
+      "via": "requireStillPermitted",
+      "binding": "literal",
+      "action": "draft.create",
+      "actions": [
+        "draft.create"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 587,
+      "via": "requireMatterAction",
+      "binding": "literal",
+      "action": "draft.edit",
+      "actions": [
+        "draft.edit"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/corporateAgreements/ops.ts",
+      "line": 628,
+      "via": "requireStillPermitted",
+      "binding": "literal",
+      "action": "draft.edit",
+      "actions": [
+        "draft.edit"
       ],
       "note": null
     },
