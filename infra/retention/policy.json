@@ -116,6 +116,28 @@
       "basis": "The audit trail, including the trail of the deletion itself, survives (ids, codes and hashes only).",
       "proposed": { "onMatterDeletion": "retain", "note": "PROPOSED, owner ratification required." }
     },
+    "court_presence_record": {
+      "onMatterDeletion": "purge",
+      "legalHold": false,
+      "periodDays": null,
+      "periodicAction": "retain",
+      "periodBasis": "matter_closure",
+      "basis": "Hearing appearances and court visits name a matter and hold outcome text. They are deleted with that matter.",
+      "proposed": { "onMatterDeletion": "purge", "note": "PROPOSED, owner ratification required." }
+    },
+    "court_location_fix": {
+      "onMatterDeletion": "purge",
+      "legalHold": false,
+      "periodDays": 90,
+      "periodicAction": "purge",
+      "periodBasis": "row_age",
+      "basis": "[REQUIRES VERIFICATION] A precise location fix is kept for 90 days (COURT_LOCATION_RETENTION_DAYS) and then deleted. 90 days is an operational constant, not a cited limitation period.",
+      "proposed": {
+        "onMatterDeletion": "purge",
+        "periodDays": 90,
+        "note": "PROPOSED, owner ratification required. The 90-day expiry is [REQUIRES VERIFICATION]."
+      }
+    },
     "operational_ttl": {
       "onMatterDeletion": "retain",
       "legalHold": false,

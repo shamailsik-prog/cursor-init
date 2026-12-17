@@ -4,7 +4,7 @@ import { JobError } from "../p2/errors"
 import type { JobContext, JobHandler, JobResult } from "../p2/registry"
 import type { ScheduledJobSpec } from "../p2/scheduled"
 import { sha256 } from "./acks"
-import { RetentionConfigError, activePolicy, ageable, anonymiseApplied, inventory, retentionClassOf, retentionTestSeam, storeKey, type InventoryStore, type RetentionPolicy } from "./config"
+import { RetentionConfigError, actionInForce, activePolicy, ageable, anonymiseApplied, inventory, policyRatified, retentionClassOf, retentionTestSeam, storeKey, type InventoryStore, type RetentionPolicy } from "./config"
 import { RETENTION_RUNS_COLLECTION, holdsRef } from "./model"
 
 /**
@@ -43,22 +43,40 @@ function parse(payload: unknown): Payload {
 
 type Target = { store: InventoryStore; key: string; action: "purge" | "anonymise"; cutoffMs: number }
 
-/** The stores the policy ages out, with their cutoff at `nowMs`. A class under legal hold ages nothing out. */
+/**
+ * The stores the policy ages out, with their cutoff at `nowMs`. A class under legal hold ages nothing out.
+ * Court classes wait until `ratifiedBy` is set. An unratified policy ages nothing of theirs out.
+ */
 export function retentionTargets(policy: RetentionPolicy, nowMs: number): Target[] {
   const out: Target[] = []
   for (const store of inventory().stores) {
     if (!ageable(store)) continue
-    const cls = policy.classes[retentionClassOf(store)]
+    const className = retentionClassOf(store)
+    const cls = policy.classes[className]
     if (!cls || cls.legalHold || cls.periodDays === null || cls.periodicAction === "retain") continue
-    out.push({ store, key: storeKey(store.id), action: cls.periodicAction, cutoffMs: nowMs - cls.periodDays * DAY_MS })
+    if (!policyRatified(policy) && actionInForce(policy, className, cls.periodicAction) === "retain") continue
+    const action = actionInForce(policy, className, cls.periodicAction)
+    if (action !== "purge" && action !== "anonymise") continue
+    out.push({ store, key: storeKey(store.id), action, cutoffMs: nowMs - cls.periodDays * DAY_MS })
   }
   return out
 }
 
-const matterOf = (t: Target, data: DocumentData, id: string): string | null => {
-  if (t.store.key.kind === "docId") return id
-  const v = t.store.key.kind === "field" ? data[t.store.key.field] : undefined
-  return typeof v === "string" && v !== "" ? v : null
+/** Every matter id a row is linked by: the key field, and each `alsoContains` array. */
+function mattersOf(t: Target, data: DocumentData, id: string): string[] {
+  if (t.store.key.kind === "docId") return [id]
+  if (t.store.key.kind !== "field") return []
+  const ids: string[] = []
+  const primary = data[t.store.key.field]
+  if (typeof primary === "string" && primary !== "") ids.push(primary)
+  for (const field of t.store.key.alsoContains ?? []) {
+    const value = data[field]
+    if (!Array.isArray(value)) continue
+    for (const item of value) {
+      if (typeof item === "string" && item !== "" && !ids.includes(item)) ids.push(item)
+    }
+  }
+  return ids
 }
 
 const alreadyAnonymised = (t: Target, data: DocumentData): boolean => anonymiseApplied(data, t.store.anonymise)
@@ -92,7 +110,7 @@ async function run(ctx: JobContext<Payload>): Promise<JobResult> {
       if (snap.empty) break
       after = snap.docs[snap.docs.length - 1]
       const candidates = snap.docs.filter((d) => t.action === "purge" || !alreadyAnonymised(t, d.data()))
-      const matters = [...new Set(candidates.map((d) => matterOf(t, d.data(), d.id)).filter((m): m is string => m !== null))]
+      const matters = [...new Set(candidates.flatMap((d) => mattersOf(t, d.data(), d.id)))]
       const held = new Set<string>()
       if (matters.length > 0) {
         const holds = await adminDb().getAll(...matters.map((m) => holdsRef().doc(m)))
@@ -101,8 +119,8 @@ async function run(ctx: JobContext<Payload>): Promise<JobResult> {
         })
       }
       const rows = candidates.filter((d) => {
-        const m = matterOf(t, d.data(), d.id)
-        return m === null || !held.has(m)
+        const ids = mattersOf(t, d.data(), d.id)
+        return ids.every((m) => !held.has(m))
       })
       skippedHeld += candidates.length - rows.length
       if (rows.length > 0) {
@@ -116,8 +134,8 @@ async function run(ctx: JobContext<Payload>): Promise<JobResult> {
           for (const s of current) {
             const data = s.data()
             if (!data || data.firmId !== firmId) continue
-            const m = matterOf(t, data, s.id)
-            if (m !== null && heldIds.has(m)) continue
+            const ids = mattersOf(t, data, s.id)
+            if (ids.some((m) => heldIds.has(m))) continue
             if (t.action === "purge") tx.delete(s.ref)
             else tx.update(s.ref, { ...(t.store.anonymise ?? {}), anonymisedBy: `retention.apply:${ctx.payload.period}` })
             count += 1

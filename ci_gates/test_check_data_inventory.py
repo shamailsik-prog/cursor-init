@@ -45,6 +45,20 @@ class ShippedTree(unittest.TestCase):
         self.assertIn("PROPOSED", policy["status"])
         self.assertIsNone(policy["ratifiedBy"])
         for name, cls in policy["classes"].items():
+            if name == "court_location_fix":
+                self.assertEqual(cls["onMatterDeletion"], "purge", msg=name)
+                self.assertEqual(cls["periodicAction"], "purge", msg=name)
+                self.assertEqual(cls["periodDays"], 90, msg=name)
+                self.assertEqual(cls["periodBasis"], "row_age", msg=name)
+                self.assertFalse(cls["legalHold"], msg=name)
+                self.assertIn("[REQUIRES VERIFICATION]", cls["basis"], msg=name)
+                continue
+            if name == "court_presence_record":
+                self.assertEqual(cls["onMatterDeletion"], "purge", msg=name)
+                self.assertEqual(cls["periodicAction"], "retain", msg=name)
+                self.assertIsNone(cls["periodDays"], msg=name)
+                self.assertFalse(cls["legalHold"], msg=name)
+                continue
             self.assertEqual(cls["onMatterDeletion"], "retain", msg=name)
             self.assertEqual(cls["periodicAction"], "retain", msg=name)
             self.assertIsNone(cls["periodDays"], msg=name)
