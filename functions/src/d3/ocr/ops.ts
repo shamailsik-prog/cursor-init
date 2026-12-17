@@ -3,6 +3,7 @@ import type { Classification } from "@/platform/p1/types"
 import { ocrTextId } from "../../p1/ocrCall"
 import { isKnownClassification, rankOf } from "../../p5/classification"
 import { adminDb } from "../../admin"
+import { HttpError } from "../../http/errors"
 import type { Data, FirmOperation } from "../../p5/common"
 import {
   badBody,
@@ -212,7 +213,13 @@ export const listLowConfidenceOcrOp: FirmOperation<Record<string, unknown>> = {
       const contentHash = typeof docData.contentHash === "string" ? docData.contentHash : ""
       if (!/^[0-9a-f]{64}$/.test(contentHash)) continue
       const mimeType = typeof docData.mimeType === "string" ? docData.mimeType : ""
-      const view = await publicOcr(caller.firmId, docId, contentHash, mimeType, docData.classification, caller.clearanceLevel)
+      let view: Awaited<ReturnType<typeof publicOcr>>
+      try {
+        view = await publicOcr(caller.firmId, docId, contentHash, mimeType, docData.classification, caller.clearanceLevel)
+      } catch (err) {
+        if (err instanceof HttpError && err.status === 404) continue
+        throw err
+      }
       const flagged = view.lowConfidence === true || view.unavailableReason !== null || view.ocrStatus === "blocked"
       if (!flagged) continue
       if (view.reviewed) continue

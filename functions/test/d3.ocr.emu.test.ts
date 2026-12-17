@@ -250,6 +250,60 @@ describe.skipIf(!EMULATORS)("Module 8 Auto-OCR lawyer routes (emulator)", () => 
     expect(empty.items).toEqual([])
   })
 
+  it("listLowConfidenceOcr skips an above-clearance OCR row and still returns the rest", async () => {
+    const s = await seed({
+      classification: "internal",
+      ocrClassification: "internal",
+      matterClassification: "internal",
+      lowConfidence: true,
+      mimeType: "image/png",
+      ocrText: "",
+    })
+    const sealedId = uniq("ocr-doc-sealed")
+    await adminDb().collection("documents").doc(sealedId).set({
+      id: sealedId,
+      firmId: s.firmId,
+      matterId: s.matterId,
+      contentHash: HASH,
+      sourceChannel: "web",
+      classification: "internal",
+      storagePath: `memory://${s.firmId}/${sealedId}`,
+      isImmutable: true,
+      byteSize: 1,
+      mimeType: "image/png",
+      objectVersion: 1,
+      uploadedBy: s.partner.uid,
+      objectBytesStatus: "available",
+    })
+    const sealedOcr = ocrTextId(s.firmId, sealedId, HASH)
+    await adminDb().collection("ocr_texts").doc(sealedOcr).set({
+      firmId: s.firmId,
+      documentId: sealedId,
+      matterId: s.matterId,
+      classification: "privileged",
+      contentHash: HASH,
+      text: "",
+      truncated: false,
+      provider: "local-ocr-stub",
+      confidence: 0.2,
+      lowConfidence: true,
+      mimeType: "image/png",
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    })
+    const clerk = await mintIdToken({ firmId: s.firmId, role: "clerk", clearanceLevel: "internal" })
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${clerk.uid}`).set({
+      firmId: s.firmId,
+      matterId: s.matterId,
+      userId: clerk.uid,
+      role: "clerk",
+      active: true,
+    })
+    const listed = await listLow({ token: clerk.token, data: { firmId: s.firmId, matterId: s.matterId } })
+    expect(listed.items.map((item) => item.documentId).sort()).toEqual([s.documentId])
+    expect(listed.items.some((item) => item.documentId === sealedId)).toBe(false)
+  })
+
   it("reviewOcr marks reviewed and never lowers classification", async () => {
     const s = await seed({
       classification: "privileged",

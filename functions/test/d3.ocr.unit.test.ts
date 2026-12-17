@@ -57,6 +57,21 @@ describe("Module 8 lawyer OCR status", () => {
     ).toEqual({ ocrJobs: 1, ocrStatus: "done", reason: null })
   })
 
+  it("a later done job supersedes a historical blocked or failed sibling", () => {
+    expect(
+      summarizeLawyerOcr([
+        { jobType: "ocr", ocrStatus: "failed", ocrFailureCode: "provider_unsupported" },
+        { jobType: "ocr", ocrStatus: "done" },
+      ])
+    ).toEqual({ ocrJobs: 2, ocrStatus: "done", reason: null })
+    expect(
+      summarizeLawyerOcr([
+        { jobType: "ocr", ocrStatus: "failed", ocrFailureCode: "ocr_failed" },
+        { jobType: "ocr", ocrStatus: "done" },
+      ])
+    ).toEqual({ ocrJobs: 2, ocrStatus: "done", reason: null })
+  })
+
   it("marks image-only and blocked scans as unavailable for review, never inventing text", () => {
     expect(
       ocrUnavailableReason({

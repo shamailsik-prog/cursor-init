@@ -372,6 +372,9 @@ async function run(ctx: JobContext<OcrPayload>): Promise<JobResult> {
         patch.provider = admitted.provider
         patch.legacyJobId = ctx.payload.legacyJobId
         patch.jobId = ctx.job.id
+        patch.reviewed = false
+        patch.reviewedAt = null
+        patch.reviewedBy = null
         if (truncated) patch.truncated = true
       }
       if (Object.keys(patch).length > 0) tx.update(textRef, { ...patch, updatedAt: at })

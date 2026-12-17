@@ -47,6 +47,9 @@ export function summarizeLawyerOcr(jobs: readonly LawyerOcrJobLike[]): LawyerOcr
   if (statuses.some((status) => status !== "done" && status !== "failed" && status !== "running")) {
     return { ocrJobs: ocr.length, ocrStatus: "queued", reason: null }
   }
+  if (statuses.some((status) => status === "done")) {
+    return { ocrJobs: ocr.length, ocrStatus: "done", reason: null }
+  }
   const blocked = ocr.find((job) => job.ocrStatus === "failed" && isBlockCode(job.ocrFailureCode))
   if (blocked) {
     const reason = typeof blocked.ocrFailureCode === "string" ? blocked.ocrFailureCode : "ocr_blocked"
