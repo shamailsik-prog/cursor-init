@@ -18,11 +18,12 @@
  * Audit F17 (spec docs/superpowers/specs/2026-10-17-f17-grounded-committee-output-design.md, ruling 1, R1a): version
  * f17.1 adds the answer contract to the committee-brain text (platform/p1/committeeAnswer.ts reads it); the four other
  * texts are re-issued unchanged. The f16.1 texts are kept verbatim below (tests/f17-system-policy.test.ts pins their
- * SHA-256). A change of SYSTEM_POLICY_VERSION also needs a new evaluation record (docs/evals/, ci_gates/
+ * SHA-256). Version f17.2 re-issues those five unchanged and adds `ghost-writer`; it is not retro-added to f16.1 or
+ * f17.1. A change of SYSTEM_POLICY_VERSION also needs a new evaluation record (docs/evals/, ci_gates/
  * check_committee_eval_record.py).
  */
 
-export const SYSTEM_POLICY_VERSION = "f17.1"
+export const SYSTEM_POLICY_VERSION = "f17.2"
 
 export const SYSTEM_POLICY_IDS = ["committee-brain", "summarise", "research", "translate", "ops-audit", "ghost-writer"] as const
 export type SystemPolicyId = (typeof SYSTEM_POLICY_IDS)[number]
@@ -58,14 +59,16 @@ const REMITS: Readonly<Record<SystemPolicyId, string>> = Object.freeze({
     "You draft Pakistani legal instruments as continuous prose for lawyers of a law firm. Reply with the draft text only: no JSON object, no code fence, and no text before or after the draft. Cite only authorities that appear in the user material, each with its locator. Never invent a case, a section or a citation. When a proposition needs an authority that is not in the material, write [REQUIRES VERIFICATION] beside it. Do not treat the draft as sent or transmitted; a lawyer must review it before any use.",
 })
 
+/** Policies that shipped at f16.1 / f17.1. `ghost-writer` is f17.2 only. */
+type ShippedPolicyMap = Readonly<Partial<Record<SystemPolicyId, SystemPolicy>>>
+
 /** Version f16.1 (audit F16), kept verbatim so that every record naming it resolves to what was sent. */
-const F16_1_POLICIES: Readonly<Record<SystemPolicyId, SystemPolicy>> = Object.freeze({
+const F16_1_POLICIES: ShippedPolicyMap = Object.freeze({
   "committee-brain": policy("committee-brain", "f16.1", REMITS["committee-brain"]),
   summarise: policy("summarise", "f16.1", REMITS.summarise),
   research: policy("research", "f16.1", REMITS.research),
   translate: policy("translate", "f16.1", REMITS.translate),
   "ops-audit": policy("ops-audit", "f16.1", REMITS["ops-audit"]),
-  "ghost-writer": policy("ghost-writer", "f16.1", REMITS["ghost-writer"]),
 })
 
 /**
@@ -83,6 +86,15 @@ const COMMITTEE_ANSWER_FORMAT = [
   "- Never state that an authority has been verified. The firm checks every citation against its own records.",
   "- Write every character as itself, with no backslash-u escapes.",
 ].join("\n")
+
+/** Version f17.1, frozen under its own key so a bump cannot silently stop it resolving (F34 R1-004). */
+const F17_1_POLICIES: ShippedPolicyMap = Object.freeze({
+  "committee-brain": policy("committee-brain", "f17.1", `${REMITS["committee-brain"]}\n\n${COMMITTEE_ANSWER_FORMAT}`),
+  summarise: policy("summarise", "f17.1", REMITS.summarise),
+  research: policy("research", "f17.1", REMITS.research),
+  translate: policy("translate", "f17.1", REMITS.translate),
+  "ops-audit": policy("ops-audit", "f17.1", REMITS["ops-audit"]),
+})
 
 export const SYSTEM_POLICIES: Readonly<Record<SystemPolicyId, SystemPolicy>> = Object.freeze({
   "committee-brain": policy("committee-brain", SYSTEM_POLICY_VERSION, `${REMITS["committee-brain"]}\n\n${COMMITTEE_ANSWER_FORMAT}`),
@@ -106,20 +118,22 @@ export function systemPolicyFor(purpose: string): SystemPolicy {
 }
 
 /**
- * Every registry version a stored record may name, with its texts (review round, R4a): f16.1 (audit F16) and the
- * current f17.1 (audit F17). A later version adds its entry and keeps these. Keyed by literal versions (audit F34
- * re-audit R1-004, spec ruling R18), never by SYSTEM_POLICY_VERSION: a bump must add its own key and freeze the f17.1 texts
- * under theirs, or the released f17.1 would silently stop resolving (tests/f34-prompt-template-pins.test.ts, RELEASED).
+ * Every registry version a stored record may name, with its texts (review round, R4a): f16.1 (audit F16), f17.1
+ * (audit F17) and the current f17.2. A later version adds its entry and keeps these. Keyed by literal versions (audit
+ * F34 re-audit R1-004, spec ruling R18), never by SYSTEM_POLICY_VERSION: a bump must add its own key and freeze the
+ * earlier texts under theirs. A purpose that did not exist at a released version is absent from that map (not
+ * retro-added); `systemPolicyText` returns null for it.
  */
-const SYSTEM_POLICY_HISTORY: Readonly<Record<string, Readonly<Record<SystemPolicyId, SystemPolicy>>>> = Object.freeze({
+const SYSTEM_POLICY_HISTORY: Readonly<Record<string, ShippedPolicyMap>> = Object.freeze({
   "f16.1": F16_1_POLICIES,
-  "f17.1": SYSTEM_POLICIES,
+  "f17.1": F17_1_POLICIES,
+  "f17.2": SYSTEM_POLICIES,
 })
 
 /** The registry text a record names (`policyId` at `version`, own keys only), or null when the registry has no such policy. */
 export function systemPolicyText(policyId: unknown, version: unknown): string | null {
   if (!isSystemPolicyId(policyId) || typeof version !== "string" || !Object.hasOwn(SYSTEM_POLICY_HISTORY, version)) return null
-  return SYSTEM_POLICY_HISTORY[version]![policyId].text
+  return SYSTEM_POLICY_HISTORY[version]![policyId]?.text ?? null
 }
 
 /** Whether the registry knows `policyId` at `version` (own keys only), so a stored record of it resolves to its text. */

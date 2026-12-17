@@ -65,14 +65,18 @@ export function originalCitationSpan(body: string, raw: string): string | null {
   return originalCitationSpans(body, raw)[0] ?? null
 }
 
+function boundedRe(source: string, flags: string): RegExp {
+  return new RegExp(`(?<![0-9A-Za-z])(?:${source})(?![0-9A-Za-z])`, flags)
+}
+
 export function originalCitationSpans(body: string, raw: string): string[] {
   const out: string[] = []
   if (raw !== "" && !raw.startsWith(UNRECOGNISED_PREFIX)) {
-    for (const hit of body.matchAll(new RegExp(escapeRe(raw), "g"))) out.push(hit[0])
+    for (const hit of body.matchAll(boundedRe(escapeRe(raw), "g"))) out.push(hit[0])
   }
   const stripped = raw.startsWith(UNRECOGNISED_PREFIX) ? raw.slice(UNRECOGNISED_PREFIX.length).trim() : raw.trim()
   if (stripped !== "" && stripped !== raw) {
-    for (const hit of body.matchAll(new RegExp(escapeRe(stripped), "g"))) out.push(hit[0])
+    for (const hit of body.matchAll(boundedRe(escapeRe(stripped), "g"))) out.push(hit[0])
   }
   const canonical = normaliseCitation(stripped)
   const key = canonical ?? stripped
@@ -84,7 +88,7 @@ export function originalCitationSpans(body: string, raw: string): string[] {
       return [...token].map((ch) => `${escapeRe(ch)}[.\\s]{0,2}`).join("") + "\\.?"
     })
     .join("\\s+")
-  for (const hit of body.matchAll(new RegExp(flex, "giu"))) out.push(hit[0])
+  for (const hit of body.matchAll(boundedRe(flex, "giu"))) out.push(hit[0])
   return uniqueSpans(out)
 }
 
@@ -133,27 +137,42 @@ function pinCovers(pin: StatuteKey, mention: StatuteKey): boolean {
   return pin.instrument === mention.instrument
 }
 
-function markAll(text: string, span: string): string {
-  if (span === "") return text
-  const tagged = `${span} ${REQUIRES_VERIFICATION}`
-  let out = ""
-  let i = 0
-  while (i < text.length) {
-    const at = text.indexOf(span, i)
-    if (at < 0) {
-      out += text.slice(i)
-      break
-    }
-    const after = text.slice(at + span.length)
-    if (after.startsWith(` ${REQUIRES_VERIFICATION}`) || after.startsWith(REQUIRES_VERIFICATION)) {
-      out += text.slice(i, at + span.length)
-      i = at + span.length
-      continue
-    }
-    out += text.slice(i, at) + tagged
-    i = at + span.length
+type SpanHit = { start: number; end: number; span: string }
+
+/** Boundary-aware matches of `span` in `text`. A prefix of a longer token (`u/s 49` in `u/s 497`) is not a hit. */
+function findBounded(text: string, span: string): SpanHit[] {
+  if (span === "") return []
+  const hits: SpanHit[] = []
+  for (const m of text.matchAll(boundedRe(escapeRe(span), "g"))) {
+    const start = m.index ?? 0
+    const end = start + m[0].length
+    const after = text.slice(end)
+    if (after.startsWith(` ${REQUIRES_VERIFICATION}`) || after.startsWith(REQUIRES_VERIFICATION)) continue
+    hits.push({ start, end, span: m[0] })
   }
-  return out
+  return hits
+}
+
+/** Longest-match-first, non-overlapping splice of `[REQUIRES VERIFICATION]` at the original offsets. */
+function spliceMarks(text: string, hits: SpanHit[]): { body: string; marked: string[] } {
+  const ranked = [...hits].sort((a, b) => b.span.length - a.span.length || a.start - b.start)
+  const kept: SpanHit[] = []
+  for (const hit of ranked) {
+    if (kept.some((k) => hit.start < k.end && hit.end > k.start)) continue
+    kept.push(hit)
+  }
+  kept.sort((a, b) => a.start - b.start)
+  let out = ""
+  let cursor = 0
+  const marked: string[] = []
+  for (const hit of kept) {
+    if (hit.start < cursor) continue
+    out += text.slice(cursor, hit.start) + `${hit.span} ${REQUIRES_VERIFICATION}`
+    marked.push(hit.span)
+    cursor = hit.end
+  }
+  out += text.slice(cursor)
+  return { body: out, marked }
 }
 
 const US_RE =
@@ -209,33 +228,25 @@ function collectStatuteMentions(body: string): Array<{ span: string; mention: St
 }
 
 export function markUngrounded(body: string, sources: GenerationSources): { body: string; marked: string[] } {
-  let out = body
-  const marked: string[] = []
+  const hits: SpanHit[] = []
   const allowed = pinKeys(sources)
   for (const raw of extractCitations(body)) {
     const stripped = raw.startsWith(UNRECOGNISED_PREFIX) ? raw.slice(UNRECOGNISED_PREFIX.length).trim() : raw
     const canonical = normaliseCitation(stripped)
     const key = (canonical ?? stripped).trim().toLowerCase()
     if (allowed.has(key) || (canonical !== null && allowed.has(canonical.toLowerCase()))) continue
-    marked.push(raw)
-    for (const span of originalCitationSpans(out, raw)) {
-      out = markAll(out, span)
-    }
+    for (const span of originalCitationSpans(body, raw)) hits.push(...findBounded(body, span))
   }
   for (const pin of sources.citationPins) {
     if (pin.verified === true) continue
-    const span = pin.citation.trim()
-    if (span === "" || !out.includes(span)) continue
-    marked.push(span)
-    out = markAll(out, span)
+    hits.push(...findBounded(body, pin.citation.trim()))
   }
   const pins = statuteKeys(sources)
-  for (const { span, mention } of collectStatuteMentions(out)) {
+  for (const { span, mention } of collectStatuteMentions(body)) {
     if (pins.some((pin) => pinCovers(pin, mention))) continue
-    marked.push(span)
-    out = markAll(out, span)
+    hits.push(...findBounded(body, span))
   }
-  return { body: out, marked }
+  return spliceMarks(body, hits)
 }
 
 export function pinInstrumentOf(pin: StatutePinSource): string | null {

@@ -203,11 +203,64 @@ describe("Ghost Writer grounding", () => {
       statutePins: [statutePin({ sectionNumber: "497", instrument: "CrPC" })],
     }
     const ppcMention = markUngrounded("Counsel relies on Section 497 PPC.", crpcOnly)
-    expect(ppcMention.body).toContain(`Section 497 PPC ${REQUIRES_VERIFICATION}`)
+    expect(ppcMention.body).toBe(`Counsel relies on Section 497 PPC ${REQUIRES_VERIFICATION}.`)
     const bare = markUngrounded("Counsel relies on Section 497.", crpcOnly)
-    expect(bare.body).toContain(`Section 497 ${REQUIRES_VERIFICATION}`)
+    expect(bare.body).toBe(`Counsel relies on Section 497 ${REQUIRES_VERIFICATION}.`)
     const matching = markUngrounded("Counsel relies on Section 497 CrPC.", crpcOnly)
-    expect(matching.body).not.toContain(`Section 497 CrPC ${REQUIRES_VERIFICATION}`)
+    expect(matching.body).toBe("Counsel relies on Section 497 CrPC.")
+  })
+
+  it("MED-1: an ungrounded prefix does not splice a grounded u/s 497 CrPC", () => {
+    const sources: GenerationSources = {
+      ...empty,
+      statutePins: [statutePin({ sectionNumber: "497", instrument: "CrPC" })],
+      citationPins: [{ citation: "u/s 49", locator: "p. 1", verified: false }],
+    }
+    expect(markUngrounded("u/s 497 CrPC", sources).body).toBe("u/s 497 CrPC")
+    expect(markUngrounded("u/s 497 CrPC and u/s 49", sources).body).toBe(`u/s 497 CrPC and u/s 49 ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("MED-1: an ungrounded PLD 2099 SC 1 does not splice a grounded PLD 2099 SC 12", () => {
+    const sources: GenerationSources = {
+      ...empty,
+      citationPins: [
+        { citation: "PLD 2099 SC 12", locator: "p. 1", verified: true },
+        { citation: "PLD 2099 SC 1", locator: "p. 2", verified: false },
+      ],
+    }
+    expect(markUngrounded("PLD 2099 SC 12", sources).body).toBe("PLD 2099 SC 12")
+    expect(markUngrounded("PLD 2099 SC 12 and PLD 2099 SC 1", sources).body).toBe(
+      `PLD 2099 SC 12 and PLD 2099 SC 1 ${REQUIRES_VERIFICATION}`
+    )
+  })
+
+  it("MED-1: an ungrounded Article 19 does not splice a grounded Article 199", () => {
+    const sources: GenerationSources = {
+      ...empty,
+      statutePins: [statutePin({ sectionNumber: "199", instrument: "constitution" })],
+    }
+    expect(markUngrounded("Article 199", sources).body).toBe("Article 199")
+    expect(markUngrounded("Article 199 and Article 19", sources).body).toBe(`Article 199 and Article 19 ${REQUIRES_VERIFICATION}`)
+  })
+
+  it("MED-1: overlapping ungrounded spans keep the longest match", () => {
+    const marked = markUngrounded("Counsel cites PLD 2099 SC 99.", empty)
+    expect(marked.body).toBe(`Counsel cites PLD 2099 SC 99 ${REQUIRES_VERIFICATION}.`)
+    expect(marked.body).not.toBe(`Counsel cites PLD 2099 SC 9 ${REQUIRES_VERIFICATION}9.`)
+    const both = markUngrounded("u/s 497 CrPC", empty)
+    expect(both.body).toBe(`u/s 497 CrPC ${REQUIRES_VERIFICATION}`)
+    expect(both.body).not.toBe(`u/s 49 ${REQUIRES_VERIFICATION}7 CrPC`)
+  })
+
+  it("MED-1: every repeated ungrounded occurrence is tagged", () => {
+    const body = "First u/s 49 CrPC and again u/s 49 CrPC."
+    expect(markUngrounded(body, empty).body).toBe(
+      `First u/s 49 CrPC ${REQUIRES_VERIFICATION} and again u/s 49 CrPC ${REQUIRES_VERIFICATION}.`
+    )
+    const cites = "First PLD 2099 SC 99 and again PLD 2099 SC 99."
+    expect(markUngrounded(cites, empty).body).toBe(
+      `First PLD 2099 SC 99 ${REQUIRES_VERIFICATION} and again PLD 2099 SC 99 ${REQUIRES_VERIFICATION}.`
+    )
   })
 })
 

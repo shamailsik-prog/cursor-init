@@ -227,6 +227,8 @@ describe.skipIf(!EMULATORS)("Module 22 statutes viewer", () => {
     expect(row?.firmId).toBe(firmId)
     expect(row?.matterId).toBe(matterId)
     expect(row?.sectionId).toBe(SYNTHETIC_SECTION_ID)
+    expect(row?.instrument).toBe(SYNTHETIC_STATUTE.shortName)
+    expect(row?.shortName).toBe(SYNTHETIC_STATUTE.shortName)
     expect(row).not.toHaveProperty("text")
   })
 

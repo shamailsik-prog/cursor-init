@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto"
 import { Timestamp } from "firebase-admin/firestore"
 import { afterEach, describe, expect, it } from "vitest"
+import { setProviderConfigForTests } from "@/platform/p1/providerPolicy"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { adminDb } from "../src/admin"
 import { firmConfigRef } from "../src/p1/config"
 import { setP1TransportForTests } from "../src/p1/transport"
-import { GHOST_WRITER_PURPOSE, REQUIRES_VERIFICATION } from "../src/d4/ghostWriter/types"
+import { GHOST_WRITER_PURPOSE, HUMAN_REVIEW_BANNER, REQUIRES_VERIFICATION } from "../src/d4/ghostWriter/types"
 import { SYSTEM_POLICIES } from "@/platform/p1/systemPolicy"
 import type { P1Message } from "../src/p1/transport"
 import { ApiError, apiErrorOf, viaApi } from "./api"
@@ -39,8 +40,8 @@ const listApi = viaApi<{
   matterId: string
   families: Array<{ id: string }>
   facts: { title: string; parties: string[] }
-  documents: Array<{ documentId: string }>
-  statutePins: Array<{ pinId: string; sectionNumber: string }>
+  documents: Array<{ documentId: string; title: string; filename: string; classification: string }>
+  statutePins: Array<{ pinId: string; sectionId: string; sectionNumber: string; locator: string }>
 }>("listSourceMaterial")
 const getApi = viaApi<{ draftId: string; version: number; body: string; origin?: string; provenance?: { mode?: string } }>("getDraft")
 
@@ -80,18 +81,19 @@ function expectErr(err: ApiError, status: number, code: string): void {
 
 const PIN = { citation: "PLD 2099 SC 1", locator: "p. 12" }
 
-async function pinCase(f: Firm, citation = PIN.citation): Promise<void> {
+async function pinCase(f: Firm, citation = PIN.citation, extra: Record<string, unknown> = {}): Promise<void> {
   await adminDb()
     .collection("citation_pins")
     .doc(uniq("cpin"))
     .set({
       firmId: f.firmId,
       matterId: f.matterId,
-      classification: "internal",
+      classification: extra.classification ?? "internal",
       citation,
       judgmentId: "11111111-1111-4111-8111-111111111111",
       caseTitle: "Synthetic 2099",
       createdBy: f.P.uid,
+      ...extra,
     })
 }
 
@@ -120,6 +122,7 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft", () => {
   afterEach(() => {
     for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
     setP1TransportForTests(null)
+    setProviderConfigForTests(null)
   })
 
   it("writes a new AI draft version from the template fallback, with provenance, audit and no filing", async () => {
@@ -501,6 +504,7 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft idempotency (MED-2)", ()
   afterEach(() => {
     for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
     setP1TransportForTests(null)
+    setProviderConfigForTests(null)
   })
 
   it("M08: after a clearance drop the same key replays redacted and never the draft body", async () => {
@@ -540,6 +544,248 @@ describe.skipIf(!EMULATORS)("Ghost Writer generateDraft idempotency (MED-2)", ()
     await adminDb().collection("matter_members").doc(`${f.matterId}_${f.P.uid}`).delete()
     const replay = await generateApi({ token: f.P.token, data, headers: { "idempotency-key": key } } as never)
     expect(replay).toEqual({ redacted: true, reused: true })
+  })
+})
+
+describe.skipIf(!EMULATORS)("Ghost Writer R3 mutants (exact HTTP)", () => {
+  afterEach(() => {
+    for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
+    setP1TransportForTests(null)
+    setProviderConfigForTests(null)
+  })
+
+  async function enableProvider(f: Firm, text: string): Promise<{ calls: () => number }> {
+    await firmConfigRef(f.firmId).set({ monthlyBudgetMicroUsd: 1_000_000_000 })
+    let calls = 0
+    setP1TransportForTests({
+      async send() {
+        calls += 1
+        return { text, inputTokens: 12, outputTokens: 8 }
+      },
+    })
+    return { calls: () => calls }
+  }
+
+  it("listSourceMaterial: a same-firm non-member is 403 not_member; another firm is 404 not_found", async () => {
+    const f = await newFirm()
+    const sameFirm = await mintIdToken(claims(f.firmId, "partner"))
+    const nonMember = await apiErrorOf(
+      send(listApi, f, { uid: sameFirm.uid, token: sameFirm.token }, { matterId: f.matterId })
+    )
+    expect({ status: nonMember.status, code: nonMember.code }).toEqual({ status: 403, code: "not_member" })
+    const other = uniq("firm")
+    await adminDb().collection("firms").doc(other).set({ name: "B", plan: "internal", rateLimits: { general: 1000 } })
+    const outsider = await mintIdToken(claims(other, "partner"))
+    const cross = await apiErrorOf(
+      listApi({ token: outsider.token, data: { firmId: other, matterId: f.matterId } } as never)
+    )
+    expect({ status: cross.status, code: cross.code }).toEqual({ status: 404, code: "not_found" })
+  })
+
+  it("listSourceMaterial: low clearance omits restricted vault docs and statute pins", async () => {
+    const f = await newFirm()
+    const low = await mintIdToken(claims(f.firmId, "associate", "internal"))
+    await addMember(f.firmId, f.matterId, low.uid)
+    const openId = `${f.firmId}_open`
+    const secretId = `${f.firmId}_secret`
+    await adminDb().collection("documents").doc(openId).set({
+      firmId: f.firmId,
+      matterId: f.matterId,
+      classification: "internal",
+      createdAt: Timestamp.now(),
+    })
+    await adminDb().collection("document_vault_meta").doc(openId).set({
+      firmId: f.firmId,
+      title: "Open note 2099",
+      filename: "open.pdf",
+    })
+    await adminDb().collection("documents").doc(secretId).set({
+      firmId: f.firmId,
+      matterId: f.matterId,
+      classification: "privileged-restricted",
+      createdAt: Timestamp.now(),
+    })
+    await adminDb().collection("document_vault_meta").doc(secretId).set({
+      firmId: f.firmId,
+      title: "Secret note 2099",
+      filename: "secret.pdf",
+    })
+    const openPin = await pinStatute(f, "151", { instrument: "CPC", classification: "internal" })
+    const secretPin = await pinStatute(f, "302", { instrument: "PPC", classification: "privileged-restricted" })
+    const partnerList = await send(listApi, f, f.P, { matterId: f.matterId })
+    expect(partnerList.documents.map((row) => row.documentId).sort()).toEqual([openId, secretId].sort())
+    expect(partnerList.statutePins.map((row) => row.pinId).sort()).toEqual([openPin, secretPin].sort())
+    const lowList = await send(listApi, f, { uid: low.uid, token: low.token }, { matterId: f.matterId })
+    expect(lowList.documents).toEqual([
+      { documentId: openId, title: "Open note 2099", filename: "open.pdf", classification: "internal" },
+    ])
+    expect(lowList.statutePins).toEqual([
+      { pinId: openPin, sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", sectionNumber: "151", locator: "as at 2099-01-01" },
+    ])
+  })
+
+  it("callP1 records the confidential classification under the DPA test config", async () => {
+    const f = await newFirm()
+    setProviderConfigForTests({ "ai-gateway": { dpaExecuted: true, inRegion: false } })
+    const provider = await enableProvider(f, "Working draft of the memo for 2099.")
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      classification: "confidential",
+    })
+    expect(result.provenance.mode).toBe("provider")
+    expect(provider.calls()).toBe(1)
+    const logs = await adminDb().collection("ai_usage_logs").where("firmId", "==", f.firmId).get()
+    expect(logs.docs.map((row) => row.data().classification)).toEqual(["confidential"])
+    const stored = (await adminDb().collection("drafts").doc(result.draft.draftId).get()).data()
+    expect(stored?.classification).toBe("confidential")
+  })
+
+  it("the provider path body is the banner, a blank line, then the provider text", async () => {
+    const f = await newFirm()
+    const text = "Working draft of the memo for 2099."
+    await enableProvider(f, text)
+    const result = await send(generateApi, f, f.P, { matterId: f.matterId, family: "memo" })
+    expect(result.provenance.mode).toBe("provider")
+    expect(result.body).toBe(`${HUMAN_REVIEW_BANNER}\n\n${text}\n`)
+  })
+
+  it("generateDraft membership precheck runs before any provider call", async () => {
+    const f = await newFirm()
+    const provider = await enableProvider(f, "should not run")
+    const sameFirm = await mintIdToken(claims(f.firmId, "partner"))
+    const denied = await apiErrorOf(
+      send(generateApi, f, { uid: sameFirm.uid, token: sameFirm.token }, { matterId: f.matterId, family: "memo" })
+    )
+    expect({ status: denied.status, code: denied.code }).toEqual({ status: 403, code: "not_member" })
+    expect(provider.calls()).toBe(0)
+  })
+
+  it("the vault classification floor is stored on the draft", async () => {
+    const f = await newFirm()
+    const secretId = uniq("doc")
+    await adminDb().collection("documents").doc(secretId).set({
+      firmId: f.firmId,
+      matterId: f.matterId,
+      classification: "privileged-restricted",
+      createdAt: Timestamp.now(),
+    })
+    await adminDb().collection("document_vault_meta").doc(secretId).set({
+      firmId: f.firmId,
+      title: "Privileged note 2099",
+      filename: "note.pdf",
+    })
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      documentIds: [secretId],
+    })
+    const stored = (await adminDb().collection("drafts").doc(result.draft.draftId).get()).data()
+    expect(stored?.classification).toBe("privileged-restricted")
+    expect(result.provenance.sources.vaultDocumentIds).toEqual([secretId])
+  })
+
+  it("a cross-matter vault document id is 404 not_found", async () => {
+    const f = await newFirm()
+    const otherMatter = uniq("matter")
+    await adminDb()
+      .collection("matters")
+      .doc(otherMatter)
+      .set({
+        firmId: f.firmId,
+        classification: "internal",
+        title: "Other 2099",
+        stage: "pre_filing",
+        status: "open",
+        courtId: "SHC",
+        createdAt: Timestamp.now(),
+      })
+    await addMember(f.firmId, otherMatter, f.P.uid)
+    const otherDoc = uniq("doc")
+    await adminDb().collection("documents").doc(otherDoc).set({
+      firmId: f.firmId,
+      matterId: otherMatter,
+      classification: "internal",
+      createdAt: Timestamp.now(),
+    })
+    const denied = await apiErrorOf(
+      send(generateApi, f, f.P, { matterId: f.matterId, family: "memo", documentIds: [otherDoc] })
+    )
+    expect({ status: denied.status, code: denied.code }).toEqual({ status: 404, code: "not_found" })
+  })
+
+  it("an unverified pin's variant spelling is tagged on the provider path", async () => {
+    const f = await newFirm()
+    const text = "Relies on P.L.D. 2099 SC 99."
+    await enableProvider(f, text)
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      citationPins: [{ citation: "P.L.D. 2099 SC 99", locator: "p. 1" }],
+    })
+    expect(result.provenance.mode).toBe("provider")
+    expect(result.body).toBe(`${HUMAN_REVIEW_BANNER}\n\nRelies on P.L.D. 2099 SC 99 ${REQUIRES_VERIFICATION}.\n`)
+  })
+
+  it("a citation_pins row above clearance stays unverified and is tagged", async () => {
+    const f = await newFirm()
+    const low = await mintIdToken(claims(f.firmId, "associate", "internal"))
+    await addMember(f.firmId, f.matterId, low.uid)
+    await pinCase(f, PIN.citation, { classification: "privileged-restricted" })
+    const text = "Relies on PLD 2099 SC 1."
+    await enableProvider(f, text)
+    const result = await send(generateApi, f, { uid: low.uid, token: low.token }, {
+      matterId: f.matterId,
+      family: "memo",
+      citationPins: [PIN],
+    })
+    expect(result.provenance.mode).toBe("provider")
+    expect(result.body).toBe(`${HUMAN_REVIEW_BANNER}\n\nRelies on PLD 2099 SC 1 ${REQUIRES_VERIFICATION}.\n`)
+  })
+
+  it("a bare section is tagged when the pin stores a null instrument", async () => {
+    const f = await newFirm()
+    const pinId = await pinStatute(f, "151", { instrument: null })
+    const text = "Counsel relies on Section 151."
+    await enableProvider(f, text)
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      statutePinIds: [pinId],
+    })
+    expect(result.provenance.mode).toBe("provider")
+    expect(result.body).toBe(`${HUMAN_REVIEW_BANNER}\n\nCounsel relies on Section 151 ${REQUIRES_VERIFICATION}.\n`)
+  })
+
+  it("Order/Rule subset: a pin of rules 1 and 2 grounds Rule 1 and tags Rule 3", async () => {
+    const f = await newFirm()
+    const pinId = await pinStatute(f, "39", { instrument: "CPC", orderNumber: "39", ruleNumbers: ["1", "2"] })
+    const text = "Order XXXIX Rule 1 CPC. Order XXXIX Rules 1 and 3 CPC. Order VII Rule 11 CPC."
+    await enableProvider(f, text)
+    const result = await send(generateApi, f, f.P, {
+      matterId: f.matterId,
+      family: "memo",
+      statutePinIds: [pinId],
+    })
+    expect(result.provenance.mode).toBe("provider")
+    expect(result.body).toBe(
+      `${HUMAN_REVIEW_BANNER}\n\nOrder XXXIX Rule 1 CPC. Order XXXIX Rules 1 and 3 CPC ${REQUIRES_VERIFICATION}. Order VII Rule 11 CPC ${REQUIRES_VERIFICATION}.\n`
+    )
+  })
+
+  it("an above-clearance statute pin is 404 not_found", async () => {
+    const f = await newFirm()
+    const low = await mintIdToken(claims(f.firmId, "associate", "internal"))
+    await addMember(f.firmId, f.matterId, low.uid)
+    const pinId = await pinStatute(f, "151", { classification: "privileged-restricted", instrument: "CPC" })
+    const denied = await apiErrorOf(
+      send(generateApi, f, { uid: low.uid, token: low.token }, {
+        matterId: f.matterId,
+        family: "memo",
+        statutePinIds: [pinId],
+      })
+    )
+    expect({ status: denied.status, code: denied.code }).toEqual({ status: 404, code: "not_found" })
   })
 })
 
