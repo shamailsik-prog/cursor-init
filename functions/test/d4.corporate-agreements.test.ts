@@ -9,7 +9,7 @@ import {
   isAgreementTypeId,
 } from "../src/d4/corporateAgreements/catalogue"
 import { detectGaps, resolveClauseTypeIds, resolveScheduleIds, variablesForRender } from "../src/d4/corporateAgreements/gaps"
-import { joinAgreement, renderSchedules } from "../src/d4/corporateAgreements/assemble"
+import { appendBriefRecord, joinAgreement, renderSchedules } from "../src/d4/corporateAgreements/assemble"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
@@ -68,6 +68,28 @@ describe("L13.3 brief gaps", () => {
     const withTerms = resolveClauseTypeIds({ agreementTypeId: "jv", keyTerms: "lock-in of 24 months" })
     expect(without).not.toContain("non_compete")
     expect(withTerms).toContain("non_compete")
+  })
+
+  it("does not treat a court forum as an arbitration seat", () => {
+    const values = variablesForRender(
+      { agreementTypeId: "nda", governingCity: "Karachi", disputeForum: "Courts of Karachi" },
+      []
+    )
+    expect(values.arbitrationSeat).toBe("Karachi")
+    expect(values.disputeForum).toBe("Courts of Karachi")
+  })
+
+  it("echoes key commercial terms and brief governing law into the instrument", () => {
+    const body = appendBriefRecord("BODY\n", {
+      keyTerms: "Delivery within 14 days of order",
+      governingLaw: "Laws of Sindh [REQUIRES VERIFICATION]",
+      disputeForum: "Courts of Karachi",
+    })
+    expect(body).toContain("KEY COMMERCIAL TERMS (from the brief)")
+    expect(body).toContain("Delivery within 14 days of order")
+    expect(body).toContain("GOVERNING LAW RECORDED ON THE BRIEF")
+    expect(body).toContain("DISPUTE FORUM RECORDED ON THE BRIEF")
+    expect(body).toContain("Courts of Karachi")
   })
 
   it("joins schedules onto the assembled body without dropping the synthetic banner", () => {

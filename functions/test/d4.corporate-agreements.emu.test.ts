@@ -118,6 +118,7 @@ describe.skipIf(!EMULATORS)("L12.1 / L13.3 corporate agreements engine", () => {
     expect(configured.currentVersion).toBe(assembled.currentVersion + 1)
     expect(configured.schedules.map((s) => s.id).sort()).toEqual(["disclosure", "warranty"])
     expect(configured.assembledBody).toContain("SCHEDULES")
+    expect(configured.assembledBody).toContain("title and capacity")
 
     const docx = await send(exportApi, f, f.P, { contractId: assembled.contractId, format: "docx" })
     expect(docx.filename).toBe(`${assembled.contractId}.docx`)

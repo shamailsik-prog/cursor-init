@@ -165,10 +165,8 @@ export function variablesForRender(brief: BriefInput, gaps: readonly AgreementGa
     const value = fieldOf(brief, field)
     if (present(value)) values[field] = value!.trim()
   }
-  if (present(brief.governingCity) && blank(brief.disputeForum)) {
+  if (present(brief.governingCity)) {
     values.arbitrationSeat = brief.governingCity!.trim()
-  } else if (present(brief.disputeForum)) {
-    values.arbitrationSeat = brief.disputeForum!.trim()
   }
   for (const gap of gaps) {
     if (values[gap.field] === undefined) values[gap.field] = gap.placeholder

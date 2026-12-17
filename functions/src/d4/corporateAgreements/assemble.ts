@@ -10,13 +10,13 @@ import {
   getClauseType,
   type ClauseTypeId,
 } from "../contractMaker/clauseLibrary"
-import { assembleContract, instrumentFormOf, type AssembledClause } from "../contractMaker/assemble"
+import { appendScheduleBlock, assembleContract, instrumentFormOf, type AssembledClause } from "../contractMaker/assemble"
 import type { ContractClauseSlot } from "../contractMaker/ops"
 import { latestFirmClauseTemplate } from "../templatesEngine/ops"
 import { renderTemplate } from "../templatesEngine/render"
 import type { Classification } from "@/platform/p1/types"
 import type { Caller } from "../../p5/auth"
-import { getScheduleTemplate, type AgreementType, type ScheduleId } from "./catalogue"
+import { GAP_PREFIX, getScheduleTemplate, type AgreementType, type ScheduleId } from "./catalogue"
 import { detectGaps, defaultTitle, resolveClauseTypeIds, resolveScheduleIds, variablesForRender, type BriefInput } from "./gaps"
 
 function charsetBody(text: string): string {
@@ -96,7 +96,40 @@ export function renderSchedules(
   return out
 }
 
-export function joinAgreement(title: string, slots: readonly ContractClauseSlot[], schedules: readonly { heading: string; body: string }[], contractTypeId: string): string {
+function filledBriefValue(value: string | undefined): boolean {
+  return Boolean(value) && !value!.startsWith(GAP_PREFIX)
+}
+
+/** Echo brief facts the Module 25 seeds do not interpolate. */
+export function appendBriefRecord(text: string, variables: Record<string, string>): string {
+  const parts = [text.trim()]
+  if (filledBriefValue(variables.keyTerms)) {
+    parts.push("", "KEY COMMERCIAL TERMS (from the brief)", "Source: the matter brief. Not a sourced clause.", variables.keyTerms)
+  }
+  if (filledBriefValue(variables.governingLaw)) {
+    parts.push(
+      "",
+      "GOVERNING LAW RECORDED ON THE BRIEF",
+      `${variables.governingLaw}. Whether this displaces the governing-law clause above is for counsel. [REQUIRES VERIFICATION]`
+    )
+  }
+  if (filledBriefValue(variables.disputeForum)) {
+    parts.push(
+      "",
+      "DISPUTE FORUM RECORDED ON THE BRIEF",
+      `${variables.disputeForum}. Distinct from any arbitration seat. [REQUIRES VERIFICATION]`
+    )
+  }
+  return parts.join("\n").trim() + "\n"
+}
+
+export function joinAgreement(
+  title: string,
+  slots: readonly ContractClauseSlot[],
+  schedules: readonly { heading: string; body: string }[],
+  contractTypeId: string,
+  variables: Record<string, string> = {}
+): string {
   const clauses: AssembledClause[] = slots.map((s) => ({
     clauseTypeId: s.clauseTypeId,
     heading: s.heading,
@@ -104,17 +137,8 @@ export function joinAgreement(title: string, slots: readonly ContractClauseSlot[
     provenance: { kind: s.provenanceKind, templateId: s.templateId, templateVersion: s.templateVersion },
   }))
   let text = assembleContract(title, clauses, instrumentFormOf(contractTypeId))
-  if (schedules.length > 0) {
-    const parts = [text.trim(), "", "SCHEDULES", ""]
-    schedules.forEach((schedule, index) => {
-      parts.push(`Schedule ${index + 1}. ${schedule.heading}`)
-      parts.push("Source: labelled synthetic seed (style only).")
-      parts.push(schedule.body.trim())
-      parts.push("")
-    })
-    text = parts.join("\n").trim() + "\n"
-  }
-  return text
+  text = appendScheduleBlock(text, schedules)
+  return appendBriefRecord(text, variables)
 }
 
 export async function assembleFromBriefInput(
@@ -130,7 +154,7 @@ export async function assembleFromBriefInput(
   const slots = await renderClauseSlots(caller, clauseTypeIds, variables, accessCeiling)
   const schedules = renderSchedules(scheduleIds, variables)
   const title = defaultTitle(brief)
-  const assembledBody = joinAgreement(title, slots, schedules, type.contractTypeId)
+  const assembledBody = joinAgreement(title, slots, schedules, type.contractTypeId, variables)
   return {
     title,
     contractTypeId: type.contractTypeId,

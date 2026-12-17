@@ -98,7 +98,7 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["entity.confirm", "entity.dispute", "entity.reject"],
     note: "runDecision's action parameter. Sources: ops.ts:121 entity.confirm, :184 entity.dispute, :204 entity.reject.",
   },
-  "functions/src/d4/contractMaker/ops.ts:276": {
+  "functions/src/d4/contractMaker/ops.ts:293": {
     actions: ["draft.read", "draft.edit"],
     note: "loadContractForCaller forwards action. Sources: insertClauseOp and applyTemplateOp draft.edit; getContractOp and exportContractOp draft.read.",
   },

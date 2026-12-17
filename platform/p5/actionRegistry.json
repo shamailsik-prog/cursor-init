@@ -2600,7 +2600,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 276,
+      "line": 293,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2612,7 +2612,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 289,
+      "line": 306,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -2623,7 +2623,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 339,
+      "line": 356,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2634,7 +2634,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 357,
+      "line": 374,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2645,7 +2645,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 434,
+      "line": 456,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2656,7 +2656,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 512,
+      "line": 539,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",
@@ -2667,7 +2667,7 @@
     },
     {
       "file": "functions/src/d4/contractMaker/ops.ts",
-      "line": 605,
+      "line": 632,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2767,7 +2767,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 588,
+      "line": 595,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",

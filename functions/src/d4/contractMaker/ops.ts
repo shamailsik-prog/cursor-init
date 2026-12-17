@@ -32,7 +32,7 @@ import {
   CLAUSE_TYPES,
   CONTRACT_TYPES,
 } from "./clauseLibrary"
-import { assembleContract, instrumentFormOf, type AssembledClause } from "./assemble"
+import { appendScheduleBlock, assembleContract, instrumentFormOf, type AssembledClause } from "./assemble"
 import { exportBytes, type ExportFormat } from "./exportBinary"
 import { latestFirmClauseTemplate, loadFirmTemplateVersion } from "../templatesEngine/ops"
 import { parseVariableMap, renderTemplate, type TemplateVariable } from "../templatesEngine/render"
@@ -247,14 +247,31 @@ async function renderSlot(
   return finishSlot(clauseTypeId, type.name, seed.text, "synthetic_seed", null, null, null)
 }
 
-function assembledOf(title: string, slots: readonly ContractClauseSlot[], contractTypeId: ContractTypeId): string {
+function schedulesOf(raw: unknown): Array<{ heading: string; body: string }> {
+  if (!Array.isArray(raw)) return []
+  const out: Array<{ heading: string; body: string }> = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue
+    const heading = (item as { heading?: unknown }).heading
+    const body = (item as { body?: unknown }).body
+    if (typeof heading === "string" && typeof body === "string") out.push({ heading, body })
+  }
+  return out
+}
+
+function assembledOf(
+  title: string,
+  slots: readonly ContractClauseSlot[],
+  contractTypeId: ContractTypeId,
+  schedules: readonly { heading: string; body: string }[] = []
+): string {
   const clauses: AssembledClause[] = slots.map((s) => ({
     clauseTypeId: s.clauseTypeId,
     heading: s.heading,
     body: s.body,
     provenance: { kind: s.provenanceKind, templateId: s.templateId, templateVersion: s.templateVersion },
   }))
-  const text = assembleContract(title, clauses, instrumentFormOf(contractTypeId))
+  const text = appendScheduleBlock(assembleContract(title, clauses, instrumentFormOf(contractTypeId)), schedules)
   if (Buffer.byteLength(text, "utf8") > MAX_CONTRACT_BODY_BYTES) throw new HttpError(422, "draft_too_large")
   return text
 }
@@ -424,7 +441,12 @@ export const insertClauseOp: FirmOperation<ContractRead> = {
     const slot = await renderSlot(caller, data.clauseTypeId, merged, preferred, loadCeiling)
     const nextSlots = [...existing, slot]
     const title = loaded.data.title as string
-    const assembledBody = assembledOf(title, nextSlots, contractTypeOf(loaded.data.contractTypeId))
+    const assembledBody = assembledOf(
+      title,
+      nextSlots,
+      contractTypeOf(loaded.data.contractTypeId),
+      schedulesOf(loaded.data.schedules)
+    )
     const bodySha256 = sha256Hex(assembledBody)
     try {
       const read = await adminDb().runTransaction(async (tx) => {
@@ -502,7 +524,12 @@ export const applyTemplateOp: FirmOperation<ContractRead> = {
     const idx = existing.findIndex((s) => s.clauseTypeId === firm.clauseTypeId)
     const nextSlots = idx >= 0 ? existing.map((s, i) => (i === idx ? slot : s)) : [...existing, slot]
     const title = loaded.data.title as string
-    const assembledBody = assembledOf(title, nextSlots, contractTypeOf(loaded.data.contractTypeId))
+    const assembledBody = assembledOf(
+      title,
+      nextSlots,
+      contractTypeOf(loaded.data.contractTypeId),
+      schedulesOf(loaded.data.schedules)
+    )
     const bodySha256 = sha256Hex(assembledBody)
     try {
       const read = await adminDb().runTransaction(async (tx) => {

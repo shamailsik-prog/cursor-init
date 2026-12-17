@@ -54,3 +54,19 @@ export function assembleContract(
   }
   return parts.join("\n").trim() + "\n"
 }
+
+/** Append labelled schedules after the clause body. Used by L12.1 and by Module 25 rebuilds. */
+export function appendScheduleBlock(
+  text: string,
+  schedules: readonly { heading: string; body: string }[]
+): string {
+  if (schedules.length === 0) return text
+  const parts = [text.trim(), "", "SCHEDULES", ""]
+  schedules.forEach((schedule, index) => {
+    parts.push(`Schedule ${index + 1}. ${schedule.heading}`)
+    parts.push("Source: labelled synthetic seed (style only).")
+    parts.push(schedule.body.trim())
+    parts.push("")
+  })
+  return parts.join("\n").trim() + "\n"
+}

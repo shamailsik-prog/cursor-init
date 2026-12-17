@@ -26,7 +26,7 @@ import {
   type ContractRead,
 } from "../contractMaker/ops"
 import { isClauseTypeId, type ClauseTypeId } from "../contractMaker/clauseLibrary"
-import { assembleFromBriefInput, joinAgreement, renderSchedules } from "./assemble"
+import { assembleFromBriefInput, joinAgreement, renderClauseSlots, renderSchedules } from "./assemble"
 import {
   AGREEMENT_TYPES,
   isAgreementTypeId,
@@ -576,9 +576,16 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
     const variables = { ...((current.variables as Record<string, string>) ?? {}) }
     if (warrantySet !== undefined) variables.warrantySet = warrantySet
     if (conditionsPrecedent !== undefined) variables.conditionsPrecedent = conditionsPrecedent
-    const schedules = await wrapCharset(() => renderSchedules(scheduleIds, variables))
-    const slots = Array.isArray(current.clauses) ? (current.clauses as ContractClauseSlot[]) : []
-    const assembledBody = guardAssembledBody(joinAgreement(current.title as string, slots, schedules, type.contractTypeId))
+    const existing = Array.isArray(current.clauses) ? (current.clauses as ContractClauseSlot[]) : []
+    const clauseTypeIds = existing.map((s) => s.clauseTypeId).filter(isClauseTypeId)
+    const accessCeiling = isKnownClassification(current.classification) ? current.classification : FREE_TEXT_FLOOR
+    const [schedules, slots] = await wrapCharset(async () => {
+      const renderedSlots = await renderClauseSlots(caller, clauseTypeIds, variables, accessCeiling)
+      return [renderSchedules(scheduleIds, variables), renderedSlots] as const
+    })
+    const assembledBody = guardAssembledBody(
+      joinAgreement(current.title as string, slots, schedules, type.contractTypeId, variables)
+    )
     const bodySha256 = sha256Hex(assembledBody)
     try {
       const read = await adminDb().runTransaction(async (tx) => {
@@ -612,6 +619,7 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
           currentVersion: version,
           currentBodySha256: bodySha256,
           variables,
+          clauses: slots,
           schedules,
           updatedAt: stamp,
         }
