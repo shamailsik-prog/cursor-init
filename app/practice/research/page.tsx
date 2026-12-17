@@ -75,7 +75,7 @@ export default function ResearchWorkspacePage() {
     if (!signedIn) return
     setBusy(true)
     setReading(null)
-  setSearchCall(null)
+    setSearchCall(null)
     const next = await postFunction(auth, "/api/d5/research/clarifyProposition", {
       text: question.trim(),
       mode,
@@ -166,7 +166,7 @@ export default function ResearchWorkspacePage() {
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="e.g. Whether bail is grantable under section 497 CrPC"
         />
-        <motionless>
+        <div>
           <span className="text-sm">Mode </span>
           <select
             data-testid="research-mode"
@@ -178,13 +178,15 @@ export default function ResearchWorkspacePage() {
             <option value="law">Law</option>
             <option value="both">Both</option>
           </select>
-        </motionless>
+        </div>
         <Button type="submit" disabled={!ready || !signedIn || busy || question.trim() === ""} data-testid="research-clarify">
           Clarify reading
         </Button>
       </form>
 
-      <ApiOutcome step="clarifyProposition" call={clarifyCall} />
+      {clarifyCall ? (
+        <ApiOutcome step="clarifyProposition" status={clarifyCall.status} body={clarifyCall.body} identifier={null} />
+      ) : null}
 
       {reading ? (
         <section className="rounded border p-4" data-testid="research-reading">
@@ -202,7 +204,9 @@ export default function ResearchWorkspacePage() {
         </section>
       ) : null}
 
-      <ApiOutcome step="search" call={searchCall} />
+      {searchCall ? (
+        <ApiOutcome step="search" status={searchCall.status} body={searchCall.body} identifier={null} />
+      ) : null}
       {searchItems && searchItems.length > 0 ? (
         <section>
           <h2 className="font-heading text-lg">Case results</h2>
@@ -234,18 +238,44 @@ export default function ResearchWorkspacePage() {
         </section>
       ) : null}
 
-      <ApiOutcome step="searchStatutes" call={statuteCall} />
-      <ApiOutcome step="saveResearchSession" call={sessionCall} />
-      <ApiOutcome step="createResearchNote" call={noteCall} />
+      {statuteCall ? (
+        <ApiOutcome step="searchStatutes" status={statuteCall.status} body={statuteCall.body} identifier={null} />
+      ) : null}
+      {sessionCall ? (
+        <ApiOutcome
+          step="saveResearchSession"
+          status={sessionCall.status}
+          body={sessionCall.body}
+          identifier={
+            sessionCall.body && typeof sessionCall.body === "object" && typeof (sessionCall.body as { sessionId?: unknown }).sessionId === "string"
+              ? (sessionCall.body as { sessionId: string }).sessionId
+              : null
+          }
+        />
+      ) : null}
+      {noteCall ? (
+        <ApiOutcome
+          step="createResearchNote"
+          status={noteCall.status}
+          body={noteCall.body}
+          identifier={
+            noteCall.body && typeof noteCall.body === "object" && typeof (noteCall.body as { noteId?: unknown }).noteId === "string"
+              ? (noteCall.body as { noteId: string }).noteId
+              : openNoteId
+          }
+        />
+      ) : null}
 
       <section>
-        <motionless className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="font-heading text-lg">Research shelf</h2>
           <Button type="button" size="sm" variant="outline" onClick={() => void loadShelf()} disabled={!signedIn}>
             Refresh
           </Button>
-        </motionless>
-        <ApiOutcome step="listResearchNotes" call={shelfCall} />
+        </div>
+        {shelfCall ? (
+          <ApiOutcome step="listResearchNotes" status={shelfCall.status} body={shelfCall.body} identifier={null} />
+        ) : null}
         {shelfItems && shelfItems.length === 0 ? <p className="text-sm text-muted-foreground">No notes yet.</p> : null}
         <ul className="mt-2 flex flex-col gap-2 text-sm">
           {shelfItems?.map((row) => (
@@ -265,9 +295,4 @@ export default function ResearchWorkspacePage() {
       </section>
     </main>
   )
-}
-
-/** Avoid invalid HTML nesting when grouping controls. */
-function motionless({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={className}>{children}</div>
 }
