@@ -3,6 +3,7 @@
  * Module 30 firm templates. Schedule scaffolding is labelled synthetic sample.
  */
 
+import { requireSupportedDraftBody } from "@/services/d4-2/draftCharset"
 import {
   SYNTHETIC_SAMPLE_BANNER,
   ensureVerificationLabel,
@@ -17,6 +18,10 @@ import type { Classification } from "@/platform/p1/types"
 import type { Caller } from "../../p5/auth"
 import { getScheduleTemplate, type AgreementType, type ScheduleId } from "./catalogue"
 import { detectGaps, defaultTitle, resolveClauseTypeIds, resolveScheduleIds, variablesForRender, type BriefInput } from "./gaps"
+
+function charsetBody(text: string): string {
+  return requireSupportedDraftBody(text)
+}
 
 export type AssembledAgreement = {
   title: string
@@ -52,7 +57,7 @@ export async function renderClauseSlots(
         slots.push({
           clauseTypeId,
           heading: type.name,
-          body: finishBody(rendered.text, true),
+          body: charsetBody(finishBody(rendered.text, true)),
           provenanceKind: "firm_template",
           templateId: firm.templateId,
           templateVersion: firm.version,
@@ -66,7 +71,7 @@ export async function renderClauseSlots(
     slots.push({
       clauseTypeId,
       heading: type.name,
-      body,
+      body: charsetBody(body),
       provenanceKind: "synthetic_seed",
       templateId: null,
       templateVersion: null,
@@ -86,7 +91,7 @@ export function renderSchedules(
     if (!schedule) continue
     const rendered = renderTemplate(schedule.syntheticBody, schedule.variables, values)
     const body = rendered.ok ? rendered.text : schedule.syntheticBody
-    out.push({ id, heading: schedule.name, body })
+    out.push({ id, heading: schedule.name, body: charsetBody(body) })
   }
   return out
 }

@@ -2678,7 +2678,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 228,
+      "line": 233,
       "via": "requireMatterAction",
       "binding": "parameter",
       "action": null,
@@ -2690,7 +2690,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 256,
+      "line": 266,
       "via": "requirePermission",
       "binding": "literal",
       "action": "doctype.read",
@@ -2701,7 +2701,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 291,
+      "line": 301,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2712,7 +2712,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 300,
+      "line": 310,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2723,7 +2723,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 355,
+      "line": 365,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.read",
@@ -2734,7 +2734,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 446,
+      "line": 456,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.create",
@@ -2745,7 +2745,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 461,
+      "line": 471,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.create",
@@ -2756,7 +2756,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 553,
+      "line": 563,
       "via": "requireMatterAction",
       "binding": "literal",
       "action": "draft.edit",
@@ -2767,7 +2767,7 @@
     },
     {
       "file": "functions/src/d4/corporateAgreements/ops.ts",
-      "line": 578,
+      "line": 588,
       "via": "requireStillPermitted",
       "binding": "literal",
       "action": "draft.edit",

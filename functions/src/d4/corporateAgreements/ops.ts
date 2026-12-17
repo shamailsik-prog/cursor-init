@@ -8,7 +8,7 @@
 
 import { Timestamp, type DocumentData } from "firebase-admin/firestore"
 import type { Classification } from "@/platform/p1/types"
-import { DraftCharsetError, requireSupportedDraftBody, requireSupportedDraftTitle } from "@/services/d4-2/draftCharset"
+import { DraftCharsetError, requireSupportedDraftTitle } from "@/services/d4-2/draftCharset"
 import { adminDb } from "../../admin"
 import { isContentionAbort } from "../../d1/contention"
 import { decodeCursor, encodeCursor, parsePage, type Page } from "../../d1/pagination"
@@ -179,6 +179,11 @@ function parseBriefFields(data: Data, agreementTypeId: AgreementTypeId): BriefIn
   }
 }
 
+/** Firestore rejects `undefined` in document fields. */
+function persistableFields(fields: BriefInput): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
+}
+
 function briefView(id: string, d: DocumentData): BriefView {
   return {
     briefId: id,
@@ -231,10 +236,15 @@ async function loadBriefForCaller(
 }
 
 function guardAssembledBody(text: string): string {
+  // Charset is applied per clause/schedule (Module 25). The joined instrument keeps
+  // assembleContract's synthetic banner, including its Pd dash.
+  if (Buffer.byteLength(text, "utf8") > MAX_CONTRACT_BODY_BYTES) throw new HttpError(422, "draft_too_large")
+  return text
+}
+
+async function wrapCharset<T>(run: () => T | Promise<T>): Promise<T> {
   try {
-    const body = requireSupportedDraftBody(text)
-    if (Buffer.byteLength(body, "utf8") > MAX_CONTRACT_BODY_BYTES) throw new HttpError(422, "draft_too_large")
-    return body
+    return await run()
   } catch (err) {
     if (err instanceof DraftCharsetError) throw new HttpError(422, err.code)
     throw err
@@ -306,7 +316,7 @@ export const captureBriefOp: FirmOperation<BriefRead> = {
         agreementTypeId: type.id,
         title,
         classification,
-        fields,
+        fields: persistableFields(fields),
         gaps,
         includeOptionalClauseTypeIds: fields.includeOptionalClauseTypeIds ?? [],
         includeScheduleIds: fields.includeScheduleIds ?? [...type.defaultScheduleIds],
@@ -448,7 +458,7 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
     classifyForMatter(caller, matter, undefined)
     const accessCeiling = isKnownClassification(matter.classification) ? matter.classification : FREE_TEXT_FLOOR
-    const assembled = await assembleFromBriefInput(caller, type, fields, accessCeiling)
+    const assembled = await wrapCharset(() => assembleFromBriefInput(caller, type, fields, accessCeiling))
     const assembledBody = guardAssembledBody(assembled.assembledBody)
     const bodySha256 = sha256Hex(assembledBody)
     const contractRef = contracts().doc()
@@ -503,7 +513,7 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
         agreementTypeId: type.id,
         title,
         classification,
-        fields,
+        fields: persistableFields(fields),
         gaps: assembled.gaps,
         includeOptionalClauseTypeIds: fields.includeOptionalClauseTypeIds ?? [],
         includeScheduleIds: assembled.scheduleIds,
@@ -516,7 +526,7 @@ export const assembleFromBriefOp: FirmOperation<AssembledAgreementRead> = {
         const existing = briefSnap.data()
         if (!existing || existing.firmId !== caller.firmId) throw notFound()
         tx.update(briefRef, {
-          fields,
+          fields: persistableFields(fields),
           gaps: assembled.gaps,
           includeOptionalClauseTypeIds: briefRow.includeOptionalClauseTypeIds,
           includeScheduleIds: assembled.scheduleIds,
@@ -566,7 +576,7 @@ export const configureSchedulesAndWarrantiesOp: FirmOperation<AssembledAgreement
     const variables = { ...((current.variables as Record<string, string>) ?? {}) }
     if (warrantySet !== undefined) variables.warrantySet = warrantySet
     if (conditionsPrecedent !== undefined) variables.conditionsPrecedent = conditionsPrecedent
-    const schedules = renderSchedules(scheduleIds, variables)
+    const schedules = await wrapCharset(() => renderSchedules(scheduleIds, variables))
     const slots = Array.isArray(current.clauses) ? (current.clauses as ContractClauseSlot[]) : []
     const assembledBody = guardAssembledBody(joinAgreement(current.title as string, slots, schedules, type.contractTypeId))
     const bodySha256 = sha256Hex(assembledBody)

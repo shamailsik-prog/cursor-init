@@ -102,7 +102,7 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["draft.read", "draft.edit"],
     note: "loadContractForCaller forwards action. Sources: insertClauseOp and applyTemplateOp draft.edit; getContractOp and exportContractOp draft.read.",
   },
-  "functions/src/d4/corporateAgreements/ops.ts:228": {
+  "functions/src/d4/corporateAgreements/ops.ts:233": {
     actions: ["draft.read", "draft.create"],
     note: "loadBriefForCaller forwards action. Sources: getBriefOp draft.read; assembleFromBriefOp draft.create.",
   },
