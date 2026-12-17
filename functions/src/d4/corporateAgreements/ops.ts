@@ -360,7 +360,7 @@ export const listBriefsOp: FirmOperation<Page<BriefView>> = {
     const matterId = data.matterId
     if (typeof matterId !== "string" || matterId === "") throw bad("matter_required")
     const { limit, cursor } = parsePage(data)
-    let after = cursor === null ? null : parseTimeCursor(cursor)
+    const after = cursor === null ? null : parseTimeCursor(cursor)
     audit.target = `matters/${matterId}`
     await requireMatterAction(caller, "draft.read", matterId)
     // firmId equality only — no new composite index. Matter filter and sort are in memory.
@@ -375,7 +375,7 @@ export const listBriefsOp: FirmOperation<Page<BriefView>> = {
         const bs = bt ? bt.seconds * 1e9 + bt.nanoseconds : 0
         return bs - as || (a.id < b.id ? 1 : -1)
       })
-    const start = after ? ranked.findIndex((item) => item.id === after!.id) + 1 : 0
+    const start = after ? ranked.findIndex((item) => item.id === after.id) + 1 : 0
     const window = start < 0 ? ranked : ranked.slice(Math.max(0, start), Math.max(0, start) + limit)
     const more = start >= 0 && start + limit < ranked.length
     await audit.allow()
