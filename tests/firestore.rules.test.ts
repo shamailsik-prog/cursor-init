@@ -598,12 +598,11 @@ describe("M2 — role, clearance and membership on core collections", () => {
     it("member cannot create above own clearance", async () => {
       await assertFails(setDoc(doc(await authed("member1", MEMBER_ASSOC), coll, "v-hi"), matterDoc("privileged")))
     })
-    it("cleared member associate can create (draft_versions: no longer, P4-11)", async () => {
+    it("cleared member associate cannot create (server writes both collections)", async () => {
       const create = setDoc(doc(await authed("m2-assoc-high", MEMBER_ASSOC_HIGH), coll, "v-ok"), matterDoc("privileged"))
-      // Phase 4a (P4-11): draft_versions are written by Cloud Functions only, so the client SDK create that used to
-      // succeed is denied. document_versions keep the member-author create rule.
-      if (coll === "draft_versions") await assertFails(create)
-      else await assertSucceeds(create)
+      // Phase 4a (P4-11) denied client creates of draft_versions. document_versions are the same: a client
+      // create can name another author and another matter, so the Admin SDK is the only writer.
+      await assertFails(create)
     })
     it("client-role member cannot read", async () => {
       await testEnv.withSecurityRulesDisabled(async (ctx) => {

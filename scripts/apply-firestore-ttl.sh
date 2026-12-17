@@ -73,8 +73,8 @@ if len(declared) != 9 or len(set(declared)) != 9:
     fail("TTL policy count is not 9")
 if not isinstance(policies, dict) or policies.get("location") != "asia-south1":
     fail("TTL policy location is not asia-south1")
-if policies.get("compositeIndexesReady") != 63:
-    fail("TTL manifest composite index count is not 63")
+if policies.get("compositeIndexesReady") != 65:
+    fail("TTL manifest composite index count is not 65")
 
 firestore = manifest.get("firestore") if isinstance(manifest, dict) else None
 ttl_rows = firestore.get("ttl") if isinstance(firestore, dict) else None
@@ -99,8 +99,8 @@ for index, item in enumerate(raw_overrides):
 if set(declared) != set(overrides):
     fail("TTL manifest does not match firestore.indexes.json ttl overrides")
 raw_indexes = indexes.get("indexes") if isinstance(indexes, dict) else None
-if not isinstance(raw_indexes, list) or len(raw_indexes) != 63:
-    fail("composite index count is not 63")
+if not isinstance(raw_indexes, list) or len(raw_indexes) != 65:
+    fail("composite index count is not 65")
 
 required = {
     "second_actor_approvals",

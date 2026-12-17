@@ -438,6 +438,8 @@ export const NON_SELECTOR_PARAMS: Record<string, string> = {
   docId: "selects one document for object readback; access checked with canReadDocument",
   includeContent:
     "when true with docId, returns decrypted original bytes after content-hash verification",
+  stream: "when true with docId, returns the raw bytes of the caller's document after canReadDocument; no public URL",
+  versionId: "selects one saved version of the caller's document for the stream; the id must belong to that document",
 }
 
 /**
@@ -511,7 +513,7 @@ export const REVIEWED_HEADERS: Record<string, string> = {
 export const NOT_BUILT: Array<{ service: Service; channel: Channel; path: string; note: string }> = [
   { service: "D1-1", channel: "web", path: "/api/d1/client/* read by id (client file)", note: "only list + conflict_check exist" },
   { service: "D1-2", channel: "web", path: "/api/d1/matter/* read by id; relevant_law_dates (L17.1); entity resolution views (L17.2)", note: "only list exists" },
-  { service: "D3-1", channel: "web", path: "/api/d3/vault/* document read/download by id, versions, exports, share links, Ghost Archive, loose vault view", note: "document_versions has rules but no read route" },
+  { service: "D3-1", channel: "web", path: "/api/d3/vault/* share links, Ghost Archive, loose vault view, licensed Office and Google editors", note: "list, record, save, firm share and labels are on the functions router; byte stream is GET /api/d1/documents?stream=true. Public share links, Ghost Archive, the loose-vault screen and WOPI or Google sync remain unbuilt" },
   { service: "D5-1", channel: "web", path: "/api/d5/research/* search, arguments, compendium, precedent discovery, authority viewer", note: "searchCorpus is reached only through WhatsApp /research (D2-1); no /api/d5 route exists" },
   { service: "D2-1", channel: "whatsapp", path: "/api/d2/whatsapp/* inbound webhook with phone-number to user binding", note: "the §8 webhook is behind D2_WHATSAPP_GRAMMAR (default off). It does not read a user id from the body; with no phone binding it fail-closes. Court-ops still runs the historical three commands. Re-run G-2 when the flag is on and binding exists." },
   { service: "D2-1", channel: "whatsapp", path: "/matters <Query|CaseRef>", note: "the §8 parser accepts Query and CaseRef behind the flag; court-ops still accepts bare /matters only" },
