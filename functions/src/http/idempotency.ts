@@ -301,12 +301,50 @@ async function replayVerdict(tx: Transaction, firmId: string, record: DocumentDa
   return tombs.some((t, i) => isTombstoneFor(t.data(), firmId, ids[i])) ? "matter_deleted" : "replay"
 }
 
-function replayMatterId(body: Record<string, unknown>): string | null {
-  const raw = body.matterId
+function validReplayMatterId(raw: unknown): string | null {
   if (typeof raw !== "string" || raw === "" || raw.length > 128 || raw.includes("/") || raw === "." || raw === ".." || /^__.*__$/.test(raw)) {
     return null
   }
   return raw
+}
+
+function replayMatterId(body: Record<string, unknown>): string | null {
+  return validReplayMatterId(body.matterId)
+}
+
+function replayMatterIds(body: Record<string, unknown>): string[] {
+  const ids = new Set<string>()
+  const single = validReplayMatterId(body.matterId)
+  if (single) ids.add(single)
+  const list = body.matterIds
+  if (Array.isArray(list)) {
+    for (const raw of list) {
+      const id = validReplayMatterId(raw)
+      if (id) ids.add(id)
+    }
+  }
+  const note = body.note
+  if (note !== null && typeof note === "object" && !Array.isArray(note)) {
+    const nested = (note as Record<string, unknown>).matterIds
+    if (Array.isArray(nested)) {
+      for (const raw of nested) {
+        const id = validReplayMatterId(raw)
+        if (id) ids.add(id)
+      }
+    }
+  }
+  return [...ids]
+}
+
+function replayStoredClassification(body: Record<string, unknown>): Classification | null {
+  const direct = body.classification
+  if (isKnownClassification(direct)) return direct
+  const note = body.note
+  if (note !== null && typeof note === "object" && !Array.isArray(note)) {
+    const nested = (note as Record<string, unknown>).classification
+    if (isKnownClassification(nested)) return nested
+  }
+  return null
 }
 
 /**
@@ -320,22 +358,29 @@ async function replayAccess(
   scope: IdempotencyScope,
   response: HttpResult
 ): Promise<"replay" | "not_found" | "clearance"> {
-  const matterId = replayMatterId(response.body)
-  if (matterId === null) return "not_found"
-  const [member, matterSnap] = await tx.getAll(
-    adminDb().collection("matter_members").doc(`${matterId}_${scope.uid}`),
-    adminDb().collection("matters").doc(matterId)
-  )
-  if (!member.exists) return "not_found"
-  const matter = matterSnap.data()
-  if (!matter || matter.firmId !== scope.firmId) return "not_found"
+  const body = response.body
   const exceeds = (label: unknown): boolean =>
     isKnownClassification(label) &&
     scope.clearanceLevel !== undefined &&
     rankOf(label) > rankOf(scope.clearanceLevel)
-  if (!isKnownClassification(matter.classification) || exceeds(matter.classification) || exceeds(response.body.classification)) {
-    return "clearance"
+  const matterIds = replayMatterIds(body)
+  if (matterIds.length > 0) {
+    for (const matterId of matterIds) {
+      const [member, matterSnap] = await tx.getAll(
+        adminDb().collection("matter_members").doc(`${matterId}_${scope.uid}`),
+        adminDb().collection("matters").doc(matterId)
+      )
+      if (!member.exists) return "not_found"
+      const matter = matterSnap.data()
+      if (!matter || matter.firmId !== scope.firmId) return "not_found"
+      if (!isKnownClassification(matter.classification) || exceeds(matter.classification)) return "clearance"
+    }
+    const stored = replayStoredClassification(body)
+    if (stored !== null && exceeds(stored)) return "clearance"
+    return "replay"
   }
+  const stored = replayStoredClassification(body)
+  if (stored !== null && exceeds(stored)) return "clearance"
   return "replay"
 }
 

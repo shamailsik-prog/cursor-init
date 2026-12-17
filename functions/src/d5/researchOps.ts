@@ -31,6 +31,7 @@ import { HttpError } from "../http/errors"
 import type { Caller } from "../p5/auth"
 import { checkPermission } from "../p5/permission"
 import { rankOf } from "../p5/classification"
+import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { isSafeDocId, type Data, type FirmOperation } from "../p5/common"
 import { decide } from "@/platform/p5/permissionDecision"
 import { activeCitationCorpus, type CitationCorpus } from "./citationCorpus"
@@ -43,6 +44,7 @@ const SUBSCRIPTIONS = "research_subscriptions"
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_IN_FORCE = 12
+const SESSION_MAX_ITEMS = 24
 const PROPOSITION_MAX = 400
 const MODE_SET = new Set(["cases", "law", "both"])
 
@@ -65,7 +67,81 @@ async function requireResearch(caller: Caller, matterId?: string): Promise<void>
   const decision = await checkPermission(caller, "research", matterId)
   if (decision.allow) return
   if (decision.reason === "audit_unavailable") throw new HttpError(503, "audit_unavailable")
-  throw new HttpError(403, decision.reason.replaceAll("-", "_"))
+  throw notFound()
+}
+
+function maxClassification(...labels: Classification[]): Classification {
+  let best: Classification = "public"
+  for (const label of labels) {
+    if (isClassification(label) && rankOf(label) > rankOf(best)) best = label
+  }
+  return best
+}
+
+async function corpusClassifications(caller: Caller, corpusIds: readonly string[]): Promise<Classification[]> {
+  const out: Classification[] = []
+  for (const corpusId of corpusIds) {
+    if (!isSafeDocId(corpusId)) continue
+    const detail = await useCitationCorpus((corpus) => corpus.get({ id: corpusId }))
+    if (detail === null || !visibleTo(caller.clearanceLevel, detail.classification)) continue
+    out.push(detail.classification)
+  }
+  return out
+}
+
+async function effectiveClassification(
+  caller: Caller,
+  matterId: string | null,
+  matterIdList: readonly string[],
+  corpusIds: readonly string[]
+): Promise<Classification> {
+  const parts: Classification[] = []
+  if (matterId !== null) {
+    parts.push(await matterClassification(caller, matterId))
+  } else if (matterIdList.length > 0) {
+    parts.push(await noteClassification(caller, matterIdList))
+  } else {
+    parts.push("confidential")
+  }
+  parts.push(...(await corpusClassifications(caller, corpusIds)))
+  return maxClassification(...parts)
+}
+
+function parseSessionCorpusIds(items: unknown): string[] {
+  if (!Array.isArray(items)) return []
+  const ids: string[] = []
+  for (const row of items) {
+    if (ids.length >= SESSION_MAX_ITEMS) break
+    if (row === null || typeof row !== "object") continue
+    const corpusId = (row as { corpusId?: unknown }).corpusId
+    if (typeof corpusId !== "string" || !isSafeDocId(corpusId)) continue
+    if (!ids.includes(corpusId)) ids.push(corpusId)
+  }
+  return ids
+}
+
+async function resolveSessionItems(caller: Caller, corpusIds: readonly string[]): Promise<ResearchSearchItem[]> {
+  const items: ResearchSearchItem[] = []
+  for (const corpusId of corpusIds) {
+    const detail = await useCitationCorpus((corpus) => corpus.get({ id: corpusId }))
+    if (detail === null || !visibleTo(caller.clearanceLevel, detail.classification)) continue
+    const treatment = (detail.treatment ?? "OK") as CitationVerdict
+    items.push({
+      corpusId,
+      citation: detail.citation,
+      title: detail.caseTitle ?? "",
+      court: detail.court,
+      decisionDate: detail.decisionDate,
+      benchType: detail.benchType ?? "unknown",
+      score: 0,
+      treatment,
+      treatmentAlert: treatmentAlert(treatment),
+      locator: detail.citation ?? corpusId,
+      classification: detail.classification,
+      ratioLine: ratioLineFrom(detail),
+    })
+  }
+  return items
 }
 
 function parseOptionalMatter(data: Data): string | null {
@@ -212,15 +288,15 @@ function iso(value: unknown): string | null {
 
 async function matterClassification(caller: Caller, matterId: string): Promise<Classification> {
   const snap = await adminDb().collection("matters").doc(matterId).get()
+  if (!snap.exists) throw notFound()
   const data = snap.data()
   if (!data || data.firmId !== caller.firmId) throw notFound()
   if (!isClassification(data.classification)) throw new HttpError(403, "permission_denied")
+  recordOperationMatter(matterId)
   const member = await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()
   const decision = decide(caller, "research", { firmId: caller.firmId, classification: data.classification }, member.exists)
-  if (!decision.allow) {
-    if (decision.reason === "cross_firm") throw notFound()
-    throw new HttpError(403, decision.reason.replaceAll("-", "_"))
-  }
+  if (!decision.allow) throw notFound()
+  if (!withinClearance(data.classification, caller.clearanceLevel)) throw notFound()
   return data.classification
 }
 
@@ -331,17 +407,13 @@ export const researchSearchOp: FirmOperation<{
   },
 }
 
-/** Reuses D5-2 statute library search (Module 22); optional asAt is echoed for the workspace viewer. */
+/** Reuses D5-2 statute library search (Module 22). As-at filtering is not applied on this list endpoint. */
 export const researchSearchStatutesOp: FirmOperation = {
   auth: "firm",
   kind: "general",
   action: "research",
   target: "statutes",
-  run: async (ctx, data, audit) => {
-    const asAt = parseAsAtDate(data.asAt)
-    const out = await searchStatutesOp.run(ctx, data, audit)
-    return asAt === null ? out : { ...out, asAt }
-  },
+  run: async (ctx, data, audit) => searchStatutesOp.run(ctx, data, audit),
 }
 
 export const clarifyPropositionOp: FirmOperation<{
@@ -349,8 +421,10 @@ export const clarifyPropositionOp: FirmOperation<{
   proposition: string
   area: string | null
   forum: string | null
-  asAtDate: string
+  asAtDate: string | null
   mode: "cases" | "law" | "both"
+  classification: Classification
+  matterId?: string
 }> = {
   auth: "firm",
   kind: "general",
@@ -359,17 +433,20 @@ export const clarifyPropositionOp: FirmOperation<{
   run: async ({ caller, now }, data, audit) => {
     audit.firmId = caller.firmId
     const matterId = parseOptionalMatter(data)
+    if (matterId !== null) recordOperationMatter(matterId)
     await requireResearch(caller, matterId ?? undefined)
     const text = parseQueryText(data.text ?? data.q)
     const mode = parseMode(data.mode)
-    const clock = typeof now === "number" ? now : Date.now()
-    let asAtDate = parseAsAtDate(data.asAt) ?? new Date(clock).toISOString().slice(0, 10)
+    let asAtDate: string | null = parseAsAtDate(data.asAt)
     if (matterId !== null) {
       const matter = (await adminDb().collection("matters").doc(matterId).get()).data()
       if (matter && typeof matter.relevantLawDate === "string" && ISO_DATE.test(matter.relevantLawDate)) {
         asAtDate = matter.relevantLawDate
       }
     }
+    const classification =
+      matterId === null ? ("confidential" as Classification) : await matterClassification(caller, matterId)
+    audit.classification = classification
     const proposition = text.endsWith("?") ? text : `${text.replace(/\.$/, "")}?`
     const out = {
       reading: proposition,
@@ -378,6 +455,8 @@ export const clarifyPropositionOp: FirmOperation<{
       forum: typeof data.forum === "string" && data.forum.trim() !== "" ? data.forum.trim() : null,
       asAtDate,
       mode,
+      classification,
+      ...(matterId === null ? {} : { matterId }),
     }
     await adminDb().runTransaction(async (tx) => {
       await audit.stage(tx, "allow", "ok")
@@ -395,12 +474,13 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
   run: async ({ caller }, data, audit) => {
     audit.firmId = caller.firmId
     const matterId = parseOptionalMatter(data)
+    if (matterId !== null) recordOperationMatter(matterId)
     await requireResearch(caller, matterId ?? undefined)
     const query = parseQueryText(data.query ?? data.q)
     const mode = parseMode(data.mode)
-    const items = Array.isArray(data.items) ? data.items : []
-    const classification =
-      matterId === null ? ("confidential" as Classification) : await noteClassification(caller, [matterId])
+    const corpusIds = parseSessionCorpusIds(data.items)
+    const items = await resolveSessionItems(caller, corpusIds)
+    const classification = await effectiveClassification(caller, matterId, [], corpusIds)
     audit.classification = classification
     const ref = adminDb().collection(SESSIONS).doc()
     audit.target = `${SESSIONS}/${ref.id}`
@@ -409,7 +489,14 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
       matterId,
       query,
       mode,
-      items,
+      items: items.map((item) => ({
+        corpusId: item.corpusId,
+        citation: item.citation,
+        locator: item.locator,
+        classification: item.classification,
+        treatment: item.treatment,
+        score: item.score,
+      })),
       classification,
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp(),
@@ -419,27 +506,31 @@ export const saveResearchSessionOp: FirmOperation<{ sessionId: string }> = {
       tx.set(ref, row)
     })
     audit.committed()
-    return { sessionId: ref.id }
+    return { sessionId: ref.id, matterId, classification }
   },
 }
 
-export const subscribeTopicOp: FirmOperation<{ subscriptionId: string }> = {
+export const subscribeTopicOp: FirmOperation<{ subscriptionId: string; matterId: string | null; classification: Classification }> = {
   auth: "firm",
   kind: "general",
   action: "research",
   target: "research",
   run: async ({ caller }, data, audit) => {
     audit.firmId = caller.firmId
-    await requireResearch(caller)
-    const topic = parseQueryText(data.topic ?? data.q)
     const matterId = parseOptionalMatter(data)
+    if (matterId !== null) recordOperationMatter(matterId)
+    await requireResearch(caller, matterId ?? undefined)
+    const topic = parseQueryText(data.topic ?? data.q)
+    const classification =
+      matterId === null ? ("confidential" as Classification) : await matterClassification(caller, matterId)
+    audit.classification = classification
     const ref = adminDb().collection(SUBSCRIPTIONS).doc()
     audit.target = `${SUBSCRIPTIONS}/${ref.id}`
     const row = {
       firmId: caller.firmId,
       matterId,
       topic,
-      classification: "confidential" as const,
+      classification,
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp(),
       delivery: "stored_only" as const,
@@ -449,7 +540,7 @@ export const subscribeTopicOp: FirmOperation<{ subscriptionId: string }> = {
       tx.set(ref, row)
     })
     audit.committed()
-    return { subscriptionId: ref.id }
+    return { subscriptionId: ref.id, matterId, classification }
   },
 }
 
@@ -472,6 +563,7 @@ export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnT
     }
     const singleMatter = parseOptionalMatter(data)
     if (singleMatter !== null && !matterIds.includes(singleMatter)) matterIds.push(singleMatter)
+    for (const id of matterIds) recordOperationMatter(id)
     const classification =
       matterIds.length === 0 ? ("confidential" as Classification) : await noteClassification(caller, matterIds)
     audit.classification = classification
@@ -517,7 +609,13 @@ export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnT
     })
     audit.committed()
     const saved = (await ref.get()).data()!
-    return { noteId: ref.id, note: noteView(ref.id, saved) }
+    return {
+      noteId: ref.id,
+      classification,
+      matterId: singleMatter ?? (matterIds.length === 1 ? matterIds[0]! : null),
+      matterIds,
+      note: noteView(ref.id, saved),
+    }
   },
 }
 
@@ -658,7 +756,7 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     if (!note || note.firmId !== caller.firmId) throw notFound()
     await assertCanSeeNote(caller, note)
     audit.target = `${NOTES}/${noteId}`
-    audit.classification = note.classification as Classification
+    audit.classification = (note.classification as Classification) ?? "confidential"
     const runKey = `${noteId}:${runNo}`
     const existingRun = Array.isArray(note.runLog) ? note.runLog.find((r) => typeof r === "object" && r !== null && (r as { key?: string }).key === runKey) : null
     if (existingRun) {
@@ -670,11 +768,15 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     const before: NoteCitation[] = Array.isArray(note.citationsInForce) ? note.citationsInForce : []
     const merged = mergeCitations(before, hits)
     const added = merged.length - before.length
+    const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
+    const corpusIds = [...before, ...merged].map((c) => c.corpusId)
+    const nextClassification = await effectiveClassification(caller, null, matterIds, corpusIds)
     const nextVersion = (typeof note.currentVersion === "number" ? note.currentVersion : 1) + 1
     await adminDb().runTransaction(async (tx: Transaction) => {
       await audit.stage(tx, "allow", "ok")
       tx.update(noteRef, {
         citationsInForce: merged,
+        classification: nextClassification,
         currentVersion: nextVersion,
         updatedAt: FieldValue.serverTimestamp(),
         runLog: FieldValue.arrayUnion({ key: runKey, at: new Date().toISOString(), added }),
@@ -684,8 +786,8 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
         noteId,
         version: nextVersion,
         author: caller.uid,
-        changedFields: ["citationsInForce"],
-        classification: note.classification,
+        changedFields: ["citationsInForce", "classification"],
+        classification: nextClassification,
         added,
         createdAt: FieldValue.serverTimestamp(),
       })
