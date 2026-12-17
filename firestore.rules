@@ -34,6 +34,22 @@ service cloud.firestore {
     function isPartner() { return role() == 'partner'; }
     function rank(c) { return {'public': 0, 'internal': 1, 'confidential': 2, 'privileged': 3, 'privileged-restricted': 4}[c]; }
     function cleared(c) { return rank(tok().clearanceLevel) >= rank(c); }
+    // Vault meta and shares copy a label at write time. A later raise lives on the document.
+    function currentDocumentData(documentId) {
+      return get(/databases/$(database)/documents/documents/$(documentId)).data;
+    }
+    function currentDocumentLabel(documentId) {
+      return currentDocumentData(documentId).classification;
+    }
+    // Same signals as isRetiredDocumentRow: deleted, tombstoned, those statuses, or deletedAt.
+    function documentRetired(documentId) {
+      let row = currentDocumentData(documentId);
+      return row.get('deleted', false) == true
+        || row.get('tombstoned', false) == true
+        || row.get('status', '') == 'deleted'
+        || row.get('status', '') == 'tombstoned'
+        || row.get('deletedAt', null) != null;
+    }
     function isMember(matterId) { return exists(/databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid)); }
     function firmIdUnchanged() { return request.resource.data.firmId == resource.data.firmId; }
     function monotonic() { return rank(request.resource.data.classification) >= rank(resource.data.classification); }
@@ -383,8 +399,36 @@ service cloud.firestore {
         && canAccessScope(listedMatterId())
         && clearedForMatterNow(listedMatterId(), resource.data.firmId)
         && (listedMatterId() == null || notDeleted(listedMatterId()));
-      allow create: if authorNew() && atOrAboveMatter(request.resource.data.matterId) && clientSourcedFloor();
-      allow update, delete: if false; // append-only
+      // Versions are Admin SDK only. A client create can name another author and another matter.
+      allow create, update, delete: if false;
+    }
+    match /document_vault_meta/{id} {
+      // Labels and title sit beside the immutable original. Clearance is the document's current
+      // label, not the copy on this row. Clients never write it.
+      allow read: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && cleared(currentDocumentLabel(id))
+        && !documentRetired(id)
+        && canAccessScope(resource.data.matterId)
+        && clearedForMatterNow(resource.data.matterId, resource.data.firmId)
+        && (resource.data.matterId == null || notDeleted(resource.data.matterId));
+      allow write: if false;
+    }
+    match /document_shares/{id} {
+      // A firm-internal share record. No link, no token. Same read scope as the vault metadata.
+      // documentId is read with a default: a row that omits it denies, and does not throw.
+      allow read: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && resource.data.get('documentId', '') is string
+        && resource.data.get('documentId', '') != ''
+        && cleared(currentDocumentLabel(resource.data.get('documentId', '')))
+        && !documentRetired(resource.data.get('documentId', ''))
+        && canAccessScope(resource.data.matterId)
+        && clearedForMatterNow(resource.data.matterId, resource.data.firmId)
+        && (resource.data.matterId == null || notDeleted(resource.data.matterId));
+      allow write: if false;
+    }
+    match /document_vault_heads/{id} {
+      // Server-only version counter. Clients, including a partner of the owning firm, cannot read it.
+      allow read, write: if false;
     }
     match /entities/{id} {
       // Phase 2a: entities feed the conflict engine; registerClient (Cloud Functions) is the only
@@ -1016,6 +1060,19 @@ service cloud.firestore {
     }
     match /feature_flags/{id}  { allow read: if signedIn() && !isRegisterOnly(); allow write: if false; }
     match /firm_feature_overrides/{id} { allow read: if sameFirm() && !isRegisterOnly(); allow write: if false; }
+
+    // Module 22 / Layer 19: a pin of a corpus section onto a matter. Cloud Functions write;
+    // staff members of the matter who are cleared for the row and the live matter may read.
+    // Cross-firm rows are denied by sameFirm(). Interns may read a pin of a matter they belong
+    // to (the API still refuses intern research). Client writes stay closed.
+    match /statute_pins/{id} {
+      allow get, list: if sameFirm() && isStaff()
+        && resource.data.matterId is string
+        && isMember(resource.data.matterId)
+        && cleared(resource.data.classification)
+        && clearedLiveMatter(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
 
     match /{document=**} { allow read, write: if false; }
   }

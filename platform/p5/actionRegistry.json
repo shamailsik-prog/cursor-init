@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 307,
+  "inventoryCount": 309,
   "uniqueLiveActionCount": 52,
-  "literalCount": 288,
+  "literalCount": 290,
   "parameterCount": 19,
   "genericActions": [
     "research",
@@ -2555,6 +2555,17 @@
       "note": null
     },
     {
+      "file": "functions/src/d3/vault/viewer.ts",
+      "line": 109,
+      "via": "checkPermission",
+      "binding": "literal",
+      "action": "matter.read",
+      "actions": [
+        "matter.read"
+      ],
+      "note": null
+    },
+    {
       "file": "functions/src/d4/autosave.ts",
       "line": 68,
       "via": "loadDraftForCaller",
@@ -2981,6 +2992,17 @@
     {
       "file": "functions/src/d5/citationOps.ts",
       "line": 38,
+      "via": "checkPermission",
+      "binding": "literal",
+      "action": "research",
+      "actions": [
+        "research"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/ops.ts",
+      "line": 58,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",

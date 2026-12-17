@@ -20,6 +20,15 @@ import { getConflictResultOp, getConflictTrailOp, recordPartnerWaiverOp, resolve
 import { advanceStageOp, closeMatterOp, getMatterOp, listMattersOp, openMatterOp } from "../d1/matter/ops"
 import { addMatterMemberOp, listMatterMembersOp, removeMatterMemberOp, setMatterMemberRoleOp } from "../d1/matter/members"
 import { generateExportOp } from "../d3/vault/generateExport"
+import {
+  getVaultRecordOp,
+  listMatterDocumentsOp,
+  saveVersionOp,
+  setDocumentLabelsOp,
+  revokeShareOp,
+  shareDocumentOp,
+} from "../d3/vault/viewer"
+import { maxUploadRequestBytes } from "@/platform/http/validation"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
 import { unmergeEntityOp } from "../d1/entity/unmerge"
@@ -55,6 +64,14 @@ import {
 } from "../d4/templatesEngine/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
+import {
+  diffSectionVersionsOp,
+  getAmendmentsOp,
+  getSectionOp,
+  getStatuteOp,
+  pinStatuteSectionOp,
+  searchStatutesOp,
+} from "../d5/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
 import type { Route } from "./routerRuntime"
 
@@ -90,9 +107,15 @@ const D4_TEMPLATES = "/api/d4/templates"
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
+/** Module 22 Statutes Viewer (D5-2). Outside /api/d1 so the pinned d1 route count stays put. */
+const D5_LIBRARY = "/api/d5/library"
 
 /** A POST route whose rate-limit kind is the operation's own. */
-const post = (path: string, handler: Operation, extra: Pick<Route, "redactReplay" | "idempotency"> = {}): Route => ({
+const post = (
+  path: string,
+  handler: Operation,
+  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes"> = {}
+): Route => ({
   method: "POST",
   path,
   handler,
@@ -145,7 +168,13 @@ export const ROUTES: readonly Route[] = [
   post(`${D1_MATTER}/setMatterMemberRole`, setMatterMemberRoleOp),
   post(`${D1_MATTER}/advanceStage`, advanceStageOp),
   post(`${D1_MATTER}/closeMatter`, closeMatterOp),
+  get(`${D3_VAULT}/listMatterDocuments`, listMatterDocumentsOp),
+  get(`${D3_VAULT}/getVaultRecord`, getVaultRecordOp),
   post(`${D3_VAULT}/generateExport`, generateExportOp, { idempotency: "rebuild" }),
+  post(`${D3_VAULT}/saveVersion`, saveVersionOp, { maxBodyBytes: maxUploadRequestBytes }),
+  post(`${D3_VAULT}/setDocumentLabels`, setDocumentLabelsOp),
+  post(`${D3_VAULT}/shareDocument`, shareDocumentOp),
+  post(`${D3_VAULT}/revokeShare`, revokeShareOp),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),
@@ -201,12 +230,19 @@ export const ROUTES: readonly Route[] = [
   post(`${PLATFORM_RETENTION}/placeLegalHold`, placeLegalHoldOp),
   post(`${PLATFORM_RETENTION}/releaseLegalHold`, releaseLegalHoldOp),
   // Module 21: citation viewer. Reads the corpus port. The pin is the only write.
-  get("/api/d5/library/searchCitations", searchCitationsOp),
-  get("/api/d5/library/getCitation", getCitationOp),
-  get("/api/d5/library/getLandmarks", getLandmarksOp),
-  get("/api/d5/library/getTreatment", getTreatmentOp),
-  get("/api/d5/library/listCitationPins", listCitationPinsOp),
-  post("/api/d5/library/pinCitation", pinCitationOp),
+  get(`${D5_LIBRARY}/searchCitations`, searchCitationsOp),
+  get(`${D5_LIBRARY}/getCitation`, getCitationOp),
+  get(`${D5_LIBRARY}/getLandmarks`, getLandmarksOp),
+  get(`${D5_LIBRARY}/getTreatment`, getTreatmentOp),
+  get(`${D5_LIBRARY}/listCitationPins`, listCitationPinsOp),
+  post(`${D5_LIBRARY}/pinCitation`, pinCitationOp),
+  // Module 22: statutes viewer.
+  get(`${D5_LIBRARY}/searchStatutes`, searchStatutesOp),
+  get(`${D5_LIBRARY}/getStatute`, getStatuteOp),
+  get(`${D5_LIBRARY}/getSection`, getSectionOp),
+  get(`${D5_LIBRARY}/getAmendments`, getAmendmentsOp),
+  get(`${D5_LIBRARY}/diffSectionVersions`, diffSectionVersionsOp),
+  post(`${D5_LIBRARY}/pinStatuteSection`, pinStatuteSectionOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]

@@ -192,14 +192,14 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)("F14: Next Firestore-mode 
     setFirestorePersistenceForTests(null)
   })
 
-  it("documents GET: after a raise elsewhere the clerk's download is 403 and the list leaves the document out (round 1, O-76)", async () => {
+  it("documents GET: after a raise elsewhere the clerk's download is 404 and the list leaves the document out (round 1, O-76)", async () => {
     const { matterId, docId } = await seed("download")
     const read = (userId: string) => documentsGet(new Request(`${B}/api/d1/documents?userId=${userId}&docId=${docId}&includeContent=true`))
     expect((await read("clerk_a")).status).toBe(200)
 
     await raiseElsewhere(matterId)
 
-    expect((await read("clerk_a")).status).toBe(403)
+    expect((await read("clerk_a")).status).toBe(404)
     const list = await documentsGet(new Request(`${B}/api/d1/documents?userId=clerk_a&matterId=${matterId}&limit=10&cursor=0`))
     expect(list.status).toBe(200)
     expect(JSON.stringify(await list.json())).not.toContain(docId)
@@ -543,7 +543,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)("F14: Next Firestore-mode 
 
     // Raised elsewhere: the clerk is refused and the document leaves the clerk's list; the cleared partner still reads it.
     await raiseElsewhere(matterId)
-    expect((await read("clerk_a")).status).toBe(403)
+    expect((await read("clerk_a")).status).toBe(404)
     expect(await listed("clerk_a")).not.toContain(docId)
     expect((await read("partner_a")).status).toBe(200)
     expect(await listed("partner_a")).toContain(docId)

@@ -121,7 +121,13 @@ describe("route table", () => {
         "POST /api/d1/matter/setMatterMemberRole general",
         "POST /api/d1/matter/advanceStage general",
         "POST /api/d1/matter/closeMatter general",
+        "GET /api/d3/vault/getVaultRecord general",
+        "GET /api/d3/vault/listMatterDocuments general",
         "POST /api/d3/vault/generateExport general",
+        "POST /api/d3/vault/revokeShare general",
+        "POST /api/d3/vault/saveVersion general",
+        "POST /api/d3/vault/setDocumentLabels general",
+        "POST /api/d3/vault/shareDocument general",
         "GET /api/d1/entity/listReviewQueue general",
         "GET /api/d1/entity/getEntity general",
         "GET /api/d1/entity/listAliases general",
@@ -174,12 +180,18 @@ describe("route table", () => {
         "GET /api/platform/retention/getDeletionRequest general",
         "POST /api/platform/retention/placeLegalHold general",
         "POST /api/platform/retention/releaseLegalHold general",
-        "GET /api/d5/library/searchCitations general",
+        "GET /api/d5/library/diffSectionVersions general",
+        "GET /api/d5/library/getAmendments general",
         "GET /api/d5/library/getCitation general",
         "GET /api/d5/library/getLandmarks general",
+        "GET /api/d5/library/getSection general",
+        "GET /api/d5/library/getStatute general",
         "GET /api/d5/library/getTreatment general",
         "GET /api/d5/library/listCitationPins general",
+        "GET /api/d5/library/searchCitations general",
+        "GET /api/d5/library/searchStatutes general",
         "POST /api/d5/library/pinCitation general",
+        "POST /api/d5/library/pinStatuteSection general",
         "GET /api/d1/matters general",
         "POST /api/d1/matters general",
         "GET /api/d1/documents general",
@@ -216,6 +228,7 @@ describe("router: request shape (before auth)", () => {
     const out = await send(router, { path: "/api/t/u/nope" })
     expect(out.status).toBe(404)
     expect(errorOf(out)).toBe("route_not_found")
+    expect(out.headers["cache-control"]).toBe("no-store")
   })
 
   it("known path, wrong method → 405 with Allow", async () => {

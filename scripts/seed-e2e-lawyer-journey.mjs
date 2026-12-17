@@ -47,7 +47,11 @@ await db.collection("firms").doc(firmId).set({
   mfaEnforcedRoles: [],
   clientPrefix: "SYN",
   matterPrefix: "MAT",
-  rateLimits: { general: 1000 },
+  // Emulator firm only. runConflictCheck is kind p1 (production default 10
+  // per user per UTC minute). The serial journey issues more than 10 of
+  // those in one window. general was already 1000; p1 uses the same
+  // existing per-firm override. Production defaults stay 60 and 10.
+  rateLimits: { general: 1000, p1: 1000 },
 })
 
 process.stdout.write(`export E2E_LAWYER_EMAIL='${email}'\n`)

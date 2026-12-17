@@ -44,7 +44,7 @@ if "indexes" in args and "composite" in args and "list" in args:
                 "queryScope": "COLLECTION",
                 "state": "READY",
             }
-            for i in range(64)
+            for i in range(67)
         ],
         sys.stdout,
     )
