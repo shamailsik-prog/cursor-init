@@ -54,3 +54,52 @@ export function assembleContract(
   }
   return parts.join("\n").trim() + "\n"
 }
+
+/** Append labelled schedules after the clause body. Used by L12.1 and by Module 25 rebuilds. */
+export function appendScheduleBlock(
+  text: string,
+  schedules: readonly { heading: string; body: string }[]
+): string {
+  if (schedules.length === 0) return text
+  const parts = [text.trim(), "", "SCHEDULES", ""]
+  schedules.forEach((schedule, index) => {
+    parts.push(`Schedule ${index + 1}. ${schedule.heading}`)
+    parts.push("Source: labelled synthetic seed (style only).")
+    parts.push(schedule.body.trim())
+    parts.push("")
+  })
+  return parts.join("\n").trim() + "\n"
+}
+
+const BRIEF_GAP_PREFIX = "[[GAP: "
+
+function filledBriefValue(value: string | undefined): boolean {
+  return Boolean(value) && !value!.startsWith(BRIEF_GAP_PREFIX)
+}
+
+/**
+ * Echo brief facts that Module 25 seeds do not interpolate. Safe on every
+ * rebuild path (insertClause, applyTemplate, schedule save): empty or gap
+ * values add nothing.
+ */
+export function appendBriefRecord(text: string, variables: Record<string, string>): string {
+  const parts = [text.trim()]
+  if (filledBriefValue(variables.keyTerms)) {
+    parts.push("", "KEY COMMERCIAL TERMS (from the brief)", "Source: the matter brief. Not a sourced clause.", variables.keyTerms)
+  }
+  if (filledBriefValue(variables.governingLaw)) {
+    parts.push(
+      "",
+      "GOVERNING LAW RECORDED ON THE BRIEF",
+      `${variables.governingLaw}. Whether this displaces the governing-law clause above is for counsel. [REQUIRES VERIFICATION]`
+    )
+  }
+  if (filledBriefValue(variables.disputeForum)) {
+    parts.push(
+      "",
+      "DISPUTE FORUM RECORDED ON THE BRIEF",
+      `${variables.disputeForum}. Distinct from any arbitration seat. [REQUIRES VERIFICATION]`
+    )
+  }
+  return parts.join("\n").trim() + "\n"
+}

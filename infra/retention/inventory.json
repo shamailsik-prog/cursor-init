@@ -113,6 +113,7 @@
     }
   },
   "stores": [
+    {"id": "firestore:agreement_briefs", "kind": "firestore", "name": "agreement_briefs", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:ai_budget_alerts", "kind": "firestore", "name": "ai_budget_alerts", "profile": "firm_governance", "key": {"kind": "none"}},
     {"id": "firestore:ai_config", "kind": "firestore", "name": "ai_config", "profile": "firm_governance", "key": {"kind": "none"}},
     {"id": "firestore:ai_reservations", "kind": "firestore", "name": "ai_reservations", "profile": "ai_record", "key": {"kind": "field", "field": "matterId"}, "anonymise": {"matterId": null}, "ageField": {"field": "createdAt", "type": "timestamp"}},
