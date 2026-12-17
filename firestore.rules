@@ -1082,6 +1082,81 @@ service cloud.firestore {
     // Module 21: a citation pin is identity and a label, written only by the API.
     // Privileged and restricted rows are readable by a cleared partner, associate or clerk.
     // A matter pin also needs membership, a live matter, and clearance for the matter's label.
+    // Module 18: research sessions, notes and subscriptions are server-written; reads obey clearance and matter scope.
+    function researchMatterGate(matterId) {
+      return isMember(matterId)
+        && notDeleted(matterId)
+        && matterOwned(matterId)
+        && cleared(matterLabel(matterId));
+    }
+    function researchNoteMatterMember() {
+      let mids = resource.data.get('matterIds', []);
+      return mids is list && mids.size() > 0
+        && (
+          (mids.size() > 0 && researchMatterGate(mids[0]))
+          || (mids.size() > 1 && researchMatterGate(mids[1]))
+          || (mids.size() > 2 && researchMatterGate(mids[2]))
+        );
+    }
+    function researchNoteReadable() {
+      let mids = resource.data.get('matterIds', []);
+      return role() == 'partner'
+        || (mids is list && mids.size() == 0 && resource.data.createdBy == request.auth.uid)
+        || researchNoteMatterMember();
+    }
+    function researchNoteDocReadable(note) {
+      return note != null
+        && signedIn()
+        && tok().firmId == note.firmId
+        && cleared(note.get('classification', 'confidential'))
+        && (
+          role() == 'partner'
+          || (
+            note.get('matterIds', []) is list
+            && note.get('matterIds', []).size() == 0
+            && note.createdBy == request.auth.uid
+          )
+          || (
+            note.get('matterIds', []) is list
+            && note.get('matterIds', []).size() > 0
+            && (
+              (note.get('matterIds', []).size() > 0 && researchMatterGate(note.get('matterIds', [])[0]))
+              || (note.get('matterIds', []).size() > 1 && researchMatterGate(note.get('matterIds', [])[1]))
+              || (note.get('matterIds', []).size() > 2 && researchMatterGate(note.get('matterIds', [])[2]))
+            )
+          )
+        );
+    }
+    match /research_sessions/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+        && (
+          (resource.data.matterId == null && resource.data.createdBy == request.auth.uid)
+          || (
+            resource.data.matterId != null
+            && researchMatterGate(resource.data.matterId)
+          )
+        );
+      allow create, update, delete: if false;
+    }
+    match /research_notes/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+        && researchNoteReadable();
+      allow create, update, delete: if false;
+    }
+    match /research_note_versions/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+        && exists(/databases/$(database)/documents/research_notes/$(resource.data.noteId))
+        && researchNoteDocReadable(get(/databases/$(database)/documents/research_notes/$(resource.data.noteId)).data);
+      allow create, update, delete: if false;
+    }
+    match /research_subscriptions/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate'] && cleared(resource.data.classification)
+        && (
+          (resource.data.matterId == null && resource.data.createdBy == request.auth.uid)
+          || (resource.data.matterId != null && researchMatterGate(resource.data.matterId))
+        );
+      allow create, update, delete: if false;
+    }
     match /citation_pins/{id} {
       allow get, list: if sameFirm()
         && role() in ['partner', 'associate', 'clerk']
