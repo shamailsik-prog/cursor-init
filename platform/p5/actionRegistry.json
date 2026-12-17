@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 311,
-  "uniqueLiveActionCount": 54,
-  "literalCount": 292,
+  "inventoryCount": 326,
+  "uniqueLiveActionCount": 61,
+  "literalCount": 307,
   "parameterCount": 19,
   "genericActions": [
     "research",
@@ -42,6 +42,13 @@
     "conflict.resolve_review",
     "conflict.run",
     "conflict.waive",
+    "court.appearance.read",
+    "court.appearance.write",
+    "court.attendance.correct",
+    "court.attendance.read",
+    "court.attendance.write",
+    "court.geofence.manage",
+    "court.geofence.read",
     "doctype.read",
     "draft",
     "draft.approve",
@@ -3036,6 +3043,171 @@
       "note": null
     },
     {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 151,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.attendance.write",
+      "actions": [
+        "court.attendance.write"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 155,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.attendance.write",
+      "actions": [
+        "court.attendance.write"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 193,
+      "via": "decide",
+      "binding": "literal",
+      "action": "court.appearance.read",
+      "actions": [
+        "court.appearance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 552,
+      "via": "decide",
+      "binding": "literal",
+      "action": "court.appearance.read",
+      "actions": [
+        "court.appearance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 617,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.geofence.manage",
+      "actions": [
+        "court.geofence.manage"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 658,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.geofence.read",
+      "actions": [
+        "court.geofence.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 685,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.write",
+      "actions": [
+        "court.appearance.write"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 742,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.write",
+      "actions": [
+        "court.appearance.write"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 776,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.write",
+      "actions": [
+        "court.appearance.write"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 856,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.read",
+      "actions": [
+        "court.appearance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 873,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.read",
+      "actions": [
+        "court.appearance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 1255,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.attendance.correct",
+      "actions": [
+        "court.attendance.correct"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 1256,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.attendance.correct",
+      "actions": [
+        "court.attendance.correct"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 1322,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.attendance.read",
+      "actions": [
+        "court.attendance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/courtPresence/ops.ts",
+      "line": 1369,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.attendance.read",
+      "actions": [
+        "court.attendance.read"
+      ],
+      "note": null
+    },
+    {
       "file": "functions/src/http/f02NextAuthority.ts",
       "line": 64,
       "via": "checkPermission",
@@ -3240,7 +3412,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 93,
+      "line": 94,
       "via": "checkPermission",
       "binding": "parameter",
       "action": null,
@@ -3249,7 +3421,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 134,
+      "line": 135,
       "via": "decide",
       "binding": "parameter",
       "action": null,
@@ -3258,7 +3430,7 @@
     },
     {
       "file": "functions/src/retention/ops.ts",
-      "line": 165,
+      "line": 188,
       "via": "requirePermission",
       "binding": "literal",
       "action": "retention.request_deletion",
@@ -3269,7 +3441,7 @@
     },
     {
       "file": "functions/src/retention/ops.ts",
-      "line": 237,
+      "line": 269,
       "via": "requirePermission",
       "binding": "literal",
       "action": "retention.approve_deletion",
@@ -3280,7 +3452,7 @@
     },
     {
       "file": "functions/src/retention/ops.ts",
-      "line": 346,
+      "line": 393,
       "via": "requirePermission",
       "binding": "literal",
       "action": "retention.read",
@@ -3291,7 +3463,7 @@
     },
     {
       "file": "functions/src/retention/ops.ts",
-      "line": 408,
+      "line": 456,
       "via": "requirePermission",
       "binding": "literal",
       "action": "retention.hold.place",
@@ -3302,7 +3474,7 @@
     },
     {
       "file": "functions/src/retention/ops.ts",
-      "line": 437,
+      "line": 485,
       "via": "requirePermission",
       "binding": "literal",
       "action": "retention.hold.release",

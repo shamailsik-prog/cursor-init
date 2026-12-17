@@ -3,6 +3,7 @@ import {
   decide,
   type AiAction,
   type AlertAction,
+  type CourtAction,
   type D1Action,
   type DocTypeAction,
   type LibraryAction,
@@ -10,8 +11,7 @@ import {
   type FirmAdminAction,
   type JobAction,
   type PermissionDecision,
-  type RetentionAction,
-  type TemplateAction,
+  type RetentionAction, type TemplateAction,
 } from "@/platform/p5/permissionDecision"
 import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
@@ -58,7 +58,7 @@ export async function checkPermission(
       target: matterId !== undefined ? `matters/${matterId}` : `firms/${caller.firmId}`,
       classification: evaluation.classification,
       decision: evaluation.allow ? "allow" : "deny",
-      reason: evaluation.reason,
+      reason: action.startsWith("court.") ? evaluation.reason.replaceAll("-", "_") : evaluation.reason,
     })
   } catch {
     return { allow: false, reason: "audit_unavailable" }
@@ -87,7 +87,8 @@ export async function requirePermission(
     | LibraryAction
     | TemplateAction
     | RetentionAction
-    | AlertAction,
+    | AlertAction
+    | CourtAction,
   matterId?: string
 ): Promise<void> {
   const decision = await checkPermission(caller, action, matterId)

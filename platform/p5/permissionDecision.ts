@@ -17,6 +17,9 @@
  *     matter -> cross-firm / not-member / clearance; then the role table -> role-not-permitted
  *   - an alert action (ALERT_ACTIONS, audit F43): client or own_matters -> client-denied; then the
  *     role table (partner only) -> role-not-permitted
+ *   - a court-presence action (COURT_ACTIONS, module 41 / L2.1): client or own_matters -> client-denied;
+ *     court.appearance.write always names a matter (cross-firm / not-member / clearance);
+ *     court.appearance.read and court.attendance.write do so when a matter is named; then the role table
  *   - an AI action (AI_ACTIONS): client or own_matters -> client-denied; ai.call is matter-level
  *     (must name a matter: cross-firm / not-member / clearance); then the role table -> role-not-permitted
  *   - a D4 drafting action (DRAFT_ACTIONS: draft.create ... draft.approve) or doctype.read: client or
@@ -211,6 +214,46 @@ const ALERT_ROLES: Record<AlertAction, readonly string[]> = {
 }
 
 /**
+ * Court presence (module 41) and the time-log (L2.1). Firm staff, never a client.
+ * `court.appearance.write` is matter-level. `court.appearance.read` and `court.attendance.write`
+ * are matter-level when a matter is named and firm-level otherwise (the diary and a court visit
+ * that is not tied to a matter). A correction is partner-only, and matter-level when the log
+ * names a matter: membership and clearance, the same wall as a check-in. Geofence configuration
+ * is partner-only.
+ */
+export const COURT_ACTIONS = [
+  "court.appearance.write",
+  "court.appearance.read",
+  "court.attendance.write",
+  "court.attendance.read",
+  "court.attendance.correct",
+  "court.geofence.read",
+  "court.geofence.manage",
+] as const
+export type CourtAction = (typeof COURT_ACTIONS)[number]
+const COURT_ACTION_SET: ReadonlySet<string> = new Set(COURT_ACTIONS)
+
+export function isCourtAction(action: string): action is CourtAction {
+  return COURT_ACTION_SET.has(action)
+}
+
+const COURT_ROLES: Record<CourtAction, readonly string[]> = {
+  "court.appearance.write": ["partner", "associate", "clerk"],
+  "court.appearance.read": ["partner", "associate", "clerk", "intern"],
+  "court.attendance.write": ["partner", "associate", "clerk", "intern"],
+  "court.attendance.read": ["partner", "associate", "clerk", "intern"],
+  "court.attendance.correct": ["partner"],
+  "court.geofence.read": ["partner", "associate", "clerk", "intern"],
+  "court.geofence.manage": ["partner"],
+}
+const COURT_MATTER_ALWAYS: ReadonlySet<string> = new Set(["court.appearance.write"])
+const COURT_MATTER_WHEN_NAMED: ReadonlySet<string> = new Set([
+  "court.appearance.read",
+  "court.attendance.write",
+  "court.attendance.correct",
+])
+
+/**
  * P1 AI gateway (Phase 3d, P3-70, P3-71, P3-66): make a committee-brain call on a matter (`ai.call`:
  * partner, associate, clerk; matter-level, so it must name a matter the caller is a cleared member of),
  * read the firm's AI usage (`ai.usage.read`), set its budget (`ai.budget.set`) and set its kill switch
@@ -342,6 +385,7 @@ function isRegisteredAction(action: string): boolean {
     isD1Action(action) ||
     isJobAction(action) ||
     isAlertAction(action) ||
+    isCourtAction(action) ||
     isAiAction(action) ||
     isDraftAction(action) ||
     isDocTypeAction(action) ||
@@ -417,6 +461,15 @@ export function decide(
   if (isAlertAction(action)) {
     if (caller.role === "client" || extra?.scope === "own_matters") return deny("client-denied")
     return ALERT_ROLES[action].includes(caller.role) ? allow("ok") : deny("role-not-permitted")
+  }
+
+  if (isCourtAction(action)) {
+    if (caller.role === "client" || extra?.scope === "own_matters") return deny("client-denied")
+    if (COURT_MATTER_ALWAYS.has(action) || (COURT_MATTER_WHEN_NAMED.has(action) && matter !== undefined)) {
+      const refused = matterGate(caller, matter, isMember)
+      if (refused) return refused
+    }
+    return COURT_ROLES[action].includes(caller.role) ? allow("ok") : deny("role-not-permitted")
   }
 
   if (isAiAction(action)) {
