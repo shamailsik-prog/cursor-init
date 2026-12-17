@@ -28,6 +28,13 @@ import {
   revokeShareOp,
   shareDocumentOp,
 } from "../d3/vault/viewer"
+import {
+  getOcrStatusOp,
+  getOcrTextOp,
+  listLowConfidenceOcrOp,
+  reprocessOcrOp,
+  reviewOcrOp,
+} from "../d3/ocr/ops"
 import { maxUploadRequestBytes } from "@/platform/http/validation"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
@@ -123,6 +130,8 @@ const PLATFORM_RETENTION = "/api/platform/retention"
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
+/** Module 8 Auto-OCR. Outside /api/d1 so the pinned d1 route count stays put. */
+const D3_OCR = "/api/d3/ocr"
 /** Module 22 Statutes Viewer (D5-2). Outside /api/d1 so the pinned d1 route count stays put. */
 const D5_LIBRARY = "/api/d5/library"
 
@@ -191,6 +200,11 @@ export const ROUTES: readonly Route[] = [
   post(`${D3_VAULT}/setDocumentLabels`, setDocumentLabelsOp),
   post(`${D3_VAULT}/shareDocument`, shareDocumentOp),
   post(`${D3_VAULT}/revokeShare`, revokeShareOp),
+  get(`${D3_OCR}/getOcrText`, getOcrTextOp),
+  get(`${D3_OCR}/getOcrStatus`, getOcrStatusOp),
+  get(`${D3_OCR}/listLowConfidenceOcr`, listLowConfidenceOcrOp),
+  post(`${D3_OCR}/reprocessOcr`, reprocessOcrOp, { redactReplay: true }),
+  post(`${D3_OCR}/reviewOcr`, reviewOcrOp, { redactReplay: true }),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),

@@ -22,6 +22,7 @@ import * as matterOps from "../src/d1/matter/ops"
 import * as matterMembers from "../src/d1/matter/members"
 import * as vaultExport from "../src/d3/vault/generateExport"
 import * as vaultViewer from "../src/d3/vault/viewer"
+import * as ocrOps from "../src/d3/ocr/ops"
 import * as entityRead from "../src/d1/entity/read"
 import * as entityOps from "../src/d1/entity/ops"
 import * as entityUnmerge from "../src/d1/entity/unmerge"
@@ -143,6 +144,11 @@ const PROBES: Record<string, Probe> = {
   setDocumentLabels: { data: (a) => ({ documentId: a.matterId, labels: ["Exhibit"] }), target: true },
   shareDocument: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
   revokeShare: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
+  getOcrText: { data: (a) => ({ documentId: a.matterId }), target: true },
+  getOcrStatus: { data: (a) => ({ documentId: a.matterId }), target: true },
+  listLowConfidenceOcr: { data: (a) => ({ matterId: a.matterId }), target: true },
+  reprocessOcr: { data: (a) => ({ documentId: a.matterId }), target: true },
+  reviewOcr: { data: (a) => ({ documentId: a.matterId }), target: true },
   listReviewQueue: { data: () => ({}), target: false },
   getEntity: { data: (a) => ({ entityId: a.entityId }), target: true },
   listAliases: { data: (a) => ({ entityId: a.entityId }), target: true },
@@ -269,7 +275,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, citationOps, contractOps, templateOps, courtPresenceOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, ocrOps, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, citationOps, contractOps, templateOps, courtPresenceOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined

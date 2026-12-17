@@ -5,6 +5,7 @@ import { useParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { getFunction, getNext, postFunction, readCode, type LawyerCall } from "@/app/practice/calls"
 import { MatterNav } from "@/app/practice/matter-nav"
+import { OcrPanel } from "@/app/practice/ocr-panel"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 type VaultItem = {
@@ -367,6 +368,7 @@ export default function VaultPage() {
       </p>
       {!ready ? <p className="text-sm">Checking Firebase session…</p> : null}
       {ready && !signedIn ? <p className="text-sm">Sign in required.</p> : null}
+      {signedIn ? <OcrPanel auth={auth} matterId={matterId} documentId={record?.documentId} /> : null}
       <ul className="flex flex-col gap-2" data-testid="vault-list">
         {items.map((item) => (
           <li key={item.documentId}>
