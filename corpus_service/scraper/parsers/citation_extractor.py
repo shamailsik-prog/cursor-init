@@ -297,6 +297,93 @@ def _dedupe_citations(citations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 # Core Functions
 # ============================================================================
 
+def _pcrlj_token_end(text: str, start: int) -> Optional[int]:
+    """End index when ``text`` at ``start`` is PCrLJ, with spaces or a single dot between letters.
+
+    One forward scan. The letters are required in order, so the match does not
+    split a run of spaces across overlapping quantifiers.
+    """
+    i = start
+    n = len(text)
+    expect = "PCRLJ"
+    for index, letter in enumerate(expect):
+        if index:
+            while i < n and text[i] in " \t":
+                i += 1
+            if i < n and text[i] == ".":
+                i += 1
+                while i < n and text[i] in " \t":
+                    i += 1
+        if i >= n or text[i].upper() != letter:
+            return None
+        i += 1
+    if i < n and text[i] == ".":
+        i += 1
+    return i
+
+
+def _parse_pcrlj(text: str) -> Optional[Tuple[str, Optional[str], str]]:
+    """Year, optional parenthetical court, and page of one PCrLJ citation. Linear in the text."""
+    n = len(text)
+    i = 0
+    while i + 4 <= n:
+        year = text[i : i + 4]
+        year_ok = year.isdigit() and year[:2] in ("19", "20") and (i == 0 or not text[i - 1].isalnum())
+        if year_ok:
+            j = i + 4
+            while j < n and text[j].isspace():
+                j += 1
+            end = _pcrlj_token_end(text, j)
+            if end is not None:
+                k = end
+                while k < n and text[k].isspace():
+                    k += 1
+                court: Optional[str] = None
+                if k < n and text[k] == "(":
+                    close = text.find(")", k + 1)
+                    if close != -1:
+                        court = text[k + 1 : close].strip() or None
+                        k = close + 1
+                        while k < n and text[k].isspace():
+                            k += 1
+                if k < n and text[k].isdigit():
+                    page_end = k
+                    while page_end < n and text[page_end].isdigit():
+                        page_end += 1
+                    if page_end < n and text[page_end].isalpha() and (page_end + 1 == n or not text[page_end + 1].isalnum()):
+                        page_end += 1
+                    if page_end == n or not text[page_end].isalnum():
+                        return year, court, text[k:page_end]
+        i += 1
+    return None
+
+
+def _rewrite_parens(text: str) -> str:
+    """Replace each ``(inside)`` using the court canonical. One scan, no nested quantifiers."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] != "(":
+            out.append(text[i])
+            i += 1
+            continue
+        close = text.find(")", i + 1)
+        if close == -1:
+            out.append(text[i])
+            i += 1
+            continue
+        inside = text[i + 1 : close].strip()
+        if not inside:
+            out.append(text[i : close + 1])
+            i = close + 1
+            continue
+        canon = _canonical_court(inside) or inside
+        out.append(f"({canon})")
+        i = close + 1
+    return "".join(out)
+
+
 def normalise_citation(raw: str) -> str:
     """
     Normalise a raw Pakistani legal citation string.
@@ -333,20 +420,16 @@ def normalise_citation(raw: str) -> str:
             court_out = court_canonical
         return f"PLD {year} {court_out} {page}"
 
-    upper_s = s.upper()
-    if re.search(r"P\s*CR\.?\s*L\.?\s*J", upper_s, re.IGNORECASE):
-        m = CITATION_PATTERNS["PCrLJ"].search(s)
-        if m:
-            year = m.group("year")
-            page = _clean_page(m.group("page"))
-            court = m.group("court")
-            if court:
-                court_norm = _canonical_court(court)
-                return f"{year} PCrLJ ({court_norm}) {page}"
-            return f"{year} PCrLJ {page}"
-        s = re.sub(r"P\s*Cr\.?\s*L\.?\s*J\.?", "PCrLJ", s, flags=re.IGNORECASE)
+    parsed = _parse_pcrlj(s)
+    if parsed is not None:
+        year, court, page = parsed
+        page = _clean_page(page)
+        if court:
+            court_norm = _canonical_court(court)
+            return f"{year} PCrLJ ({court_norm}) {page}"
+        return f"{year} PCrLJ {page}"
 
-    if re.search(r"\bPTCLR\b|\bPCLD\b", upper_s):
+    if re.search(r"\bPTCLR\b|\bPCLD\b", s, re.IGNORECASE):
         s = re.sub(r"\bPTCLR\b|\bPCLD\b", "PTCL", s, flags=re.IGNORECASE)
     for rep in ["SCMR", "CLC", "YLR", "MLD", "PTD", "PTCL", "PLD"]:
         s = re.sub(rf"\b{rep}\b", rep, s, flags=re.IGNORECASE)
@@ -364,23 +447,7 @@ def normalise_citation(raw: str) -> str:
                 return f"{year} {rep_out} ({court_norm}) {page}"
             return f"{year} {rep_out} {page}"
 
-    # Check PCrLJ again after clean
-    m = CITATION_PATTERNS["PCrLJ"].search(s)
-    if m:
-        year = m.group("year")
-        page = _clean_page(m.group("page"))
-        court = m.groupdict().get("court")
-        if court:
-            court_norm = _canonical_court(court)
-            return f"{year} PCrLJ ({court_norm}) {page}"
-        return f"{year} PCrLJ {page}"
-
-    def _paren_court_repl(match):
-        inside = match.group(1)
-        canon = _canonical_court(inside) or inside
-        return f"({canon})"
-
-    s = re.sub(r"\(\s*([^)]+?)\s*\)", _paren_court_repl, s)
+    s = _rewrite_parens(s)
     s = re.sub(r"\s+", " ", s.strip())
     s = re.sub(r"\bpld\b", "PLD", s, flags=re.IGNORECASE)
     s = re.sub(r"\bscmr\b", "SCMR", s, flags=re.IGNORECASE)

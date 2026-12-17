@@ -36,6 +36,7 @@ import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
+import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
@@ -205,6 +206,13 @@ const PROBES: Record<string, Probe> = {
   getDeletionRequest: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },
   placeLegalHold: { data: (a) => ({ matterId: a.matterId, reasonCode: "litigation_anticipated" }), target: true },
   releaseLegalHold: { data: (a) => ({ matterId: a.matterId }), target: true },
+  // Module 21. Firm-B with X-Firm-Id of firm A is refused at session bind, before the corpus is read.
+  searchCitations: { data: () => ({ q: "2099 SCMR" }), target: false },
+  getCitation: { data: () => ({ citation: "2099 SCMR 1001" }), target: false },
+  getLandmarks: { data: () => ({}), target: false },
+  getTreatment: { data: () => ({ citation: "2099 SCMR 1001" }), target: false },
+  listCitationPins: { data: () => ({}), target: false },
+  pinCitation: { data: () => ({ citation: "2099 SCMR 1001" }), target: false },
   // Module 41. Firm-bound reads take no firm-A id. Writes that name a matter or a missing firm-A id are the cross-firm target.
   upsertCourtGeofence: { data: () => ({ courtKey: "city-courts", name: "City Courts", lat: 24.86, lng: 67.01, radiusMeters: 200 }), target: false },
   listCourtGeofences: { data: () => ({}), target: false },
@@ -267,7 +275,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, contractOps, contractReviewOps, templateOps, courtPresenceOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, citationOps, contractOps, contractReviewOps, templateOps, courtPresenceOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined
