@@ -129,19 +129,20 @@ export const bookmarkAuthorityOp: FirmOperation<{ bookmarkId: string }> = {
     audit.classification = higherClassification(resolved.classification, "internal")
     const bookmarkId = randomUUID()
     const now = Timestamp.now()
-    await adminDb()
-      .collection("library_bookmarks")
-      .doc(bookmarkId)
-      .create({
+    const classification = higherClassification(resolved.classification, "internal")
+    await adminDb().runTransaction(async (tx) => {
+      tx.create(adminDb().collection("library_bookmarks").doc(bookmarkId), {
         firmId: caller.firmId,
         userId: caller.uid,
         authorityKind: body.authorityKind,
         authorityId: body.authorityId,
         note: body.note ?? null,
         createdAt: now,
-        classification: higherClassification(resolved.classification, "internal"),
+        classification,
       })
-    await audit.allow()
+      await audit.stage(tx, "allow", "ok")
+    })
+    audit.committed()
     return { bookmarkId }
   },
 }
