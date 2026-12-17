@@ -26,7 +26,7 @@ import { CLASSIFICATION_RANKS } from "@/platform/p1/types"
 
 describe("audit F16: the system-policy registry (ruling 1)", () => {
   it("holds exactly the committeeBrain purposes, frozen, each with its own id and a version", () => {
-    expect([...SYSTEM_POLICY_IDS].sort()).toEqual(["committee-brain", "ops-audit", "research", "summarise", "translate"])
+    expect([...SYSTEM_POLICY_IDS].sort()).toEqual(["committee-brain", "ghost-writer", "ops-audit", "research", "summarise", "translate"])
     expect(Object.isFrozen(SYSTEM_POLICIES)).toBe(true)
     for (const id of SYSTEM_POLICY_IDS) {
       const policy = SYSTEM_POLICIES[id]

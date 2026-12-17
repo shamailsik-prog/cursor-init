@@ -88,10 +88,15 @@ describe("F34 R3: the pinned template", () => {
   it("names every registry policy at the current version and at f16.1, with its pinned hash", () => {
     for (const id of SYSTEM_POLICY_IDS) {
       for (const version of [SYSTEM_POLICY_VERSION, "f16.1"]) {
+        const text = systemPolicyText(id, version)
+        if (text === null) {
+          expect(promptTemplateOf({ policyId: id, version }), `${id}@${version}`).toBeNull()
+          continue
+        }
         expect(promptTemplateOf({ policyId: id, version }), `${id}@${version}`).toEqual({
           templateId: id,
           templateVersion: version,
-          templateSha256: sha256(systemPolicyText(id, version)!),
+          templateSha256: sha256(text),
           agentInstructionsSha256: null,
         })
       }

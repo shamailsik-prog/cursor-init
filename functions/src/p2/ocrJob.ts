@@ -364,6 +364,19 @@ async function run(ctx: JobContext<OcrPayload>): Promise<JobResult> {
       const patch: Record<string, unknown> = {}
       if (isKnownClassification(stored) && rankOf(stored) < rankOf(published)) patch.classification = published
       if (existing.get("truncated") !== true && truncated) patch.truncated = true
+      // High-fidelity reprocess refreshes extracted text. Classification still only rises.
+      if (legacy.exists && legacy.get("ocrFidelity") === "high") {
+        patch.text = text
+        patch.confidence = admitted.confidence
+        patch.lowConfidence = admitted.lowConfidence === true
+        patch.provider = admitted.provider
+        patch.legacyJobId = ctx.payload.legacyJobId
+        patch.jobId = ctx.job.id
+        patch.reviewed = false
+        patch.reviewedAt = null
+        patch.reviewedBy = null
+        if (truncated) patch.truncated = true
+      }
       if (Object.keys(patch).length > 0) tx.update(textRef, { ...patch, updatedAt: at })
     }
     stageAudit(

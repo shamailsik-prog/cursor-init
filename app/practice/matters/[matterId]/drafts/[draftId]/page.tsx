@@ -9,6 +9,7 @@ import { ApiOutcome } from "@/app/practice/api-outcome"
 import { getFunction, postFunction, type LawyerCall } from "@/app/practice/calls"
 import { judgeStep, savedDraftIdOf } from "@/app/practice/outcome"
 import { MatterNav } from "@/app/practice/matter-nav"
+import { GenerateDraftForm } from "@/app/practice/generate-draft-form"
 import { useLawyerAuth } from "@/app/practice/use-lawyer-auth"
 
 type DraftRead = { title?: string; body?: string; version?: number; draftId?: string }
@@ -94,6 +95,18 @@ function DraftEditorScreen() {
       {call ? (
         <ApiOutcome step="saveDraftVersion" status={call.status} body={call.body} identifier={savedDraftIdOf(call.body)} />
       ) : null}
+      <GenerateDraftForm
+        auth={auth}
+        matterId={matterId}
+        signedIn={signedIn}
+        draftId={draftId}
+        baseVersion={baseVersion}
+        onGenerated={(generated) => {
+          setTitle(generated.title)
+          setBody(generated.body)
+          setBaseVersion(generated.version)
+        }}
+      />
       <Link href={`/practice/matters/${matterId}/drafts/${draftId}/gate`}>Citation gate</Link>
     </main>
   )

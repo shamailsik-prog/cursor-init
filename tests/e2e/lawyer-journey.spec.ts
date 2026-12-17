@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { deflateRawSync } from "node:zlib"
 import { expect, test, type Page } from "@playwright/test"
 
 /**
@@ -362,6 +363,60 @@ test("lawyer journey: contract maker assembles and exports a contract", async ({
   expect(Buffer.from(exportedJson.bytesBase64!, "base64").subarray(0, 2).toString()).toBe("PK")
 })
 
+test("lawyer journey: contract review flags risk and exports a memorandum", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  const listed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/listContractReviews") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
+  )
+  await page.goto(`/practice/matters/${matterId}/contract-reviews`)
+  await listed
+  await expect(page.getByRole("heading", { name: "Contract Review" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Maker" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Corporate agreements" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Review" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Vault" })).toBeVisible()
+  await page.getByLabel("Title").fill("Other side NDA")
+  await page.getByLabel("Instrument text").fill(
+    "1. Indemnity\nThe Consultant shall indemnify the Company against all losses without limit.\n2. Term\nThis Agreement shall automatically renew for successive one-year terms.\n3. Governing law\nThis Agreement is governed by the laws of England and Wales. The courts of Karachi shall have exclusive jurisdiction."
+  )
+  const created = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/reviewContract") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Review contract" }).click()
+  const createRes = await created
+  expect(createRes.status()).toBe(200)
+  const json = (await createRes.json()) as { reviewId?: string; memorandumBody?: string; flags?: Array<{ kind?: string }> }
+  expect(json.reviewId).toBeTruthy()
+  expect(json.memorandumBody).toContain("CONTRACT REVIEW MEMORANDUM")
+  expect(json.memorandumBody).toContain("[REQUIRES VERIFICATION]")
+  expect((json.flags ?? []).some((flag) => flag.kind === "one_sided_indemnity")).toBe(true)
+  await expect(page.getByTestId("review-id")).toHaveText(json.reviewId!)
+  await expect(page.getByTestId("outcome-reviewContract")).toHaveAttribute("data-outcome", "recorded")
+  await expect(page.getByRole("button", { name: "Open review" })).toBeVisible()
+  const reopened = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/getContractReview") && res.request().method() === "GET"
+  )
+  await page.getByRole("button", { name: "Open review" }).click()
+  const reopenRes = await reopened
+  expect(reopenRes.status()).toBe(200)
+  const reopenedJson = (await reopenRes.json()) as { reviewId?: string; memorandumBody?: string }
+  expect(reopenedJson.reviewId).toBe(json.reviewId)
+  expect(reopenedJson.memorandumBody).toContain("CONTRACT REVIEW MEMORANDUM")
+  const exported = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/exportRiskReport") && res.request().method() === "GET"
+  )
+  await page.getByRole("button", { name: "Export memorandum DOCX" }).click()
+  const exportRes = await exported
+  expect(exportRes.status()).toBe(200)
+  const exportedJson = (await exportRes.json()) as { bytesBase64?: string; filename?: string }
+  expect(exportedJson.filename).toMatch(/\.docx$/)
+  expect(exportedJson.bytesBase64).toBeTruthy()
+  expect(Buffer.from(exportedJson.bytesBase64!, "base64").subarray(0, 2).toString()).toBe("PK")
+})
+
 test("lawyer journey: corporate agreements assemble a brief with gaps and export", async ({ page }) => {
   const token = await idToken()
   const matterId = await seedOpenedMatter(token)
@@ -375,6 +430,8 @@ test("lawyer journey: corporate agreements assemble a brief with gaps and export
   await expect(page.getByRole("heading", { name: "Corporate agreements" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Contract Maker" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Corporate agreements" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Review" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Vault" })).toBeVisible()
   await page.getByLabel("Agreement type").selectOption("spa")
   await page.getByLabel("First party").fill("Alpha (Pvt) Ltd")
   await page.getByLabel("Governing city").fill("Karachi")
@@ -410,6 +467,150 @@ test("lawyer journey: corporate agreements assemble a brief with gaps and export
   expect(exportedJson.filename).toMatch(/\.docx$/)
   expect(exportedJson.bytesBase64).toBeTruthy()
   expect(Buffer.from(exportedJson.bytesBase64!, "base64").subarray(0, 2).toString()).toBe("PK")
+})
+
+function zipStore(files: Array<{ name: string; data: Buffer }>): Buffer {
+  const locals: Buffer[] = []
+  const centrals: Buffer[] = []
+  let offset = 0
+  for (const file of files) {
+    const name = Buffer.from(file.name, "utf8")
+    const compressed = deflateRawSync(file.data)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(8, 8)
+    local.writeUInt32LE(compressed.length, 18)
+    local.writeUInt32LE(file.data.length, 22)
+    local.writeUInt16LE(name.length, 26)
+    const localBytes = Buffer.concat([local, name, compressed])
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(8, 10)
+    central.writeUInt32LE(compressed.length, 20)
+    central.writeUInt32LE(file.data.length, 24)
+    central.writeUInt16LE(name.length, 28)
+    central.writeUInt32LE(offset, 42)
+    locals.push(localBytes)
+    centrals.push(Buffer.concat([central, name]))
+    offset += localBytes.length
+  }
+  const cd = Buffer.concat(centrals)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(files.length, 8)
+  eocd.writeUInt16LE(files.length, 10)
+  eocd.writeUInt32LE(cd.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...locals, cd, eocd])
+}
+
+function syntheticDocx(body: string): Buffer {
+  const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body
+    .split("\n")
+    .map((line) => `<w:p><w:r><w:t xml:space="preserve">${line.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</w:t></w:r></w:p>`)
+    .join("")}</w:body></w:document>`
+  return zipStore([{ name: "word/document.xml", data: Buffer.from(xml, "utf8") }])
+}
+
+test("lawyer journey: contract review file picker uploads a DOCX", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  const listed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/listContractReviews") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
+  )
+  await page.goto(`/practice/matters/${matterId}/contract-reviews`)
+  await listed
+  await page.getByLabel("Title").fill("Uploaded instrument")
+  await page.getByLabel("Source").selectOption("upload")
+  await page.getByLabel("Contract file").setInputFiles({
+    name: "other-side.docx",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    buffer: syntheticDocx(
+      "1. Indemnity\nThe Consultant shall indemnify the Company against all losses without limit.\n2. Term\nThis Agreement shall automatically renew for successive one-year terms."
+    ),
+  })
+  const created = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/reviewContract") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Review contract" }).click()
+  const createRes = await created
+  expect(createRes.status()).toBe(200)
+  const json = (await createRes.json()) as { reviewId?: string; flags?: Array<{ kind?: string }> }
+  expect(json.reviewId).toBeTruthy()
+  expect((json.flags ?? []).some((flag) => flag.kind === "one_sided_indemnity")).toBe(true)
+  await expect(page.getByTestId("review-id")).toHaveText(json.reviewId!)
+  await expect(page.getByTestId("outcome-reviewContract")).toHaveAttribute("data-outcome", "recorded")
+})
+
+test("lawyer journey: contract review compares two versions side by side", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  const listed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/listContractReviews") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
+  )
+  await page.goto(`/practice/matters/${matterId}/contract-reviews`)
+  await listed
+  const firstListed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/listContractReviews") && res.request().method() === "GET" && res.status() === 200
+  )
+  await page.getByLabel("Title").fill("Left instrument")
+  await page.getByLabel("Instrument text").fill(
+    "1. Indemnity\nThe Consultant shall indemnify the Company against all losses without limit.\n2. Term\nThis Agreement shall automatically renew for successive one-year terms.\n3. Non-compete\nThe Consultant shall not compete worldwide and in perpetuity."
+  )
+  const firstCreated = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/reviewContract") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Review contract" }).click()
+  const firstRes = await firstCreated
+  expect(firstRes.status()).toBe(200)
+  const first = (await firstRes.json()) as { reviewId?: string }
+  expect(first.reviewId).toBeTruthy()
+  await firstListed
+  const secondListed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/listContractReviews") && res.request().method() === "GET" && res.status() === 200
+  )
+  await page.getByLabel("Title").fill("Right instrument")
+  await page.getByLabel("Instrument text").fill(
+    "1. Indemnity\nEach Party shall indemnify the other against third-party claims.\n2. Term\nThis Agreement continues until 31 December 2027."
+  )
+  const secondCreated = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/reviewContract") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Review contract" }).click()
+  const secondRes = await secondCreated
+  expect(secondRes.status()).toBe(200)
+  const second = (await secondRes.json()) as { reviewId?: string }
+  expect(second.reviewId).toBeTruthy()
+  await secondListed
+  await page.getByLabel("Left review").selectOption(first.reviewId!)
+  await page.getByLabel("Right review").selectOption(second.reviewId!)
+  const compared = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/compareVersions") && res.request().method() === "GET"
+  )
+  await page.getByRole("button", { name: "Compare versions" }).click()
+  const compareRes = await compared
+  expect(compareRes.status()).toBe(200)
+  const diff = (await compareRes.json()) as {
+    flagChanges?: Array<{ kind?: string; change?: string }>
+    clauseMapChanges?: Array<{ clauseTypeId?: string | null; change?: string }>
+    sourceDiff?: unknown[]
+  }
+  expect((diff.sourceDiff ?? []).length).toBeGreaterThan(0)
+  expect((diff.flagChanges ?? []).some((row) => row.kind === "auto_renewal" && row.change === "removed")).toBe(true)
+  expect((diff.clauseMapChanges ?? []).some((row) => row.clauseTypeId === "non_compete" && row.change === "removed")).toBe(true)
+  await expect(page.getByTestId("review-compare")).toBeVisible()
+  await expect(page.getByTestId("compare-left")).toBeVisible()
+  await expect(page.getByTestId("compare-right")).toBeVisible()
+  await expect(page.getByTestId("compare-flag-changes")).toContainText("auto_renewal")
+  await expect(page.getByTestId("compare-clause-map-changes")).toContainText("non_compete")
+  await expect(page.getByTestId("outcome-compareVersions")).toHaveAttribute("data-outcome", "recorded")
 })
 
 test("lawyer journey: draft editor creates a functions draft", async ({ page }) => {
