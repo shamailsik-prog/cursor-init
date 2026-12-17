@@ -8,16 +8,18 @@ export function ApiOutcome({
   body,
   identifier,
   blocked = false,
+  missing = false,
 }: {
   step: string
   status: number
   body: unknown
   identifier: string | null
   blocked?: boolean
+  missing?: boolean
 }) {
-  const judged = judgeStep({ status, body, identifier, blocked })
+  const judged = judgeStep({ status, body, identifier, blocked, missing })
   const failed = judged.kind === "failure"
-  const held = judged.kind === "blocked"
+  const held = judged.kind === "blocked" || judged.kind === "missing"
   return (
     <section
       data-testid={`outcome-${step}`}

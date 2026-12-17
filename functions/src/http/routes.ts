@@ -57,6 +57,14 @@ import {
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import {
+  diffSectionVersionsOp,
+  getAmendmentsOp,
+  getSectionOp,
+  getStatuteOp,
+  pinStatuteSectionOp,
+  searchStatutesOp,
+} from "../d5/ops"
+import {
   assignAppearanceOp,
   checkInOp,
   checkOutOp,
@@ -107,6 +115,8 @@ const PLATFORM_RETENTION = "/api/platform/retention"
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
+/** Module 22 Statutes Viewer (D5-2). Outside /api/d1 so the pinned d1 route count stays put. */
+const D5_LIBRARY = "/api/d5/library"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
@@ -239,6 +249,12 @@ export const ROUTES: readonly Route[] = [
   post(`${D6_COURT_PRESENCE}/correctAttendance`, correctAttendanceOp),
   get(`${D6_COURT_PRESENCE}/getVisitReport`, getVisitReportOp),
   get(`${D6_COURT_PRESENCE}/getAttendanceReport`, getAttendanceReportOp),
+  get(`${D5_LIBRARY}/searchStatutes`, searchStatutesOp),
+  get(`${D5_LIBRARY}/getStatute`, getStatuteOp),
+  get(`${D5_LIBRARY}/getSection`, getSectionOp),
+  get(`${D5_LIBRARY}/getAmendments`, getAmendmentsOp),
+  get(`${D5_LIBRARY}/diffSectionVersions`, diffSectionVersionsOp),
+  post(`${D5_LIBRARY}/pinStatuteSection`, pinStatuteSectionOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]
