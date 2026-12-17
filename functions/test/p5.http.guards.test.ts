@@ -205,6 +205,18 @@ describe("rate-limit overrides and client IP", () => {
     expect(limitFor("p1", { rateLimits: { general: 5 } })).toBe(10)
   })
 
+  it("keeps production defaults at general 60 and p1 10 when the firm sets no p1 override", () => {
+    expect(DEFAULT_LIMITS).toEqual({ general: 60, p1: 10 })
+    expect(limitFor("general", undefined)).toBe(60)
+    expect(limitFor("p1", undefined)).toBe(10)
+    const generalOnly = { rateLimits: { general: 1000 } }
+    const e2eFirm = { rateLimits: { general: 1000, p1: 1000 } }
+    expect(limitFor("general", generalOnly)).toBe(1000)
+    expect(limitFor("p1", generalOnly)).toBe(10)
+    expect(limitFor("general", e2eFirm)).toBe(1000)
+    expect(limitFor("p1", e2eFirm)).toBe(1000)
+  })
+
   it("clientIp joins a repeated X-Forwarded-For header and falls back to req.ip, then unknown", () => {
     expect(clientIp({ headers: { "x-forwarded-for": ["6.6.6.6", "203.0.113.9"] }, ip: "10.0.0.1" })).toBe("203.0.113.9")
     expect(clientIp({ headers: { "x-forwarded-for": 5 } })).toBe("unknown")
