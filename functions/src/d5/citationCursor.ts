@@ -54,7 +54,7 @@ export function sealCitationCursor(input: { kind: CitationCursorKind; q: string;
 export function openCitationCursor(
   token: string,
   expected: { kind: CitationCursorKind; q: string; reporter: string }
-): string | null {
+): string {
   const refused = (): never => {
     throw new HttpError(400, "invalid_cursor")
   }
@@ -73,7 +73,7 @@ export function openCitationCursor(
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) refused()
   const row = parsed as Partial<Sealed>
   if (row.k !== expected.kind) refused()
-  if (row.q !== expected.q || row.r !== expected.reporter) return null
+  if (row.q !== expected.q || row.r !== expected.reporter) refused()
   const inner = typeof row.c === "string" ? row.c : ""
   if (inner.length === 0) refused()
   return inner

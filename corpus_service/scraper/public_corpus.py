@@ -75,10 +75,14 @@ from scraper.trust import PROMOTION_MIN_CONFIDENCE, REVIEW, TRUSTED
 # Longer court phrases come first. Karachi and Sindh are one court, as in the
 # TypeScript normaliser (services/d4-2/citations.ts). The key is uppercase.
 _MATCH_COURTS: Final = (
+    ("SUPREME COURT OF PAKISTAN SC", "SC"),
     ("SUPREME COURT OF PAKISTAN", "SC"),
+    ("SUPREME COURT", "SC"),
     ("FEDERAL SHARIAT COURT", "FSC"),
     ("AZAD JAMMU AND KASHMIR", "AJ&K"),
     ("AZAD JAMMU & KASHMIR", "AJ&K"),
+    ("AZAD J&K", "AJ&K"),
+    ("AZAD J & K", "AJ&K"),
     ("GILGIT-BALTISTAN", "GB"),
     ("GILGIT BALTISTAN", "GB"),
     ("BALOCHISTAN HIGH COURT", "QUETTA"),
@@ -89,6 +93,7 @@ _MATCH_COURTS: Final = (
     ("BALOCHISTAN", "QUETTA"),
     ("KARACHI", "SINDH"),
     ("ISLAMABAD", "ISLAMABAD"),
+    ("ISL", "ISLAMABAD"),
     ("PESHAWAR", "PESHAWAR"),
     ("LAHORE", "LAHORE"),
     ("QUETTA", "QUETTA"),

@@ -3,15 +3,26 @@ import { openCitationCursor, sealCitationCursor } from "../src/d5/citationCursor
 import { HttpError } from "../src/http/errors"
 
 describe("citation cursors", () => {
-  it("M12: a bad mac or kind is 400, and an edited query resets", () => {
+  it("M12: a bad mac, a wrong kind, or a different query or reporter is 400", () => {
     const token = sealCitationCursor({ kind: "search", q: "2099 SCMR", reporter: "SCMR", inner: "more" })
     const same = { kind: "search" as const, q: "2099 SCMR", reporter: "SCMR" }
     expect(openCitationCursor(token, same)).toBe("more")
-    expect(openCitationCursor(token, { kind: "search", q: "2099 YLR", reporter: "SCMR" })).toBeNull()
-    expect(openCitationCursor(token, { kind: "search", q: "2099 SCMR", reporter: "PLD" })).toBeNull()
-    expect(() => openCitationCursor(token, { kind: "landmarks", q: "2099 SCMR", reporter: "SCMR" })).toThrow(HttpError)
-    expect(() => openCitationCursor(`${token.slice(0, -1)}x`, same)).toThrow(HttpError)
-    expect(() => openCitationCursor("more", { kind: "search", q: "2099 SCMR", reporter: "" })).toThrow(HttpError)
+    const refused = (run: () => string) => {
+      try {
+        run()
+      } catch (err) {
+        expect(err).toBeInstanceOf(HttpError)
+        expect((err as HttpError).status).toBe(400)
+        expect((err as HttpError).code).toBe("invalid_cursor")
+        return
+      }
+      throw new Error("expected invalid_cursor")
+    }
+    refused(() => openCitationCursor(token, { kind: "search", q: "2099 YLR", reporter: "SCMR" }))
+    refused(() => openCitationCursor(token, { kind: "search", q: "2099 SCMR", reporter: "PLD" }))
+    refused(() => openCitationCursor(token, { kind: "landmarks", q: "2099 SCMR", reporter: "SCMR" }))
+    refused(() => openCitationCursor(`${token.slice(0, -1)}x`, same))
+    refused(() => openCitationCursor("more", { kind: "search", q: "2099 SCMR", reporter: "" }))
   })
 
   it("fails closed in production when the cursor key is unset", () => {

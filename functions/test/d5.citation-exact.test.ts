@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import { PublicCitationCorpus } from "../src/d5/citationCorpus"
 import type { CitationDetail, CitationHit } from "@/platform/library/citationView"
 import { HttpError } from "../src/http/errors"
-import { PublicCorpusRejected } from "../src/d5/publicCorpusHttp"
+import { PublicCorpusClient, PublicCorpusRejected } from "../src/d5/publicCorpusHttp"
 
 const EXACT = "2099 SCMR 5"
 const EXACT_ID = "33333333-3333-4333-8333-333333333333"
@@ -165,5 +165,28 @@ describe("exact citation lookup", () => {
     await expect(corpus.get({ citation: "2099 SCMR 5" })).rejects.toBeInstanceOf(HttpError)
     await expect(corpus.get({ citation: "2099 SCMR 5" })).rejects.toMatchObject({ status: 400, code: "invalid_citation" })
     await expect(corpus.get({ citation: `2099 SCMR ${"9".repeat(191)}` })).rejects.toMatchObject({ status: 400, code: "invalid_citation" })
+  })
+
+  it("M2: the public client puts the reporter on the search and landmark URLs", async () => {
+    const seen: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      seen.push(String(input))
+      return new Response(JSON.stringify({ items: [], next_cursor: null }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }) as typeof fetch
+    try {
+      const client = new PublicCorpusClient("http://127.0.0.1:9")
+      await client.search("2099", 1, null, "PLD")
+      await client.landmarks("2099", 1, null, "SCMR")
+      await client.search("2099", 1, null, null)
+    } finally {
+      globalThis.fetch = original
+    }
+    expect(seen[0]).toContain("reporter=PLD")
+    expect(seen[1]).toContain("reporter=SCMR")
+    expect(seen[2]).not.toContain("reporter=")
   })
 })

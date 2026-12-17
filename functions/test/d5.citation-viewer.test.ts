@@ -130,8 +130,8 @@ describe.skipIf(!EMULATORS)("citation viewer", () => {
       q: "2099 SCMR 1001",
       cursor: hiddenBody.nextCursor ?? "",
     })
-    expect(reused.status).toBe(200)
-    expect((reused.body as { items: { citation: string }[] }).items.map((row) => row.citation)).toEqual(["2099 SCMR 1001"])
+    expect(reused.status).toBe(400)
+    expect(reused.body).toEqual({ error: { code: "invalid_cursor" } })
     const nextPage = await call(associate.token, firmId, "GET", "/api/d5/library/searchCitations", {
       q: "2099 SCMR",
       cursor: hiddenBody.nextCursor ?? "",

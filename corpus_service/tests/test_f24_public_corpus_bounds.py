@@ -249,7 +249,17 @@ def test_exact_citation_sql_is_equality_and_assurance_has_no_text():
     assert pc.citation_match_key("2099 plc(cs) 45") == "2099 PLC(CS) 45"
     assert pc.citation_match_key("PLD 2099 Karachi 5") == pc.citation_match_key("PLD 2099 Sindh 5")
     assert pc.citation_match_key("pld 2099 kar. 5") == pc.citation_match_key("PLD 2099 Sindh 5")
+    assert pc.citation_match_key("PLD 2099 Isl. 5") == pc.citation_match_key("PLD 2099 Islamabad 5")
+    assert pc.citation_match_key("PLD 2099 Azad J&K 5") == pc.citation_match_key("PLD 2099 AJK 5")
+    assert pc.citation_match_key("PLD 2099 Azad J & K 5") == pc.citation_match_key("PLD 2099 AJ&K 5")
+    assert pc.citation_match_key("PLD 2099 Supreme Court 5") == pc.citation_match_key("PLD 2099 SC 5")
+    assert pc.citation_match_key("PLD 2099 Supreme Court of Pakistan 5") == pc.citation_match_key("PLD 2099 SC 5")
+    assert pc.citation_match_key("PLD 2099 Supreme Court of Pakistan SC 5") == pc.citation_match_key("PLD 2099 SC 5")
     assert pc.citation_match_key("2099 SCMR 5") != pc.citation_match_key("2099 SC 5")
+    folded_sql = compiled(pc.case_by_citation_stmt("2099 SCMR 5"))
+    assert r"\ySUPREME\ COURT\ OF\ PAKISTAN\ SC\y" in folded_sql
+    assert r"\yAZAD\ J\&K\y" in folded_sql
+    assert r"\yISL\y" in folded_sql
     sql = compiled(pc.case_by_citation_stmt(key))
     assert sql.lower().count("regexp_replace") >= 2
     assert "KARACHI" in sql and "SINDH" in sql
@@ -277,6 +287,16 @@ def test_exact_citation_sql_is_equality_and_assurance_has_no_text():
     trusted = pc.assurance_from_values(0.9, "trusted")
     assert trusted.text_caution == "none"
     assert pc.assurance_from_values(0.1, "review").text_caution == "low_confidence"
+    # M5: the floor is strict. 0.5 stays none; 0.49 is low_confidence.
+    assert pc.assurance_from_values(0.5, "trusted").text_caution == "none"
+    assert pc.assurance_from_values(0.49, "trusted").text_caution == "low_confidence"
+    # N8: an unknown trust at a passing score is low_confidence, not none.
+    unknown = pc.assurance_from_values(0.9, "not-a-listed-trust")
+    assert unknown.text_caution == "low_confidence" and unknown.source_trust == "unknown"
+    # N10: a boolean is not a confidence score.
+    assert pc.assurance_from_values(True, "trusted").text_caution == "low_confidence"
+    # N11: NaN is not a confidence score.
+    assert pc.assurance_from_values(float("nan"), "trusted").text_caution == "low_confidence"
 
 
 def test_detail_sql_reads_text_but_never_the_embedding():

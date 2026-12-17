@@ -138,6 +138,25 @@ describe("citation viewer clearance", () => {
     expect(missing?.treatment).toBe("UNVERIFIED")
   })
 
+  it("N8 N10 N11: unknown trust, a review source, and an unnamed trust are not a clean reading", () => {
+    const base = {
+      id: "11111111-1111-4111-8111-111111111111",
+      citation: "2099 SCMR 1001",
+      full_text: "Synthetic text.",
+      is_overruled: false,
+    }
+    const links = { cases_cited: [], statutes_cited: [], citing: [] }
+    const unknown = mapPublicDetail(base, links, { confidence_score: 0.9, source_trust: "unknown", text_caution: "none" })
+    expect(unknown?.textCaution).toBe("low_confidence")
+    expect(unknown?.treatment).toBe("UNVERIFIED")
+    const review = mapPublicDetail(base, links, { confidence_score: 0.9, source_trust: "review", text_caution: "none" })
+    expect(review?.textCaution).toBe("review")
+    expect(review?.treatment).toBe("UNVERIFIED")
+    const unnamed = mapPublicDetail(base, links, { confidence_score: 0.9, source_trust: "not-a-trust", text_caution: "none" })
+    expect(unnamed?.textCaution).toBe("low_confidence")
+    expect(unnamed?.sourceTrust).toBeNull()
+  })
+
   it("a links 404 is an error and citing_truncated is kept", () => {
     const row = {
       id: "11111111-1111-4111-8111-111111111111",
