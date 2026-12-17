@@ -114,6 +114,7 @@ test("generate draft writes a new AI version that requires human review and is n
   await listed
   await expect(page.getByRole("heading", { name: "Generate draft" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Generate draft" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Citation viewer" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Statutes" })).toBeVisible()
   await expect(page.getByRole("link", { name: "Court presence" })).toBeVisible()
   await page.getByTestId("generate-family").selectOption("memo")

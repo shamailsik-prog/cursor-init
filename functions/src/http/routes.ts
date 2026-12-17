@@ -38,6 +38,14 @@ import { committeeBrainOp, getAiUsageOp, setAiKillSwitchOp, setBudgetAlertsOp, s
 import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDraftVersionOp, saveDraftVersionOp } from "../d4/drafts"
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
 import {
+  getCitationOp,
+  getLandmarksOp,
+  getTreatmentOp,
+  listCitationPinsOp,
+  pinCitationOp,
+  searchCitationsOp,
+} from "../d5/citationOps"
+import {
   createContractOp,
   exportContractOp,
   getContractOp,
@@ -242,6 +250,20 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_RETENTION}/getDeletionRequest`, getDeletionRequestOp),
   post(`${PLATFORM_RETENTION}/placeLegalHold`, placeLegalHoldOp),
   post(`${PLATFORM_RETENTION}/releaseLegalHold`, releaseLegalHoldOp),
+  // Module 21: citation viewer. Reads the corpus port. The pin is the only write.
+  get(`${D5_LIBRARY}/searchCitations`, searchCitationsOp),
+  get(`${D5_LIBRARY}/getCitation`, getCitationOp),
+  get(`${D5_LIBRARY}/getLandmarks`, getLandmarksOp),
+  get(`${D5_LIBRARY}/getTreatment`, getTreatmentOp),
+  get(`${D5_LIBRARY}/listCitationPins`, listCitationPinsOp),
+  post(`${D5_LIBRARY}/pinCitation`, pinCitationOp),
+  // Module 22: statutes viewer.
+  get(`${D5_LIBRARY}/searchStatutes`, searchStatutesOp),
+  get(`${D5_LIBRARY}/getStatute`, getStatuteOp),
+  get(`${D5_LIBRARY}/getSection`, getSectionOp),
+  get(`${D5_LIBRARY}/getAmendments`, getAmendmentsOp),
+  get(`${D5_LIBRARY}/diffSectionVersions`, diffSectionVersionsOp),
+  post(`${D5_LIBRARY}/pinStatuteSection`, pinStatuteSectionOp),
   post(`${D6_COURT_PRESENCE}/upsertCourtGeofence`, upsertCourtGeofenceOp),
   get(`${D6_COURT_PRESENCE}/listCourtGeofences`, listCourtGeofencesOp),
   post(`${D6_COURT_PRESENCE}/assignAppearance`, assignAppearanceOp),
@@ -254,12 +276,6 @@ export const ROUTES: readonly Route[] = [
   post(`${D6_COURT_PRESENCE}/correctAttendance`, correctAttendanceOp),
   get(`${D6_COURT_PRESENCE}/getVisitReport`, getVisitReportOp),
   get(`${D6_COURT_PRESENCE}/getAttendanceReport`, getAttendanceReportOp),
-  get(`${D5_LIBRARY}/searchStatutes`, searchStatutesOp),
-  get(`${D5_LIBRARY}/getStatute`, getStatuteOp),
-  get(`${D5_LIBRARY}/getSection`, getSectionOp),
-  get(`${D5_LIBRARY}/getAmendments`, getAmendmentsOp),
-  get(`${D5_LIBRARY}/diffSectionVersions`, diffSectionVersionsOp),
-  post(`${D5_LIBRARY}/pinStatuteSection`, pinStatuteSectionOp),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]
