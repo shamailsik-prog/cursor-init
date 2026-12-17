@@ -102,6 +102,10 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["draft.read", "draft.edit"],
     note: "loadContractForCaller forwards action. Sources: insertClauseOp and applyTemplateOp draft.edit; getContractOp and exportContractOp draft.read.",
   },
+  "functions/src/d4/corporateAgreements/ops.ts:228": {
+    actions: ["draft.read", "draft.create"],
+    note: "loadBriefForCaller forwards action. Sources: getBriefOp draft.read; assembleFromBriefOp draft.create.",
+  },
   "functions/src/d4/drafts.ts:157": {
     actions: ["draft.create", "draft.edit", "draft.gate", "draft.read", "draft.override", "draft.approve"],
     note: "requireMatterAction(caller, action: DraftAction). Sources: drafts.ts:196 (loadDraftForCaller's action), :361 draft.create, :701 draft.read.",
