@@ -1046,6 +1046,24 @@ service cloud.firestore {
     match /filing_escalation_closure_queue_reentry_compliance/{id} { allow read: if false; allow write: if false; }
     // L17.6 #41 / review R1 #10: the register-only accounts role reads no configuration either.
     // No accounts UI consumes flags today; if one ever does, serve the needed flags via the API.
+    // Module 21: a citation pin is identity and a label, written only by the API.
+    // Privileged and restricted rows are readable by a cleared partner, associate or clerk.
+    // A matter pin also needs membership, a live matter, and clearance for the matter's label.
+    match /citation_pins/{id} {
+      allow get, list: if sameFirm()
+        && role() in ['partner', 'associate', 'clerk']
+        && cleared(resource.data.classification)
+        && (
+          resource.data.matterId == null
+          || (
+            isMember(resource.data.matterId)
+            && notDeleted(resource.data.matterId)
+            && matterOwned(resource.data.matterId)
+            && cleared(matterLabel(resource.data.matterId))
+          )
+        );
+      allow create, update, delete: if false;
+    }
     match /feature_flags/{id}  { allow read: if signedIn() && !isRegisterOnly(); allow write: if false; }
     match /firm_feature_overrides/{id} { allow read: if sameFirm() && !isRegisterOnly(); allow write: if false; }
 
