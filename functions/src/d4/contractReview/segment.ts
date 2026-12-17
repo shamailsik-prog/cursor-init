@@ -8,8 +8,10 @@ import type { MappedClause } from "./types"
 
 const EXCERPT_CHARS = 280
 
-const HEADING_SPLIT =
-  /^(?:(?:article|clause|section|schedule)\s+[0-9ivxlcdm]+(?:\.[0-9]+)*|[0-9]+(?:\.[0-9]+)*[.)]|[A-Z][A-Z0-9 ,/&'()-]{7,})$/i
+const NUMBERED_HEADING =
+  /^(?:(?:article|clause|section|schedule)\s+[0-9ivxlcdm]+(?:\.[0-9]+)*|[0-9]+(?:\.[0-9]+)*[.)])$/i
+/** All-caps titles only. The `/i` flag would treat wrapped sentence case as a heading. */
+const ALLCAPS_HEADING = /^[A-Z][A-Z0-9 ,/&'()-]{7,}$/
 
 type KeywordRule = { id: ClauseTypeId; heading: RegExp; body?: RegExp }
 
@@ -61,7 +63,7 @@ function excerptOf(text: string): string {
 function isHeadingLine(line: string): boolean {
   const trimmed = line.trim()
   if (trimmed.length < 3 || trimmed.length > 160) return false
-  if (HEADING_SPLIT.test(trimmed)) return true
+  if (NUMBERED_HEADING.test(trimmed) || ALLCAPS_HEADING.test(trimmed)) return true
   if (/^[0-9]+(?:\.[0-9]+)*[.)]\s+\S/.test(trimmed) && trimmed.length < 120) return true
   return false
 }

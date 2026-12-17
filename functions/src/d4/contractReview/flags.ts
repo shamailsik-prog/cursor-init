@@ -73,7 +73,7 @@ function flag(
   lawPoint: LawPoint = UNVERIFIED
 ): RiskFlag {
   return {
-    id: `${kind}:${clause?.index ?? "none"}`,
+    id: `${kind}:${clause?.index ?? clauseTypeId ?? "none"}`,
     kind,
     severity,
     clauseIndex: clause?.index ?? null,
@@ -227,8 +227,11 @@ export function detectRiskFlags(
     )
   }
 
-  const lawClause = first(clauses, "governing_law") ?? first(clauses, "dispute_resolution_arbitration")
-  const lawText = lawClause ? hay(lawClause) : blob
+  const governing = first(clauses, "governing_law")
+  const forum = first(clauses, "dispute_resolution_arbitration")
+  const lawParts = [governing, forum].filter((c): c is MappedClause => c !== undefined)
+  const lawText = lawParts.length > 0 ? lawParts.map(hay).join("\n") : blob
+  const lawClause = governing ?? forum
   if (lawClause && lawForumMismatch(lawText)) {
     out.push(
       flag(

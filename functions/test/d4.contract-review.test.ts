@@ -30,6 +30,16 @@ function clearKeys(): void {
 }
 
 describe("Module 26 clause segmentation", () => {
+  it("keeps wrapped sentence-case prose in the clause body", () => {
+    const clauses = segmentAndMap(
+      `1. Indemnity\nThe Consultant shall indemnify the Company against all losses\nwithout limit and without any cap.\n`
+    )
+    const indemnity = clauses.find((c) => c.clauseTypeId === "indemnity")
+    expect(indemnity?.body).toMatch(/shall indemnify/)
+    expect(indemnity?.body).toMatch(/without limit/)
+    expect(clauses.filter((c) => /without limit/i.test(c.heading))).toHaveLength(0)
+  })
+
   it("maps numbered headings onto the Module 25 catalogue", () => {
     const clauses = segmentAndMap(RISKY)
     const types = clauses.map((c) => c.clauseTypeId)
@@ -42,6 +52,33 @@ describe("Module 26 clause segmentation", () => {
 })
 
 describe("Module 26 risk flags", () => {
+  it("keeps a distinct missing-clause flag for each unmapped standard type", () => {
+    const flags = detectRiskFlags([], null)
+    const missing = flags.filter((f) => f.kind === "missing_standard_clause")
+    expect(missing.length).toBeGreaterThanOrEqual(8)
+    expect(new Set(missing.map((f) => f.id)).size).toBe(missing.length)
+    expect(missing.map((f) => f.clauseTypeId).sort()).toEqual(
+      [
+        "counterparts",
+        "dispute_resolution_arbitration",
+        "governing_law",
+        "indemnity",
+        "limitation_of_liability",
+        "parties",
+        "stamp_duty",
+        "termination",
+      ].sort()
+    )
+  })
+
+  it("flags a governing-law / forum mismatch when the two sit in separate clauses", () => {
+    const clauses = segmentAndMap(
+      `1. Governing law\nThis Agreement is governed by the laws of England and Wales.\n\n2. Jurisdiction\nThe courts of Karachi shall have exclusive jurisdiction.\n`
+    )
+    const flags = detectRiskFlags(clauses, "services_agreement")
+    expect(flags.some((f) => f.kind === "governing_law_forum_mismatch")).toBe(true)
+  })
+
   it("flags one-sided indemnity, uncapped liability, auto-renewal, non-compete, forum mismatch, unusual termination and missing stamp", () => {
     const clauses = segmentAndMap(RISKY)
     const flags = detectRiskFlags(clauses, "services_agreement")

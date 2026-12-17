@@ -56,13 +56,18 @@ function withinClearance(raw: unknown, clearance: Classification): boolean {
   return isKnownClassification(raw) && rankOf(raw) <= rankOf(clearance)
 }
 
-function classifyForMatter(caller: Caller, matter: DocumentData, requested: Classification | undefined): Classification {
+function classifyForMatter(
+  caller: Caller,
+  matter: DocumentData,
+  requested: Classification | undefined,
+  extras: readonly Classification[] = []
+): Classification {
   const label: unknown = matter.classification
   if (!isKnownClassification(label)) throw new HttpError(403, "clearance")
   if (matter.status === "closed") throw new HttpError(409, "matter_closed")
   if (requested !== undefined && rankOf(requested) < rankOf(label)) throw new HttpError(422, "classification_below_matter")
-  const extras = requested === undefined ? [label, FREE_TEXT_FLOOR] : [label, FREE_TEXT_FLOOR, requested]
-  const result = extras.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a))
+  const floor = requested === undefined ? [label, FREE_TEXT_FLOOR] : [label, FREE_TEXT_FLOOR, requested]
+  const result = [...floor, ...extras].reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a))
   if (rankOf(caller.clearanceLevel) < rankOf(result)) throw new HttpError(403, "clearance")
   return result
 }
@@ -177,8 +182,9 @@ export const reviewContractOp: FirmOperation<ReviewRead> = {
     await requireMatterAction(caller, "draft.create", matterId)
     const matter = (await matters().doc(matterId).get()).data()
     if (!matter || matter.firmId !== caller.firmId) throw notFound()
-    const classification = classifyForMatter(caller, matter, requested)
     const loaded = await loadReviewSource(caller.firmId, matterId, caller.clearanceLevel, data)
+    const sourceLabels = loaded.classification ? [loaded.classification] : []
+    const classification = classifyForMatter(caller, matter, requested, sourceLabels)
     const sourceText = charset(loaded.text)
     let clauses = segmentAndMap(sourceText)
     const useAi = data.useAi === true
@@ -211,7 +217,7 @@ export const reviewContractOp: FirmOperation<ReviewRead> = {
       const read = await adminDb().runTransaction(async (tx) => {
         const stamp = Timestamp.now()
         const current = await requireStillPermitted(tx, caller, "draft.create", matterId)
-        classifyForMatter(caller, current, requested)
+        classifyForMatter(caller, current, requested, sourceLabels)
         await audit.stage(tx, "allow", "ok")
         const row = {
           firmId: caller.firmId,

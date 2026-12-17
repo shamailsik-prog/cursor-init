@@ -27,6 +27,18 @@ const localOcr = new DeterministicLocalOcrEngine()
 export type LoadedSource = {
   text: string
   source: ReviewSource
+  /** Strictest known label of the vault document, OCR row, or Module 25 contract; null for paste/upload. */
+  classification: Classification | null
+}
+
+function strictestLabel(...raw: unknown[]): Classification | null {
+  const labels = raw.filter(isKnownClassification)
+  if (labels.length === 0) return null
+  return labels.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a))
+}
+
+function withSourceLabel(loaded: LoadedSource, ...raw: unknown[]): LoadedSource {
+  return { ...loaded, classification: strictestLabel(loaded.classification, ...raw) }
 }
 
 function cap(text: string): string {
@@ -57,6 +69,7 @@ async function fromBytes(
     return {
       text: cap(text),
       source: { kind, documentId: meta.documentId, contractId: meta.contractId, filename: meta.filename, mimeType, extraction: "docx" },
+      classification: null,
     }
   }
   if (viewer === "text" || mimeType === "text/plain") {
@@ -65,6 +78,7 @@ async function fromBytes(
     return {
       text: cap(text),
       source: { kind, documentId: meta.documentId, contractId: meta.contractId, filename: meta.filename, mimeType, extraction: "plain_text" },
+      classification: null,
     }
   }
   const extracted = await localOcr.extract({ bytes, mimeType })
@@ -79,6 +93,7 @@ async function fromBytes(
       mimeType,
       extraction: extracted.lowConfidence ? "pdf_runs" : "plain_text",
     },
+    classification: null,
   }
 }
 
@@ -101,17 +116,22 @@ async function fromVault(
     const ocr = (await adminDb().collection("ocr_texts").doc(ocrId).get()).data()
     if (ocr && ocr.firmId === firmId && typeof ocr.text === "string" && ocr.text.trim() !== "") {
       if (isKnownClassification(ocr.classification) && rankOf(ocr.classification) > rankOf(clearance)) throw notFound()
-      return {
-        text: cap(ocr.text),
-        source: { kind: "vault", documentId, contractId: null, filename: null, mimeType, extraction: "ocr_text" },
-      }
+      return withSourceLabel(
+        {
+          text: cap(ocr.text),
+          source: { kind: "vault", documentId, contractId: null, filename: null, mimeType, extraction: "ocr_text" },
+          classification: null,
+        },
+        data.classification,
+        ocr.classification
+      )
     }
   }
   const storagePath = typeof data.storagePath === "string" ? data.storagePath : ""
   if (storagePath === "" || contentHash === "") throw new HttpError(422, "source_unreadable")
   try {
     const bytes = await getImmutableDocumentObject(hashStore, firmId, storagePath, contentHash)
-    return fromBytes(bytes, mimeType, "vault", { documentId, contractId: null, filename: null })
+    return withSourceLabel(await fromBytes(bytes, mimeType, "vault", { documentId, contractId: null, filename: null }), data.classification)
   } catch {
     throw new HttpError(422, "source_unreadable")
   }
@@ -134,6 +154,7 @@ async function fromContract(firmId: string, matterId: string, clearance: Classif
       mimeType: "text/plain",
       extraction: "contract_body",
     },
+    classification: isKnownClassification(data.classification) ? data.classification : null,
   }
 }
 
@@ -149,6 +170,7 @@ export async function loadReviewSource(
     return {
       text: cap(data.text),
       source: { kind: "text", documentId: null, contractId: null, filename: null, mimeType: "text/plain", extraction: "plain_text" },
+      classification: null,
     }
   }
   if (kind === "upload") {

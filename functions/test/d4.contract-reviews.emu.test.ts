@@ -2,6 +2,7 @@ import { Timestamp, type DocumentData } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
 import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
 import { adminDb } from "../src/admin"
+import { ocrTextId } from "../src/p1/ocrCall"
 import { REVIEW_VERIFICATION_LABEL } from "../src/d4/contractReview/types"
 import { ApiError, apiErrorOf, viaApi } from "./api"
 import { EMULATORS, mintIdToken, uniq } from "./emu"
@@ -185,5 +186,48 @@ describe.skipIf(!EMULATORS)("Module 26 contract review", () => {
     const created = await send(reviewApi, a, a.P, { matterId: a.matterId, title: "A review", text: RISKY })
     expectErr(await apiErrorOf(send(getApi, b, b.P, { reviewId: created.reviewId })), 404, "not_found")
     expectErr(await apiErrorOf(send(reviewApi, a, a.P, { matterId: b.matterId, title: "Cross", text: RISKY })), 404, "not_found")
+  })
+
+  it("stores a vault-sourced review at the source label, not the matter floor", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const documentId = uniq("doc")
+    const contentHash = "hash-restricted-review-source"
+    await adminDb()
+      .collection("documents")
+      .doc(documentId)
+      .set({
+        id: documentId,
+        firmId: f.firmId,
+        matterId: f.matterId,
+        contentHash,
+        sourceChannel: "web",
+        classification: "confidential",
+        storagePath: `memory://${f.firmId}/${documentId}`,
+        isImmutable: true,
+        byteSize: 32,
+        mimeType: "text/plain",
+        objectVersion: 1,
+        uploadedBy: "system",
+        objectBytesStatus: "available",
+      })
+    await adminDb()
+      .collection("ocr_texts")
+      .doc(ocrTextId(f.firmId, documentId, contentHash))
+      .set({ firmId: f.firmId, documentId, classification: "confidential", text: RISKY })
+    const created = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Vault review",
+      sourceKind: "vault",
+      documentId,
+    })
+    expect(created.classification).toBe("confidential")
+    const stored = (await adminDb().collection("contract_reviews").doc(created.reviewId).get()).data()
+    expect(stored?.classification).toBe("confidential")
+    const low = await mintIdToken(claims(f.firmId, "partner", "internal"))
+    await addMember(f.firmId, f.matterId, low.uid)
+    expectErr(await apiErrorOf(send(getApi, f, { uid: low.uid, token: low.token }, { reviewId: created.reviewId })), 404, "not_found")
+    const listed = await send(listApi, f, { uid: low.uid, token: low.token }, { matterId: f.matterId })
+    expect(listed.items.map((item) => item.reviewId)).not.toContain(created.reviewId)
   })
 })
