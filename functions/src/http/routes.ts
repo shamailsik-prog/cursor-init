@@ -54,6 +54,14 @@ import {
   listTemplatesOp,
   updateTemplateOp,
 } from "../d4/templatesEngine/ops"
+import {
+  compareVersionsOp,
+  exportRiskReportOp,
+  getContractReviewOp,
+  listContractReviewsOp,
+  reviewContractOp,
+  REVIEW_UPLOAD_MAX_BODY_BYTES,
+} from "../d4/contractReview/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import {
@@ -95,6 +103,8 @@ const D4_INTELLIGENCE = "/api/d4/intelligence"
 const D4_CONTRACTS = "/api/d4/contracts"
 /** Module 30 Templates Engine. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_TEMPLATES = "/api/d4/templates"
+/** Module 26 Contract Review & Risk. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_CONTRACT_REVIEWS = "/api/d4/contract-reviews"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
@@ -215,6 +225,11 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_TEMPLATES}/listTemplates`, listTemplatesOp),
   get(`${D4_TEMPLATES}/getTemplate`, getTemplateOp),
   post(`${D4_TEMPLATES}/applyTemplate`, applyTemplateOp),
+  post(`${D4_CONTRACT_REVIEWS}/reviewContract`, reviewContractOp, { maxBodyBytes: REVIEW_UPLOAD_MAX_BODY_BYTES }),
+  post(`${D4_CONTRACT_REVIEWS}/compareVersions`, compareVersionsOp, RERUN),
+  get(`${D4_CONTRACT_REVIEWS}/exportRiskReport`, exportRiskReportOp),
+  get(`${D4_CONTRACT_REVIEWS}/getContractReview`, getContractReviewOp),
+  get(`${D4_CONTRACT_REVIEWS}/listContractReviews`, listContractReviewsOp),
   // Audit F42: a partner requests a matter's deletion, a second partner approves it; holds stop it.
   post(`${PLATFORM_RETENTION}/requestMatterDeletion`, requestMatterDeletionOp),
   post(`${PLATFORM_RETENTION}/approveMatterDeletion`, approveMatterDeletionOp),

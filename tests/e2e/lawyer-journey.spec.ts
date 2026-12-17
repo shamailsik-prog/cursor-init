@@ -362,6 +362,49 @@ test("lawyer journey: contract maker assembles and exports a contract", async ({
   expect(Buffer.from(exportedJson.bytesBase64!, "base64").subarray(0, 2).toString()).toBe("PK")
 })
 
+test("lawyer journey: contract review flags risk and exports a memorandum", async ({ page }) => {
+  const token = await idToken()
+  const matterId = await seedOpenedMatter(token)
+  await signIn(page)
+  const listed = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/listContractReviews") && res.request().method() === "GET" && res.status() === 200,
+    { timeout: 20_000 }
+  )
+  await page.goto(`/practice/matters/${matterId}/contract-reviews`)
+  await listed
+  await expect(page.getByRole("heading", { name: "Contract Review" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Maker" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Contract Review" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Vault" })).toBeVisible()
+  await page.getByLabel("Title").fill("Other side NDA")
+  await page.getByLabel("Instrument text").fill(
+    "1. Indemnity\nThe Consultant shall indemnify the Company against all losses without limit.\n2. Term\nThis Agreement shall automatically renew for successive one-year terms.\n3. Governing law\nThis Agreement is governed by the laws of England and Wales. The courts of Karachi shall have exclusive jurisdiction."
+  )
+  const created = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/reviewContract") && res.request().method() === "POST"
+  )
+  await page.getByRole("button", { name: "Review contract" }).click()
+  const createRes = await created
+  expect(createRes.status()).toBe(200)
+  const json = (await createRes.json()) as { reviewId?: string; memorandumBody?: string; flags?: Array<{ kind?: string }> }
+  expect(json.reviewId).toBeTruthy()
+  expect(json.memorandumBody).toContain("CONTRACT REVIEW MEMORANDUM")
+  expect(json.memorandumBody).toContain("[REQUIRES VERIFICATION]")
+  expect((json.flags ?? []).some((flag) => flag.kind === "one_sided_indemnity")).toBe(true)
+  await expect(page.getByTestId("review-id")).toHaveText(json.reviewId!)
+  await expect(page.getByTestId("outcome-reviewContract")).toHaveAttribute("data-outcome", "recorded")
+  const exported = page.waitForResponse(
+    (res) => res.url().includes("/api/d4/contract-reviews/exportRiskReport") && res.request().method() === "GET"
+  )
+  await page.getByRole("button", { name: "Export memorandum DOCX" }).click()
+  const exportRes = await exported
+  expect(exportRes.status()).toBe(200)
+  const exportedJson = (await exportRes.json()) as { bytesBase64?: string; filename?: string }
+  expect(exportedJson.filename).toMatch(/\.docx$/)
+  expect(exportedJson.bytesBase64).toBeTruthy()
+  expect(Buffer.from(exportedJson.bytesBase64!, "base64").subarray(0, 2).toString()).toBe("PK")
+})
+
 test("lawyer journey: draft editor creates a functions draft", async ({ page }) => {
   const token = await idToken()
   const matterId = await seedOpenedMatter(token)

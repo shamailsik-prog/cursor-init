@@ -31,6 +31,7 @@ import * as draftOps from "../src/d4/drafts"
 import * as doctypeOps from "../src/d4/doctypeOps"
 import * as gateOps from "../src/d4/gateOps"
 import * as contractOps from "../src/d4/contractMaker/ops"
+import * as contractReviewOps from "../src/d4/contractReview/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
@@ -192,6 +193,11 @@ const PROBES: Record<string, Probe> = {
   listTemplates: { data: () => ({}), target: false },
   getTemplate: { data: () => ({ templateId: "g2-probe-template" }), target: false },
   applyTemplate: { data: () => ({ contractId: "g2-probe-contract", templateId: "g2-probe-template", baseVersion: 1 }), target: false },
+  reviewContract: { data: (a) => ({ matterId: a.matterId, title: "G2 probe review", text: "G2 probe instrument." }), target: true },
+  compareVersions: { data: () => ({ leftReviewId: "g2-probe-review", rightReviewId: "g2-probe-review" }), target: false },
+  exportRiskReport: { data: () => ({ reviewId: "g2-probe-review", format: "docx" }), target: false },
+  getContractReview: { data: () => ({ reviewId: "g2-probe-review" }), target: false },
+  listContractReviews: { data: (a) => ({ matterId: a.matterId }), target: true },
   // Audit F42: the retention routes, aimed at firm A's matter and its pending deletion request.
   requestMatterDeletion: { data: (a) => ({ matterId: a.matterId, reasonCode: "client_instruction" }), target: true },
   approveMatterDeletion: { data: (a) => ({ requestId: a.deletionRequestId }), target: true },
@@ -247,7 +253,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, contractOps, templateOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, contractOps, contractReviewOps, templateOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined
@@ -323,6 +329,7 @@ async function snapshotFirmA(a: FirmA): Promise<unknown> {
   const draftVersionRows = (await adminDb().collection("draft_versions").where("firmId", "==", a.firmId).count().get()).data().count
   const contractRows = (await adminDb().collection("contracts").where("firmId", "==", a.firmId).count().get()).data().count
   const templateRows = (await adminDb().collection("firm_templates").where("firmId", "==", a.firmId).count().get()).data().count
+  const reviewRows = (await adminDb().collection("contract_reviews").where("firmId", "==", a.firmId).count().get()).data().count
   const draftEventRows = (await adminDb().collection("events").where("firmId", "==", a.firmId).count().get()).data().count
   // P4-6..P4-8: a cross-firm gate, override or approval that wrote anything (a result, an override, the summary, the lock) fails "unchanged".
   const gateResult = (await adminDb().collection("draft_gate_results").doc(`${a.draftId}_1`).get()).data()
@@ -337,7 +344,7 @@ async function snapshotFirmA(a: FirmA): Promise<unknown> {
   // Audit F43: a cross-firm acknowledge, resolve or operator action that wrote anything fails "unchanged".
   const alert = (await adminDb().collection("ops_alerts").doc(a.alertId).get()).data()
   const alertState = { state: alert?.state, level: alert?.level, actions: alert?.actions, escalateAt: alert?.escalateAt?.toMillis?.(), updatedAt: alert?.updatedAt?.toMillis?.() }
-  return { users, firm: { ...firm }, approval: { used: approval?.used, codeAttempts: approval?.codeAttempts ?? 0 }, firmUsers, link: { ...link }, mergeEvents, jobs, ai: { config: aiConfig, outputs: aiOutputs, usageRows: aiUsageRows, platform: aiPlatform }, drafts: { draft: { ...draft }, draftRows, draftVersionRows, draftEventRows, gateResult: { ...gateResult }, gateResultRows, gateOverrideRows }, contracts: { contractRows, templateRows }, alert: alertState, retention }
+  return { users, firm: { ...firm }, approval: { used: approval?.used, codeAttempts: approval?.codeAttempts ?? 0 }, firmUsers, link: { ...link }, mergeEvents, jobs, ai: { config: aiConfig, outputs: aiOutputs, usageRows: aiUsageRows, platform: aiPlatform }, drafts: { draft: { ...draft }, draftRows, draftVersionRows, draftEventRows, gateResult: { ...gateResult }, gateResultRows, gateOverrideRows }, contracts: { contractRows, templateRows, reviewRows }, alert: alertState, retention }
 }
 
 /** Every identifier and name of firm A that must never appear in a firm-B response. */

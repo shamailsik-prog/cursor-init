@@ -174,6 +174,11 @@ describe("route table", () => {
         "GET /api/d4/templates/listTemplates general",
         "GET /api/d4/templates/getTemplate general",
         "POST /api/d4/templates/applyTemplate general",
+        "POST /api/d4/contract-reviews/reviewContract general",
+        "POST /api/d4/contract-reviews/compareVersions general",
+        "GET /api/d4/contract-reviews/exportRiskReport general",
+        "GET /api/d4/contract-reviews/getContractReview general",
+        "GET /api/d4/contract-reviews/listContractReviews general",
         // Audit F42: matter deletion and legal holds.
         "POST /api/platform/retention/requestMatterDeletion general",
         "POST /api/platform/retention/approveMatterDeletion general",

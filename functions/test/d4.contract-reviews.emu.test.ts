@@ -1,0 +1,191 @@
+import { Timestamp, type DocumentData } from "firebase-admin/firestore"
+import { describe, expect, it } from "vitest"
+import { PROVIDER_KEY_ENV_NAMES } from "@/platform/p1/providerKeyGuard"
+import { adminDb } from "../src/admin"
+import { clearReviewProviderKeysForTests } from "../src/d4/contractReview/aiFallback"
+import { REVIEW_VERIFICATION_LABEL } from "../src/d4/contractReview/types"
+import { ApiError, apiErrorOf, viaApi } from "./api"
+import { EMULATORS, mintIdToken, uniq } from "./emu"
+
+type ReviewRead = {
+  reviewId: string
+  matterId: string
+  title: string
+  classification: string
+  currentVersion: number
+  analysisSource: string
+  sourceText: string
+  memorandumBody: string
+  flags: Array<{ kind: string; severity: string; excerpt: string; rationale: string; lawPoint: { requiresVerification: boolean; citation: unknown; text: string } }>
+  redlines: Array<{ available: boolean; reason: string; clauseTypeId: string; suggestedBody: string | null; diff: unknown[] }>
+  clauses: Array<{ heading: string; clauseTypeId: string | null }>
+}
+
+type ReviewView = { reviewId: string; title: string }
+type TemplateView = { templateId: string }
+
+const reviewApi = viaApi<ReviewRead>("reviewContract")
+const getApi = viaApi<ReviewRead>("getContractReview")
+const listApi = viaApi<{ items: ReviewView[]; nextCursor: string | null }>("listContractReviews")
+const compareApi = viaApi<{ sourceDiff: unknown[]; flagChanges: unknown[] }>("compareVersions")
+const exportApi = viaApi<{ filename: string; mediaType: string; bytesBase64: string; format: string }>("exportRiskReport")
+const createTemplateApi = viaApi<TemplateView>("createTemplate")
+const approveTemplateApi = viaApi<{ saved: boolean }>("approveTemplate")
+
+const claims = (firmId: string, role: string, clearanceLevel = "privileged-restricted") => ({ firmId, role, clearanceLevel })
+
+type Member = { uid: string; token: string }
+type Firm = { firmId: string; matterId: string; P: Member; intern: Member; outsider: Member }
+
+async function addMember(firmId: string, matterId: string, uid: string): Promise<void> {
+  await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({ firmId, matterId, userId: uid, classification: "internal" })
+}
+
+async function newFirm(): Promise<Firm> {
+  const firmId = uniq("firm")
+  await adminDb().collection("firms").doc(firmId).set({ name: "F", plan: "internal", rateLimits: { general: 1000 } })
+  const matterId = uniq("matter")
+  await adminDb()
+    .collection("matters")
+    .doc(matterId)
+    .set({ firmId, classification: "internal", title: "Corporate matter", stage: "pre_filing", status: "open", createdAt: Timestamp.now() })
+  const mint = async (role: string, member = true): Promise<Member> => {
+    const m = await mintIdToken(claims(firmId, role))
+    if (member) await addMember(firmId, matterId, m.uid)
+    return m
+  }
+  const [P, intern, outsider] = [await mint("partner"), await mint("intern"), await mint("partner", false)]
+  return { firmId, matterId, P, intern, outsider }
+}
+
+const send = <T>(api: (c: never) => Promise<T>, f: Firm, m: Member, data: Record<string, unknown>): Promise<T> =>
+  api({ token: m.token, data: { firmId: f.firmId, ...data } } as never)
+
+function expectErr(err: ApiError, status: number, code: string): void {
+  expect({ status: err.status, code: err.code }).toEqual({ status, code })
+}
+
+const byFirm = async (collection: string, firmId: string): Promise<Array<{ id: string; data: DocumentData }>> =>
+  (await adminDb().collection(collection).where("firmId", "==", firmId).get()).docs.map((d) => ({ id: d.id, data: d.data() }))
+
+const RISKY = `THIS AGREEMENT is made BETWEEN Alpha (Pvt) Ltd AND Beta Traders.
+
+1. Indemnity
+The Consultant shall indemnify the Company against all losses without limit.
+
+2. Term
+This Agreement continues until terminated and shall automatically renew for successive one-year terms.
+
+3. Non-compete
+The Consultant shall not compete with the Company worldwide in perpetuity in any business.
+
+4. Governing law
+This Agreement is governed by the laws of England and Wales. The courts of Karachi shall have exclusive jurisdiction.
+
+5. Termination
+The Company may terminate this Agreement immediately without cause and without notice.
+`
+
+function clearKeys(): void {
+  clearReviewProviderKeysForTests()
+  for (const name of PROVIDER_KEY_ENV_NAMES) delete process.env[name]
+}
+
+describe.skipIf(!EMULATORS)("Module 26 contract review", () => {
+  it("reviews pasted text, flags risk, exports a memorandum, and stays on the rule path when keys are cleared", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const created = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Other side services agreement",
+      contractTypeId: "services_agreement",
+      text: RISKY,
+    })
+    expect(created.reviewId).toMatch(/^[A-Za-z0-9]{20}$/)
+    expect(created.currentVersion).toBe(1)
+    expect(created.analysisSource).toBe("rule_fallback")
+    expect(created.memorandumBody).toContain("CONTRACT REVIEW MEMORANDUM")
+    expect(created.memorandumBody).toContain("contract_review_memo")
+    expect(created.memorandumBody).toContain(REVIEW_VERIFICATION_LABEL)
+    const kinds = new Set(created.flags.map((flag) => flag.kind))
+    expect(kinds.has("one_sided_indemnity")).toBe(true)
+    expect(kinds.has("uncapped_liability")).toBe(true)
+    expect(kinds.has("auto_renewal")).toBe(true)
+    expect(kinds.has("non_compete_scope")).toBe(true)
+    expect(kinds.has("governing_law_forum_mismatch")).toBe(true)
+    expect(kinds.has("unusual_termination")).toBe(true)
+    expect(kinds.has("missing_stamp_duty_or_execution")).toBe(true)
+    for (const flag of created.flags) {
+      expect(flag.lawPoint.requiresVerification).toBe(true)
+      expect(flag.lawPoint.citation).toBeNull()
+      expect(flag.lawPoint.text).toContain(REVIEW_VERIFICATION_LABEL)
+      expect(flag.excerpt.length).toBeGreaterThan(0)
+      expect(flag.rationale.length).toBeGreaterThan(0)
+    }
+    expect(created.redlines.every((row) => row.reason === "no_firm_template" && row.suggestedBody === null)).toBe(true)
+    const stored = (await adminDb().collection("contract_reviews").doc(created.reviewId).get()).data()
+    expect(stored).toMatchObject({ firmId: f.firmId, matterId: f.matterId, title: "Other side services agreement", currentVersion: 1 })
+    const v1 = (await adminDb().collection("contract_review_versions").doc(`${created.reviewId}_1`).get()).data()
+    expect(v1).toMatchObject({ firmId: f.firmId, reviewId: created.reviewId, version: 1 })
+
+    const listed = await send(listApi, f, f.P, { matterId: f.matterId })
+    expect(listed.items.map((item) => item.reviewId)).toContain(created.reviewId)
+    const got = await send(getApi, f, f.P, { reviewId: created.reviewId })
+    expect(got.memorandumBody).toBe(created.memorandumBody)
+
+    const compared = await send(compareApi, f, f.P, { leftReviewId: created.reviewId, rightReviewId: created.reviewId })
+    expect(compared.flagChanges).toEqual([])
+
+    const docx = await send(exportApi, f, f.P, { reviewId: created.reviewId, format: "docx" })
+    expect(docx.filename).toBe(`${created.reviewId}.docx`)
+    expect(Buffer.from(docx.bytesBase64, "base64").subarray(0, 2).toString()).toBe("PK")
+    const pdf = await send(exportApi, f, f.P, { reviewId: created.reviewId, format: "pdf" })
+    expect(Buffer.from(pdf.bytesBase64, "base64").toString("utf8").startsWith("%PDF-1.4")).toBe(true)
+  })
+
+  it("offers a redline only from a partner-approved firm template", async () => {
+    clearKeys()
+    const f = await newFirm()
+    const tmpl = await send(createTemplateApi, f, f.P, {
+      name: "House indemnity",
+      clauseTypeId: "indemnity",
+      body: "Each Party shall indemnify the other against third-party claims arising from its own breach. [REQUIRES VERIFICATION]",
+      variables: [],
+    })
+    await send(approveTemplateApi, f, f.P, { templateId: tmpl.templateId })
+    const created = await send(reviewApi, f, f.P, {
+      matterId: f.matterId,
+      title: "Indemnity review",
+      contractTypeId: "services_agreement",
+      text: RISKY,
+    })
+    const offered = created.redlines.filter((row) => row.available)
+    expect(offered.some((row) => row.clauseTypeId === "indemnity" && row.suggestedBody?.includes("Each Party shall indemnify"))).toBe(true)
+    expect(offered.every((row) => Array.isArray(row.diff) && row.diff.length > 0)).toBe(true)
+  })
+
+  it("refuses an intern and a non-member; stores nothing for them", async () => {
+    clearKeys()
+    const f = await newFirm()
+    expectErr(
+      await apiErrorOf(send(reviewApi, f, f.intern, { matterId: f.matterId, title: "X", text: RISKY })),
+      403,
+      "intern_channel_denied"
+    )
+    expectErr(
+      await apiErrorOf(send(reviewApi, f, f.outsider, { matterId: f.matterId, title: "X", text: RISKY })),
+      403,
+      "not_member"
+    )
+    expect(await byFirm("contract_reviews", f.firmId)).toHaveLength(0)
+  })
+
+  it("does not leak another firm's review id", async () => {
+    clearKeys()
+    const a = await newFirm()
+    const b = await newFirm()
+    const created = await send(reviewApi, a, a.P, { matterId: a.matterId, title: "A review", text: RISKY })
+    expectErr(await apiErrorOf(send(getApi, b, b.P, { reviewId: created.reviewId })), 404, "not_found")
+    expectErr(await apiErrorOf(send(reviewApi, a, a.P, { matterId: b.matterId, title: "Cross", text: RISKY })), 404, "not_found")
+  })
+})
