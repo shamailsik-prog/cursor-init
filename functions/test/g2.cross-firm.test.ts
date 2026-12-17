@@ -21,6 +21,7 @@ import * as conflictOps from "../src/d1/conflict/ops"
 import * as matterOps from "../src/d1/matter/ops"
 import * as matterMembers from "../src/d1/matter/members"
 import * as vaultExport from "../src/d3/vault/generateExport"
+import * as vaultViewer from "../src/d3/vault/viewer"
 import * as entityRead from "../src/d1/entity/read"
 import * as entityOps from "../src/d1/entity/ops"
 import * as entityUnmerge from "../src/d1/entity/unmerge"
@@ -134,6 +135,12 @@ const PROBES: Record<string, Probe> = {
   removeMatterMember: { data: (a) => ({ matterId: a.matterId, userId: a.victim }), target: true },
   setMatterMemberRole: { data: (a) => ({ matterId: a.matterId, userId: a.victim, role: "associate" }), target: true },
   generateExport: { data: (a) => ({ matterId: a.matterId, kind: "record" }), target: true },
+  listMatterDocuments: { data: (a) => ({ matterId: a.matterId }), target: true },
+  getVaultRecord: { data: (a) => ({ documentId: a.matterId }), target: true },
+  saveVersion: { data: (a) => ({ documentId: a.matterId, contentBase64: "ZzI=" }), target: true },
+  setDocumentLabels: { data: (a) => ({ documentId: a.matterId, labels: ["Exhibit"] }), target: true },
+  shareDocument: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
+  revokeShare: { data: (a) => ({ documentId: a.matterId, granteeId: a.victim }), target: true },
   listReviewQueue: { data: () => ({}), target: false },
   getEntity: { data: (a) => ({ entityId: a.entityId }), target: true },
   listAliases: { data: (a) => ({ entityId: a.entityId }), target: true },
@@ -240,7 +247,7 @@ function isF02AuthorityRoute(route: Route): boolean {
   )
 }
 
-const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, contractOps, templateOps] as unknown as Record<string, unknown>[]
+const HANDLER_MODULES = [identity, mfa, gates, numbering, clientOps, conflictOps, matterOps, matterMembers, vaultExport, vaultViewer, entityRead, entityOps, entityUnmerge, jobOps, p1Ops, draftOps, doctypeOps, gateOps, retentionOps, d5Ops, alertOps, contractOps, templateOps] as unknown as Record<string, unknown>[]
 function opFor(name: string): Operation | undefined {
   for (const mod of HANDLER_MODULES) {
     const op = mod[`${name}Op`] as Operation | undefined
@@ -691,7 +698,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "matter_client_search_index" ? { rowType: "matter", referenceId: MATTER_A } : {}),
     // FA-F04-003: ocr_texts reads the named document's current label. The documents row is
     // seeded at this same id, firm A, classification public. Workflow rows do the same.
-    ...(name === "ocr_texts" || name === "document_workflow" || name === "workflow_events"
+    ...(name === "ocr_texts" || name === "document_workflow" || name === "workflow_events" || name === "document_shares"
       ? { documentId: "g2-a-doc" }
       : {}),
     ...(name === "draft_template_analytics" ? { templateId: "g2_template" } : {}),
