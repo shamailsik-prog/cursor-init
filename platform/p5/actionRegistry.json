@@ -3266,7 +3266,7 @@
     },
     {
       "file": "functions/src/d5/researchOps.ts",
-      "line": 297,
+      "line": 389,
       "via": "decide",
       "binding": "literal",
       "action": "research",
