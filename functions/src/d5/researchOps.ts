@@ -103,6 +103,45 @@ function labelFromStoredCitationRow(row: unknown): Classification | null {
   return null
 }
 
+/** Max label implied by stored rows (stored per-row label, else live corpus label). */
+async function syncMaxCitationClassification(note: DocumentData): Promise<Classification> {
+  const parts: Classification[] = []
+  if (isClassification(note.maxCitationClassification)) parts.push(note.maxCitationClassification)
+  if (isClassification(note.classification)) parts.push(note.classification)
+  for (const list of [note.citationsInForce, note.removed]) {
+    if (!Array.isArray(list)) continue
+    for (const row of list) {
+      const stored = labelFromStoredCitationRow(row)
+      if (stored !== null) {
+        parts.push(stored)
+        continue
+      }
+      if (row === null || typeof row !== "object") continue
+      const corpusId = (row as { corpusId?: unknown }).corpusId
+      if (typeof corpusId === "string" && isSafeDocId(corpusId)) {
+        const live = await corpusLabelUnchecked(corpusId)
+        if (live !== null) parts.push(live)
+      }
+    }
+  }
+  if (parts.length === 0) {
+    return isClassification(note.classification) ? note.classification : ("confidential" as Classification)
+  }
+  return maxClassification(...parts)
+}
+
+async function labelForCitationRow(row: unknown, noteMax: Classification): Promise<Classification | null> {
+  if (row === null || typeof row !== "object") return null
+  const stored = labelFromStoredCitationRow(row)
+  if (stored !== null) return stored
+  const corpusId = (row as { corpusId?: unknown }).corpusId
+  if (typeof corpusId === "string" && isSafeDocId(corpusId)) {
+    const live = await corpusLabelUnchecked(corpusId)
+    if (live !== null) return live
+  }
+  return noteMax
+}
+
 function citationCorpusIds(note: DocumentData): string[] {
   const ids = new Set<string>()
   for (const list of [note.citationsInForce, note.removed]) {
@@ -436,26 +475,28 @@ type NoteCitation = {
   classification?: Classification
 }
 
-function filterCitationRowsForCaller(caller: Caller, list: unknown): unknown[] {
+async function filterCitationRowsForCaller(caller: Caller, list: unknown, noteMax: Classification): Promise<unknown[]> {
   if (!Array.isArray(list)) return []
   const out: unknown[] = []
   for (const row of list) {
-    if (row === null || typeof row !== "object") continue
-    const stored = labelFromStoredCitationRow(row)
-    const effective: Classification = stored ?? "confidential"
+    const effective = await labelForCitationRow(row, noteMax)
+    if (effective === null) continue
     if (withinClearance(effective, caller.clearanceLevel)) out.push(row)
   }
   return out
 }
 
-function noteViewForCaller(caller: Caller, id: string, data: DocumentData) {
+async function noteViewForCaller(caller: Caller, id: string, data: DocumentData) {
+  const noteMax = await syncMaxCitationClassification(data)
   const view = noteView(id, data)
   return {
     ...view,
-    citationsInForce: filterCitationRowsForCaller(caller, view.citationsInForce) as NoteCitation[],
-    removed: filterCitationRowsForCaller(caller, view.removed),
+    citationsInForce: (await filterCitationRowsForCaller(caller, view.citationsInForce, noteMax)) as NoteCitation[],
+    removed: await filterCitationRowsForCaller(caller, view.removed, noteMax),
   }
 }
+
+type ResearchNoteView = Awaited<ReturnType<typeof noteViewForCaller>>
 
 function noteView(id: string, data: DocumentData) {
   const citations = Array.isArray(data.citationsInForce) ? data.citationsInForce : []
@@ -678,7 +719,7 @@ export const subscribeTopicOp: FirmOperation<{ subscriptionId: string; matterId:
   },
 }
 
-export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnType<typeof noteViewForCaller> }> = {
+export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ResearchNoteView }> = {
   auth: "firm",
   kind: "general",
   action: "research",
@@ -723,6 +764,7 @@ export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnT
       alerts: [] as unknown[],
       runLog: [] as unknown[],
       currentVersion: 1,
+      maxCitationClassification: classification,
       createdBy: caller.uid,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
@@ -737,6 +779,7 @@ export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnT
         author: caller.uid,
         changedFields: ["proposition"],
         classification,
+        maxCitationClassification: classification,
         proposition,
         createdAt: FieldValue.serverTimestamp(),
       })
@@ -748,12 +791,12 @@ export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnT
       classification,
       matterId: singleMatter ?? (matterIds.length === 1 ? matterIds[0]! : null),
       matterIds,
-      note: noteViewForCaller(caller, ref.id, saved),
+      note: await noteViewForCaller(caller, ref.id, saved),
     }
   },
 }
 
-export const getResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteViewForCaller> }> = {
+export const getResearchNoteOp: FirmOperation<{ note: ResearchNoteView }> = {
   auth: "firm",
   kind: "general",
   action: "research",
@@ -768,12 +811,12 @@ export const getResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     if (!row || row.firmId !== caller.firmId) throw notFound()
     await assertCanSeeNote(caller, row)
     await audit.allow()
-    return { note: noteViewForCaller(caller, noteId, row) }
+    return { note: await noteViewForCaller(caller, noteId, row) }
   },
 }
 
 export const listResearchNotesOp: FirmOperation<{
-  items: ReturnType<typeof noteViewForCaller>[]
+  items: ResearchNoteView[]
   nextCursor: string | null
   counts: { notes: number; citationsInForce: number; removed: number; proposals: number; alerts: number }
 }> = {
@@ -794,7 +837,7 @@ export const listResearchNotesOp: FirmOperation<{
     if (after) q = q.startAfter(Timestamp.fromDate(new Date(after.sortKey)), after.id)
     const snap = await q.limit(limit + 1).get()
     const docs = snap.docs.slice(0, limit)
-    const items: ReturnType<typeof noteViewForCaller>[] = []
+    const items: ResearchNoteView[] = []
     let citationsInForce = 0
     let removed = 0
     let proposals = 0
@@ -802,7 +845,7 @@ export const listResearchNotesOp: FirmOperation<{
     for (const doc of docs) {
       const row = doc.data()
       if (!(await visibleNote(caller, row))) continue
-      const view = noteViewForCaller(caller, doc.id, row)
+      const view = await noteViewForCaller(caller, doc.id, row)
       items.push(view)
       citationsInForce += view.citationsInForce.length
       removed += view.removed.length
@@ -876,7 +919,7 @@ function mergeCitations(existing: NoteCitation[], hits: ResearchSearchItem[]): N
   return out
 }
 
-export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteViewForCaller>; added: number }> = {
+export const runResearchNoteOp: FirmOperation<{ note: ResearchNoteView; added: number }> = {
   auth: "firm",
   kind: "general",
   action: "research",
@@ -897,7 +940,7 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     const existingRun = Array.isArray(note.runLog) ? note.runLog.find((r) => typeof r === "object" && r !== null && (r as { key?: string }).key === runKey) : null
     if (existingRun) {
       await audit.allow()
-      return { note: noteViewForCaller(caller, noteId, note), added: 0 }
+      return { note: await noteViewForCaller(caller, noteId, note), added: 0 }
     }
     const proposition = typeof note.proposition === "string" ? note.proposition : ""
     const hits = await runCaseSearch(caller, proposition, MAX_IN_FORCE)
@@ -907,12 +950,18 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
     const newIds = merged.filter((row) => !before.some((b) => b.corpusId === row.corpusId)).map((c) => c.corpusId)
     const nextClassification = await noteMonotonicClassification(note, matterIds, newIds)
+    const nextMaxCitation = await syncMaxCitationClassification({
+      ...note,
+      citationsInForce: merged,
+      classification: nextClassification,
+    })
     const nextVersion = (typeof note.currentVersion === "number" ? note.currentVersion : 1) + 1
     await adminDb().runTransaction(async (tx: Transaction) => {
       await audit.stage(tx, "allow", "ok")
       tx.update(noteRef, {
         citationsInForce: merged,
         classification: nextClassification,
+        maxCitationClassification: nextMaxCitation,
         currentVersion: nextVersion,
         updatedAt: FieldValue.serverTimestamp(),
         runLog: FieldValue.arrayUnion({ key: runKey, at: new Date().toISOString(), added }),
@@ -924,12 +973,13 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
         author: caller.uid,
         changedFields: ["citationsInForce", "classification"],
         classification: nextClassification,
+        maxCitationClassification: nextMaxCitation,
         added,
         createdAt: FieldValue.serverTimestamp(),
       })
     })
     audit.committed()
     const saved = (await noteRef.get()).data()!
-    return { note: noteViewForCaller(caller, noteId, saved), added }
+    return { note: await noteViewForCaller(caller, noteId, saved), added }
   },
 }

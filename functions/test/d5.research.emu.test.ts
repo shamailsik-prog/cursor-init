@@ -288,6 +288,66 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(row.data()?.delivery).toBe("stored_only")
   })
 
+  it("hides unlabelled legacy privileged citations on get, list and run paths", async () => {
+    let privilegedCorpusVisible = true
+    const mutableCorpus: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        const items = privilegedCorpusVisible ? rows : rows.filter((r) => r.id !== SECRET_ID)
+        return { source: "public_corpus", items, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === SECRET_ID && !privilegedCorpusVisible) return null
+        return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(mutableCorpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const author = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const created = await call(author.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether bail applies on confidential facts?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    const unlabelledRow = {
+      citationNo: 1,
+      corpusId: SECRET_ID,
+      citation: "2099 SCMR 4402",
+      locator: "2099 SCMR 4402",
+      score: 1,
+      treatment: "OK",
+      treatmentAlert: false,
+    }
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .update({
+        classification: "confidential",
+        maxCitationClassification: "privileged",
+        citationsInForce: [unlabelledRow],
+      })
+    privilegedCorpusVisible = false
+    const got = await call(author.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect(got.status).toBe(200)
+    expect((got.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 0).toBe(0)
+    const listed = await call(author.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: 20 })
+    expect(listed.status).toBe(200)
+    const item = ((listed.body as { items?: Array<{ noteId: string; citationsInForce: unknown[] }> }).items ?? []).find(
+      (row) => row.noteId === noteId
+    )
+    expect(item?.citationsInForce.length ?? -1).toBe(0)
+    const run1 = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    expect(run1.status).toBe(200)
+    expect((run1.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 0).toBe(0)
+    await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    const rerun = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    expect(rerun.status).toBe(200)
+    expect((rerun.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 0).toBe(0)
+  })
+
   it("getResearchNote hides citations above caller clearance on legacy rows", async () => {
     const firmId = uniq("firm")
     const author = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
@@ -300,6 +360,7 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
       .doc(noteId)
       .update({
         classification: "confidential",
+        maxCitationClassification: "privileged",
         citationsInForce: [
           {
             citationNo: 1,

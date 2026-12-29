@@ -44,6 +44,7 @@ describe("research note rules", () => {
         firmId: "firm-a",
         proposition: "Confidential label with privileged citation row",
         classification: "confidential",
+        maxCitationClassification: "privileged",
         createdBy: "author",
         matterIds: [],
         citationsInForce: [
@@ -56,6 +57,24 @@ describe("research note rules", () => {
             treatment: "OK",
             treatmentAlert: false,
             classification: "privileged",
+          },
+        ],
+      })
+      await setDoc(doc(db, "research_notes", "note-legacy-unlabelled"), {
+        firmId: "firm-a",
+        proposition: "Legacy citations without maxCitationClassification",
+        classification: "confidential",
+        createdBy: "author",
+        matterIds: [],
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: "11111111-1111-4111-8111-111111111111",
+            citation: "2099 SCMR 4401",
+            locator: "2099 SCMR 4401",
+            score: 1,
+            treatment: "OK",
+            treatmentAlert: false,
           },
         ],
       })
@@ -78,6 +97,50 @@ describe("research note rules", () => {
         noteId: "note-matter",
         version: 1,
         classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      const mkConfidentialRows = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          citationNo: i + 1,
+          corpusId: `11111111-1111-4111-8111-${String(i + 1).padStart(12, "0")}`,
+          citation: `2099 SCMR ${4400 + i}`,
+          locator: `2099 SCMR ${4400 + i}`,
+          score: 1,
+          treatment: "OK",
+          treatmentAlert: false,
+          classification: "confidential",
+        }))
+      await setDoc(doc(db, "research_notes", "note-many-12"), {
+        firmId: "firm-a",
+        proposition: "Twelve confidential citations",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        createdBy: "author",
+        matterIds: [],
+        citationsInForce: mkConfidentialRows(12),
+      })
+      await setDoc(doc(db, "research_notes", "note-many-30"), {
+        firmId: "firm-a",
+        proposition: "Thirty confidential citations",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        createdBy: "author",
+        matterIds: [],
+        citationsInForce: mkConfidentialRows(30),
+      })
+      await setDoc(doc(db, "research_note_versions", "note-many-12_1"), {
+        firmId: "firm-a",
+        noteId: "note-many-12",
+        version: 1,
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      await setDoc(doc(db, "research_note_versions", "note-many-30_1"), {
+        firmId: "firm-a",
+        noteId: "note-many-30",
+        version: 1,
+        classification: "confidential",
+        maxCitationClassification: "confidential",
       })
       await setDoc(doc(db, "research_sessions", "sess-owner"), {
         firmId: "firm-a",
@@ -99,6 +162,7 @@ describe("research note rules", () => {
         topic: "bail",
       })
       await setDoc(doc(db, "users", "peer-associate"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
+      await setDoc(doc(db, "users", "public-clerk"), { firmId: "firm-a", role: "clerk", clearanceLevel: "public", active: true })
       await setDoc(doc(db, "research_subscriptions", "sub-matter"), {
         firmId: "firm-a",
         classification: "confidential",
@@ -118,6 +182,26 @@ describe("research note rules", () => {
     const other = env.authenticatedContext("other", { firmId: "firm-b", role: "partner", clearanceLevel: "privileged-restricted" }).firestore()
     await assertSucceeds(getDoc(doc(author, "research_notes", "note-a")))
     await assertFails(getDoc(doc(other, "research_notes", "note-a")))
+  })
+
+  it("fails closed on legacy notes with citation rows but no maxCitationClassification", async () => {
+    const author = env.authenticatedContext("author", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(author, "research_notes", "note-legacy-unlabelled")))
+  })
+
+  it("allows cleared partners to read notes with many same-clearance citations via maxCitationClassification", async () => {
+    const partner = env.authenticatedContext("cleared-partner", { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted" }).firestore()
+    const author = env.authenticatedContext("author", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertSucceeds(getDoc(doc(partner, "research_notes", "note-many-12")))
+    await assertSucceeds(getDoc(doc(partner, "research_notes", "note-many-30")))
+    await assertSucceeds(getDoc(doc(partner, "research_note_versions", "note-many-12_1")))
+    await assertSucceeds(getDoc(doc(partner, "research_note_versions", "note-many-30_1")))
+    await assertFails(getDoc(doc(author, "research_notes", "note-legacy-citation")))
+    const undercleared = env.authenticatedContext("public-clerk", { firmId: "firm-a", role: "clerk", clearanceLevel: "public" }).firestore()
+    await assertFails(getDoc(doc(undercleared, "research_notes", "note-many-12")))
+    await assertFails(getDoc(doc(undercleared, "research_notes", "note-many-30")))
+    await assertFails(getDoc(doc(undercleared, "research_note_versions", "note-many-12_1")))
+    await assertFails(getDoc(doc(undercleared, "research_note_versions", "note-many-30_1")))
   })
 
   it("denies direct reads when a citation row exceeds caller clearance (legacy drift)", async () => {
