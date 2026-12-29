@@ -94,37 +94,37 @@ fail_guard "mutant-N2-replay-stored-class" run_emu_guard "mutant N2 guard"
 # 3 — session clearance filter (researchOps resolveSessionItems)
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '258s/if (detail === null || !visibleTo(caller.clearanceLevel, detail.classification)) continue/if (detail === null) continue/' "$OPS"
+sed -i '276s/if (detail === null || !visibleTo(caller.clearanceLevel, detail.classification)) continue/if (detail === null) continue/' "$OPS"
 fail_guard "mutant-3-session-filter" run_emu_guard "mutant 3 guard"
 
 # 4 — saveResearchSession reuse clearance
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '680s/if (!withinClearance(storedClass, caller.clearanceLevel)) throw notFound()/\/\/ mutant-4 disabled/' "$OPS"
+sed -i '697s/if (!withinClearance(storedClass, caller.clearanceLevel)) throw notFound()/\/\/ mutant-4 disabled/' "$OPS"
 fail_guard "mutant-4-save-reuse-clearance" run_emu_guard "mutant 4 guard"
 
 # 5 — matterClassification clearance
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '430s/if (!withinClearance(data.classification, caller.clearanceLevel)) throw notFound()/\/\/ mutant-5 disabled/' "$OPS"
+sed -i '448s/if (!withinClearance(data.classification, caller.clearanceLevel)) throw notFound()/\/\/ mutant-5 disabled/' "$OPS"
 fail_guard "mutant-5-matter-classification" run_emu_guard "mutant 5 guard"
 
 # MC-N1 — monotonic: skip stored citation labels on in-force rows
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '169s/const stored = labelFromStoredCitationRow(row)/const stored = null \/\/ mutant-MC-N1/' "$OPS"
+sed -i '126s/const stored = labelFromStoredCitationRow(row)/const stored = null \/\/ mutant-MC-N1/' "$OPS"
 fail_guard "mutant-MC-N1-monotonic-stored-inforce" run_emu_guard "mutant MC-N1 guard"
 
 # MC-N2 — monotonic: skip removed rows in classification loop
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '166s/for (const list of \[note.citationsInForce, note.removed\])/for (const list of [note.citationsInForce])/' "$OPS"
+sed -i '193s/for (const list of \[note.citationsInForce, note.removed\])/for (const list of [note.citationsInForce])/' "$OPS"
 fail_guard "mutant-MC-N2-monotonic-removed" run_emu_guard "mutant MC-N2 guard"
 
 # MC-N3 — monotonic: skip corpus id aggregate loop
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '140s/const live = await corpusLabelUnchecked(corpusId)/const live = null \/\/ mutant-MC-N3/' "$OPS"
+sed -i '202s/for (const corpusId of corpusIds)/for (const corpusId of [] as string[])/' "$OPS"
 fail_guard "mutant-MC-N3-monotonic-corpus-ids" run_emu_guard "mutant MC-N3 guard"
 
 # Filter — clearance check disabled (get, list, run-create, run-repeat HTTP paths)
