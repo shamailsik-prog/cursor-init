@@ -359,7 +359,30 @@ describe("PR phase claim gate hardening", () => {
       HEAD_SHA: repo.headSha,
     })
     expect(result.status).toBe(1)
-    expect(result.stdout).toContain("call-site evidence for /ops")
+    expect(result.stdout).toContain("frontend call-site evidence")
+  })
+
+  it("passes frontend_real=true with practice research workspace and /api/d5 paths", () => {
+    const repo = makeRepo(
+      { "app/practice/research/page.tsx": "export const x = 1\n" },
+      { "app/practice/research/page.tsx": "export const x = 2\n" }
+    )
+    const result = runGate(repo.root, {
+      PR_TITLE: "Module 18 practice workspace",
+      PR_BODY: [
+        "backend_real=true",
+        "frontend_real=true",
+        "transport_stub=true",
+        "never product-done while transport_stub=true.",
+        "Practice research call sites (`app/practice/research/page.tsx`):",
+        "- POST `/api/d5/research/clarifyProposition`",
+        "- GET `/api/d5/research/listResearchNotes`",
+      ].join("\n"),
+      BASE_SHA: repo.baseSha,
+      HEAD_SHA: repo.headSha,
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("PASS: PR phase-claim gate.")
   })
 
   it("fails self-certified DONE to Shamail", () => {
