@@ -293,7 +293,7 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
       .update({
         classification: "confidential",
         citationsInForce: [],
-        removed: [privRow],
+        removed: [{ ...privRow, classification: "privileged" }],
       })
     await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 2 })
     const stored = await adminDb().collection("research_notes").doc(noteId).get()

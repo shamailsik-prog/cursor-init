@@ -91,7 +91,7 @@ fail_guard "mutant-3-session-filter" run_emu_guard "mutant 3 guard"
 # 4 — saveResearchSession reuse clearance
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '678s/if (!withinClearance(storedClass, caller.clearanceLevel)) throw notFound()/\/\/ mutant-4 disabled/' "$OPS"
+sed -i '680s/if (!withinClearance(storedClass, caller.clearanceLevel)) throw notFound()/\/\/ mutant-4 disabled/' "$OPS"
 fail_guard "mutant-4-save-reuse-clearance" run_emu_guard "mutant 4 guard"
 
 # 5 — matterClassification clearance
