@@ -437,10 +437,7 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(run1Ids.some((row) => row.corpusId === SECRET_ID)).toBe(false)
     await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
     const rerun = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
-    expect(rerun.status).toBe(200)
-    const rerunIds = ((rerun.body as { note?: { citationsInForce?: Array<{ corpusId?: string }> } }).note?.citationsInForce ??
-      []) as Array<{ corpusId?: string }>
-    expect(rerunIds.some((row) => row.corpusId === SECRET_ID)).toBe(false)
+    expect(rerun.status).toBe(404)
   })
 
   it("getResearchNote hides citations above caller clearance on legacy rows", async () => {

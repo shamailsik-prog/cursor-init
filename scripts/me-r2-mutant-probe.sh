@@ -64,13 +64,30 @@ fail_guard() {
   restore "$RESTORE_FILES"
 }
 
+preflight_emulators() {
+  local label="$1"
+  shift
+  local log
+  log=$(mktemp)
+  if npx firebase emulators:exec --only auth,firestore --project demo-sikander "$@" >"$log" 2>&1; then
+    rm -f "$log"
+    return 0
+  fi
+  echo "FAIL: $label"
+  grep -E 'FAIL[[:space:]]|× |AssertionError|Test Files|Tests:' "$log" | head -30 || true
+  echo "--- last lines ---"
+  tail -25 "$log"
+  rm -f "$log"
+  return 1
+}
+
 echo "Preflight: mutant guard tests on clean tree (must pass before any mutant)..."
-npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+preflight_emulators "emulator mutant guards (functions/test/d5.research.mutant-guards.emu.test.ts)" \
   "npm --prefix functions test -- test/d5.research.mutant-guards.emu.test.ts -t 'mutant'" \
-  || { echo "FAIL: emulator mutant guards failed on clean tree"; exit 1; }
-npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+  || exit 1
+preflight_emulators "rules mutant guards (tests/research-workspace.rules.test.ts)" \
   "npx vitest run tests/research-workspace.rules.test.ts -t 'mutant'" \
-  || { echo "FAIL: rules mutant guards failed on clean tree"; exit 1; }
+  || exit 1
 echo "Preflight OK."
 
 # 1 — createResearchNote replay recheck (routes.ts revalidateReplay)
@@ -132,6 +149,36 @@ RESTORE_FILES=$OPS
 restore "$OPS"
 sed -i '502s/if (withinClearance(effective, caller.clearanceLevel)) out.push(row)/out.push(row)/' "$OPS"
 fail_guard "mutant-filter-http-paths" run_emu_filter_guards
+
+# Filter — removed citations not clearance-filtered (noteViewForCaller removed path)
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '512s/removed: await filterCitationRowsForCaller(caller, view.removed, data)/removed: view.removed/' "$OPS"
+fail_guard "mutant-filter-removed" run_emu_guard "mutant filter-removed guard"
+
+# Version row — false low max on version write
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '997s/maxCitationClassification: nextMaxCitation/maxCitationClassification: "public" as Classification/' "$OPS"
+fail_guard "mutant-version-max" run_emu_guard "mutant version-max guard"
+
+# Monotonic — skip current note classification contribution
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '191s/if (isClassification(note.classification)) parts.push(note.classification)/\/\/ mutant-M8-N1-note-label/' "$OPS"
+fail_guard "mutant-monotonic-note-label" run_emu_guard "mutant monotonic-note-label guard"
+
+# Unresolved row — drop fail-closed label on withdrawn rows
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '132s/return unresolvableRowLabel(priorNoteMax)/return null/' "$OPS"
+fail_guard "mutant-unresolved-row-contrib" run_emu_guard "mutant unresolved-row-contrib guard"
+
+# Corpus id aggregate — drop fail-closed label on withdrawn ids
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '143s/return unresolvableRowLabel(priorNoteMax)/return null/' "$OPS"
+fail_guard "mutant-corpus-id-unresolved" run_emu_guard "mutant corpus-id-unresolved guard"
 
 # 6 — rules: no-matter notes firm-wide (researchNoteReadable owner check)
 RESTORE_FILES=$RULES
