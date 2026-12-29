@@ -7,10 +7,8 @@ Rules:
    `flag=value` at the start of a line (optionally a `-`/`*`/`+` list item), or
    a markdown table row `| flag | value |`. A mention inside a sentence, such as
    "fails `transport_stub: false` while...", is not a declaration.
-2) Require frontend call-site evidence in PR metadata when `frontend_real=true`
-   (action/view -> `app/ops/operator-audit-console.tsx`, or practice research
-   workspace -> `app/practice/research/page.tsx` with concrete `/api/d5/research/`
-   paths), or when `/ops` files are changed.
+2) Require action/view -> `/ops` call-site evidence in PR metadata only when
+   `frontend_real=true` or `/ops` files are changed.
 3) If PR metadata claims "scaffold-only/docs-only/no runtime change", fail when
    route handlers or tests changed. Next-slice mentions such as
    "docs-only queue update" are not treated as current-PR claims.
@@ -113,19 +111,6 @@ CALLSITE_EVIDENCE_RE = re.compile(
     r"|(?:`?[a-z0-9_:-]+`?)[\s]*(?:->|→)[\s]*`?app/ops/operator-audit-console\.tsx`?",
     re.IGNORECASE,
 )
-
-PRACTICE_RESEARCH_FRONTEND_RE = re.compile(
-    r"app/practice/research/page\.tsx",
-    re.IGNORECASE,
-)
-
-
-def has_frontend_callsite_evidence(claim_text: str) -> bool:
-    if CALLSITE_EVIDENCE_RE.search(claim_text):
-        return True
-    if PRACTICE_RESEARCH_FRONTEND_RE.search(claim_text) and "/api/d5/research/" in claim_text:
-        return True
-    return False
 
 ROUTE_OR_TEST_PREFIXES = ("app/api/", "tests/")
 OPS_PREFIX = "app/ops/"
@@ -290,11 +275,10 @@ def main() -> int:
     if changed_paths and ops_changed(changed_paths):
         callsite_evidence_required = True
 
-    if callsite_evidence_required and not has_frontend_callsite_evidence(claim_text):
+    if callsite_evidence_required and not CALLSITE_EVIDENCE_RE.search(claim_text):
         failures.append(
-            "PR metadata must include frontend call-site evidence: "
-            "action/view→`app/ops/operator-audit-console.tsx` "
-            "or practice research (`app/practice/research/page.tsx` with `/api/d5/research/` paths)."
+            "PR metadata must include action-name→call-site evidence for /ops "
+            "(e.g. `set_backup_owner -> app/ops/operator-audit-console.tsx`)."
         )
 
     if changed_paths and route_or_test_changed(changed_paths) and has_scaffold_only_claim(claim_text):
