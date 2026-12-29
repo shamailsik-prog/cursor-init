@@ -333,7 +333,7 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     const got = await call(author.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
     expect(got.status).toBe(200)
     expect((got.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 0).toBe(0)
-    const listed = await call(author.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: 20 })
+    const listed = await call(author.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: "20" })
     expect(listed.status).toBe(200)
     const item = ((listed.body as { items?: Array<{ noteId: string; citationsInForce: unknown[] }> }).items ?? []).find(
       (row) => row.noteId === noteId

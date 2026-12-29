@@ -356,7 +356,7 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
     const firmId = uniq("firm")
     const author = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const noteId = await seedUnlabelledPrivilegedLegacy(firmId, author.token)
-    const listed = await call(author.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: 20 })
+    const listed = await call(author.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: "20" })
     expect(listed.status).toBe(200)
     const item = ((listed.body as { items?: Array<{ noteId: string; citationsInForce: unknown[] }> }).items ?? []).find(
       (row) => row.noteId === noteId

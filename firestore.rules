@@ -1098,15 +1098,15 @@ service cloud.firestore {
           || (mids.size() > 2 && researchMatterGate(mids[2]))
         );
     }
-     function researchNoteHasCitationRows(note) {
+    function researchNoteHasCitationRows(note) {
       let inForce = note.get('citationsInForce', []);
       let removed = note.get('removed', []);
       return (inForce is list && inForce.size() > 0) || (removed is list && removed.size() > 0);
     }
     function researchNoteCitationMaxCleared(note) {
+      let maxCit = note.get('maxCitationClassification', '');
       return !researchNoteHasCitationRows(note)
-        || (note.get('maxCitationClassification', null) is string
-          && cleared(note.get('maxCitationClassification')));
+        || (maxCit is string && maxCit.size() > 0 && cleared(maxCit));
     }
     function researchNoteReadable() {
       let mids = resource.data.get('matterIds', []);
