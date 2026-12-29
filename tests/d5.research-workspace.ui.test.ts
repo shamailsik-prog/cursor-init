@@ -95,6 +95,7 @@ describe("research workspace page", () => {
     expect(source).toContain("currentTitle")
     expect(source).toContain("/api/d5/research/subscribeTopic")
     expect(source).toContain('data-testid="research-subscribe"')
+    expect(source).toContain('"research-shelf"')
   })
 
   it("wires runResearchNote to openNote.nextRunNo in page source", () => {

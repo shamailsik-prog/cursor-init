@@ -402,7 +402,18 @@ export default function ResearchWorkspacePage() {
           </Button>
         </div>
         {shelfCall ? (
-          <ApiOutcome step="listResearchNotes" status={shelfCall.status} body={shelfCall.body} identifier={null} />
+          <ApiOutcome
+            step="listResearchNotes"
+            status={shelfCall.status}
+            body={shelfCall.body}
+            identifier={
+              shelfItems && shelfItems.length > 0
+                ? shelfItems[0]!.noteId
+                : shelfCall.ok
+                  ? "research-shelf"
+                  : null
+            }
+          />
         ) : null}
         {shelfItems && shelfItems.length === 0 ? <p className="text-sm text-muted-foreground">No notes yet.</p> : null}
         <ul className="mt-2 flex flex-col gap-2 text-sm">

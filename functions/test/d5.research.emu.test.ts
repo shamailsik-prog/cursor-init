@@ -288,6 +288,36 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(row.data()?.delivery).toBe("stored_only")
   })
 
+  it("getResearchNote hides citations above caller clearance on legacy rows", async () => {
+    const firmId = uniq("firm")
+    const author = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const created = await call(author.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether bail applies on confidential facts?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .update({
+        classification: "confidential",
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: PUBLIC_ID,
+            citation: "2099 SCMR 4401",
+            locator: "2099 SCMR 4401",
+            score: 1,
+            treatment: "OK",
+            treatmentAlert: false,
+            classification: "privileged",
+          },
+        ],
+      })
+    const got = await call(author.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect(got.status).toBe(200)
+    expect((got.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 0).toBe(0)
+  })
+
   it("getResearchNote nextRunNo advances after each runResearchNote", async () => {
     setCitationCorpusForTests(citationCorpus)
     setResearchSourceForTests(memoryResearchSource(bailStore()))

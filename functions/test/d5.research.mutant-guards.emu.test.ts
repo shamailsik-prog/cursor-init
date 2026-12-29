@@ -141,33 +141,55 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
     expect((replay.body as { noteId?: string }).noteId).toBeUndefined()
   })
 
-  it("mutant 2 guard: clarify replay redacts proposition after membership loss", async () => {
+  it("mutant N1 guard: normal clarify idempotency replay is redacted (routes redactReplay)", async () => {
     const firmId = uniq("firm")
-    const matterId = uniq("matter")
-    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
-    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
-    await seedMatter(firmId, partner.uid, associate.uid, matterId)
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
     const key = randomUUID()
-    const first = await call(
-      associate.token,
-      firmId,
-      "POST",
-      "/api/d5/research/clarifyProposition",
-      { text: "Whether bail applies on the facts stated", matterId, mode: "cases" },
-      key
-    )
+    const probe = "CLARIFY_REDACT_PROBE_2099"
+    const body = { text: `Whether bail applies on the facts with ${probe}`, mode: "cases" }
+    const first = await call(partner.token, firmId, "POST", "/api/d5/research/clarifyProposition", body, key)
     expect(first.status).toBe(200)
-    await adminDb().collection("matter_members").doc(`${matterId}_${associate.uid}`).delete()
-    const replay = await call(
-      associate.token,
+    expect((first.body as { reading?: string }).reading ?? "").toContain(probe)
+    const stored = await adminDb().collection("idempotency_keys").doc(`${firmId}_${key.toLowerCase()}`).get()
+    expect(JSON.stringify(stored.data())).not.toContain(probe)
+    const replay = await call(partner.token, firmId, "POST", "/api/d5/research/clarifyProposition", body, key)
+    expect(replay.status).toBe(200)
+    expect((replay.body as { redacted?: boolean; reused?: boolean }).redacted).toBe(true)
+    expect((replay.body as { reused?: boolean }).reused).toBe(true)
+    expect(JSON.stringify(replay.body)).not.toContain(probe)
+  })
+
+  it("mutant N2 guard: no-matter createResearchNote replay refuses after clearance drop (idempotency replayAccess)", async () => {
+    const firmId = uniq("firm")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const key = randomUUID()
+    const proposition = "Whether privileged bail applies on the facts stated?"
+    const first = await call(partner.token, firmId, "POST", "/api/d5/research/createResearchNote", { proposition }, key)
+    expect(first.status).toBe(200)
+    const idemRef = adminDb().collection("idempotency_keys").doc(`${firmId}_${key.toLowerCase()}`)
+    const idemSnap = await idemRef.get()
+    const prior = idemSnap.data()?.response as { status: number; body: Record<string, unknown> }
+    await idemRef.update({
+      response: {
+        status: prior.status,
+        body: {
+          ...prior.body,
+          classification: "privileged",
+          matterIds: [],
+          note: { classification: "privileged", matterIds: [] },
+        },
+      },
+    })
+    await adminDb().collection("users").doc(partner.uid).update({ clearanceLevel: "confidential" })
+    const loweredToken = await tokenAfterClearanceDrop(partner.email, {
       firmId,
-      "POST",
-      "/api/d5/research/clarifyProposition",
-      { text: "Whether bail applies on the facts stated", matterId, mode: "cases" },
-      key
-    )
-    expect(replay.status).toBe(404)
-    expect((replay.body as { proposition?: string }).proposition ?? "").toBe("")
+      role: "partner",
+      clearanceLevel: "confidential",
+    })
+    const replay = await call(loweredToken, firmId, "POST", "/api/d5/research/createResearchNote", { proposition }, key)
+    expect(replay.status).toBe(403)
+    expect((replay.body as { error?: { code?: string } }).error?.code).toBe("clearance")
+    expect((replay.body as { noteId?: string }).noteId).toBeUndefined()
   })
 
   it("mutant 3 guard: session item resolution drops corpus above caller clearance", async () => {
