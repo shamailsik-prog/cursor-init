@@ -273,7 +273,22 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
   })
 
   it("mutant MC-N2 guard: monotonic classification keeps stored labels on removed rows", async () => {
-    setCitationCorpusForTests(corpus)
+    let privilegedCorpusVisible = true
+    const mutableCorpus: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        const items = privilegedCorpusVisible ? corpusRows : corpusRows.filter((r) => r.id !== SECRET_ID)
+        return { source: "public_corpus", items, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === SECRET_ID && !privilegedCorpusVisible) return null
+        return corpusRows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(mutableCorpus)
     setResearchSourceForTests(memoryResearchSource(bailStore()))
     const firmId = uniq("firm")
     const elevated = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
@@ -295,6 +310,7 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
         citationsInForce: [],
         removed: [{ ...privRow, classification: "privileged" }],
       })
+    privilegedCorpusVisible = false
     await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 2 })
     const stored = await adminDb().collection("research_notes").doc(noteId).get()
     expect(stored.data()?.classification).toBe("privileged")
