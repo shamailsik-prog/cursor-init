@@ -288,6 +288,97 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(row.data()?.delivery).toBe("stored_only")
   })
 
+  it("denies every path for legacy unlabelled privileged row after corpus withdrawal and rerun", async () => {
+    let privilegedCorpusVisible = true
+    const mutableCorpus: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        const items = privilegedCorpusVisible ? rows : rows.filter((r) => r.id !== SECRET_ID)
+        return { source: "public_corpus", items, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === SECRET_ID && !privilegedCorpusVisible) return null
+        return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(mutableCorpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const author = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const created = await call(author.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether bail applies on confidential facts?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    const unlabelledRow = {
+      citationNo: 1,
+      corpusId: SECRET_ID,
+      citation: "2099 SCMR 4402",
+      locator: "2099 SCMR 4402",
+      score: 1,
+      treatment: "OK",
+      treatmentAlert: false,
+    }
+    const { FieldValue } = await import("firebase-admin/firestore")
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .update({
+        classification: "confidential",
+        maxCitationClassification: FieldValue.delete(),
+        citationsInForce: [unlabelledRow],
+      })
+    privilegedCorpusVisible = false
+    const assertNoSecret = (body: unknown) => {
+      const ids = ((body as { note?: { citationsInForce?: Array<{ corpusId?: string }> } }).note?.citationsInForce ??
+        []) as Array<{ corpusId?: string }>
+      expect(ids.some((row) => row.corpusId === SECRET_ID)).toBe(false)
+    }
+    const got = await call(author.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
+    expect(got.status).toBe(200)
+    assertNoSecret(got.body)
+    const listed = await call(author.token, firmId, "GET", "/api/d5/research/listResearchNotes", { limit: "20" })
+    expect(listed.status).toBe(200)
+    const item = ((listed.body as { items?: Array<{ noteId: string; citationsInForce: Array<{ corpusId?: string }> }> }).items ?? []).find(
+      (row) => row.noteId === noteId
+    )
+    expect(item?.citationsInForce.some((row) => row.corpusId === SECRET_ID) ?? false).toBe(false)
+    const run1 = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    expect(run1.status).toBe(200)
+    assertNoSecret(run1.body)
+    const rerun = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    expect(rerun.status).toBe(404)
+    const stored = await adminDb().collection("research_notes").doc(noteId).get()
+    expect(stored.data()?.maxCitationClassification).toBe("privileged")
+    const { readFileSync } = await import("node:fs")
+    const { resolve } = await import("node:path")
+    const { assertFails, initializeTestEnvironment } = await import("@firebase/rules-unit-testing")
+    const { doc, getDoc, setDoc } = await import("firebase/firestore")
+    const rules = readFileSync(resolve(__dirname, "../../firestore.rules"), "utf8")
+    const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080").split(":")
+    const rulesEnv = await initializeTestEnvironment({
+      projectId: "demo-sikander",
+      firestore: { rules, host, port: Number(port) },
+    })
+    await rulesEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "firms", firmId), { firmId, mfaEnforcedRoles: [] })
+      await setDoc(doc(db, "users", author.uid), {
+        firmId,
+        role: "associate",
+        clearanceLevel: "confidential",
+        active: true,
+      })
+    })
+    const partnerDb = rulesEnv
+      .authenticatedContext(author.uid, { firmId, role: "associate", clearanceLevel: "confidential" })
+      .firestore()
+    await assertFails(getDoc(doc(partnerDb, "research_notes", noteId)))
+    await rulesEnv.cleanup()
+  })
+
   it("hides unlabelled legacy privileged citations on get, list and run paths", async () => {
     let privilegedCorpusVisible = true
     const mutableCorpus: CitationCorpus = {

@@ -64,6 +64,15 @@ fail_guard() {
   restore "$RESTORE_FILES"
 }
 
+echo "Preflight: mutant guard tests on clean tree (must pass before any mutant)..."
+npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+  "npm --prefix functions test -- test/d5.research.mutant-guards.emu.test.ts -t 'mutant'" \
+  || { echo "FAIL: emulator mutant guards failed on clean tree"; exit 1; }
+npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+  "npx vitest run tests/research-workspace.rules.test.ts -t 'mutant'" \
+  || { echo "FAIL: rules mutant guards failed on clean tree"; exit 1; }
+echo "Preflight OK."
+
 # 1 — createResearchNote replay recheck (routes.ts revalidateReplay)
 RESTORE_FILES=$ROUTES
 restore "$ROUTES"
@@ -115,13 +124,13 @@ fail_guard "mutant-MC-N2-monotonic-removed" run_emu_guard "mutant MC-N2 guard"
 # MC-N3 — monotonic: skip corpus id aggregate loop
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '185s/const live = await corpusLabelUnchecked(corpusId)/const live = null \/\/ mutant-MC-N3/' "$OPS"
+sed -i '140s/const live = await corpusLabelUnchecked(corpusId)/const live = null \/\/ mutant-MC-N3/' "$OPS"
 fail_guard "mutant-MC-N3-monotonic-corpus-ids" run_emu_guard "mutant MC-N3 guard"
 
 # Filter — clearance check disabled (get, list, run-create, run-repeat HTTP paths)
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '484s/if (withinClearance(effective, caller.clearanceLevel)) out.push(row)/out.push(row)/' "$OPS"
+sed -i '502s/if (withinClearance(effective, caller.clearanceLevel)) out.push(row)/out.push(row)/' "$OPS"
 fail_guard "mutant-filter-http-paths" run_emu_filter_guards
 
 # 6 — rules: no-matter notes firm-wide (researchNoteReadable owner check)

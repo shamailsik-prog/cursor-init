@@ -103,34 +103,25 @@ function labelFromStoredCitationRow(row: unknown): Classification | null {
   return null
 }
 
-/** Max label implied by stored rows (stored per-row label, else live corpus label). */
-async function syncMaxCitationClassification(note: DocumentData): Promise<Classification> {
-  const parts: Classification[] = []
-  if (isClassification(note.maxCitationClassification)) parts.push(note.maxCitationClassification)
-  if (isClassification(note.classification)) parts.push(note.classification)
-  for (const list of [note.citationsInForce, note.removed]) {
-    if (!Array.isArray(list)) continue
-    for (const row of list) {
-      const stored = labelFromStoredCitationRow(row)
-      if (stored !== null) {
-        parts.push(stored)
-        continue
-      }
-      if (row === null || typeof row !== "object") continue
-      const corpusId = (row as { corpusId?: unknown }).corpusId
-      if (typeof corpusId === "string" && isSafeDocId(corpusId)) {
-        const live = await corpusLabelUnchecked(corpusId)
-        if (live !== null) parts.push(live)
-      }
-    }
-  }
-  if (parts.length === 0) {
-    return isClassification(note.classification) ? note.classification : ("confidential" as Classification)
-  }
-  return maxClassification(...parts)
+const FAIL_CLOSED_UNRESOLVED_ROW: Classification = "privileged"
+
+function storedMaxCitationClassification(note: DocumentData): Classification | null {
+  return isClassification(note.maxCitationClassification) ? note.maxCitationClassification : null
 }
 
-async function labelForCitationRow(row: unknown, noteMax: Classification): Promise<Classification | null> {
+function monotonicMaxCitation(prior: Classification | null, computed: Classification): Classification {
+  return prior === null ? computed : maxClassification(prior, computed)
+}
+
+function unresolvableRowLabel(priorNoteMax: Classification | null): Classification {
+  const floor = priorNoteMax ?? FAIL_CLOSED_UNRESOLVED_ROW
+  return maxClassification(floor, FAIL_CLOSED_UNRESOLVED_ROW)
+}
+
+async function rowClassificationContribution(
+  row: unknown,
+  priorNoteMax: Classification | null
+): Promise<Classification | null> {
   if (row === null || typeof row !== "object") return null
   const stored = labelFromStoredCitationRow(row)
   if (stored !== null) return stored
@@ -138,8 +129,43 @@ async function labelForCitationRow(row: unknown, noteMax: Classification): Promi
   if (typeof corpusId === "string" && isSafeDocId(corpusId)) {
     const live = await corpusLabelUnchecked(corpusId)
     if (live !== null) return live
+    return unresolvableRowLabel(priorNoteMax)
   }
-  return noteMax
+  return null
+}
+
+async function corpusIdClassificationContribution(
+  corpusId: string,
+  priorNoteMax: Classification | null
+): Promise<Classification | null> {
+  const live = await corpusLabelUnchecked(corpusId)
+  if (live !== null) return live
+  return unresolvableRowLabel(priorNoteMax)
+}
+
+/** Max label implied by stored rows (stored per-row label, else live corpus label). */
+async function syncMaxCitationClassification(note: DocumentData): Promise<Classification> {
+  const prior = storedMaxCitationClassification(note)
+  const parts: Classification[] = []
+  if (prior !== null) parts.push(prior)
+  if (isClassification(note.classification)) parts.push(note.classification)
+  for (const list of [note.citationsInForce, note.removed]) {
+    if (!Array.isArray(list)) continue
+    for (const row of list) {
+      const contrib = await rowClassificationContribution(row, prior)
+      if (contrib !== null) parts.push(contrib)
+    }
+  }
+  if (parts.length === 0) {
+    const fallback = isClassification(note.classification) ? note.classification : ("confidential" as Classification)
+    return monotonicMaxCitation(prior, fallback)
+  }
+  return monotonicMaxCitation(prior, maxClassification(...parts))
+}
+
+async function labelForCitationRow(row: unknown, note: DocumentData): Promise<Classification | null> {
+  const prior = storedMaxCitationClassification(note)
+  return rowClassificationContribution(row, prior)
 }
 
 function citationCorpusIds(note: DocumentData): string[] {
@@ -163,27 +189,19 @@ async function noteMonotonicClassification(
 ): Promise<Classification> {
   const parts: Classification[] = []
   if (isClassification(note.classification)) parts.push(note.classification)
+  const priorMax = storedMaxCitationClassification(note)
   for (const list of [note.citationsInForce, note.removed]) {
     if (!Array.isArray(list)) continue
     for (const row of list) {
-      const stored = labelFromStoredCitationRow(row)
-      if (stored !== null) {
-        parts.push(stored)
-        continue
-      }
-      if (row === null || typeof row !== "object") continue
-      const corpusId = (row as { corpusId?: unknown }).corpusId
-      if (typeof corpusId === "string" && isSafeDocId(corpusId)) {
-        const live = await corpusLabelUnchecked(corpusId)
-        if (live !== null) parts.push(live)
-      }
+      const contrib = await rowClassificationContribution(row, priorMax)
+      if (contrib !== null) parts.push(contrib)
     }
   }
   const corpusIds = new Set(citationCorpusIds(note))
   for (const id of extraCorpusIds) corpusIds.add(id)
   for (const corpusId of corpusIds) {
-    const live = await corpusLabelUnchecked(corpusId)
-    if (live !== null) parts.push(live)
+    const contrib = await corpusIdClassificationContribution(corpusId, priorMax)
+    if (contrib !== null) parts.push(contrib)
   }
   if (matterIds.length > 0) {
     parts.push(await noteClassificationUnscoped(matterIds))
@@ -475,11 +493,11 @@ type NoteCitation = {
   classification?: Classification
 }
 
-async function filterCitationRowsForCaller(caller: Caller, list: unknown, noteMax: Classification): Promise<unknown[]> {
+async function filterCitationRowsForCaller(caller: Caller, list: unknown, note: DocumentData): Promise<unknown[]> {
   if (!Array.isArray(list)) return []
   const out: unknown[] = []
   for (const row of list) {
-    const effective = await labelForCitationRow(row, noteMax)
+    const effective = await labelForCitationRow(row, note)
     if (effective === null) continue
     if (withinClearance(effective, caller.clearanceLevel)) out.push(row)
   }
@@ -487,12 +505,11 @@ async function filterCitationRowsForCaller(caller: Caller, list: unknown, noteMa
 }
 
 async function noteViewForCaller(caller: Caller, id: string, data: DocumentData) {
-  const noteMax = await syncMaxCitationClassification(data)
   const view = noteView(id, data)
   return {
     ...view,
-    citationsInForce: (await filterCitationRowsForCaller(caller, view.citationsInForce, noteMax)) as NoteCitation[],
-    removed: await filterCitationRowsForCaller(caller, view.removed, noteMax),
+    citationsInForce: (await filterCitationRowsForCaller(caller, view.citationsInForce, data)) as NoteCitation[],
+    removed: await filterCitationRowsForCaller(caller, view.removed, data),
   }
 }
 
@@ -950,11 +967,15 @@ export const runResearchNoteOp: FirmOperation<{ note: ResearchNoteView; added: n
     const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
     const newIds = merged.filter((row) => !before.some((b) => b.corpusId === row.corpusId)).map((c) => c.corpusId)
     const nextClassification = await noteMonotonicClassification(note, matterIds, newIds)
-    const nextMaxCitation = await syncMaxCitationClassification({
-      ...note,
-      citationsInForce: merged,
-      classification: nextClassification,
-    })
+    const priorCitationMax = storedMaxCitationClassification(note)
+    const nextMaxCitation = monotonicMaxCitation(
+      priorCitationMax,
+      await syncMaxCitationClassification({
+        ...note,
+        citationsInForce: merged,
+        classification: nextClassification,
+      })
+    )
     const nextVersion = (typeof note.currentVersion === "number" ? note.currentVersion : 1) + 1
     await adminDb().runTransaction(async (tx: Transaction) => {
       await audit.stage(tx, "allow", "ok")

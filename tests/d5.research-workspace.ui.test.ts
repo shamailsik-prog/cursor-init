@@ -27,6 +27,7 @@ vi.mock("@/app/practice/calls", () => ({
   postFunction,
 }))
 
+import { ApiOutcome } from "@/app/practice/api-outcome"
 import ResearchWorkspacePage from "@/app/practice/research/page"
 
 let root: Root | null = null
@@ -162,6 +163,73 @@ describe("research workspace page", () => {
     const source = readFileSync(resolve(__dirname, "../app/practice/research/page.tsx"), "utf8")
     expect(source).toMatch(/runNo\s*=\s*openNote\?\.nextRunNo/)
     expect(source).toContain('postFunction(auth, "/api/d5/research/runResearchNote"')
+  })
+
+  it("shows recorded outcomes (not missing_identifier) for clarify, search and subscribe on success", async () => {
+    postFunction.mockImplementation(async (_auth, path) => {
+      if (path === "/api/d5/research/clarifyProposition") {
+        return {
+          ok: true,
+          status: 200,
+          body: { proposition: "Whether bail applies?", reading: "Bail probe", mode: "both", asAtDate: null },
+        }
+      }
+      if (path === "/api/d5/research/subscribeTopic") {
+        return { ok: true, status: 200, body: { subscriptionId: "sub-ok", matterId: null, classification: "confidential" } }
+      }
+      return { ok: true, status: 200, body: { noteId: "n1" } }
+    })
+    getFunction.mockImplementation(async (_auth, path) => {
+      if (path === "/api/d5/research/search") {
+        return { ok: true, status: 200, body: { items: [] } }
+      }
+      if (path === "/api/d5/research/searchStatutes") {
+        return { ok: false, status: 503, body: { error: { code: "library_unavailable" } } }
+      }
+      return { ok: true, status: 200, body: { items: [] } }
+    })
+    const mount = installDom()
+    root = createRoot(mount)
+    await act(async () => {
+      root!.render(createElement(ResearchWorkspacePage))
+    })
+    const input = document.querySelector("[data-testid='research-question']") as HTMLInputElement
+    const setNativeValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set
+    await act(async () => {
+      setNativeValue?.call(input, "Whether bail applies?")
+      input.dispatchEvent(new window.InputEvent("input", { bubbles: true }))
+    })
+    const clarifyForm = document.querySelector("form.flex.flex-col.gap-3") as HTMLFormElement
+    await act(async () => {
+      clarifyForm.requestSubmit()
+    })
+    const clarifyOutcome = document.querySelector('[data-testid="outcome-clarifyProposition"]')
+    expect(clarifyOutcome?.getAttribute("data-outcome")).toBe("recorded")
+    const searchOnly = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Search only")
+    expect(searchOnly).toBeTruthy()
+    await act(async () => {
+      searchOnly!.click()
+    })
+    const searchOutcome = document.querySelector('[data-testid="outcome-search"]')
+    expect(searchOutcome?.getAttribute("data-outcome")).toBe("recorded")
+    const statuteOutcome = document.querySelector('[data-testid="outcome-searchStatutes"]')
+    expect(statuteOutcome?.getAttribute("data-outcome")).toBe("failure")
+    const subSection = createElement(ApiOutcome, {
+      step: "subscribeTopic",
+      status: 200,
+      body: { subscriptionId: "sub-ok" },
+      identifier: "sub-ok",
+    })
+    const subMount = installDom()
+    const subRoot = createRoot(subMount)
+    await act(async () => {
+      subRoot.render(subSection)
+    })
+    expect(subMount.querySelector('[data-testid="outcome-subscribeTopic"]')?.getAttribute("data-outcome")).toBe("recorded")
+    const source = readFileSync(resolve(__dirname, "../app/practice/research/page.tsx"), "utf8")
+    expect(source).toContain("subscriptionIdOf(subscribeCall.body)")
+    expect(source).toContain("clarifyMarker(clarifyCall.body)")
+    expect(source).toContain("listMarker(searchCall.body)")
   })
 
   it("subscribe control is on the workspace surface", async () => {

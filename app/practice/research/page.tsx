@@ -94,6 +94,22 @@ function statuteItemsOf(body: unknown): StatuteHit[] | null {
   return Array.isArray(items) ? (items as StatuteHit[]) : null
 }
 
+function listMarker(body: unknown): string | null {
+  return itemsOf(body) !== null || noteItemsOf(body) !== null || statuteItemsOf(body) !== null ? "list" : null
+}
+
+function clarifyMarker(body: unknown): string | null {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null
+  const record = body as { proposition?: unknown; reading?: unknown }
+  return typeof record.proposition === "string" && record.proposition.trim() !== "" ? record.proposition : null
+}
+
+function subscriptionIdOf(body: unknown): string | null {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return null
+  const id = (body as { subscriptionId?: unknown }).subscriptionId
+  return typeof id === "string" && id.trim() !== "" ? id : null
+}
+
 export default function ResearchWorkspacePage() {
   const { auth, ready, signedIn } = useLawyerAuth()
   const [question, setQuestion] = useState("")
@@ -253,7 +269,12 @@ export default function ResearchWorkspacePage() {
       </form>
 
       {clarifyCall ? (
-        <ApiOutcome step="clarifyProposition" status={clarifyCall.status} body={clarifyCall.body} identifier={null} />
+        <ApiOutcome
+          step="clarifyProposition"
+          status={clarifyCall.status}
+          body={clarifyCall.body}
+          identifier={clarifyMarker(clarifyCall.body)}
+        />
       ) : null}
 
       {reading ? (
@@ -279,7 +300,7 @@ export default function ResearchWorkspacePage() {
       ) : null}
 
       {searchCall ? (
-        <ApiOutcome step="search" status={searchCall.status} body={searchCall.body} identifier={null} />
+        <ApiOutcome step="search" status={searchCall.status} body={searchCall.body} identifier={listMarker(searchCall.body)} />
       ) : null}
       {searchItems && searchItems.length > 0 ? (
         <section>
@@ -313,7 +334,12 @@ export default function ResearchWorkspacePage() {
       ) : null}
 
       {statuteCall ? (
-        <ApiOutcome step="searchStatutes" status={statuteCall.status} body={statuteCall.body} identifier={null} />
+        <ApiOutcome
+          step="searchStatutes"
+          status={statuteCall.status}
+          body={statuteCall.body}
+          identifier={listMarker(statuteCall.body)}
+        />
       ) : null}
       {statuteItems && statuteItems.length > 0 ? (
         <section data-testid="research-statute-results">
@@ -391,7 +417,14 @@ export default function ResearchWorkspacePage() {
         <Button type="submit" size="sm" disabled={!signedIn || subscribeTopic.trim() === ""} data-testid="research-subscribe">
           Subscribe
         </Button>
-        {subscribeCall ? <ApiOutcome step="subscribeTopic" status={subscribeCall.status} body={subscribeCall.body} identifier={null} /> : null}
+        {subscribeCall ? (
+          <ApiOutcome
+            step="subscribeTopic"
+            status={subscribeCall.status}
+            body={subscribeCall.body}
+            identifier={subscriptionIdOf(subscribeCall.body)}
+          />
+        ) : null}
       </form>
 
       <section>

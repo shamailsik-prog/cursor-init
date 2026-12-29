@@ -2,6 +2,7 @@
  * Targeted guards for ME R2 surviving mutants (each test should fail if its guard is disabled).
  */
 import { randomUUID } from "node:crypto"
+import { FieldValue } from "firebase-admin/firestore"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as permissionDecision from "@/platform/p5/permissionDecision"
 import { adminAuth, adminDb } from "../src/admin"
@@ -316,8 +317,12 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
     expect(stored.data()?.classification).toBe("privileged")
   })
 
-  async function seedUnlabelledPrivilegedLegacy(firmId: string, authorToken: string) {
-    setCitationCorpusForTests(corpus)
+  async function seedLegacyUnlabelledPrivilegedNoMax(
+    firmId: string,
+    authorToken: string,
+    corpusForSeed: CitationCorpus = corpus
+  ) {
+    setCitationCorpusForTests(corpusForSeed)
     const created = await call(authorToken, firmId, "POST", "/api/d5/research/createResearchNote", {
       proposition: "Legacy unlabelled privileged row?",
     })
@@ -327,7 +332,7 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
       .doc(noteId)
       .update({
         classification: "confidential",
-        maxCitationClassification: "privileged",
+        maxCitationClassification: FieldValue.delete(),
         citationsInForce: [
           {
             citationNo: 1,
@@ -341,6 +346,33 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
         ],
       })
     return noteId
+  }
+
+  async function seedUnlabelledPrivilegedLegacy(firmId: string, authorToken: string) {
+    let privilegedCorpusVisible = true
+    const mutableCorpus: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        const items = privilegedCorpusVisible ? corpusRows : corpusRows.filter((r) => r.id !== SECRET_ID)
+        return { source: "public_corpus", items, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === SECRET_ID && !privilegedCorpusVisible) return null
+        return corpusRows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    const noteId = await seedLegacyUnlabelledPrivilegedNoMax(firmId, authorToken, mutableCorpus)
+    privilegedCorpusVisible = false
+    setCitationCorpusForTests(mutableCorpus)
+    return noteId
+  }
+
+  function citationCorpusIdsInForce(body: unknown): string[] {
+    const note = (body as { note?: { citationsInForce?: Array<{ corpusId?: string }> } }).note
+    return (note?.citationsInForce ?? []).map((row) => row.corpusId ?? "")
   }
 
   it("mutant filter-get guard: getResearchNote filters citations for caller clearance", async () => {
@@ -375,56 +407,52 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
   })
 
   it("mutant filter-run-repeat guard: runResearchNote filters citations on duplicate run replay", async () => {
-    setResearchSourceForTests(memoryResearchSource(bailStore()))
     const firmId = uniq("firm")
     const author = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const noteId = await seedUnlabelledPrivilegedLegacy(firmId, author.token)
-    await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .update({
+        runLog: [{ key: `${noteId}:1`, at: new Date().toISOString(), added: 0 }],
+      })
     const replay = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
     expect(replay.status).toBe(200)
-    expect((replay.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 1).toBe(0)
+    expect(citationCorpusIdsInForce(replay.body).includes(SECRET_ID)).toBe(false)
   })
 
   it("mutant MC-N3 guard: monotonic classification includes extra corpus id labels", async () => {
-    let privilegedCorpusVisible = true
-    const mutableCorpus: CitationCorpus = {
-      source: "public_corpus",
-      async search(): Promise<CitationPage> {
-        const items = privilegedCorpusVisible ? corpusRows : corpusRows.filter((r) => r.id !== SECRET_ID)
-        return { source: "public_corpus", items, nextCursor: null }
-      },
-      async get(input: CitationLookup): Promise<CitationDetail | null> {
-        if (input.id === SECRET_ID && !privilegedCorpusVisible) return null
-        return corpusRows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
-      },
-      async landmarks(): Promise<LandmarkPage> {
-        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
-      },
-    }
-    setCitationCorpusForTests(mutableCorpus)
+    setCitationCorpusForTests(corpus)
     setResearchSourceForTests(memoryResearchSource(bailStore()))
     const firmId = uniq("firm")
     const elevated = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
     const created = await call(elevated.token, firmId, "POST", "/api/d5/research/createResearchNote", {
-      proposition: "Whether monotonic corpus ids apply for 2099 SCMR 4402?",
+      proposition: "Whether bail under 2099 SCMR 4401 applies?",
     })
     const noteId = (created.body as { noteId: string }).noteId
     await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
-    await adminDb().collection("research_notes").doc(noteId).update({
-      classification: "confidential",
-      citationsInForce: [
-        {
-          citationNo: 1,
-          corpusId: SECRET_ID,
-          citation: "2099 SCMR 4402",
-          locator: "2099 SCMR 4402",
-          score: 1,
-          treatment: "OK",
-          treatmentAlert: false,
-        },
-      ],
-    })
-    privilegedCorpusVisible = false
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .update({
+        classification: "confidential",
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: PUBLIC_ID,
+            citation: "2099 SCMR 4401",
+            locator: "2099 SCMR 4401",
+            score: 1,
+            treatment: "OK",
+            treatmentAlert: false,
+            classification: "public",
+          },
+        ],
+      })
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .update({ proposition: "Whether privileged bail under 2099 SCMR 4402 applies?" })
     await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 2 })
     const stored = await adminDb().collection("research_notes").doc(noteId).get()
     expect(stored.data()?.classification).toBe("privileged")
