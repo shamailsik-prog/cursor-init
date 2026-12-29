@@ -130,6 +130,9 @@
       "@google-cloud/firestore": "9.4.1",
       "@google-cloud/storage": "8.4.0",
       "fast-xml-parser": "5.12.1"
+    },
+    "jsdom": {
+      "parse5": "8.1.1"
     }
   }
 }
