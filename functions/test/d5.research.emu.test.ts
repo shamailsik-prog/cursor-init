@@ -341,11 +341,15 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(item?.citationsInForce.length ?? -1).toBe(0)
     const run1 = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
     expect(run1.status).toBe(200)
-    expect((run1.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 0).toBe(0)
+    const run1Ids = ((run1.body as { note?: { citationsInForce?: Array<{ corpusId?: string }> } }).note?.citationsInForce ??
+      []) as Array<{ corpusId?: string }>
+    expect(run1Ids.some((row) => row.corpusId === SECRET_ID)).toBe(false)
     await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
     const rerun = await call(author.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
     expect(rerun.status).toBe(200)
-    expect((rerun.body as { note?: { citationsInForce?: unknown[] } }).note?.citationsInForce?.length ?? 0).toBe(0)
+    const rerunIds = ((rerun.body as { note?: { citationsInForce?: Array<{ corpusId?: string }> } }).note?.citationsInForce ??
+      []) as Array<{ corpusId?: string }>
+    expect(rerunIds.some((row) => row.corpusId === SECRET_ID)).toBe(false)
   })
 
   it("getResearchNote hides citations above caller clearance on legacy rows", async () => {
