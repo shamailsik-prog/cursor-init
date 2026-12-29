@@ -2,11 +2,16 @@
  * Targeted guards for ME R2 surviving mutants (each test should fail if its guard is disabled).
  */
 import { randomUUID } from "node:crypto"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import * as permissionDecision from "@/platform/p5/permissionDecision"
 import { adminAuth, adminDb } from "../src/admin"
 import type { CitationCorpus, CitationLookup } from "../src/d5/citationCorpus"
 import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
-import { resetResearchOpsForTests } from "../src/d5/researchOps"
+import { matterClassification, resetResearchOpsForTests, setResearchSourceForTests } from "../src/d5/researchOps"
+import type { Caller } from "../src/p5/auth"
+import { memoryResearchSource } from "@/services/d5-1/researchCorpus"
+import { SpineStore } from "@/platform/spine/store"
+import { seedJudgment } from "@/services/d4-2/draftingIntelligence"
 import type { CitationDetail, CitationHit, CitationPage, LandmarkPage } from "@/platform/library/citationView"
 import { createRouter, ROUTES } from "../src/http/router"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
@@ -34,6 +39,13 @@ function detail(row: CitationHit): CitationDetail {
 }
 
 const corpusRows = [detail(hit(PUBLIC_ID, "2099 SCMR 4401", "public")), detail(hit(SECRET_ID, "2099 SCMR 4402", "privileged"))]
+
+function bailStore(): SpineStore {
+  const store = new SpineStore()
+  seedJudgment(store, PUBLIC_ID, "Bail under section 497 CrPC synthetic", "division", "2099 SCMR 4401")
+  seedJudgment(store, SECRET_ID, "Privileged bail synthetic", "division", "2099 SCMR 4402")
+  return store
+}
 
 const corpus: CitationCorpus = {
   source: "public_corpus",
@@ -107,6 +119,7 @@ async function tokenAfterClearanceDrop(email: string, claims: Record<string, unk
 
 describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
   afterEach(() => {
+    vi.restoreAllMocks()
     resetCitationCorpusForTests()
     resetResearchOpsForTests()
   })
@@ -227,18 +240,82 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
     expect(replay.status).toBe(404)
   })
 
+  it("mutant MC-N1 guard: monotonic classification keeps stored in-force citation labels", async () => {
+    let privilegedCorpusVisible = true
+    const mutableCorpus: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        const items = privilegedCorpusVisible ? corpusRows : corpusRows.filter((r) => r.id !== SECRET_ID)
+        return { source: "public_corpus", items, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === SECRET_ID && !privilegedCorpusVisible) return null
+        return corpusRows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(mutableCorpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const elevated = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const created = await call(elevated.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether privileged bail under 2099 SCMR 4402 applies?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    await adminDb().collection("research_notes").doc(noteId).update({ classification: "confidential" })
+    privilegedCorpusVisible = false
+    await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 2 })
+    const stored = await adminDb().collection("research_notes").doc(noteId).get()
+    expect(stored.data()?.classification).toBe("privileged")
+  })
+
+  it("mutant MC-N2 guard: monotonic classification keeps stored labels on removed rows", async () => {
+    setCitationCorpusForTests(corpus)
+    setResearchSourceForTests(memoryResearchSource(bailStore()))
+    const firmId = uniq("firm")
+    const elevated = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const confidentialPartner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "confidential" })
+    const created = await call(elevated.token, firmId, "POST", "/api/d5/research/createResearchNote", {
+      proposition: "Whether privileged bail applies?",
+    })
+    const noteId = (created.body as { noteId: string }).noteId
+    const run1 = await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 1 })
+    expect(run1.status).toBe(200)
+    const privRow = (
+      (await adminDb().collection("research_notes").doc(noteId).get()).data()?.citationsInForce as Array<Record<string, unknown>>
+    )?.find((c) => c.corpusId === SECRET_ID)
+    expect(privRow).toBeTruthy()
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .update({
+        classification: "confidential",
+        citationsInForce: [],
+        removed: [privRow],
+      })
+    await call(elevated.token, firmId, "POST", "/api/d5/research/runResearchNote", { noteId, runNo: 2 })
+    const stored = await adminDb().collection("research_notes").doc(noteId).get()
+    expect(stored.data()?.classification).toBe("privileged")
+  })
+
   it("mutant 5 guard: matterClassification enforces caller clearance on privileged matters", async () => {
     const firmId = uniq("firm")
     const matterId = uniq("matter")
-    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
-    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
-    await seedMatter(firmId, partner.uid, associate.uid, matterId)
+    const elevated = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const confidentialPartner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "confidential" })
+    await seedMatter(firmId, elevated.uid, confidentialPartner.uid, matterId)
     await adminDb().collection("matters").doc(matterId).update({ classification: "privileged" })
-    const out = await call(associate.token, firmId, "POST", "/api/d5/research/clarifyProposition", {
-      text: "Privileged matter probe on bail",
-      matterId,
-      mode: "cases",
-    })
-    expect(out.status).toBe(404)
+    const caller: Caller = {
+      uid: confidentialPartner.uid,
+      email: confidentialPartner.email,
+      firmId,
+      role: "partner",
+      clearanceLevel: "confidential",
+    }
+    vi.spyOn(permissionDecision, "decide").mockReturnValue({ allow: true, reason: "ok" })
+    await expect(matterClassification(caller, matterId)).rejects.toMatchObject({ status: 404 })
   })
 })

@@ -40,6 +40,25 @@ describe("research note rules", () => {
         createdBy: "author",
         matterIds: [],
       })
+      await setDoc(doc(db, "research_notes", "note-legacy-citation"), {
+        firmId: "firm-a",
+        proposition: "Confidential label with privileged citation row",
+        classification: "confidential",
+        createdBy: "author",
+        matterIds: [],
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: "11111111-1111-4111-8111-111111111111",
+            citation: "2099 SCMR 4402",
+            locator: "2099 SCMR 4402",
+            score: 1,
+            treatment: "OK",
+            treatmentAlert: false,
+            classification: "privileged",
+          },
+        ],
+      })
       await setDoc(doc(db, "research_notes", "note-priv"), {
         firmId: "firm-a",
         proposition: "Privileged bail",
@@ -99,6 +118,13 @@ describe("research note rules", () => {
     const other = env.authenticatedContext("other", { firmId: "firm-b", role: "partner", clearanceLevel: "privileged-restricted" }).firestore()
     await assertSucceeds(getDoc(doc(author, "research_notes", "note-a")))
     await assertFails(getDoc(doc(other, "research_notes", "note-a")))
+  })
+
+  it("denies direct reads when a citation row exceeds caller clearance (legacy drift)", async () => {
+    const author = env.authenticatedContext("author", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(author, "research_notes", "note-legacy-citation")))
+    const partner = env.authenticatedContext("cleared-partner", { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted" }).firestore()
+    await assertSucceeds(getDoc(doc(partner, "research_notes", "note-legacy-citation")))
   })
 
   it("denies associates cleared only to confidential when the note is privileged", async () => {

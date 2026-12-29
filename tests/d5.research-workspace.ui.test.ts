@@ -98,6 +98,66 @@ describe("research workspace page", () => {
     expect(source).toContain('"research-shelf"')
   })
 
+  it("posts runResearchNote with openNote.nextRunNo when the shelf note advances", async () => {
+    getFunction.mockImplementation(async (auth, path, params) => {
+      if (path === "/api/d5/research/listResearchNotes") {
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            items: [
+              {
+                noteId: "note-adv",
+                proposition: "Bail probe",
+                nextRunNo: 2,
+                citationsInForce: [],
+                removed: [],
+                proposalsCount: 0,
+                alertsCount: 0,
+                matterIds: [],
+                classification: "confidential",
+                status: "active",
+                origin: "asked",
+              },
+            ],
+          },
+        }
+      }
+      if (path === "/api/d5/research/getResearchNote") {
+        return {
+          ok: true,
+          status: 200,
+          body: { note: { noteId: "note-adv", nextRunNo: 2, citationsInForce: [], removed: [] } },
+        }
+      }
+      return { ok: true, status: 200, body: { items: [] } }
+    })
+    postFunction.mockResolvedValue({ ok: true, status: 200, body: { note: { noteId: "note-adv" }, added: 0 } })
+    const mount = installDom()
+    root = createRoot(mount)
+    await act(async () => {
+      root!.render(createElement(ResearchWorkspacePage))
+    })
+    const refresh = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Refresh")
+    expect(refresh).toBeTruthy()
+    await act(async () => {
+      refresh!.click()
+    })
+    const shelfLink = Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Bail probe")
+    expect(shelfLink).toBeTruthy()
+    await act(async () => {
+      shelfLink!.click()
+    })
+    const runBtn = document.querySelector("[data-testid='research-run-note']") as HTMLButtonElement | null
+    expect(runBtn).toBeTruthy()
+    await act(async () => {
+      runBtn!.click()
+    })
+    const runCall = postFunction.mock.calls.find((c) => c[1] === "/api/d5/research/runResearchNote")
+    expect(runCall).toBeTruthy()
+    expect(runCall?.[2]).toMatchObject({ noteId: "note-adv", runNo: 2 })
+  })
+
   it("wires runResearchNote to openNote.nextRunNo in page source", () => {
     const source = readFileSync(resolve(__dirname, "../app/practice/research/page.tsx"), "utf8")
     expect(source).toMatch(/runNo\s*=\s*openNote\?\.nextRunNo/)

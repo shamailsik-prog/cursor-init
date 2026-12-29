@@ -376,6 +376,8 @@ describe.skipIf(!EMULATORS)("Module 18 research workspace", () => {
     expect(after2.data()?.classification).toBe("privileged")
     const denied = await call(confidentialPartner.token, firmId, "GET", "/api/d5/research/getResearchNote", { noteId })
     expect(denied.status).toBe(404)
+    expect(JSON.stringify(denied.body)).not.toContain("2099 SCMR 4402")
+    expect(JSON.stringify(denied.body)).not.toContain(SECRET_ID)
   })
 
   it("replay after membership removal refuses clarify with no cached proposition bytes", async () => {

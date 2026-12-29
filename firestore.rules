@@ -1098,6 +1098,29 @@ service cloud.firestore {
           || (mids.size() > 2 && researchMatterGate(mids[2]))
         );
     }
+    function researchNoteCitationRowCleared(row) {
+      return row is map && cleared(row.get('classification', 'confidential'));
+    }
+    function researchCitationListCleared(rows) {
+      return rows is list
+        && (rows.size() < 1 || researchNoteCitationRowCleared(rows[0]))
+        && (rows.size() < 2 || researchNoteCitationRowCleared(rows[1]))
+        && (rows.size() < 3 || researchNoteCitationRowCleared(rows[2]))
+        && (rows.size() < 4 || researchNoteCitationRowCleared(rows[3]))
+        && (rows.size() < 5 || researchNoteCitationRowCleared(rows[4]))
+        && (rows.size() < 6 || researchNoteCitationRowCleared(rows[5]))
+        && (rows.size() < 7 || researchNoteCitationRowCleared(rows[6]))
+        && (rows.size() < 8 || researchNoteCitationRowCleared(rows[7]))
+        && (rows.size() < 9 || researchNoteCitationRowCleared(rows[8]))
+        && (rows.size() < 10 || researchNoteCitationRowCleared(rows[9]))
+        && (rows.size() < 11 || researchNoteCitationRowCleared(rows[10]))
+        && (rows.size() < 12 || researchNoteCitationRowCleared(rows[11]))
+        && rows.size() <= 12;
+    }
+    function researchNoteCitationFieldsCleared(note) {
+      return researchCitationListCleared(note.get('citationsInForce', []))
+        && researchCitationListCleared(note.get('removed', []));
+    }
     function researchNoteReadable() {
       let mids = resource.data.get('matterIds', []);
       return role() == 'partner'
@@ -1109,6 +1132,7 @@ service cloud.firestore {
         && signedIn()
         && tok().firmId == note.firmId
         && cleared(note.get('classification', 'confidential'))
+        && researchNoteCitationFieldsCleared(note)
         && (
           role() == 'partner'
           || (
@@ -1140,6 +1164,7 @@ service cloud.firestore {
     }
     match /research_notes/{id} {
       allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+        && researchNoteCitationFieldsCleared(resource.data)
         && researchNoteReadable();
       allow create, update, delete: if false;
     }
