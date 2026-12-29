@@ -378,7 +378,7 @@ function iso(value: unknown): string | null {
   return value instanceof Timestamp ? value.toDate().toISOString() : null
 }
 
-async function matterClassification(caller: Caller, matterId: string): Promise<Classification> {
+export async function matterClassification(caller: Caller, matterId: string): Promise<Classification> {
   const snap = await adminDb().collection("matters").doc(matterId).get()
   if (!snap.exists) throw notFound()
   const data = snap.data()
@@ -434,6 +434,27 @@ type NoteCitation = {
   treatment: CitationVerdict
   treatmentAlert: boolean
   classification?: Classification
+}
+
+function filterCitationRowsForCaller(caller: Caller, list: unknown): unknown[] {
+  if (!Array.isArray(list)) return []
+  const out: unknown[] = []
+  for (const row of list) {
+    if (row === null || typeof row !== "object") continue
+    const stored = labelFromStoredCitationRow(row)
+    const effective: Classification = stored ?? "confidential"
+    if (withinClearance(effective, caller.clearanceLevel)) out.push(row)
+  }
+  return out
+}
+
+function noteViewForCaller(caller: Caller, id: string, data: DocumentData) {
+  const view = noteView(id, data)
+  return {
+    ...view,
+    citationsInForce: filterCitationRowsForCaller(caller, view.citationsInForce) as NoteCitation[],
+    removed: filterCitationRowsForCaller(caller, view.removed),
+  }
 }
 
 function noteView(id: string, data: DocumentData) {
@@ -657,7 +678,7 @@ export const subscribeTopicOp: FirmOperation<{ subscriptionId: string; matterId:
   },
 }
 
-export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnType<typeof noteView> }> = {
+export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnType<typeof noteViewForCaller> }> = {
   auth: "firm",
   kind: "general",
   action: "research",
@@ -727,12 +748,12 @@ export const createResearchNoteOp: FirmOperation<{ noteId: string; note: ReturnT
       classification,
       matterId: singleMatter ?? (matterIds.length === 1 ? matterIds[0]! : null),
       matterIds,
-      note: noteView(ref.id, saved),
+      note: noteViewForCaller(caller, ref.id, saved),
     }
   },
 }
 
-export const getResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView> }> = {
+export const getResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteViewForCaller> }> = {
   auth: "firm",
   kind: "general",
   action: "research",
@@ -747,12 +768,12 @@ export const getResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     if (!row || row.firmId !== caller.firmId) throw notFound()
     await assertCanSeeNote(caller, row)
     await audit.allow()
-    return { note: noteView(noteId, row) }
+    return { note: noteViewForCaller(caller, noteId, row) }
   },
 }
 
 export const listResearchNotesOp: FirmOperation<{
-  items: ReturnType<typeof noteView>[]
+  items: ReturnType<typeof noteViewForCaller>[]
   nextCursor: string | null
   counts: { notes: number; citationsInForce: number; removed: number; proposals: number; alerts: number }
 }> = {
@@ -773,7 +794,7 @@ export const listResearchNotesOp: FirmOperation<{
     if (after) q = q.startAfter(Timestamp.fromDate(new Date(after.sortKey)), after.id)
     const snap = await q.limit(limit + 1).get()
     const docs = snap.docs.slice(0, limit)
-    const items: ReturnType<typeof noteView>[] = []
+    const items: ReturnType<typeof noteViewForCaller>[] = []
     let citationsInForce = 0
     let removed = 0
     let proposals = 0
@@ -781,7 +802,7 @@ export const listResearchNotesOp: FirmOperation<{
     for (const doc of docs) {
       const row = doc.data()
       if (!(await visibleNote(caller, row))) continue
-      const view = noteView(doc.id, row)
+      const view = noteViewForCaller(caller, doc.id, row)
       items.push(view)
       citationsInForce += view.citationsInForce.length
       removed += view.removed.length
@@ -855,7 +876,7 @@ function mergeCitations(existing: NoteCitation[], hits: ResearchSearchItem[]): N
   return out
 }
 
-export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView>; added: number }> = {
+export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteViewForCaller>; added: number }> = {
   auth: "firm",
   kind: "general",
   action: "research",
@@ -876,7 +897,7 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     const existingRun = Array.isArray(note.runLog) ? note.runLog.find((r) => typeof r === "object" && r !== null && (r as { key?: string }).key === runKey) : null
     if (existingRun) {
       await audit.allow()
-      return { note: noteView(noteId, note), added: 0 }
+      return { note: noteViewForCaller(caller, noteId, note), added: 0 }
     }
     const proposition = typeof note.proposition === "string" ? note.proposition : ""
     const hits = await runCaseSearch(caller, proposition, MAX_IN_FORCE)
@@ -909,6 +930,6 @@ export const runResearchNoteOp: FirmOperation<{ note: ReturnType<typeof noteView
     })
     audit.committed()
     const saved = (await noteRef.get()).data()!
-    return { note: noteView(noteId, saved), added }
+    return { note: noteViewForCaller(caller, noteId, saved), added }
   },
 }
