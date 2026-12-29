@@ -310,7 +310,6 @@ describe.skipIf(!EMULATORS)("ME R2 mutant guards (emulator)", () => {
     await adminDb().collection("matters").doc(matterId).update({ classification: "privileged" })
     const caller: Caller = {
       uid: confidentialPartner.uid,
-      email: confidentialPartner.email,
       firmId,
       role: "partner",
       clearanceLevel: "confidential",
