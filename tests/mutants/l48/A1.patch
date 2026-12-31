@@ -1,6 +1,8 @@
+diff --git a/functions/src/p4/dashboard/access.ts b/functions/src/p4/dashboard/access.ts
+index 5678bdfc..58dde280 100644
 --- a/functions/src/p4/dashboard/access.ts
 +++ b/functions/src/p4/dashboard/access.ts
-@@ -87,11 +87,8 @@
+@@ -90,13 +90,8 @@ export async function foldMatterItem(
    labels: LabelCache,
    members: MemberCache
  ): Promise<Classification | null> {
@@ -14,3 +16,5 @@
 +  if (stored === null) return "internal"
 +  return stored
  }
+ 
+ export function dashboardRoleOf(role: Role): DashboardRole | null {

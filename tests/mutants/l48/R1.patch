@@ -1,6 +1,8 @@
+diff --git a/functions/src/p4/dashboard/access.ts b/functions/src/p4/dashboard/access.ts
+index 5678bdfc..90095e80 100644
 --- a/functions/src/p4/dashboard/access.ts
 +++ b/functions/src/p4/dashboard/access.ts
-@@ -32,7 +32,7 @@
+@@ -30,7 +30,7 @@ export async function requireDashboard(caller: Caller, audit: CallAudit): Promis
    } catch (err) {
      refuseAccess(err)
    }
@@ -8,3 +10,4 @@
 +  if (false && !isDashboardRole(caller.role)) throw notFound()
    return caller.role
  }
+ 

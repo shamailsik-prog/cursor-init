@@ -1,6 +1,8 @@
+diff --git a/functions/src/p4/dashboard/learning.ts b/functions/src/p4/dashboard/learning.ts
+index 8408eb86..ca256d3f 100644
 --- a/functions/src/p4/dashboard/learning.ts
 +++ b/functions/src/p4/dashboard/learning.ts
-@@ -148,9 +148,7 @@
+@@ -152,8 +152,7 @@ export async function loadLearning(
    const drafts = new Map<string, import("@/platform/p1/types").Classification | null>()
    for (const doc of knowledgeSnap.docs) {
      const row = doc.data()
@@ -10,4 +12,3 @@
      const ms = createdMs(row.createdAt)
      if (ms !== null) knowledgeTimes.push(ms)
      else knowledgeTimes.push(0)
-   }

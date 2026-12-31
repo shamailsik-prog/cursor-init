@@ -1,12 +1,12 @@
+diff --git a/functions/src/p4/dashboard/errors.ts b/functions/src/p4/dashboard/errors.ts
+index 20ee8397..778da692 100644
 --- a/functions/src/p4/dashboard/errors.ts
 +++ b/functions/src/p4/dashboard/errors.ts
-@@ -5,8 +5,7 @@
+@@ -6,7 +6,6 @@ export const notFound = () => new HttpError(404, "not_found")
  export function refuseAccess(err: unknown): never {
    if (err instanceof HttpError) {
      if (err.status === 503) throw err
 -    if (err.status === 403) throw notFound()
--    throw err
-+    throw err
+     throw err
    }
    throw notFound()
- }

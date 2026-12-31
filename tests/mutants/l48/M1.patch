@@ -1,3 +1,5 @@
+diff --git a/functions/src/p4/dashboard/access.ts b/functions/src/p4/dashboard/access.ts
+index 5678bdfc..7df14666 100644
 --- a/functions/src/p4/dashboard/access.ts
 +++ b/functions/src/p4/dashboard/access.ts
 @@ -1,7 +1,7 @@
