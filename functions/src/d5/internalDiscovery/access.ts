@@ -116,7 +116,7 @@ export function noteMatterIds(note: DocumentData): string[] {
 export async function visibleResearchNote(caller: Caller, note: DocumentData): Promise<boolean> {
   if (note.firmId !== caller.firmId) return false
   const label = storedLabel(note)
-  if (label === null || !withinClearance(label, caller.clearanceLevel)) return false
+  if (label === null) return false
   const matterIds = noteMatterIds(note)
   if (matterIds.length === 0) return note.createdBy === caller.uid
   for (const matterId of matterIds) {
@@ -130,7 +130,7 @@ export async function visibleArgumentSet(caller: Caller, row: DocumentData): Pro
   const label = storedLabel(row)
   const maxCit = isKnownClassification(row.maxCitationClassification) ? row.maxCitationClassification : label
   const effective = label !== null && maxCit !== null ? maxClassification(label, maxCit) : null
-  if (effective === null || !withinClearance(effective, caller.clearanceLevel)) return false
+  if (effective === null) return false
   const matterIds = Array.isArray(row.matterIds) ? row.matterIds.filter((m): m is string => typeof m === "string") : []
   if (matterIds.length === 0 && row.createdBy === caller.uid) return true
   for (const matterId of matterIds) {

@@ -86,7 +86,7 @@ async function collectFromQuery(
       const sourceMatterId = pickSourceMatter(row, matterIds, targetMatterId)
       if (sourceMatterId === null) continue
       const label = await labelOf(doc.id, row)
-      if (label === null) continue
+      if (label === null || !withinClearance(label, caller.clearanceLevel)) continue
       const rawText = await textOf(doc.id, row)
       const score = scoreTerms(rawText, terms)
       if (score === 0) continue
@@ -241,7 +241,7 @@ export async function loadArtifactText(
   if (artifactType === "research_note") {
     const snap = await adminDb().collection(NOTES).doc(artifactId).get()
     const row = snap.data()
-    if (!row || !(await visibleResearchNote(caller, row))) throw new Error("hidden")
+    if (!row || row.firmId !== caller.firmId || !(await visibleResearchNote(caller, row))) throw new Error("hidden")
     return { text: researchNoteText(row), row, matterIds: noteMatterIds(row) }
   }
   if (artifactType === "argument_set") {

@@ -1,0 +1,15 @@
+--- a/functions/src/d5/internalDiscovery/catalog.ts
++++ b/functions/src/d5/internalDiscovery/catalog.ts
+@@ -164,11 +164,7 @@
+           : []
+         const stored = storedLabel(row)
+         if (stored === null) return null
+-        const maxCit =
+-          row.maxCitationClassification && typeof row.maxCitationClassification === "string"
+-            ? storedLabel({ classification: row.maxCitationClassification })
+-            : stored
+-        const merged = maxCit !== null ? maxClassification(stored, maxCit) : stored
++        const merged = stored
+         return foldMatterLabels(caller, matterIds, merged, cache)
+       }
+     )

@@ -1,0 +1,10 @@
+--- a/functions/src/d5/internalDiscovery/access.ts
++++ b/functions/src/d5/internalDiscovery/access.ts
+@@ -115,6 +115,7 @@
+ 
+ export async function visibleResearchNote(caller: Caller, note: DocumentData): Promise<boolean> {
+   if (note.firmId !== caller.firmId) return false
++  if (caller.role === "partner") return true
+   const label = storedLabel(note)
+   if (label === null) return false
+   const matterIds = noteMatterIds(note)

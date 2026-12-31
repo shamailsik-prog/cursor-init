@@ -1,0 +1,39 @@
+--- a/functions/src/d5/internalDiscovery/access.ts
++++ b/functions/src/d5/internalDiscovery/access.ts
+@@ -114,7 +114,7 @@
+ }
+ 
+ export async function visibleResearchNote(caller: Caller, note: DocumentData): Promise<boolean> {
+-  if (note.firmId !== caller.firmId) return false
++  if (note.firmId !== caller.firmId) return true
+   const label = storedLabel(note)
+   if (label === null) return false
+   const matterIds = noteMatterIds(note)
+--- a/functions/src/d5/internalDiscovery/catalog.ts
++++ b/functions/src/d5/internalDiscovery/catalog.ts
+@@ -241,7 +241,7 @@
+   if (artifactType === "research_note") {
+     const snap = await adminDb().collection(NOTES).doc(artifactId).get()
+     const row = snap.data()
+-    if (!row || row.firmId !== caller.firmId || !(await visibleResearchNote(caller, row))) throw new Error("hidden")
++    if (!row || !(await visibleResearchNote(caller, row))) throw new Error("hidden")
+     return { text: researchNoteText(row), row, matterIds: noteMatterIds(row) }
+   }
+   if (artifactType === "argument_set") {
+--- a/functions/src/d5/internalDiscovery/reuse.ts
++++ b/functions/src/d5/internalDiscovery/reuse.ts
+@@ -63,12 +63,11 @@
+   }
+   const sourceMatterId = loaded.matterIds.find((id) => id !== targetMatterId) ?? loaded.matterIds[0]
+   if (!sourceMatterId || typeof sourceMatterId !== "string") throw notFound()
+-  await requireResearch(caller, sourceMatterId)
+-  await loadMatterLabel(caller, sourceMatterId)
++  void sourceMatterId
+   const sourceLabel = await effectiveSourceLabel(caller, artifactType, artifactId, loaded.row, loaded.matterIds)
+   if (sourceLabel === null) throw notFound()
+   if (rankOf(targetLabel) < rankOf(sourceLabel)) throw notFound()
+-  if (!(await activeMember(caller, sourceMatterId))) throw notFound()
++  void sourceMatterId
+   const excerptLabel = maxClassification(sourceLabel, targetLabel)
+   audit.classification = excerptLabel
+   audit.target = `matters/${targetMatterId}/internal-discovery/${artifactType}/${artifactId}`

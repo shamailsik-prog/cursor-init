@@ -1,0 +1,11 @@
+--- a/functions/src/d5/internalDiscovery/text.ts
++++ b/functions/src/d5/internalDiscovery/text.ts
+@@ -62,7 +62,7 @@
+   let slice = text
+   if (idx > 80) slice = text.slice(idx - 80)
+   if (slice.length > MAX_EXCERPT_CHARS) slice = slice.slice(0, MAX_EXCERPT_CHARS)
+-  return markUnverifiedExcerpt(slice.trim())
++  return slice.trim()
+ }
+ 
+ export function titleFor(type: string, row: DocumentData, fallbackId: string): string {

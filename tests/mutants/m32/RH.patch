@@ -1,0 +1,13 @@
+--- a/functions/src/http/routerRuntime.ts
++++ b/functions/src/http/routerRuntime.ts
+@@ -301,10 +301,6 @@
+                 route.replayTrialLive === true && auth.kind === "firm"
+                   ? () => assertTrialReplayLive(auth.session.caller, body)
+                   : undefined,
+-              replayAccessHook:
+-                route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
+-                  ? internalDiscoveryReuseReplayHook
+-                  : undefined,
+             },
+             run
+           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))

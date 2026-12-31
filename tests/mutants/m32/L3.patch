@@ -1,0 +1,11 @@
+--- a/functions/src/d5/internalDiscovery/catalog.ts
++++ b/functions/src/d5/internalDiscovery/catalog.ts
+@@ -137,7 +137,7 @@
+       async (_id, row) => researchNoteText(row),
+       (row) => noteMatterIds(row),
+       (row) => visibleResearchNote(caller, row),
+-      async (_id, row) => foldMatterLabels(caller, noteMatterIds(row), storedLabel(row), cache)
++      async (_id, row) => foldMatterLabels(caller, noteMatterIds(row), "confidential", cache)
+     )
+     merged.push(...out.items)
+     scanned += out.scanned
