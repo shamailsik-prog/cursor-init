@@ -1139,7 +1139,7 @@ service cloud.firestore {
         && tok().firmId == setDoc.firmId
         && setDoc.get('classification', '') is string
         && setDoc.get('classification', '').size() > 0
-        && cleared(setDoc.get('classification'))
+        && cleared(setDoc.get('classification', 'privileged'))
         && argumentSetCitationMaxCleared(setDoc)
         && (
           role() == 'partner'

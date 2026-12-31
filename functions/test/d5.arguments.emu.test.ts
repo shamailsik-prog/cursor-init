@@ -187,7 +187,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     validateGroundedArgumentPoints(
       points as ArgumentPoint[],
       new Set([PUBLIC_ID]),
-      new Set(["2099 SCMR 4401"])
+      new Set(["2099 SCMR 4401", "p.12"])
     )
     const exported = await call(partner.token, firmId, "POST", "/api/d5/arguments/exportArgumentSet", { setId })
     expect(exported.status).toBe(200)

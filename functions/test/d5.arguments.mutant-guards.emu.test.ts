@@ -569,6 +569,136 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     expect(edit.status).toBe(400)
   })
 
+  it("mutant R19-M02 guard: generateCounter replay is redacted", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-m02")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    const key = randomUUID()
+    const first = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateCounter", { noteId, matterId, setId }, key)
+    expect(first.status).toBe(200)
+    const replay = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateCounter", { noteId, matterId, setId }, key)
+    expect(replay.status).toBe(200)
+    expect((replay.body as { redacted?: boolean }).redacted).toBe(true)
+    expect((replay.body as { setId?: unknown }).setId).toBeUndefined()
+  })
+
+  it("mutant R19-M04 guard: exportArgumentSet replay is redacted", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-m04")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    const key = randomUUID()
+    const first = await call(partner.token, firmId, "POST", "/api/d5/arguments/exportArgumentSet", { setId }, key)
+    expect(first.status).toBe(200)
+    const replay = await call(partner.token, firmId, "POST", "/api/d5/arguments/exportArgumentSet", { setId }, key)
+    expect(replay.status).toBe(200)
+    expect((replay.body as { redacted?: boolean }).redacted).toBe(true)
+    expect((replay.body as { text?: unknown }).text).toBeUndefined()
+  })
+
+  it("mutant R19-M12 guard: non-member cannot generateArguments on matter-scoped note", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-m12")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const outsider = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-M12" })
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${partner.uid}`)
+      .set({ firmId, matterId, userId: partner.uid, role: "partner" })
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Matter note",
+      matterIds: [matterId],
+      classification: "confidential",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const denied = await call(outsider.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
+      noteId: noteRef.id,
+      matterId,
+    })
+    expect(denied.status).toBe(404)
+  })
+
+  it("mutant R19-M34 guard: fabricated corpus id on stored point is 404 on get", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-m34")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
+    const fakeId = "33333333-3333-4333-8333-333333333333"
+    const setRef = adminDb().collection("argument_sets").doc()
+    await setRef.set({
+      firmId,
+      noteId,
+      matterIds: [matterId],
+      proposition: "Fake authority",
+      classification: "confidential",
+      maxCitationClassification: "confidential",
+      points: [
+        {
+          pointId: "p-fake",
+          kind: "main",
+          heading: "Ground",
+          body: "Synthetic.",
+          statutoryBasis: null,
+          authorities: [
+            {
+              corpusId: fakeId,
+              citation: "2099 SCMR 9999",
+              locator: fakeId,
+              treatment: "VERIFIED",
+              treatmentAlert: false,
+            },
+          ],
+          anticipatedJudicialResponse: null,
+          status: "suggested",
+          requiresVerification: false,
+          linkedPointId: null,
+        },
+      ],
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const denied = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", {
+      setId: setRef.id,
+      noteId,
+    })
+    expect(denied.status).toBe(404)
+  })
+
   it("mutant R19-F2 guard: cross-firm get hides as 404 not_found", async () => {
     setCitationCorpusForTests(corpus)
     const firmA = uniq("firm-a")

@@ -60,6 +60,64 @@ describe("argumentDraft", () => {
     expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
   })
 
+  it("mutant D19-5 guard: anchored reporter in body without authorities throws", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2024 SCMR 100", locator: "para 1" }])
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Per 2024 SCMR 100 the court held bail is discretionary.",
+      statutoryBasis: null,
+      authorities: [],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/without authorities/)
+  })
+
+  it("mutant D19-1 guard: anchored SCMR in body is not treated as unanchored (D19-5 applies separately)", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2024 SCMR 100", locator: "para 1" }])
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Per 2024 SCMR 100 the court held bail is discretionary.",
+      statutoryBasis: null,
+      authorities: [],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    let message = ""
+    try {
+      enforceGroundedArgumentPoints([point], ctx)
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err)
+    }
+    expect(message).toMatch(/without authorities/)
+    expect(message).not.toMatch(/unanchored/)
+  })
+
+  it("grounding: exact page keys — 2099 SCMR 44010 does not piggyback 2099 SCMR 4401", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }])
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Per 2099 SCMR 44010 the appellants must show flight risk.",
+      statutoryBasis: null,
+      authorities: [],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
+  })
+
   it("mutant D19-2 guard: fabricated corpus id on authority throws", () => {
     const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
     const point: ArgumentPoint = {
@@ -115,5 +173,4 @@ describe("argumentDraft", () => {
     const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
     expect(() => assertGroundedArgumentPoints(points, ctx)).toThrow(/grounding/)
   })
-
 })

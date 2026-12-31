@@ -3,6 +3,7 @@
  * No invented authorities: every corpus id must appear in the supplied citation rows.
  */
 import { randomUUID } from "node:crypto"
+import { extractCitations, isUnrecognisedRef, normaliseCitation } from "@/services/d4-2/citations"
 import type { CitationVerdict } from "@/services/d4-2/citationVerdict"
 
 export type ArgumentPointKind = "main" | "counter" | "rebuttal" | "cross_exam"
@@ -206,45 +207,106 @@ export function exportArgumentDocument(
   return { format: "markdown", text: lines.join("\n") }
 }
 
-const REPORTER_CITE_RE = /\b(19|20)\d{2}\s+(?:PLD|SCMR|PPC|CLC|MLD|SC)\b/i
-
 export type NoteGroundingContext = {
   corpusIds: ReadonlySet<string>
-  citationLabels: ReadonlySet<string>
+  /** Canonical reported citations from the note (D4 extractor keys); locators are not mixed in. */
+  citationAnchors: ReadonlySet<string>
+  /** Pinpoints such as para 1 — validated on authorities, not used to clear prose citation tokens. */
+  locatorLabels: ReadonlySet<string>
+  /** Optional research-note proposition scanned with each point. */
+  proposition?: string
+}
+
+function addCitationAnchor(anchors: Set<string>, raw: string | null | undefined): void {
+  if (typeof raw !== "string" || raw.trim() === "") return
+  const norm = normaliseCitation(raw.trim())
+  if (norm !== null) anchors.add(norm)
 }
 
 export function noteGroundingContextFromCitations(
-  rows: readonly { corpusId?: string; citation?: string | null; locator?: string | null }[]
+  rows: readonly { corpusId?: string; citation?: string | null; locator?: string | null }[],
+  opts: { proposition?: string } = {}
 ): NoteGroundingContext {
   const corpusIds = new Set<string>()
-  const citationLabels = new Set<string>()
+  const citationAnchors = new Set<string>()
+  const locatorLabels = new Set<string>()
   for (const row of rows) {
     if (typeof row.corpusId === "string" && row.corpusId !== "") corpusIds.add(row.corpusId)
-    if (typeof row.citation === "string" && row.citation.trim() !== "") citationLabels.add(row.citation.trim())
-    if (typeof row.locator === "string" && row.locator.trim() !== "") citationLabels.add(row.locator.trim())
+    addCitationAnchor(citationAnchors, row.citation)
+    if (typeof row.locator === "string" && row.locator.trim() !== "") locatorLabels.add(row.locator.trim())
   }
-  return { corpusIds, citationLabels }
+  return { corpusIds, citationAnchors, locatorLabels, proposition: opts.proposition }
 }
 
-function bodyHasUnanchoredReporterCite(body: string, ctx: NoteGroundingContext): boolean {
-  if (body.includes(VERIFY)) return false
-  if (!REPORTER_CITE_RE.test(body)) return false
-  for (const label of ctx.citationLabels) {
-    if (label.length > 4 && body.includes(label)) return false
+function fieldSkipsCitationScan(text: string | null | undefined): boolean {
+  return typeof text === "string" && text.includes(VERIFY)
+}
+
+function citationTokensInText(text: string): string[] {
+  if (text.trim() === "") return []
+  return extractCitations(text)
+}
+
+function scanPointCitationTokens(
+  point: ArgumentPoint,
+  ctx: NoteGroundingContext,
+  opts: { includeProposition?: boolean } = {}
+): string[] {
+  const fields = [point.body, point.heading, point.statutoryBasis, point.anticipatedJudicialResponse]
+  if (opts.includeProposition !== false && ctx.proposition) fields.push(ctx.proposition)
+  const tokens: string[] = []
+  for (const field of fields) {
+    if (fieldSkipsCitationScan(field)) continue
+    tokens.push(...citationTokensInText(field ?? ""))
   }
-  for (const id of ctx.corpusIds) {
-    if (body.includes(id)) return false
+  return [...new Set(tokens)]
+}
+
+function scanPointBodyCitationTokens(point: ArgumentPoint): string[] {
+  const fields = [point.body, point.heading, point.statutoryBasis, point.anticipatedJudicialResponse]
+  const tokens: string[] = []
+  for (const field of fields) {
+    if (fieldSkipsCitationScan(field)) continue
+    tokens.push(...citationTokensInText(field ?? ""))
   }
-  return true
+  return [...new Set(tokens)]
+}
+
+function assertProseCitationsAnchored(tokens: readonly string[], ctx: NoteGroundingContext): void {
+  for (const token of tokens) {
+    if (isUnrecognisedRef(token)) {
+      throw new Error("grounding: unanchored reporter citation in point body")
+    }
+    if (!ctx.citationAnchors.has(token)) {
+      throw new Error("grounding: unanchored reporter citation in point body")
+    }
+  }
+}
+
+// me-mutant:D19-5
+function assertAnchoredCitationsHaveAuthorities(
+  tokens: readonly string[],
+  authoritiesLen: number,
+  point: ArgumentPoint,
+  ctx: NoteGroundingContext
+): void {
+  if (authoritiesLen > 0) return
+  const anchoredInProse = tokens.filter((t) => !isUnrecognisedRef(t) && ctx.citationAnchors.has(t))
+  if (anchoredInProse.length === 0) return
+  const skip =
+    fieldSkipsCitationScan(point.body) &&
+    fieldSkipsCitationScan(point.heading) &&
+    fieldSkipsCitationScan(point.statutoryBasis) &&
+    fieldSkipsCitationScan(point.anticipatedJudicialResponse)
+  if (!skip) throw new Error("grounding: body cites reporters without authorities")
 }
 
 /** Production + tests: reject or flag points that cite authorities outside the research note. */
 export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
   const out: ArgumentPoint[] = []
   for (const point of points) {
-    if (bodyHasUnanchoredReporterCite(point.body, ctx)) {
-      throw new Error("grounding: unanchored reporter citation in point body")
-    }
+    const tokens = scanPointCitationTokens(point, ctx, { includeProposition: true })
+    assertProseCitationsAnchored(tokens, ctx)
     const authorities = []
     for (const auth of point.authorities) {
       if (!ctx.corpusIds.has(auth.corpusId)) {
@@ -253,19 +315,20 @@ export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], 
       if (typeof auth.locator !== "string" || auth.locator.trim() === "") {
         throw new Error(`grounding: missing locator on ${auth.corpusId}`)
       }
-      if (auth.citation !== null && auth.citation.trim() !== "" && !ctx.citationLabels.has(auth.citation.trim())) {
-        const anchored =
-          ctx.corpusIds.has(auth.corpusId) &&
-          (ctx.citationLabels.has(auth.locator.trim()) || [...ctx.citationLabels].some((l) => auth.citation!.includes(l)))
-        if (!anchored) throw new Error(`grounding: authority citation ${auth.citation} not on note`)
+      const locator = auth.locator.trim()
+      if (!ctx.locatorLabels.has(locator) && locator !== auth.corpusId) {
+        throw new Error(`grounding: authority locator ${locator} not on note`)
+      }
+      if (auth.citation !== null && auth.citation.trim() !== "") {
+        const norm = normaliseCitation(auth.citation.trim())
+        if (norm === null || !ctx.citationAnchors.has(norm)) {
+          throw new Error(`grounding: authority citation ${auth.citation} not on note`)
+        }
       }
       authorities.push(auth)
     }
-    // me-mutant:D19-5
-    // me-mutant:D19-5
-    if (authorities.length === 0 && !point.body.includes(VERIFY) && REPORTER_CITE_RE.test(point.body)) {
-      throw new Error("grounding: body cites reporters without authorities")
-    }
+    const bodyTokens = scanPointBodyCitationTokens(point)
+    assertAnchoredCitationsHaveAuthorities(bodyTokens, authorities.length, point, ctx)
     out.push({ ...point, authorities })
   }
   return out
@@ -281,5 +344,12 @@ export function validateGroundedArgumentPoints(
   noteCorpusIds: ReadonlySet<string>,
   noteCitations: ReadonlySet<string>
 ): void {
-  assertGroundedArgumentPoints(points, { corpusIds: noteCorpusIds, citationLabels: noteCitations })
+  const citationAnchors = new Set<string>()
+  const locatorLabels = new Set<string>()
+  for (const label of noteCitations) {
+    const norm = normaliseCitation(label)
+    if (norm !== null) citationAnchors.add(norm)
+    else locatorLabels.add(label)
+  }
+  assertGroundedArgumentPoints(points, { corpusIds: noteCorpusIds, citationAnchors, locatorLabels })
 }

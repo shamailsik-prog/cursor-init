@@ -161,4 +161,64 @@ restore "$DRAFT"
 sed -i '/export function assertGroundedArgumentPoints/,/^}/ s/enforceGroundedArgumentPoints(points, ctx)/void 0 \/\/ mutant-D19-4/' "$DRAFT"
 fail_guard "mutant-D19-4-assert-grounded" run_unit_guard "mutant D19-4 guard"
 
+# D19-5 — body cites anchored reporter without authorities
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:D19-5/,+12 s/throw new Error("grounding: body cites reporters without authorities")/void 0 \/\/ mutant-D19-5/' "$DRAFT"
+fail_guard "mutant-D19-5-body-without-authorities" run_unit_guard "mutant D19-5 guard"
+
+# M02 — counter replay redact
+RESTORE_FILES=$ROUTES
+restore "$ROUTES"
+sed -i '/generateCounter/,+4 s/redactReplay: true/redactReplay: false/' "$ROUTES"
+fail_guard "mutant-R19-M02-counter-redact" run_emu_guard "mutant R19-M02 guard"
+
+# M03 — rebuttal replay redact
+RESTORE_FILES=$ROUTES
+restore "$ROUTES"
+sed -i '/generateRebuttal/,+4 s/redactReplay: true/redactReplay: false/' "$ROUTES"
+fail_guard "mutant-R19-M03-rebuttal-redact" run_emu_guard "mutant R19-M03 guard"
+
+# M04 — export replay redact
+RESTORE_FILES=$ROUTES
+restore "$ROUTES"
+sed -i '/exportArgumentSet/,+4 s/redactReplay: true/redactReplay: false/' "$ROUTES"
+fail_guard "mutant-R19-M04-export-redact" run_emu_guard "mutant R19-M04 guard"
+
+# M09 — requireResearch bypass
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M09/,+4 s/if (decision.allow) return/if (false \&\& decision.allow) return/' "$OPS"
+fail_guard "mutant-R19-M09-require-research" run_emu_guard "mutant R19-M09 guard"
+
+# M12 — visibleNote matter membership bypass
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M12/,+4 s/return false/return true \/\/ mutant-M12/' "$OPS"
+fail_guard "mutant-R19-M12-visible-note" run_emu_guard "mutant R19-M12 guard"
+
+# M18 — update skips assertCanSeeSet
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M18/,+1 s/if (data.firmId !== caller.firmId)/if (false \&\& data.firmId !== caller.firmId)/' "$OPS"
+fail_guard "mutant-R19-M18-update-see-set" run_emu_guard "mutant R19-M18 guard"
+
+# M23 — version writes public classification
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M23/,+1 s/classification: labels.classification/classification: "public" \/\/ mutant-M23/' "$OPS"
+fail_guard "mutant-R19-M23-write-version" run_emu_guard "mutant R19-M23 guard"
+
+# M30 — versions without parent check
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M30/,+1 s/if (!parentSnap.exists || !row)/if (false \&\& (!parentSnap.exists || !row))/' "$OPS"
+fail_guard "mutant-R19-M30-version-parent" run_emu_guard "mutant R19-M30 guard"
+
+# M34 — get skips points re-check
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M34/,+1 s/for (const point of points)/for (const point of []) \/\/ mutant-M34/' "$OPS"
+fail_guard "mutant-R19-M34-get-points-clearance" run_emu_guard "mutant R19-M34 guard"
+
 echo "ME R19 mutant probe: ${PROBE_OK}/${PROBE_TOTAL} assertion kills."

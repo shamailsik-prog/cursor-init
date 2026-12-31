@@ -48,6 +48,7 @@ function groundingBad(err: unknown): never {
 }
 
 async function requireResearch(caller: Caller, matterId?: string): Promise<void> {
+  // me-mutant:R19-M09
   const decision = await checkPermission(caller, "research", matterId)
   if (decision.allow) return
   if (decision.reason === "audit_unavailable") throw new HttpError(503, "audit_unavailable")
@@ -118,7 +119,7 @@ function effectiveDocClassification(data: DocumentData): Classification {
     return FAIL_CLOSED_LABEL
   }
   if (parts.length === 0) {
-    return hasGrounded ? FAIL_CLOSED_LABEL : "confidential"
+    return FAIL_CLOSED_LABEL
   }
   return maxClassification(...parts)
 }
@@ -131,7 +132,7 @@ function noteEffectiveClassification(note: DocumentData): Classification {
   const parts: Classification[] = []
   if (isClassification(note.classification)) parts.push(note.classification)
   if (isClassification(note.maxCitationClassification)) parts.push(note.maxCitationClassification)
-  if (parts.length === 0) return "confidential"
+  if (parts.length === 0) return FAIL_CLOSED_LABEL
   return maxClassification(...parts)
 }
 
@@ -149,6 +150,7 @@ async function visibleNote(caller: Caller, note: DocumentData): Promise<boolean>
   if (caller.role === "partner") return true
   const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
   if (matterIds.length === 0) return note.createdBy === caller.uid
+  // me-mutant:R19-M12
   for (const matterId of matterIds) {
     if ((await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).exists) return true
   }
@@ -175,9 +177,12 @@ function labelFromStoredRow(row: object): Classification | null {
   return isClassification(direct) ? direct : null
 }
 
-async function combinedCitationLabel(corpusId: string, row: object): Promise<Classification> {
+async function combinedCitationLabel(
+  corpusId: string,
+  row: object,
+  detail: CitationDetail | null
+): Promise<Classification> {
   const stored = labelFromStoredRow(row)
-  const detail = await activeCitationCorpus().get({ id: corpusId })
   const live =
     detail !== null && isClassification(detail.classification) ? detail.classification : FAIL_CLOSED_LABEL
   const parts: Classification[] = [live]
@@ -186,16 +191,14 @@ async function combinedCitationLabel(corpusId: string, row: object): Promise<Cla
   return maxClassification(...parts)
 }
 
-async function authorityEffectiveLabel(corpusId: string): Promise<Classification> {
-  const detail = await activeCitationCorpus().get({ id: corpusId })
-  if (detail !== null && isClassification(detail.classification)) return detail.classification
-  return FAIL_CLOSED_LABEL
-}
-
 async function assertPointsClearance(caller: Caller, points: readonly ArgumentPoint[]): Promise<void> {
+  // me-mutant:R19-M34
   for (const point of points) {
     for (const auth of point.authorities) {
-      const label = await authorityEffectiveLabel(auth.corpusId)
+      const detail = await activeCitationCorpus().get({ id: auth.corpusId })
+      if (detail === null) throw notFound()
+      const label =
+        isClassification(detail.classification) ? detail.classification : FAIL_CLOSED_LABEL
       if (!withinClearance(label, caller.clearanceLevel)) throw notFound()
     }
   }
@@ -203,8 +206,10 @@ async function assertPointsClearance(caller: Caller, points: readonly ArgumentPo
 
 function noteGroundingFromNote(note: DocumentData): NoteGroundingContext {
   const rows = Array.isArray(note.citationsInForce) ? note.citationsInForce : []
+  const proposition = typeof note.proposition === "string" ? note.proposition : ""
   return noteGroundingContextFromCitations(
-    rows.filter((r): r is { corpusId?: string; citation?: string | null; locator?: string | null } => r !== null && typeof r === "object")
+    rows.filter((r): r is { corpusId?: string; citation?: string | null; locator?: string | null } => r !== null && typeof r === "object"),
+    { proposition }
   )
 }
 
@@ -217,7 +222,11 @@ function applyGrounding(points: ArgumentPoint[], ctx: NoteGroundingContext): Arg
 }
 
 function recordMatters(matterIds: readonly string[]): void {
-  for (const matterId of matterIds.slice(0, 32)) recordOperationMatter(matterId)
+  for (const matterId of matterIds.slice(0, 3)) recordOperationMatter(matterId)
+}
+
+function capMatterIds(matterIds: readonly string[]): string[] {
+  return matterIds.slice(0, 3)
 }
 
 async function citationsForCaller(caller: Caller, note: DocumentData): Promise<NoteCitationRow[]> {
@@ -227,11 +236,11 @@ async function citationsForCaller(caller: Caller, note: DocumentData): Promise<N
     if (row === null || typeof row !== "object") continue
     const corpusId = (row as { corpusId?: unknown }).corpusId
     if (typeof corpusId !== "string" || !isSafeDocId(corpusId)) continue
-    const combined = await combinedCitationLabel(corpusId, row)
+    const detail = await activeCitationCorpus().get({ id: corpusId })
+    const combined = await combinedCitationLabel(corpusId, row, detail)
     if (!visibleTo(caller.clearanceLevel, combined)) continue
     const treatment = treatmentOf(row)
     const treatmentAlert = Boolean((row as { treatmentAlert?: unknown }).treatmentAlert)
-    const detail = await activeCitationCorpus().get({ id: corpusId })
     let ratioLine: string | null = null
     if (detail !== null && visibleTo(caller.clearanceLevel, combined)) ratioLine = ratioFromDetail(detail)
     out.push({
@@ -294,12 +303,14 @@ function setView(id: string, data: DocumentData) {
 }
 
 async function assertCanSeeSet(caller: Caller, data: DocumentData): Promise<void> {
+  // me-mutant:R19-M18
   if (data.firmId !== caller.firmId) throw notFound()
   // me-mutant:R19-F1
   if (!withinClearance(effectiveSetClassification(data), caller.clearanceLevel)) throw notFound()
   if (caller.role === "partner") return
   const matterIds = Array.isArray(data.matterIds) ? data.matterIds.filter((m): m is string => typeof m === "string") : []
   if (matterIds.length === 0 && data.createdBy === caller.uid) return
+  // me-mutant:R19-M13
   for (const matterId of matterIds) {
     if ((await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).exists) return
   }
@@ -321,6 +332,7 @@ async function writeVersion(
     version,
     author: caller.uid,
     changedFields,
+    // me-mutant:R19-M23
     classification: labels.classification,
     maxCitationClassification: labels.maxCitationClassification,
     proposition: snapshot.proposition,
@@ -350,7 +362,11 @@ async function deterministicOrProviderSynopsis(
       body: `Summarise argument themes only. Allowed corpus ids: ${maskedLines.join("; ")}. Proposition: ${proposition.slice(0, 200)}`,
       purpose: ARGUMENT_PURPOSE,
     })
-    if (result.outcome === "ok" && typeof result.text === "string" && result.text.trim() !== "") return "provider"
+    if (result.outcome === "ok") {
+      // callP1 may bill this path; synopsis text is discarded when empty or whitespace-only.
+      if (typeof result.text === "string" && result.text.trim() !== "") return "provider"
+      return "deterministic"
+    }
   } catch {
     // fall through
   }
@@ -377,8 +393,12 @@ async function createOrUpdateSet(
   const note = await loadNote(caller, opts.noteId)
   const proposition = typeof note.proposition === "string" ? note.proposition : ""
   const citations = await citationsForCaller(caller, note)
-  const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
-  if (opts.matterId !== null && !matterIds.includes(opts.matterId)) matterIds.push(opts.matterId)
+  let matterIds = capMatterIds(
+    Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
+  )
+  if (opts.matterId !== null && !matterIds.includes(opts.matterId)) {
+    matterIds = capMatterIds([...matterIds, opts.matterId])
+  }
   recordMatters(matterIds)
   if (opts.matterId !== null) await matterClassification(caller, opts.matterId)
   const groundingCtx = noteGroundingFromNote(note)
@@ -728,6 +748,7 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     })
     audit.committed()
     const saved = (await ref.get()).data()!
+    await assertPointsClearance(caller, nextGrounded)
     return {
       matterIds,
       classification: labels.classification,
@@ -745,8 +766,10 @@ export const listArgumentSetVersionsOp: FirmOperation<{ items: Array<Record<stri
     audit.firmId = caller.firmId
     await requireResearch(caller)
     const setId = parseSetId(data.setId)
-    const row = (await adminDb().collection(SETS).doc(setId).get()).data()
-    if (!row) throw notFound()
+    const parentSnap = await adminDb().collection(SETS).doc(setId).get()
+    const row = parentSnap.data()
+    // me-mutant:R19-M30
+    if (!parentSnap.exists || !row) throw notFound()
     await assertCanSeeSet(caller, row)
     const snap = await adminDb().collection(SET_VERSIONS).where("setId", "==", setId).orderBy("version", "asc").get()
     const items = []
