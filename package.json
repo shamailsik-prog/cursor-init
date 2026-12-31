@@ -125,11 +125,16 @@
     },
     "cross-spawn": "7.1.2",
     "websocket-driver": "0.8.3",
-    "tar": "8.1.2",
+    "tar": "8.1.5",
+    "js-yaml": "4.3.3",
+    "ws": "8.23.4",
     "firebase-admin": {
       "@google-cloud/firestore": "9.4.1",
       "@google-cloud/storage": "8.4.0",
       "fast-xml-parser": "5.12.1"
+    },
+    "jsdom": {
+      "parse5": "8.1.1"
     }
   }
 }
