@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 352,
+  "inventoryCount": 356,
   "uniqueLiveActionCount": 64,
-  "literalCount": 331,
+  "literalCount": 335,
   "parameterCount": 21,
   "genericActions": [
     "research",
