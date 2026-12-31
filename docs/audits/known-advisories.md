@@ -72,4 +72,4 @@ in the 2026-12-04 re-check above. `pip:corpus_service` has none.
 
 | scope | advisory | package | severity | reason | owner | review by |
 | --- | --- | --- | --- | --- | --- | --- |
-| pip:corpus_service | GHSA-rr9w-vmjp-9cg9 | pillow | unknown | No fixed release (13.0.0 latest, last_affected 13.0.0); ImageMath DoS; ImageMath not used, PIL only Image/PngImagePlugin for OCR in the F26 PDF sandbox | Shamail Sikander | 2027-01-31 |
+| pip:corpus_service | GHSA-rr9w-vmjp-9cg9 | pillow | unknown | No fixed release (13.0.0 latest, last_affected 13.0.0); ImageMath DoS; ImageMath not used, PIL only Image/PngImagePlugin for OCR in the F26 PDF sandbox | Shamail Sikander (approved 2026-12-31) | 2027-01-13 |
