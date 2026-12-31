@@ -3156,7 +3156,7 @@
     },
     {
       "file": "functions/src/d4/styleLearner/ops.ts",
-      "line": 114,
+      "line": 102,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
@@ -3167,7 +3167,7 @@
     },
     {
       "file": "functions/src/d4/styleLearner/ops.ts",
-      "line": 231,
+      "line": 235,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",

@@ -1,11 +1,10 @@
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import { Timestamp } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
 import { adminDb } from "../src/admin"
 import { styleProfileDocId } from "../src/d4/styleLearner/ids"
-import { createRouter, ROUTES } from "../src/http/router"
 import { apiErrorOf, viaApi } from "./api"
-import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
+import { EMULATORS, mintIdToken, uniq } from "./emu"
 
 const ingestApi = viaApi<Record<string, unknown>>("ingestStyleCorpus")
 const getApi = viaApi<Record<string, unknown>>("getStyleProfile")
@@ -68,28 +67,6 @@ function assertNoLeak(haystack: string, draftBody: string): void {
   for (const sub of substringsOfMinLen(sensitive, 6)) {
     expect(lower.includes(sub.toLowerCase()), `leaked fact substring: ${sub}`).toBe(false)
   }
-}
-
-async function call(token: string, firmId: string, method: "GET" | "POST", path: string, data: Record<string, unknown>) {
-  const { res, out } = mockRes()
-  await createRouter(ROUTES)(
-    {
-      method,
-      path,
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${token}`,
-        "x-firm-id": firmId,
-        "idempotency-key": method === "POST" ? randomUUID() : "",
-      },
-      body: method === "POST" ? data : undefined,
-      query: method === "GET" ? data : undefined,
-      rawBody: Buffer.from(JSON.stringify(data)),
-      ip: "127.0.0.1",
-    } as never,
-    res as never
-  )
-  return { status: out.status, body: out.body }
 }
 
 async function seedFirm() {
@@ -172,6 +149,7 @@ describe.skipIf(!EMULATORS)("Module 15 style learner security", () => {
     const feedbackId = `${profileId}_${draftId}_${f.partner.uid}`
     const fbSnap = await adminDb().collection("firm_style_feedback").doc(feedbackId).get()
     assertNoLeak(JSON.stringify(fbSnap.data()), body)
+    expect(JSON.stringify(ingested)).not.toMatch(/h_[0-9a-f]+/)
   })
 
   it("rejects free-text feedback fields with 400", async () => {
@@ -277,5 +255,47 @@ describe.skipIf(!EMULATORS)("Module 15 style learner security", () => {
     const profile = await getApi({ token: f.partner.token, data: { firmId: f.firmId, scope: "firm" } } as never)
     expect(profile.status).toBe("draft")
     expect(profile.approvedBy).toBeNull()
+  })
+
+  it("partner B cannot get partner A partner-scope profile over HTTP (404)", async () => {
+    const f = await seedFirm()
+    const draftId = await seedDraft(f.firmId, f.matterId, f.partnerB.uid, "1. FACTS\nBody.")
+    const profileId = styleProfileDocId(f.firmId, "partner", f.partnerB.uid)
+    await ingestApi({
+      token: f.partnerB.token,
+      data: { firmId: f.firmId, draftIds: [draftId], scope: "partner", partnerUserId: f.partnerB.uid },
+    } as never)
+    const err = await apiErrorOf(
+      getApi({
+        token: f.partner.token,
+        data: { firmId: f.firmId, scope: "partner", partnerUserId: f.partnerB.uid },
+      } as never)
+    )
+    expect(err.status).toBe(404)
+    expect(profileId).toBeTruthy()
+  })
+
+  it("associate cannot ingest a partner-scope profile for themselves (404)", async () => {
+    const f = await seedFirm()
+    const draftId = await seedDraft(f.firmId, f.matterId, f.partner.uid, "1. FACTS\nBody.")
+    const err = await apiErrorOf(
+      ingestApi({
+        token: f.associate.token,
+        data: { firmId: f.firmId, draftIds: [draftId], scope: "partner", partnerUserId: f.associate.uid },
+      } as never)
+    )
+    expect(err.status).toBe(404)
+  })
+
+  it("clerk cannot ingest a partner-scope profile for themselves (404)", async () => {
+    const f = await seedFirm()
+    const draftId = await seedDraft(f.firmId, f.matterId, f.partner.uid, "1. FACTS\nLine.")
+    const err = await apiErrorOf(
+      ingestApi({
+        token: f.clerk.token,
+        data: { firmId: f.firmId, draftIds: [draftId], scope: "partner", partnerUserId: f.clerk.uid },
+      } as never)
+    )
+    expect(err.status).toBe(404)
   })
 })

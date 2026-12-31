@@ -16,6 +16,7 @@ import {
   parseScope,
   profileRef,
   requireDoctypeRead,
+  requirePartnerScopeOwner,
   requireProfileEditor,
   requireTemplateManage,
   withinClearance,
@@ -94,7 +95,10 @@ function parseBool(value: unknown): boolean {
   return value === true || value === "true"
 }
 
-async function approvedDraftBody(caller: Caller, draftId: string): Promise<{ classification: Classification; features: StyleFeatureBundle }> {
+async function approvedDraftBody(
+  caller: Caller,
+  draftId: string
+): Promise<{ classification: Classification; features: StyleFeatureBundle; matterId: string }> {
   const { draft } = await loadDraftForCaller(caller, draftId, "draft.read")
   if (draft.status !== "approved") throw badRequest("draft_not_approved")
   const version = typeof draft.approvedVersion === "number" ? draft.approvedVersion : draft.currentVersion
@@ -102,7 +106,7 @@ async function approvedDraftBody(caller: Caller, draftId: string): Promise<{ cla
   if (!isKnownClassification(draft.classification)) throw notFound()
   const ver = (await adminDb().collection("draft_versions").doc(versionId(draftId, version)).get()).data()
   if (!ver || ver.firmId !== caller.firmId || typeof ver.body !== "string") throw notFound()
-  return { classification: draft.classification, features: extractStyleFeatures(ver.body) }
+  return { classification: draft.classification, features: extractStyleFeatures(ver.body), matterId: draft.matterId as string }
 }
 
 async function requireIngestAuthority(caller: Caller, scope: "firm" | "partner", partnerUserId: string | null): Promise<void> {
@@ -110,6 +114,7 @@ async function requireIngestAuthority(caller: Caller, scope: "firm" | "partner",
     await requireTemplateManage(caller)
     return
   }
+  if (caller.role !== "partner") throw notFound()
   if (partnerUserId !== caller.uid) throw notFound()
 }
 
@@ -133,10 +138,12 @@ export const ingestStyleCorpusOp: FirmOperation<StyleProfileView> = {
     audit.target = `firm_style_profiles/${profileId}`
 
     const bundles: StyleFeatureBundle[] = []
+    const matterIds = new Set<string>()
     let label: Classification = "public"
     for (const draftId of draftIds) {
       const row = await approvedDraftBody(caller, draftId)
       bundles.push(row.features)
+      matterIds.add(row.matterId)
       label = maxClassification(label, row.classification)
     }
     const features = mergeStyleFeatures(bundles)
@@ -173,7 +180,7 @@ export const ingestStyleCorpusOp: FirmOperation<StyleProfileView> = {
     const stored = (await profileRef(caller.firmId, scope, partnerUserId).get()).data()
     if (!stored) throw notFound()
     audit.committed()
-    return profileView(profileId, stored)
+    return { ...profileView(profileId, stored), matterIds: [...matterIds] }
   },
 }
 
@@ -187,6 +194,7 @@ export const getStyleProfileOp: FirmOperation<StyleProfileView> = {
     await requireDoctypeRead(caller)
     const scope = parseScope(data.scope ?? "firm")
     const partnerUserId = parsePartnerUserId(scope, data.partnerUserId ?? (scope === "partner" ? caller.uid : null), caller)
+    requirePartnerScopeOwner(caller, scope, partnerUserId)
     const profileId = styleProfileDocId(caller.firmId, scope, partnerUserId)
     audit.target = `firm_style_profiles/${profileId}`
     const { row } = await loadProfileRow(caller, profileId)

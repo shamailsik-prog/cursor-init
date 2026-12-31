@@ -3,7 +3,7 @@
  */
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, it } from "vitest"
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
 import { doc, getDoc, setDoc } from "firebase/firestore"
 
@@ -62,6 +62,13 @@ describe("style learner rules", () => {
         profileId: "firm-a_firm",
         classification: "confidential",
       })
+      await setDoc(doc(db, "firm_style_feedback", "fb-intern"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        draftId: "draft-3",
+        profileId: "firm-a_firm",
+        classification: "internal",
+      })
     })
   })
 
@@ -98,6 +105,11 @@ describe("style learner rules", () => {
   it("denies interns from reading style profiles", async () => {
     const db = env.authenticatedContext("intern", { firmId: "firm-a", role: "intern", clearanceLevel: "internal" }).firestore()
     await assertFails(getDoc(doc(db, "firm_style_profiles", "firm-a_firm")))
+  })
+
+  it("mutant M18 guard: interns cannot read firm_style_feedback", async () => {
+    const db = env.authenticatedContext("intern", { firmId: "firm-a", role: "intern", clearanceLevel: "internal" }).firestore()
+    await assertFails(getDoc(doc(db, "firm_style_feedback", "fb-intern")))
   })
 
   it("partner-scope profile read is limited to the owner", async () => {

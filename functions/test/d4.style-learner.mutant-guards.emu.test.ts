@@ -1,40 +1,18 @@
 /**
- * ME Module 15 — guards that must fail when a matching mutant is applied (see scripts/me-r15-mutant-probe.sh).
+ * ME Module 15 — guards that must fail when a matching mutant is applied (ME probes use line-anchored sed).
  */
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
 import { adminAuth, adminDb } from "../src/admin"
 import { styleProfileDocId } from "../src/d4/styleLearner/ids"
-import { createRouter, ROUTES } from "../src/http/router"
 import { apiErrorOf, viaApi } from "./api"
-import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
+import { EMULATORS, mintIdToken, uniq } from "./emu"
 
 const ingestApi = viaApi<{ classification: string; profileId: string }>("ingestStyleCorpus")
 const feedbackApi = viaApi<{ profile: { classification: string } }>("recordDraftFeedback")
 
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
-
-async function call(token: string, firmId: string, path: string, data: Record<string, unknown>, key = randomUUID()) {
-  const { res, out } = mockRes()
-  await createRouter(ROUTES)(
-    {
-      method: "POST",
-      path,
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${token}`,
-        "x-firm-id": firmId,
-        "idempotency-key": key,
-      },
-      body: data,
-      rawBody: Buffer.from(JSON.stringify(data)),
-      ip: "127.0.0.1",
-    } as never,
-    res as never
-  )
-  return { status: out.status, body: out.body }
-}
 
 describe.skipIf(!EMULATORS)("Module 15 mutant guards", () => {
   it("mutant M2 guard: unknown draft classification fails closed on ingest", async () => {
@@ -424,6 +402,63 @@ describe.skipIf(!EMULATORS)("Module 15 mutant guards", () => {
       .set({ firmId, draftId, matterId, version: 1, body: "1. FACTS\nx", bodySha256: sha("1. FACTS\nx"), kind: "autosave", createdBy: partner.uid, createdAt: Timestamp.now(), classification: "privileged" })
     const out = await feedbackApi({ token: partner.token, data: { firmId, draftId, profileId, rating: 4, preferClosingSlot: "neutral" } } as never)
     expect(out.profile.classification).toBe("privileged")
+  })
+
+  it("mutant M7 guard: clerk cannot edit their own partner-scope profile", async () => {
+    const firmId = uniq("m7b")
+    const matterId = uniq("m7bm")
+    await adminDb().collection("firms").doc(firmId).set({ name: "M7b", plan: "internal", rateLimits: { general: 100, p1: 100 } })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, classification: "confidential", title: "T", stage: "pre_filing", status: "open", courtId: "SHC", createdAt: Timestamp.now() })
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "confidential" })
+    const clerk = await mintIdToken({ firmId, role: "clerk", clearanceLevel: "confidential" })
+    for (const m of [partner, clerk]) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${m.uid}`).set({ firmId, matterId, userId: m.uid, classification: "confidential" })
+    }
+    const profileId = styleProfileDocId(firmId, "partner", clerk.uid)
+    await adminDb().collection("firm_style_profiles").doc(profileId).set({
+      firmId,
+      scope: "partner",
+      partnerUserId: clerk.uid,
+      classification: "confidential",
+      status: "draft",
+      version: 1,
+      sourceDraftCount: 0,
+      features: { headingOrder: [], lengths: { paragraphCount: 0, sentenceCount: 0, avgParagraphWords: 0, avgSentenceWords: 0, medianParagraphWords: 0, medianSentenceWords: 0 }, numbering: { styles: [], counts: {} }, openClose: { openingSlots: [], closingSlots: [] } },
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    })
+    const draftId = uniq("draft")
+    await adminDb()
+      .collection("drafts")
+      .doc(draftId)
+      .set({
+        firmId,
+        matterId,
+        documentTypeId: "bail_application",
+        title: "x",
+        classification: "confidential",
+        status: "approved",
+        currentVersion: 1,
+        currentBodySha256: sha("1. FACTS\nx"),
+        approvedVersion: 1,
+        approvedBodySha256: sha("1. FACTS\nx"),
+        approvedBy: partner.uid,
+        approvedAt: Timestamp.now(),
+        createdBy: partner.uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
+    await adminDb()
+      .collection("draft_versions")
+      .doc(`${draftId}_1`)
+      .set({ firmId, draftId, matterId, version: 1, body: "1. FACTS\nx", bodySha256: sha("1. FACTS\nx"), kind: "autosave", createdBy: partner.uid, createdAt: Timestamp.now(), classification: "confidential" })
+    const err = await apiErrorOf(
+      feedbackApi({ token: clerk.token, data: { firmId, draftId, profileId, rating: 3, preferClosingSlot: "neutral" } } as never)
+    )
+    expect(err.status).toBe(404)
   })
 
   it("mutant M10 guard: ingest does not downgrade classification to public", async () => {

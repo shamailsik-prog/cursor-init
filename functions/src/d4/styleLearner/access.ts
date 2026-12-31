@@ -39,8 +39,13 @@ export function parseScope(value: unknown): StyleProfileScope {
 export function parsePartnerUserId(scope: StyleProfileScope, value: unknown, caller: Caller): string | null {
   if (scope === "firm") return null
   if (typeof value !== "string" || !isSafeDocId(value)) throw badRequest("invalid_partner_user")
-  if (value !== caller.uid && caller.role !== "partner") throw new HttpError(403, "partner_only")
+  if (value !== caller.uid) throw notFound()
   return value
+}
+
+/** Partner-scope reads are owner-only over HTTP (matches Firestore rules). */
+export function requirePartnerScopeOwner(caller: Caller, scope: StyleProfileScope, partnerUserId: string | null): void {
+  if (scope === "partner" && partnerUserId !== caller.uid) throw notFound()
 }
 
 export function profileRef(firmId: string, scope: StyleProfileScope, partnerUserId: string | null) {
@@ -69,6 +74,7 @@ export async function requireProfileEditor(caller: Caller, row: { scope?: unknow
     await requireTemplateManage(caller)
     return
   }
+  if (caller.role !== "partner") throw notFound()
   const owner = typeof row.partnerUserId === "string" ? row.partnerUserId : ""
   if (owner !== caller.uid) throw notFound()
 }

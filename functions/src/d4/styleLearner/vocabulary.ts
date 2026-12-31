@@ -1,7 +1,6 @@
 /**
  * Closed feature vocabulary for Style Learner — no source text may be stored on profiles or feedback.
  */
-import { createHash } from "node:crypto"
 
 export const HEADING_KNOWN_SLOTS = [
   "facts",
@@ -17,9 +16,10 @@ export const HEADING_KNOWN_SLOTS = [
   "annexures",
   "reply",
   "relief",
+  "other",
 ] as const
 
-export type HeadingSlotId = (typeof HEADING_KNOWN_SLOTS)[number] | `h_${string}`
+export type HeadingSlotId = (typeof HEADING_KNOWN_SLOTS)[number]
 
 export const OPENING_SLOTS = [
   "court_caption",
@@ -78,7 +78,7 @@ function normaliseHeadingKey(label: string): string {
     .trim()
 }
 
-/** Map a heading label to a closed slot id; never return the raw label. */
+/** Map a heading label to a closed slot id only; unknown headings become `other` (never hashed ids). */
 export function headingSlotId(label: string): HeadingSlotId {
   const key = normaliseHeadingKey(label).replace(/\s+/g, "_")
   if (key in KNOWN_HEADING_ALIASES) return KNOWN_HEADING_ALIASES[key]!
@@ -86,8 +86,7 @@ export function headingSlotId(label: string): HeadingSlotId {
   for (const [alias, slot] of Object.entries(KNOWN_HEADING_ALIASES)) {
     if (compact === alias || compact.startsWith(`${alias} `)) return slot
   }
-  const digest = createHash("sha256").update(compact, "utf8").digest("hex").slice(0, 12)
-  return `h_${digest}` as HeadingSlotId
+  return "other"
 }
 
 export function classifyNumberingToken(raw: string): NumberingStyle {

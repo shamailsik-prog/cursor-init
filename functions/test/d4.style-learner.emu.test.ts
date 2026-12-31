@@ -220,6 +220,20 @@ describe.skipIf(!EMULATORS)("Module 15 style learner", () => {
     expect((replay.body as { features?: unknown }).features).toBeUndefined()
   })
 
+  it("ingestStyleCorpus replay after matter membership revoke returns 404 without profile body", async () => {
+    const f = await newFirm()
+    const draftId = await seedApprovedDraft(f, "1. FACTS\nLine.")
+    const key = randomUUID()
+    const payload = { firmId: f.firmId, draftIds: [draftId], scope: "firm" }
+    const first = await call(f.partner.token, f.firmId, "POST", "/api/d4/style/ingestStyleCorpus", payload, key)
+    expect(first.status).toBe(200)
+    await adminDb().collection("matter_members").doc(`${f.matterId}_${f.partner.uid}`).delete()
+    const replay = await call(f.partner.token, f.firmId, "POST", "/api/d4/style/ingestStyleCorpus", payload, key)
+    expect(replay.status).toBe(404)
+    expect(replay.body).toEqual({ error: { code: "not_found" } })
+    expect((replay.body as { features?: unknown }).features).toBeUndefined()
+  })
+
   it("recordDraftFeedback membership revoke replay returns 404 without content", async () => {
     const f = await newFirm()
     const body = "1. FACTS\nBody line."

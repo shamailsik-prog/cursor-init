@@ -28,6 +28,16 @@ describe("style learner extract", () => {
     expect(features.openClose.closingSlots).toEqual(expect.arrayContaining(["respectful_submitted"]))
   })
 
+  it("maps party-style headings to other only and never emits h_ ids", () => {
+    const features = extractStyleFeatures(`TARIQ MAHMOOD V. THE STATE
+
+1. FACTS
+Synthetic body.`)
+    expect(features.headingOrder).toContain("other")
+    expect(features.headingOrder).not.toContain("TARIQ MAHMOOD V. THE STATE")
+    expect(JSON.stringify(features)).not.toMatch(/h_[0-9a-f]+/)
+  })
+
   it("merges bundles without storing bodies", () => {
     const a = extractStyleFeatures("1. INTRO\nShort.")
     const b = extractStyleFeatures("2. PRAYER\nLonger second paragraph.\n\nWith spacing.")

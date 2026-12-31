@@ -38,6 +38,7 @@ function median(values: number[]): number {
 function extractHeadingOrder(body: string): string[] {
   const seen = new Set<string>()
   const order: string[] = []
+  let otherUsed = false
   for (const line of body.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (trimmed === "") continue
@@ -45,7 +46,10 @@ function extractHeadingOrder(body: string): string[] {
     if (!m) continue
     const label = m[1]!.replace(/\s+/g, " ").trim()
     const slot = headingSlotId(label)
-    if (seen.has(slot)) continue
+    if (slot === "other") {
+      if (otherUsed) continue
+      otherUsed = true
+    } else if (seen.has(slot)) continue
     seen.add(slot)
     order.push(slot)
     if (order.length >= 40) break
