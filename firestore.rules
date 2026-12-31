@@ -655,6 +655,18 @@ service cloud.firestore {
       allow read: if sameFirm() && isAuthor() && cleared(resource.data.classification);
       allow create, update, delete: if false;
     }
+  // Module 15 Style Learner: firm/partner aggregate profiles and structured feedback. Server-only writes.
+    match /firm_style_profiles/{id} {
+      allow read: if sameFirm() && isStaff() && cleared(resource.data.classification);
+      allow create, update, delete: if false;
+    }
+    match /firm_style_feedback/{id} {
+      allow read: if sameFirm() && isStaff() && cleared(resource.data.classification)
+        && isMember(resource.data.matterId)
+        && cleared(get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.classification)
+        && get(/databases/$(database)/documents/matters/$(resource.data.matterId)).data.firmId == resource.data.firmId;
+      allow create, update, delete: if false;
+    }
     // FA-RULES-CP-001: no client write. A create could stamp approvedBy, approvedAt,
     // decision or applied on a row whose status was still pending, and a partner token
     // could set status, decidedBy or applied, including on its own proposal and with
