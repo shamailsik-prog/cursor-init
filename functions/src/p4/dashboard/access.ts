@@ -7,8 +7,7 @@ import { adminDb } from "../../admin"
 import type { Caller, Role } from "../../p5/auth"
 import { isKnownClassification, rankOf } from "../../p5/classification"
 import { isSafeDocId, type CallAudit } from "../../p5/common"
-import { checkPermission } from "../../p5/permission"
-import { HttpError } from "../../http/errors"
+import { requirePermission } from "../../p5/permission"
 import { DASHBOARD_ROLES, type DashboardRole, isDashboardRole } from "./types"
 import { notFound, refuseAccess } from "./errors"
 
@@ -26,10 +25,12 @@ export function storedLabel(row: DocumentData): Classification | null {
 export async function requireDashboard(caller: Caller, audit: CallAudit): Promise<DashboardRole> {
   audit.firmId = caller.firmId
   audit.target = "dashboard"
+  try {
+    await requirePermission(caller, "notify.read")
+  } catch (err) {
+    refuseAccess(err)
+  }
   if (!isDashboardRole(caller.role)) throw notFound()
-  const decision = await checkPermission(caller, "notify.read")
-  if (decision.reason === "audit_unavailable") throw new HttpError(503, "audit_unavailable")
-  if (!decision.allow) throw notFound()
   return caller.role
 }
 

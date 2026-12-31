@@ -3720,8 +3720,8 @@
     },
     {
       "file": "functions/src/p4/dashboard/access.ts",
-      "line": 30,
-      "via": "checkPermission",
+      "line": 29,
+      "via": "requirePermission",
       "binding": "literal",
       "action": "notify.read",
       "actions": [
