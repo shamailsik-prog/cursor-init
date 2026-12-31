@@ -303,7 +303,6 @@ function setView(id: string, data: DocumentData, points?: ArgumentPoint[]) {
 }
 
 async function assertCanSeeSet(caller: Caller, data: DocumentData): Promise<void> {
-  // me-mutant:R19-M18
   if (data.firmId !== caller.firmId) throw notFound()
   assertArgumentSetStoredLabels(data)
   // me-mutant:R19-F1
@@ -316,6 +315,7 @@ async function assertCanSeeSet(caller: Caller, data: DocumentData): Promise<void
   for (const matterId of matterIds) {
     if ((await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).exists) return
   }
+  // me-mutant:R19-M12b
   throw notFound()
 }
 
@@ -708,6 +708,7 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     const snap = await ref.get()
     const row = snap.data()
     if (!row) throw notFound()
+    // me-mutant:R19-M18
     await assertCanSeeSet(caller, row)
     const note = await loadNote(caller, typeof row.noteId === "string" ? row.noteId : "")
     const groundingCtx = noteGroundingFromNote(note)

@@ -206,7 +206,44 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
     const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const matterId = uniq("matter")
-    const noteId = await seedPrivilegedNote(firmId, partner.uid, associate.uid, matterId)
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-M11" })
+    for (const [uid, role] of [
+      [partner.uid, "partner"],
+      [associate.uid, "associate"],
+    ] as const) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({ firmId, matterId, userId: uid, role })
+    }
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Public note for set gate",
+      matterIds: [matterId],
+      classification: "confidential",
+      maxCitationClassification: "public",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const noteId = noteRef.id
     const setRef = adminDb().collection("argument_sets").doc()
     await setRef.set({
       firmId,
@@ -613,14 +650,51 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     expect((replay.body as { setId?: unknown }).setId).toBeUndefined()
   })
 
-  it("mutant R19-M09 guard: role without research permission is denied", async () => {
+  it("mutant R19-M09 guard: intern without research permission is denied", async () => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-m19-m09")
-    const client = await mintIdToken({ firmId, role: "client", clearanceLevel: "confidential" })
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const intern = await mintIdToken({ firmId, role: "intern", clearanceLevel: "confidential" })
     const matterId = uniq("matter")
     await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
-    const denied = await call(client.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
-      noteId: "any-note",
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-M09" })
+    for (const [uid, role] of [
+      [partner.uid, "partner"],
+      [intern.uid, "intern"],
+    ] as const) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({ firmId, matterId, userId: uid, role })
+    }
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Intern channel",
+      matterIds: [matterId],
+      classification: "confidential",
+      maxCitationClassification: "public",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const denied = await call(intern.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
+      noteId: noteRef.id,
       matterId,
     })
     expect(denied.status).toBe(404)
@@ -690,6 +764,15 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       .collection("matter_members")
       .doc(`${matterId}_${partner.uid}`)
       .set({ firmId, matterId, userId: partner.uid, role: "partner" })
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${outsider.uid}`)
+      .set({ firmId, matterId, userId: outsider.uid, role: "associate" })
+    const otherMatter = uniq("matter-other")
+    await adminDb()
+      .collection("matters")
+      .doc(otherMatter)
+      .set({ firmId, title: "Other", classification: "confidential", matterNo: "M-M18B" })
     const noteRef = adminDb().collection("research_notes").doc()
     await noteRef.set({
       firmId,
@@ -720,6 +803,7 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       matterId,
     })
     const setId = (gen.body as { setId: string }).setId
+    await adminDb().collection("argument_sets").doc(setId).update({ matterIds: [otherMatter] })
     const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId: noteRef.id })
     const pointId = (got.body as { set: { points: Array<{ pointId: string }> } }).set.points[0]!.pointId
     const denied = await call(outsider.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", {
@@ -833,12 +917,41 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     const firmId = uniq("firm-m19-m15")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
     const matterId = uniq("matter")
-    const noteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
-    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const boundNoteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
+    const decoyRef = adminDb().collection("research_notes").doc()
+    await decoyRef.set({
+      firmId,
+      proposition: "Decoy note",
+      matterIds: [matterId],
+      classification: "confidential",
+      maxCitationClassification: "public",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
+      noteId: boundNoteId,
+      matterId,
+    })
     const setId = (gen.body as { setId: string }).setId
     const wrong = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", {
       setId,
-      noteId: "00000000-0000-4000-8000-000000000099",
+      noteId: decoyRef.id,
     })
     expect(wrong.status).toBe(404)
   })

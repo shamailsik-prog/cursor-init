@@ -194,7 +194,7 @@ fail_guard "mutant-R19-M04-export-redact" run_emu_guard "mutant R19-M04 guard"
 # M09 — requireResearch bypass
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M09/,+3 s/if (decision.allow) return/if (false \&\& decision.allow) return/' "$OPS"
+sed -i '/me-mutant:R19-M09/,+3 s/if (decision.allow) return/return \/\/ mutant-M09/' "$OPS"
 fail_guard "mutant-R19-M09-require-research" run_emu_guard "mutant R19-M09 guard"
 
 # M11 — assertCanSeeSet clearance bypass
@@ -206,7 +206,7 @@ fail_guard "mutant-R19-M11-assert-see-set-clearance" run_emu_guard "mutant R19-M
 # M12 — assertCanSeeSet matter membership bypass
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M12/,+4 s/throw notFound()/return \/\/ mutant-M12/' "$OPS"
+sed -i '/me-mutant:R19-M12b/,+1 s/throw notFound()/return \/\/ mutant-M12/' "$OPS"
 fail_guard "mutant-R19-M12-assert-see-set-member" run_emu_guard "mutant R19-M12 guard"
 
 # M12V — visibleNote matter membership bypass
@@ -260,7 +260,7 @@ fail_guard "mutant-R19-M33-locator-anchor" run_unit_guard "mutant R19-M33 guard"
 # M18 — update skips assertCanSeeSet
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M18/,+1 s/if (data.firmId !== caller.firmId)/if (false \&\& data.firmId !== caller.firmId)/' "$OPS"
+sed -i '/me-mutant:R19-M18/,+1 s/await assertCanSeeSet(caller, row)/void 0 \/\/ mutant-M18/' "$OPS"
 fail_guard "mutant-R19-M18-update-see-set" run_emu_guard "mutant R19-M18 guard"
 
 # M23 — version writes public classification
@@ -296,7 +296,7 @@ fail_guard "mutant-R19-M40-matter-cap" run_emu_guard "mutant R19-M40 guard"
 # M41 — get skips softenPointsForRead
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M41/,+1 s/softenPointsForRead(parsePoints/parsePoints/' "$OPS"
+sed -i '/me-mutant:R19-M41/,+1 s/const points = softenPointsForRead(parsePoints(row.points), ctx)/const points = parsePoints(row.points) \/\/ mutant-M41/' "$OPS"
 fail_guard "mutant-R19-M41-soften-on-read" run_emu_guard "mutant R19-M41 guard"
 
 # M42 — soften leaves VERIFIED on bad citations
