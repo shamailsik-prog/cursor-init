@@ -12,7 +12,8 @@ const BASE = "/api/d6/roster"
 type Sheet = {
   banner?: string
   truncated?: boolean
-  groups?: Array<{ key: string; label: string; lines: Array<{ dayKey: string; title: string; matterId: string; initials: string[]; court: string }> }>
+  lines?: Array<{ dayKey: string; title: string; matterId: string; initials: string[]; court: string }>
+  groups?: Array<{ key: string; label: string; lineIndexes: number[] }>
   unmarked?: Array<{ matterId: string; title: string; initials: string[] }>
   clashes?: Array<{ dayKey: string; initials: string; matterIds: string[] }>
 }
@@ -158,11 +159,15 @@ export default function AssociateRosterPage() {
             <section key={group.key}>
               <h2>{group.label}</h2>
               <ul>
-                {group.lines.map((line) => (
-                  <li key={`${group.key}-${line.matterId}-${line.dayKey}`}>
-                    {line.dayKey} {line.court} {line.title || line.matterId} ({line.initials.join(", ")})
-                  </li>
-                ))}
+                {group.lineIndexes.map((index) => {
+                  const line = sheet.lines?.[index]
+                  if (!line) return null
+                  return (
+                    <li key={`${group.key}-${line.matterId}-${line.dayKey}`}>
+                      {line.dayKey} {line.court} {line.title || line.matterId} ({line.initials.join(", ")})
+                    </li>
+                  )
+                })}
               </ul>
             </section>
           ))}

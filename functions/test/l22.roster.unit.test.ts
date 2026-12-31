@@ -48,15 +48,16 @@ describe("l22 roster sheet", () => {
     })
     expect(sheet.groups).toHaveLength(1)
     expect(sheet.groups[0]?.label).toBe("City Courts")
-    expect(sheet.groups[0]?.lines.map((line) => line.initials)).toEqual([["SS"], ["SS"]])
+    expect(sheet.groups[0]?.lineIndexes.map((index) => sheet.lines[index]?.initials)).toEqual([["SS"], ["SS"]])
     expect(sheet.unmarked.map((line) => line.matterId)).toEqual(["m3"])
     expect(sheet.clashes).toEqual([
       { advocateId: "adv", initials: "SS", dayKey: "2026-07-07", matterIds: ["m1", "m2"], appearanceIds: ["a1", "a2"] },
     ])
     const text = sheetText(sheet)
     expect(text).toContain("[REQUIRES VERIFICATION]")
-    expect(text).toContain("Suit 88 (SS)")
-    expect(text).toContain("Bail 4 (SS)")
+    expect(text).toContain("Suit 88 (1 advocates)")
+    expect(text).toContain("Bail 4 (1 advocates)")
+    expect(text).toContain("adv SS")
   })
 
   it("treats a canonical membership row with no active field as active", () => {

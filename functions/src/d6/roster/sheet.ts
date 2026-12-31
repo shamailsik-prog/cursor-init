@@ -38,6 +38,8 @@ export type SheetAppearance = {
   briefHolderId: string
 }
 
+export type RosterAdvocate = { advocateId: string; initials: string; role: string }
+
 export type RosterLine = {
   matterId: string
   title: string
@@ -47,7 +49,7 @@ export type RosterLine = {
   dayKey: string
   scheduledAt: string | null
   initials: string[]
-  advocates: Array<{ advocateId: string; initials: string; role: string }>
+  advocateIds: string[]
   classification: string
   noAppearance: boolean
 }
@@ -89,10 +91,12 @@ export function buildRoster(input: {
   from: string
   to: string
   groupBy: "court" | "associate"
-  groups: Array<{ key: string; label: string; lines: RosterLine[] }>
+  lines: RosterLine[]
+  groups: Array<{ key: string; label: string; lineIndexes: number[] }>
   unmarked: RosterLine[]
   clashes: Clash[]
   matterIds: string[]
+  advocates: RosterAdvocate[]
   classification: string
 } {
   const marksByMatter = new Map<string, SheetMark[]>()
@@ -115,6 +119,7 @@ export function buildRoster(input: {
   for (const [matterId, marks] of marksByMatter) {
     const sortedMarks = [...marks].sort((a, b) => a.initials.localeCompare(b.initials) || a.advocateId.localeCompare(b.advocateId))
     const advocates = sortedMarks.map((mark) => ({ advocateId: mark.advocateId, initials: mark.initials, role: mark.role }))
+    const advocateIds = advocates.map((row) => row.advocateId)
     const initials = advocates.map((row) => row.initials)
     const title = sortedMarks[0]?.title ?? ""
     const classification = sortedMarks.reduce((best, mark) => stricter(best, mark.classification), "public")
@@ -131,7 +136,7 @@ export function buildRoster(input: {
         dayKey: "",
         scheduledAt: null,
         initials,
-        advocates,
+        advocateIds,
         classification,
         noAppearance: true,
       })
@@ -147,39 +152,46 @@ export function buildRoster(input: {
         dayKey: hearing.dayKey,
         scheduledAt: hearing.scheduledAt,
         initials,
-        advocates,
+        advocateIds,
         classification: stricter(hearing.classification, classification),
         noAppearance: false,
       })
     }
   }
 
-  const groups = new Map<string, { key: string; label: string; lines: RosterLine[] }>()
+  lines.sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.matterId.localeCompare(b.matterId))
+  const groups = new Map<string, { key: string; label: string; lineIndexes: number[] }>()
   if (input.groupBy === "court") {
-    for (const line of lines) {
+    lines.forEach((line, index) => {
       const key = line.courtKey || line.court || "unspecified-court"
-      const group = groups.get(key) ?? { key, label: line.court || key, lines: [] }
-      group.lines.push(line)
+      const group = groups.get(key) ?? { key, label: line.court || key, lineIndexes: [] }
+      group.lineIndexes.push(index)
       groups.set(key, group)
-    }
+    })
   } else {
-    for (const line of lines) {
-      for (const advocate of line.advocates) {
-        const group = groups.get(advocate.advocateId) ?? { key: advocate.advocateId, label: advocate.initials, lines: [] }
-        group.lines.push(line)
-        groups.set(advocate.advocateId, group)
+    const initialsOf = new Map<string, string>()
+    for (const mark of input.marks) initialsOf.set(mark.advocateId, mark.initials)
+    lines.forEach((line, index) => {
+      for (const advocateId of line.advocateIds) {
+        const group = groups.get(advocateId) ?? { key: advocateId, label: initialsOf.get(advocateId) ?? advocateId, lineIndexes: [] }
+        group.lineIndexes.push(index)
+        groups.set(advocateId, group)
       }
-    }
+    })
   }
 
   const clashes: Clash[] = []
   const byAdvocateDay = new Map<string, { advocateId: string; initials: string; dayKey: string; matterIds: Set<string>; appearanceIds: Set<string> }>()
+  const advocateMeta = new Map<string, { initials: string; role: string }>()
+  for (const mark of input.marks) {
+    if (!advocateMeta.has(mark.advocateId)) advocateMeta.set(mark.advocateId, { initials: mark.initials, role: mark.role })
+  }
   for (const line of lines) {
-    for (const advocate of line.advocates) {
-      const key = `${advocate.advocateId}|${line.dayKey}`
+    for (const advocateId of line.advocateIds) {
+      const key = `${advocateId}|${line.dayKey}`
       const bucket = byAdvocateDay.get(key) ?? {
-        advocateId: advocate.advocateId,
-        initials: advocate.initials,
+        advocateId,
+        initials: advocateMeta.get(advocateId)?.initials ?? "",
         dayKey: line.dayKey,
         matterIds: new Set<string>(),
         appearanceIds: new Set<string>(),
@@ -213,34 +225,47 @@ export function buildRoster(input: {
     from: input.from,
     to: input.to,
     groupBy: input.groupBy,
+    lines,
     groups: [...groups.values()]
       .map((group) => ({
         ...group,
-        lines: group.lines.sort((a, b) => a.dayKey.localeCompare(b.dayKey) || a.matterId.localeCompare(b.matterId)),
+        lineIndexes: [...group.lineIndexes].sort((a, b) => {
+          const left = lines[a]
+          const right = lines[b]
+          return (left?.dayKey ?? "").localeCompare(right?.dayKey ?? "") || (left?.matterId ?? "").localeCompare(right?.matterId ?? "")
+        }),
       }))
       .sort((a, b) => a.key.localeCompare(b.key)),
     unmarked: unmarked.sort((a, b) => a.matterId.localeCompare(b.matterId)),
     clashes,
     matterIds,
+    advocates: [...advocateMeta.entries()]
+      .map(([advocateId, meta]) => ({ advocateId, initials: meta.initials, role: meta.role }))
+      .sort((a, b) => a.advocateId.localeCompare(b.advocateId)),
     classification,
   }
 }
 
 export function sheetText(sheet: ReturnType<typeof buildRoster>): string {
   const lines = [sheet.banner, "", `Range ${sheet.from} to ${sheet.to}`, `Grouped by ${sheet.groupBy}`, ""]
+  lines.push("Advocates")
+  if (sheet.advocates.length === 0) lines.push("None")
+  for (const advocate of sheet.advocates) lines.push(`${advocate.advocateId} ${advocate.initials} ${advocate.role}`)
+  lines.push("")
   for (const group of sheet.groups) {
-    lines.push(group.label)
-    for (const line of group.lines) {
-      lines.push(
-        `${line.dayKey} ${line.court || line.courtKey} ${line.title || line.matterId} (${line.initials.join(", ")}) ${line.classification}`
-      )
-    }
-    lines.push("")
+    lines.push(`${group.label} (${group.lineIndexes.length})`)
   }
+  lines.push("")
+  for (const line of sheet.lines) {
+    lines.push(
+      `${line.dayKey} ${line.court || line.courtKey} ${line.title || line.matterId} (${line.advocateIds.length} advocates) ${line.classification}`
+    )
+  }
+  lines.push("")
   lines.push("Marked matters with no appearance in this period")
   if (sheet.unmarked.length === 0) lines.push("None")
   for (const line of sheet.unmarked) {
-    lines.push(`${line.title || line.matterId} (${line.initials.join(", ")})`)
+    lines.push(`${line.title || line.matterId} (${line.advocateIds.length} advocates)`)
   }
   lines.push("")
   lines.push("Same-advocate scheduling clashes")

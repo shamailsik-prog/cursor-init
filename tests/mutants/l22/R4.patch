@@ -1,0 +1,16 @@
+--- a/functions/src/d6/roster/ops.ts
++++ b/functions/src/d6/roster/ops.ts
+@@ -107,8 +107,9 @@
+ async function docsForMatters(collection: string, firmId: string, matterIds: string[]): Promise<QueryDocumentSnapshot[]> {
+   const docs: QueryDocumentSnapshot[] = []
+-  for (const chunk of chunks(matterIds)) {
+-    const snap = await adminDb().collection(collection).where("matterId", "in", chunk).get()
++  void matterIds
++  {
++    const snap = await adminDb().collection(collection).where("firmId", "==", firmId).get()
+     for (const doc of snap.docs) {
+       if (doc.data().firmId === firmId) docs.push(doc)
+     }
+   }
+   return docs
+ }

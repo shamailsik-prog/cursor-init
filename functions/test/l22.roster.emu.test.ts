@@ -7,7 +7,9 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { docxPlainText } from "@/platform/d3/docxText"
 import { adminAuth, adminDb } from "../src/admin"
 import { createRouter, ROUTES } from "../src/http/router"
+import { idempotencyDocId } from "../src/http/idempotency"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
+import { countReads } from "./readCounter"
 
 beforeAll(() => {
   delete process.env.OPENAI_API_KEY
@@ -145,12 +147,13 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
     expect(byCourt.status).toBe(200)
     const courtBody = byCourt.body as {
       banner: string
-      groups: Array<{ label: string; lines: Array<{ matterId: string; initials: string[]; dayKey: string }> }>
+      lines: Array<{ matterId: string; initials: string[]; dayKey: string }>
+      groups: Array<{ label: string; lineIndexes: number[] }>
       matterIds: string[]
     }
     expect(courtBody.banner).toContain("[REQUIRES VERIFICATION]")
     expect(courtBody.matterIds).toEqual([s.matterId])
-    expect(courtBody.groups[0]?.lines[0]).toMatchObject({ matterId: s.matterId, dayKey: "2026-07-07", initials: ["SS"] })
+    expect(courtBody.lines[courtBody.groups[0]?.lineIndexes[0] ?? -1]).toMatchObject({ matterId: s.matterId, dayKey: "2026-07-07", initials: ["SS"] })
     expect((byCourt.body as { truncated: boolean }).truncated).toBe(false)
 
     await adminDb().collection("court_appearances").doc(s.appearanceId).update({
@@ -162,8 +165,8 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
       to: "2026-07-08",
     })
     expect(moved.status).toBe(200)
-    const movedBody = moved.body as { groups: Array<{ lines: Array<{ matterId: string; initials: string[] }> }>; truncated: boolean }
-    expect(movedBody.groups.some((group) => group.lines.some((line) => line.matterId === s.matterId && line.initials.includes("SS")))).toBe(true)
+    const movedBody = moved.body as { lines: Array<{ matterId: string; initials: string[] }>; groups: Array<{ lineIndexes: number[] }>; truncated: boolean }
+    expect(movedBody.groups.some((group) => group.lineIndexes.some((index) => movedBody.lines[index]?.matterId === s.matterId && movedBody.lines[index]?.initials.includes("SS")))).toBe(true)
     expect(movedBody.truncated).toBe(false)
 
     const clerkView = await call(s.clerk.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", {
@@ -382,7 +385,7 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
       from: "2026-07-07",
       to: "2026-07-07",
     })
-    expect((partnerView.body as { groups: Array<{ lines: Array<{ classification: string }> }> }).groups[0]?.lines[0]?.classification).toBe(
+    expect((partnerView.body as { lines: Array<{ classification: string }> }).lines[0]?.classification).toBe(
       "privileged"
     )
 
@@ -439,7 +442,7 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
       to: "2026-07-07",
     })
     expect(partnerView.status).toBe(200)
-    expect((partnerView.body as { groups: Array<{ lines: Array<{ classification: string }> }> }).groups[0]?.lines[0]?.classification).toBe(
+    expect((partnerView.body as { lines: Array<{ classification: string }> }).lines[0]?.classification).toBe(
       "privileged"
     )
 
@@ -634,5 +637,122 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
     expect(visibleHistory.status).toBe(200)
     expect((visibleHistory.body as { items: unknown[] }).items).toHaveLength(200)
     expect((visibleHistory.body as { truncated: boolean }).truncated).toBe(true)
+  })
+
+  it("hidden rows do not change the outsider read count or the response", async () => {
+    const s = await seed()
+    const sheetQuery = { from: "2026-07-07", to: "2026-07-07" }
+    const beforeSheet = await countReads(() => call(s.outsider.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", sheetQuery))
+    const beforeHistory = await countReads(() => call(s.outsider.token, s.firmId, "GET", "/api/d6/roster/getRosterHistory", {}))
+    const beforeMember = await countReads(() => call(s.associate.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", sheetQuery))
+    expect(beforeSheet.result.status).toBe(200)
+    expect((beforeSheet.result.body as { matterIds: string[] }).matterIds).toEqual([])
+    expect(beforeMember.result.status).toBe(200)
+
+    for (let start = 0; start < 2100; start += 400) {
+      const batch = adminDb().batch()
+      for (let i = start; i < Math.min(start + 400, 2100); i += 1) {
+        batch.set(adminDb().collection("associate_roster_marks").doc(`${s.firmId}__${s.hiddenId}__hid-${i}`), {
+          firmId: s.firmId,
+          matterId: s.hiddenId,
+          advocateId: `hid-${i}`,
+          initials: "HH",
+          role: "lead",
+          status: "active",
+          classification: "privileged",
+        })
+        batch.set(adminDb().collection("associate_roster_changes").doc(`hid-r3-${s.firmId}-${i}`), {
+          firmId: s.firmId,
+          matterId: s.hiddenId,
+          advocateId: `hid-${i}`,
+          initials: "HH",
+          role: "lead",
+          kind: "mark",
+          status: "recorded",
+          classification: "privileged",
+        })
+        batch.set(adminDb().collection("court_appearances").doc(`hid-r3-app-${s.firmId}-${i}`), {
+          firmId: s.firmId,
+          matterId: s.hiddenId,
+          court: "City Courts",
+          courtKey: "city-courts",
+          scheduledAt: Timestamp.fromDate(new Date("2026-07-07T04:30:00.000Z")),
+          dayKey: "2026-07-07",
+          briefHolderId: s.partner.uid,
+          classification: "privileged",
+        })
+      }
+      await batch.commit()
+    }
+
+    const afterSheet = await countReads(() => call(s.outsider.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", sheetQuery))
+    const afterHistory = await countReads(() => call(s.outsider.token, s.firmId, "GET", "/api/d6/roster/getRosterHistory", {}))
+    const afterMember = await countReads(() => call(s.associate.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", sheetQuery))
+    expect(afterSheet.reads.total).toBe(beforeSheet.reads.total)
+    expect(afterHistory.reads.total).toBe(beforeHistory.reads.total)
+    expect(afterMember.reads.total).toBe(beforeMember.reads.total)
+    expect(afterSheet.result.body).toEqual(beforeSheet.result.body)
+    expect(afterHistory.result.body).toEqual(beforeHistory.result.body)
+    expect(afterMember.result.body).toEqual(beforeMember.result.body)
+  })
+
+  it("a 401 by 501 sheet serializes and the export stores its idempotency record", async () => {
+    const s = await seed()
+    for (let start = 0; start < 401; start += 400) {
+      const batch = adminDb().batch()
+      for (let i = start; i < Math.min(start + 400, 401); i += 1) {
+        batch.set(adminDb().collection("associate_roster_marks").doc(`${s.firmId}__${s.matterId}__scale-${i}`), {
+          firmId: s.firmId,
+          matterId: s.matterId,
+          advocateId: `scale-${i}`,
+          initials: "SC",
+          role: "lead",
+          status: "active",
+          classification: "confidential",
+        })
+      }
+      await batch.commit()
+    }
+    for (let start = 0; start < 501; start += 250) {
+      const batch = adminDb().batch()
+      for (let i = start; i < Math.min(start + 250, 501); i += 1) {
+        batch.set(adminDb().collection("court_appearances").doc(`scale-app-${s.firmId}-${i}`), {
+          firmId: s.firmId,
+          matterId: s.matterId,
+          court: "City Courts",
+          courtKey: "city-courts",
+          scheduledAt: Timestamp.fromDate(new Date("2026-07-07T04:30:00.000Z")),
+          dayKey: "2026-07-07",
+          briefHolderId: s.partner.uid,
+          classification: "internal",
+        })
+      }
+      await batch.commit()
+    }
+    const sheet = await call(s.partner.token, s.firmId, "GET", "/api/d6/roster/getRosterByAssociate", {
+      from: "2026-07-07",
+      to: "2026-07-07",
+    })
+    expect(sheet.status).toBe(200)
+    const encoded = JSON.stringify(sheet.body)
+    expect(encoded.length).toBeGreaterThan(1000)
+    const body = sheet.body as { advocates: unknown[]; lines: unknown[]; groups: Array<{ lineIndexes: number[] }> }
+    expect(body.advocates.length).toBeGreaterThan(1)
+    expect(body.lines.length).toBeGreaterThan(1)
+    expect(body.groups.every((group) => Array.isArray(group.lineIndexes))).toBe(true)
+
+    const key = randomUUID()
+    const exported = await call(
+      s.partner.token,
+      s.firmId,
+      "POST",
+      "/api/d6/roster/exportRosterSheet",
+      { from: "2026-07-07", to: "2026-07-07", format: "pdf", groupBy: "associate" },
+      key
+    )
+    expect(exported.status, JSON.stringify(exported.body).slice(0, 400)).toBe(200)
+    const record = await adminDb().collection("idempotency_keys").doc(idempotencyDocId(s.firmId, key)).get()
+    expect(record.exists).toBe(true)
+    expect(record.get("status")).toBe("done")
   })
 })

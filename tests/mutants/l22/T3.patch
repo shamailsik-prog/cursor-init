@@ -1,7 +1,7 @@
 --- a/functions/src/d6/roster/ops.ts
 +++ b/functions/src/d6/roster/ops.ts
-@@ -161,5 +161,5 @@
-   )
+@@ -193,5 +193,5 @@
+   }
  
 -  return { ...buildRoster({ from, to, marks: sheetMarks, appearances, groupBy }), truncated: marksTruncated || appearancesTruncated }
 +  return { ...buildRoster({ from, to, marks: sheetMarks, appearances, groupBy }), truncated: false }
