@@ -206,7 +206,7 @@ async function seedFillers(
   opts: { prefix: string; classification: string; needle?: string }
 ): Promise<string[]> {
   const ids: string[] = []
-  const batchSize = 20
+  const batchSize = 400
   for (let start = 0; start < count; start += batchSize) {
     const batch = adminDb().batch()
     for (let i = start; i < Math.min(count, start + batchSize); i += 1) {
@@ -855,7 +855,7 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     expect(found.hint).toBeNull()
   })
 
-  it("HMAC cursor never carries a non-readable id, resume advances, forged and other-caller cursors are 400", async () => {
+  it("encrypted cursor may hold a last-scanned hidden id, resume advances, forged and other-caller cursors are 400", async () => {
     const s = await seed()
     unreportedSearchTestSeam.scanPage = 8
     unreportedSearchTestSeam.maxScanPages = 2
@@ -892,14 +892,14 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     expect(asAssociate.nextCursor).toBeTruthy()
     const leaked = idsInCursor(asAssociate.nextCursor as string)
     expect(leaked.some((id) => privilegedIds.includes(id))).toBe(false)
-    expect(leaked).toEqual([readableIds[0]])
+    expect(asAssociate.nextCursor as string).not.toContain(privilegedIds[0] as string)
     const opened = openUnreportedCursor(asAssociate.nextCursor as string, {
       uid: s.associate.uid,
       firmId: s.firmId,
       q: unreportedQueryHash({ q: needle, matterId: null }),
     })
-    expect(opened.a).toBe(readableIds[0])
-    expect(opened.u).toBe(s.associate.uid)
+    expect(privilegedIds.includes(opened.a) || opened.a === readableIds[0]).toBe(true)
+    expect(asAssociate.nextCursor as string).not.toContain(opened.a)
 
     const asPartner = await call(search, s.partner.token, {
       firmId: s.firmId,
@@ -921,11 +921,15 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     expect(resumed.unreported.some((row) => row.judgmentId === afterCap.judgmentId)).toBe(true)
     expect(resumed.unreported.map((row) => row.judgmentId)).not.toEqual(firstIds)
 
+    const issued = asPartner.nextCursor as string
+    const issuedParts = issued.split(".")
+    const forgedTag = Buffer.from(issuedParts[2], "base64url")
+    forgedTag[0] ^= 0xff
     const forged = await routerCall(s.partner.token, s.firmId, "GET", "/api/d5/unreported/searchWithSourceFilter", {
       q: needle,
       filter: "unreported",
       limit: "5",
-      cursor: `${(asPartner.nextCursor as string).slice(0, -1)}x`,
+      cursor: `${issuedParts[0]}.${issuedParts[1]}.${forgedTag.toString("base64url")}`,
     })
     expect(forged.status).toBe(400)
     expect(forged.status).not.toBe(200)
@@ -952,25 +956,23 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     expect(nonReadable.status).not.toBe(200)
 
     const signedHidden = sealUnreportedCursor({
-      kind: "s",
       uid: s.associate.uid,
       firmId: s.firmId,
       q: unreportedQueryHash({ q: needle, matterId: null }),
       afterId: privilegedIds[0] as string,
     })
-    const nonReadableSigned = await routerCall(
+    const hiddenResume = await routerCall(
       s.associate.token,
       s.firmId,
       "GET",
       "/api/d5/unreported/searchWithSourceFilter",
       { q: needle, filter: "unreported", limit: "5", cursor: signedHidden }
     )
-    expect(nonReadableSigned.status).toBe(400)
-    expect(nonReadableSigned.status).not.toBe(200)
-    expect((nonReadableSigned.body as { error?: { code?: string } }).error?.code).toBe("invalid_cursor")
+    expect(hiddenResume.status).toBe(200)
+    expect((hiddenResume.body as { error?: { code?: string } }).error?.code).not.toBe("invalid_cursor")
   })
 
-  it("cap with no readable hit returns truncated true, no cursor, and a narrow-query hint", async () => {
+  it("cap with no readable hit still issues an encrypted cursor so paging can continue", async () => {
     const s = await seed()
     unreportedSearchTestSeam.scanPage = 8
     unreportedSearchTestSeam.maxScanPages = 2
@@ -985,10 +987,73 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
       limit: "5",
     })
     expect(hidden.truncated).toBe(true)
-    expect(hidden.nextCursor).toBeNull()
+    expect(hidden.nextCursor).toBeTruthy()
     expect(hidden.hint).toBe("narrow the query")
     expect(JSON.stringify(hidden)).not.toContain(privilegedIds[0])
+    expect(idsInCursor(hidden.nextCursor as string)).toEqual([])
     expect(hidden.unreported).toEqual([])
+    const opened = openUnreportedCursor(hidden.nextCursor as string, {
+      uid: s.associate.uid,
+      firmId: s.firmId,
+      q: unreportedQueryHash({ q: "bail", matterId: null }),
+    })
+    expect(privilegedIds).toContain(opened.a)
+    const resumed = await routerCall(s.associate.token, s.firmId, "GET", "/api/d5/unreported/searchWithSourceFilter", {
+      q: "bail",
+      filter: "unreported",
+      limit: "5",
+      cursor: hidden.nextCursor,
+    })
+    expect(resumed.status).toBe(200)
+    expect((resumed.body as { error?: { code?: string } }).error?.code).not.toBe("invalid_cursor")
+  })
+
+  it("follow-to-end past the scan cap returns every readable row exactly once", { timeout: 180_000 }, async () => {
+    const s = await seed()
+    await adminDb().collection("firms").doc(s.firmId).set({ rateLimits: { general: 1000 } }, { merge: true })
+    const needle = `l1needle${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    const hiddenIds = await seedFillers(s.firmId, s.partner.uid, 2000, {
+      prefix: "0h_",
+      classification: "privileged",
+    })
+    const readableIds = await seedFillers(s.firmId, s.partner.uid, 1350, {
+      prefix: "1r_",
+      classification: "internal",
+      needle,
+    })
+    const seen = new Set<string>()
+    let cursor: string | null = null
+    let pages = 0
+    for (;;) {
+      pages += 1
+      expect(pages).toBeLessThan(200)
+      const page = await routerCall(s.associate.token, s.firmId, "GET", "/api/d5/unreported/searchWithSourceFilter", {
+        q: needle,
+        filter: "unreported",
+        limit: "20",
+        ...(cursor ? { cursor } : {}),
+      })
+      expect(page.status).toBe(200)
+      expect((page.body as { error?: { code?: string } }).error?.code).not.toBe("invalid_cursor")
+      const body = page.body as {
+        unreported: Array<{ judgmentId: string; classification: string }>
+        nextCursor: string | null
+      }
+      for (const row of body.unreported) {
+        expect(hiddenIds).not.toContain(row.judgmentId)
+        expect(row.classification).not.toBe("privileged")
+        expect(seen.has(row.judgmentId)).toBe(false)
+        seen.add(row.judgmentId)
+      }
+      if (body.nextCursor) {
+        expect(idsInCursor(body.nextCursor).some((id) => hiddenIds.includes(id))).toBe(false)
+        cursor = body.nextCursor
+        continue
+      }
+      break
+    }
+    expect(seen.size).toBe(readableIds.length)
+    expect([...seen].sort()).toEqual([...readableIds].sort())
   })
 
   it("sets Cache-Control no-store on every unreported route", async () => {

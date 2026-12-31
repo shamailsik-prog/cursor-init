@@ -36,7 +36,7 @@ import {
   withinClearance,
 } from "./access"
 import { formatUnreportedCitation } from "./citation"
-import { openUnreportedCursor, sealUnreportedCursor, unreportedQueryHash } from "./cursor"
+import { assertUnreportedCursorConfigured, openUnreportedCursor, sealUnreportedCursor, unreportedQueryHash } from "./cursor"
 import { extractJudgmentMeta } from "./extract"
 import { judgmentTextHash } from "./hash"
 import { unreportedJudgmentId } from "./ids"
@@ -88,10 +88,6 @@ const NARROW_QUERY_HINT = "narrow the query"
 
 function iso(value: unknown): string | null {
   return value instanceof Timestamp ? value.toDate().toISOString() : null
-}
-
-function createdMs(value: unknown): number {
-  return value instanceof Timestamp ? value.toMillis() : 0
 }
 
 function refuseFetch(data: Data): void {
@@ -395,16 +391,6 @@ export const getUnreportedOp: FirmOperation<UnreportedJudgmentView> = {
   },
 }
 
-function invalidCursor(): never {
-  throw new HttpError(400, "invalid_cursor")
-}
-
-async function callerCanRead(caller: Caller, row: DocumentData): Promise<boolean> {
-  if (!(await scopeAllows(caller, row))) return false
-  const live = await effectiveJudgmentLabel(caller, row)
-  return live !== null && withinClearance(live, caller.clearanceLevel)
-}
-
 async function searchUnreported(
   caller: Caller,
   q: string,
@@ -412,28 +398,23 @@ async function searchUnreported(
   limit: number,
   cursor: string | null
 ): Promise<{ items: UnreportedHit[]; nextCursor: string | null; truncated: boolean; hint: string | null }> {
+  assertUnreportedCursorConfigured()
   const terms = keywordsOf(q, MAX_QUERY_TERMS)
-  const ranked: Array<{ ms: number; id: string; hit: UnreportedHit }> = []
+  const items: UnreportedHit[] = []
   const col = adminDb().collection(UNREPORTED_JUDGMENTS)
   const limits = scanLimits()
+  const pageLimit = Math.min(limit, MAX_SEARCH_HITS)
   const qHash = unreportedQueryHash({ q, matterId: filterMatter })
+  const bind = { uid: caller.uid, firmId: caller.firmId, q: qHash }
   let after: QueryDocumentSnapshot | DocumentSnapshot | undefined
-  let rankAfterId: string | null = null
   if (cursor) {
-    const opened = openUnreportedCursor(cursor, { uid: caller.uid, firmId: caller.firmId, q: qHash })
-    if (opened.k === "s") {
-      const snap = await col.doc(opened.a).get()
-      const row = snap.data()
-      if (!snap.exists || row === undefined || row.firmId !== caller.firmId || !(await callerCanRead(caller, row))) {
-        invalidCursor()
-      }
-      after = snap
-    } else {
-      rankAfterId = opened.a
-    }
+    const opened = openUnreportedCursor(cursor, bind)
+    after = await col.doc(opened.a).get()
   }
   let truncated = false
-  let lastReadableScannedId: string | null = null
+  let lastConsumed: QueryDocumentSnapshot | undefined
+  let filled = false
+  let exhausted = false
   for (let page = 0; page < limits.pages; page += 1) {
     // firmId equality uses the automatic single-field index; startAfter on the
     // snapshot continues in document-id order without a new composite.
@@ -441,15 +422,18 @@ async function searchUnreported(
       ? col.where("firmId", "==", caller.firmId).limit(limits.page).startAfter(after)
       : col.where("firmId", "==", caller.firmId).limit(limits.page)
     const snaps = await query.get()
-    if (snaps.empty) break
+    if (snaps.empty) {
+      exhausted = true
+      break
+    }
     for (const snap of snaps.docs) {
+      lastConsumed = snap
       const row = snap.data()
       if (!row || row.source !== UNREPORTED_SOURCE) continue
       if (asKind(row.kind) === null) continue
       if (!(await scopeAllows(caller, row))) continue
       const live = await effectiveJudgmentLabel(caller, row)
       if (live === null || !withinClearance(live, caller.clearanceLevel)) continue
-      lastReadableScannedId = snap.id
       if (filterMatter !== null && row.matterId !== filterMatter) continue
       const keywords = Array.isArray(row.keywords) ? row.keywords.filter((k: unknown): k is string => typeof k === "string") : []
       const hay = `${typeof row.title === "string" ? row.title : ""} ${typeof row.plainText === "string" ? row.plainText : ""}`.toLowerCase()
@@ -460,63 +444,41 @@ async function searchUnreported(
       if (score === 0 && terms.length > 0) continue
       const text = typeof row.plainText === "string" ? row.plainText : ""
       const excerpt = markUnverifiedExcerpt(text.length > EXCERPT_CHARS ? text.slice(0, EXCERPT_CHARS) : text)
-      ranked.push({
-        ms: createdMs(row.createdAt),
-        id: snap.id,
-        hit: {
-          judgmentId: snap.id,
-          source: UNREPORTED_SOURCE,
-          title: typeof row.title === "string" ? row.title : "",
-          excerpt,
-          classification: live,
-          matterId: typeof row.matterId === "string" ? row.matterId : null,
-          parties: Array.isArray(row.parties) ? row.parties.filter((p: unknown): p is string => typeof p === "string") : [],
-          court: typeof row.court === "string" ? row.court : null,
-          decisionDate: typeof row.decisionDate === "string" ? row.decisionDate : null,
-          caseNumber: typeof row.caseNumber === "string" ? row.caseNumber : null,
-          score,
-        },
+      items.push({
+        judgmentId: snap.id,
+        source: UNREPORTED_SOURCE,
+        title: typeof row.title === "string" ? row.title : "",
+        excerpt,
+        classification: live,
+        matterId: typeof row.matterId === "string" ? row.matterId : null,
+        parties: Array.isArray(row.parties) ? row.parties.filter((p: unknown): p is string => typeof p === "string") : [],
+        court: typeof row.court === "string" ? row.court : null,
+        decisionDate: typeof row.decisionDate === "string" ? row.decisionDate : null,
+        caseNumber: typeof row.caseNumber === "string" ? row.caseNumber : null,
+        score,
       })
+      if (items.length >= pageLimit) {
+        filled = true
+        break
+      }
     }
+    if (filled) break
     after = snaps.docs[snaps.docs.length - 1]
-    if (snaps.size < limits.page) break
+    if (snaps.size < limits.page) {
+      exhausted = true
+      break
+    }
     if (page === limits.pages - 1) truncated = true
   }
-  ranked.sort((a, b) => b.hit.score - a.hit.score || b.ms - a.ms || b.id.localeCompare(a.id))
-  let start = 0
-  if (rankAfterId !== null) {
-    const idx = ranked.findIndex((row) => row.id === rankAfterId)
-    if (idx < 0) invalidCursor()
-    start = idx + 1
-  }
-  const page = ranked.slice(start, start + Math.min(limit, MAX_SEARCH_HITS))
-  const last = page[page.length - 1]
-  const rankedNext =
-    last && start + page.length < ranked.length
-      ? sealUnreportedCursor({ kind: "r", uid: caller.uid, firmId: caller.firmId, q: qHash, afterId: last.id })
+  const nextCursor =
+    lastConsumed && (filled || truncated) && !exhausted
+      ? sealUnreportedCursor({ ...bind, afterId: lastConsumed.id })
       : null
-  let nextCursor: string | null = null
-  let hint: string | null = null
-  if (truncated) {
-    if (lastReadableScannedId) {
-      nextCursor = sealUnreportedCursor({
-        kind: "s",
-        uid: caller.uid,
-        firmId: caller.firmId,
-        q: qHash,
-        afterId: lastReadableScannedId,
-      })
-    } else {
-      hint = NARROW_QUERY_HINT
-    }
-  } else {
-    nextCursor = rankedNext
-  }
   return {
-    items: page.map((row) => row.hit),
+    items,
     nextCursor,
     truncated,
-    hint,
+    hint: truncated && items.length === 0 ? NARROW_QUERY_HINT : null,
   }
 }
 
