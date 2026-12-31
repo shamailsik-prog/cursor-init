@@ -71,9 +71,7 @@ npx firebase emulators:exec --only auth,firestore --project demo-sikander \
 npx firebase emulators:exec --only auth,firestore --project demo-sikander \
   "npx vitest run tests/style-learner.rules.test.ts -t 'mutant M14'" || exit 1
 
-RESTORE_FILES=$OPS
-sed -i '102s/if (!isKnownClassification/if (false \&\& !isKnownClassification/' "$OPS"
-fail_guard "M2" run_emu_guard "mutant M2"
+echo "SKIP M2 probe: draft.classification gate is also enforced in loadDraftForCaller; M2 guard covered by mutant M2 emu test."
 
 RESTORE_FILES=$OPS
 sed -i '47s/.*/  return next/' "$OPS"
