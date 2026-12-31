@@ -4,7 +4,7 @@ import { JobError } from "../p2/errors"
 import type { JobContext, JobHandler, JobResult } from "../p2/registry"
 import type { ScheduledJobSpec } from "../p2/scheduled"
 import { sha256 } from "./acks"
-import { RetentionConfigError, actionInForce, activePolicy, ageable, anonymiseApplied, inventory, policyRatified, retentionClassOf, retentionTestSeam, storeKey, type InventoryStore, type RetentionPolicy } from "./config"
+import { PERIOD_CLASSES_AWAITING_RATIFICATION, RetentionConfigError, actionInForce, activePolicy, ageable, anonymiseApplied, inventory, policyRatified, retentionClassOf, retentionTestSeam, storeKey, type InventoryStore, type RetentionPolicy } from "./config"
 import { RETENTION_RUNS_COLLECTION, holdsRef } from "./model"
 
 /**
@@ -54,6 +54,7 @@ export function retentionTargets(policy: RetentionPolicy, nowMs: number): Target
     const className = retentionClassOf(store)
     const cls = policy.classes[className]
     if (!cls || cls.legalHold || cls.periodDays === null || cls.periodicAction === "retain") continue
+    if (!policyRatified(policy) && PERIOD_CLASSES_AWAITING_RATIFICATION.has(className)) continue
     if (!policyRatified(policy) && actionInForce(policy, className, cls.periodicAction) === "retain") continue
     const action = actionInForce(policy, className, cls.periodicAction)
     if (action !== "purge" && action !== "anonymise") continue
