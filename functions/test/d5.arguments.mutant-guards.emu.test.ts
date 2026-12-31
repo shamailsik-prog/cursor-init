@@ -324,7 +324,7 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
   it("mutant R19-F4 guard: stale stored confidential cannot surface privileged generated points", async () => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-m19-f4")
-    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const matterId = uniq("matter")
     await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
     await adminDb()
@@ -333,8 +333,8 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-F4" })
     await adminDb()
       .collection("matter_members")
-      .doc(`${matterId}_${partner.uid}`)
-      .set({ firmId, matterId, userId: partner.uid, role: "partner" })
+      .doc(`${matterId}_${associate.uid}`)
+      .set({ firmId, matterId, userId: associate.uid, role: "associate" })
     const noteRef = adminDb().collection("research_notes").doc()
     await noteRef.set({
       firmId,
@@ -356,13 +356,20 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       removed: [],
       status: "active",
       currentVersion: 1,
-      createdBy: partner.uid,
+      createdBy: associate.uid,
       createdAt: new Date(),
       updatedAt: new Date(),
     })
     const noteId = noteRef.id
-    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
-    expect((gen.body as { classification: string }).classification).toBe("privileged")
+    const gen = await call(associate.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    expect(gen.status).toBe(200)
+    const setId = (gen.body as { setId: string }).setId
+    const got = await call(associate.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    expect(got.status).toBe(200)
+    const authorities = (
+      got.body as { set: { points: Array<{ authorities: Array<{ corpusId: string }> }> } }
+    ).set.points.flatMap((p) => p.authorities)
+    expect(authorities.some((a) => a.corpusId === SECRET_ID)).toBe(false)
   })
 
   it("mutant R19-F5 guard: classification cannot downgrade on regenerate", async () => {

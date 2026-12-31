@@ -96,6 +96,7 @@ async function argumentSetLabel(
   const noteMono = await researchNoteMonotonicClassification(note, matterIds)
   const parts: Classification[] = [noteMono]
   if (prior !== null) {
+    // me-mutant:R19-F5
     if (isKnownClassification(prior.classification)) parts.push(prior.classification)
     if (isClassification(prior.maxCitationClassification)) parts.push(prior.maxCitationClassification)
   }
