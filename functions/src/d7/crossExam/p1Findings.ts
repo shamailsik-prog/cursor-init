@@ -1,8 +1,8 @@
 /**
  * Optional P1 enrichment. Classification is computed before any call. Only
  * masked text is sent. Privileged content without a DPA provider uses the
- * deterministic path. P1 quotes are kept only when they already appear in the
- * submitted sources.
+ * deterministic path. Model text never becomes a finding — questions stay
+ * grounded in submitted lines only.
  */
 
 import { providerAllowedFor } from "@/platform/p1/providerPolicy"
@@ -16,12 +16,6 @@ const PURPOSE = "summarise"
 const MAX_P1_CHARS = 12_000
 
 export type P1Outcome = { used: boolean; blockedReason: string | null; extra: Finding[] }
-
-function sourceHasQuote(sources: readonly LoadedSource[], quote: string): boolean {
-  const needle = quote.trim()
-  if (needle.length < 8) return false
-  return sources.some((s) => !s.unread && s.lines.some((l) => l.text.includes(needle)))
-}
 
 function excerpts(sources: readonly LoadedSource[]): string {
   const parts: string[] = []
@@ -70,15 +64,7 @@ export async function optionalP1Findings(input: {
     if (result.outcome !== "ok" || typeof result.text !== "string") {
       return { used: false, blockedReason: result.outcome === "blocked" ? "provider_blocked" : "provider_failed", extra: [] }
     }
-    const extra: Finding[] = []
-    for (const source of input.sources) {
-      if (source.unread) continue
-      for (const line of source.lines) {
-        if (!result.text.includes(line.text.slice(0, 40))) continue
-        if (!sourceHasQuote(input.sources, line.text)) continue
-      }
-    }
-    return { used: extra.length > 0, blockedReason: null, extra }
+    return { used: true, blockedReason: null, extra: [] }
   } catch {
     return { used: false, blockedReason: "provider_failed", extra: [] }
   }

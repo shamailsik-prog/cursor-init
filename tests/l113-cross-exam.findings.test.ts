@@ -81,6 +81,25 @@ describe("L11.3 deterministic findings", () => {
     expect(q.lawNote).toContain("[REQUIRES VERIFICATION]")
   })
 
+  it("cites page only when the lawyer confirmed it", () => {
+    const record = source("rec", [{ line: 9, text: "Receipt: Rs 250,000." }])
+    record.page = 4
+    record.pageConfirmed = true
+    const findings = findContradictionsAndAdmissions(
+      extractFacts(source("stmt", [{ line: 2, text: "Payment was Rs 100,000." }])),
+      extractFacts(record)
+    )
+    const questions = questionsFromFindings({ witnessId: "w1", witnessName: "Synthetic witness", findings })
+    expect(questions[0]?.page).toBe(4)
+    expect(questions[0]?.question).toContain("page 4")
+  })
+
+  it("does not flag an omission when the lawyer entered no facts in issue", () => {
+    const witness = [source("stmt", [{ line: 1, text: "I was present at the office." }])]
+    const record = [source("rec", [{ line: 4, text: "The cheque of 12 January 2024 was presented." }])]
+    expect(findOmissions([], witness, record)).toEqual([])
+  })
+
   it("applyOrder dismisses named ids and keeps others", () => {
     const findings = findContradictionsAndAdmissions(
       extractFacts(source("stmt", [{ line: 2, text: "Payment was Rs 100,000." }])),

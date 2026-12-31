@@ -9,6 +9,7 @@ test.describe("Witness cross-exam practice screen", () => {
     await expect(page.getByTestId("cross-exam-record-ids")).toBeVisible()
     await expect(page.getByTestId("cross-exam-facts")).toBeVisible()
     await expect(page.getByTestId("cross-exam-generate")).toBeVisible()
+    await expect(page.getByTestId("cross-exam-add-witness")).toBeVisible()
     await expect(page.getByTestId("practice-nav").getByRole("link", { name: "Witness cross-exam" })).toBeVisible()
     await expect(page.getByTestId("practice-nav").getByRole("link", { name: "Statutes" })).toBeVisible()
     await expect(page.getByTestId("practice-nav").getByRole("link", { name: "Knowledge" })).toBeVisible()

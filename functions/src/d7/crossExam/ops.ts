@@ -125,13 +125,13 @@ async function buildResult(caller: Caller, data: Data, audit: { classification: 
     const statementSources = []
     const recordSources = []
     for (const ref of witness.statements) {
-      const loaded = await loadSource(caller, matterId, ref)
+      const loaded = await loadSource(caller, matterId, ref, matterLabel)
       classification = maxLabel(classification, loaded.classification)
       statementSources.push(loaded)
       allSources.push(loaded)
     }
     for (const ref of witness.record) {
-      const loaded = await loadSource(caller, matterId, ref)
+      const loaded = await loadSource(caller, matterId, ref, matterLabel)
       classification = maxLabel(classification, loaded.classification)
       recordSources.push(loaded)
       allSources.push(loaded)
@@ -209,7 +209,7 @@ export const listCrossExamSourcesOp: FirmOperation<Record<string, unknown>> = {
     const matterId = parseId(data.matterId, badBody())
     audit.target = `matters/${matterId}`
     const matterLabel = await requireOcrMatter(caller, matterId)
-    const candidates = await listCandidates(caller, matterId)
+    const candidates = await listCandidates(caller, matterId, matterLabel)
     audit.classification = matterLabel
     await audit.allow()
     return {

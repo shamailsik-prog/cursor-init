@@ -35,6 +35,12 @@ type Question = {
   dismissed: boolean
 }
 
+type WitnessForm = {
+  name: string
+  statementIdsRaw: string
+  recordIdsRaw: string
+}
+
 type GenerateBody = {
   matterId?: string
   classification?: string
@@ -44,11 +50,19 @@ type GenerateBody = {
   filed?: boolean
   transmitted?: boolean
   p1Used?: boolean
+  candidates?: Candidate[]
 }
 
 function asGenerate(body: unknown): GenerateBody | null {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return null
   return body as GenerateBody
+}
+
+function splitIds(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
 }
 
 function downloadBase64(filename: string, mediaType: string, bytesBase64: string) {
@@ -66,9 +80,9 @@ function downloadBase64(filename: string, mediaType: string, bytesBase64: string
 export default function WitnessCrossExamPage() {
   const { auth, ready, signedIn } = useLawyerAuth()
   const [matterId, setMatterId] = useState("")
-  const [witnessName, setWitnessName] = useState("Opposing witness")
-  const [statementIdsRaw, setStatementIdsRaw] = useState("")
-  const [recordIdsRaw, setRecordIdsRaw] = useState("")
+  const [witnesses, setWitnesses] = useState<WitnessForm[]>([
+    { name: "Opposing witness", statementIdsRaw: "", recordIdsRaw: "" },
+  ])
   const [factsRaw, setFactsRaw] = useState("")
   const [candidates, setCandidates] = useState<Candidate[]>([])
   const [questions, setQuestions] = useState<Question[]>([])
@@ -79,14 +93,6 @@ export default function WitnessCrossExamPage() {
   const [exportCall, setExportCall] = useState<LawyerCall | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const statementIds = statementIdsRaw
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  const recordIds = recordIdsRaw
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
   const factsInIssue = factsRaw
     .split("\n")
     .map((s) => s.trim())
@@ -95,22 +101,26 @@ export default function WitnessCrossExamPage() {
   const payload = useMemo(
     () => ({
       matterId,
-      witnesses: [
-        {
-          name: witnessName,
-          statementIds: statementIds.map((id) => ({ kind: "document" as const, id })),
-          recordIds: recordIds.map((id) => {
-            const draft = candidates.find((c) => c.id === id && c.kind === "draft")
-            return { kind: (draft ? "draft" : "document") as "document" | "draft", id }
-          }),
-        },
-      ],
+      witnesses: witnesses.map((w, i) => ({
+        witnessId: `w${i + 1}`,
+        name: w.name,
+        statementIds: splitIds(w.statementIdsRaw).map((id) => ({ kind: "document" as const, id })),
+        recordIds: splitIds(w.recordIdsRaw).map((id) => {
+          const draft = candidates.find((c) => c.id === id && c.kind === "draft")
+          return { kind: (draft ? "draft" : "document") as "document" | "draft", id }
+        }),
+      })),
       factsInIssue,
       order: questions.map((q) => q.questionId),
       dismissed: questions.filter((q) => q.dismissed).map((q) => q.questionId),
     }),
-    [matterId, witnessName, statementIds, recordIds, factsInIssue, questions, candidates]
+    [matterId, witnesses, factsInIssue, questions, candidates]
   )
+
+  const canGenerate =
+    signedIn &&
+    matterId.trim() !== "" &&
+    witnesses.every((w) => splitIds(w.statementIdsRaw).length > 0 && splitIds(w.recordIdsRaw).length > 0)
 
   async function onList(e: FormEvent) {
     e.preventDefault()
@@ -120,10 +130,7 @@ export default function WitnessCrossExamPage() {
       const next = await getFunction(auth, "/api/d7/cross-exam/listCrossExamSources", { matterId })
       setListCall(next)
       const body = asGenerate(next.body)
-      const rows = Array.isArray((body as { candidates?: unknown })?.candidates)
-        ? ((body as { candidates: Candidate[] }).candidates)
-        : []
-      setCandidates(rows)
+      setCandidates(Array.isArray(body?.candidates) ? body.candidates : [])
       if (typeof body?.classification === "string") setClassification(body.classification)
     } finally {
       setBusy(false)
@@ -131,7 +138,7 @@ export default function WitnessCrossExamPage() {
   }
 
   async function onGenerate() {
-    if (!signedIn || matterId.trim() === "" || statementIds.length === 0 || recordIds.length === 0) return
+    if (!canGenerate) return
     setBusy(true)
     try {
       const next = await postFunction(auth, "/api/d7/cross-exam/generateCrossQuestions", payload)
@@ -187,6 +194,10 @@ export default function WitnessCrossExamPage() {
     setQuestions((rows) => rows.map((q) => (q.questionId === id ? { ...q, dismissed: true } : q)))
   }
 
+  function updateWitness(index: number, patch: Partial<WitnessForm>) {
+    setWitnesses((rows) => rows.map((w, i) => (i === index ? { ...w, ...patch } : w)))
+  }
+
   return (
     <main className="flex flex-col gap-4">
       <h1 className="font-heading text-2xl" data-testid="cross-exam-heading">
@@ -219,18 +230,55 @@ export default function WitnessCrossExamPage() {
         </ul>
       ) : null}
 
-      <label className="flex flex-col gap-1 text-sm">
-        Opposing witness name
-        <Input data-testid="cross-exam-witness-name" value={witnessName} onChange={(e) => setWitnessName(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Witness statement document ids
-        <Input data-testid="cross-exam-statement-ids" value={statementIdsRaw} onChange={(e) => setStatementIdsRaw(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Record document or draft ids
-        <Input data-testid="cross-exam-record-ids" value={recordIdsRaw} onChange={(e) => setRecordIdsRaw(e.target.value)} />
-      </label>
+      {witnesses.map((w, i) => (
+        <fieldset key={i} className="flex flex-col gap-3 rounded border p-3" data-testid={`cross-exam-witness-${i}`}>
+          <legend className="text-sm font-medium">Opposing witness {i + 1}</legend>
+          <label className="flex flex-col gap-1 text-sm">
+            Name
+            <Input
+              data-testid={i === 0 ? "cross-exam-witness-name" : `cross-exam-witness-name-${i}`}
+              value={w.name}
+              onChange={(e) => updateWitness(i, { name: e.target.value })}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            Witness statement document ids
+            <Input
+              data-testid={i === 0 ? "cross-exam-statement-ids" : `cross-exam-statement-ids-${i}`}
+              value={w.statementIdsRaw}
+              onChange={(e) => updateWitness(i, { statementIdsRaw: e.target.value })}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            Record document or draft ids
+            <Input
+              data-testid={i === 0 ? "cross-exam-record-ids" : `cross-exam-record-ids-${i}`}
+              value={w.recordIdsRaw}
+              onChange={(e) => updateWitness(i, { recordIdsRaw: e.target.value })}
+            />
+          </label>
+          {witnesses.length > 1 ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setWitnesses((rows) => rows.filter((_, j) => j !== i))}
+              data-testid={`cross-exam-remove-witness-${i}`}
+            >
+              Remove witness
+            </Button>
+          ) : null}
+        </fieldset>
+      ))}
+      <Button
+        type="button"
+        variant="outline"
+        disabled={witnesses.length >= 12}
+        onClick={() => setWitnesses((rows) => [...rows, { name: "", statementIdsRaw: "", recordIdsRaw: "" }])}
+        data-testid="cross-exam-add-witness"
+      >
+        Add opposing witness
+      </Button>
+
       <label className="flex flex-col gap-1 text-sm">
         Facts in issue (one per line; omissions are flagged only against these)
         <textarea
@@ -241,12 +289,7 @@ export default function WitnessCrossExamPage() {
         />
       </label>
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          disabled={!signedIn || busy || statementIds.length === 0 || recordIds.length === 0}
-          onClick={() => void onGenerate()}
-          data-testid="cross-exam-generate"
-        >
+        <Button type="button" disabled={!canGenerate || busy} onClick={() => void onGenerate()} data-testid="cross-exam-generate">
           Generate questions
         </Button>
         <Button type="button" variant="outline" disabled={!signedIn || busy || questions.length === 0} onClick={() => void onReorder()} data-testid="cross-exam-reorder">
@@ -277,7 +320,10 @@ export default function WitnessCrossExamPage() {
           {questions.map((q, i) => (
             <li key={q.questionId} className="rounded border p-3 text-sm" data-testid={`cross-exam-question-${q.questionId}`}>
               <p>
-                <strong>{q.sequence}.</strong> {q.dismissed ? <em>Dismissed. </em> : null}
+                <strong>{q.sequence}.</strong> {q.witnessName} · {q.point}
+              </p>
+              <p>
+                {q.dismissed ? <em>Dismissed. </em> : null}
                 {q.question}
               </p>
               <p>Answer sought: {q.answerSought}</p>

@@ -8,6 +8,7 @@ import type { Classification } from "@/platform/p1/types"
 import { isRetiredDocumentRow } from "@/platform/d1/matterExport"
 import { adminDb } from "../../admin"
 import { loadDraftForCaller, versionId } from "../../d4/drafts"
+import { HttpError } from "../../http/errors"
 import { badBody, clearedForOcr, loadOcrDocument, notFound, requireOcrMatter } from "../../d3/ocr/access"
 import { ocrUnavailableReason, publishedLawyerOcrText } from "../../d3/ocr/status"
 import { ocrTextId } from "../../p1/ocrCall"
@@ -71,12 +72,17 @@ async function loadOcrText(
   return { text, classification: row.classification, unreadReason: null }
 }
 
-export async function loadDocumentSource(caller: Caller, matterId: string, ref: SourceRef): Promise<LoadedSource> {
+export async function loadDocumentSource(
+  caller: Caller,
+  matterId: string,
+  ref: SourceRef,
+  matterLabel: Classification
+): Promise<LoadedSource> {
   const doc = await loadOcrDocument(caller, ref.id)
   if (doc.matterId !== matterId) throw notFound()
   const title = await documentTitle(doc.id, caller.firmId, caller.clearanceLevel, doc.classification)
   const ocr = await loadOcrText(caller, doc.id, doc.contentHash, doc.mimeType, doc.classification)
-  const classification = ocr.classification ? maxLabel(doc.classification, ocr.classification) : doc.classification
+  const classification = maxLabel(matterLabel, ocr.classification ? maxLabel(doc.classification, ocr.classification) : doc.classification)
   if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
   const unread = ocr.text === null
   return {
@@ -93,8 +99,22 @@ export async function loadDocumentSource(caller: Caller, matterId: string, ref: 
   }
 }
 
-export async function loadDraftSource(caller: Caller, matterId: string, ref: SourceRef): Promise<LoadedSource> {
-  const { draft } = await loadDraftForCaller(caller, ref.id, "draft.read")
+export async function loadDraftSource(
+  caller: Caller,
+  matterId: string,
+  ref: SourceRef,
+  matterLabel: Classification
+): Promise<LoadedSource> {
+  const row = (await adminDb().collection("drafts").doc(ref.id).get()).data()
+  if (!row || row.firmId !== caller.firmId || row.matterId !== matterId) throw notFound()
+  let draft: Awaited<ReturnType<typeof loadDraftForCaller>>["draft"]
+  try {
+    const loaded = await loadDraftForCaller(caller, ref.id, "draft.read")
+    draft = loaded.draft
+  } catch (err) {
+    if (err instanceof HttpError && (err.status === 403 || err.status === 404)) throw notFound()
+    throw err
+  }
   if (draft.matterId !== matterId) throw notFound()
   if (!isKnownClassification(draft.classification)) throw notFound()
   const version = typeof draft.currentVersion === "number" && Number.isInteger(draft.currentVersion) ? draft.currentVersion : 0
@@ -103,7 +123,7 @@ export async function loadDraftSource(caller: Caller, matterId: string, ref: Sou
   if (!ver || ver.firmId !== caller.firmId || ver.draftId !== ref.id) throw notFound()
   if (!isKnownClassification(ver.classification)) throw notFound()
   if (rankOf(caller.clearanceLevel) < rankOf(ver.classification)) throw notFound()
-  const classification = maxLabel(draft.classification, ver.classification)
+  const classification = maxLabel(matterLabel, maxLabel(draft.classification, ver.classification))
   if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
   const title =
     typeof ver.title === "string" && ver.title.trim() !== ""
@@ -127,12 +147,21 @@ export async function loadDraftSource(caller: Caller, matterId: string, ref: Sou
   }
 }
 
-export async function loadSource(caller: Caller, matterId: string, ref: SourceRef): Promise<LoadedSource> {
-  if (ref.kind === "document") return loadDocumentSource(caller, matterId, ref)
-  return loadDraftSource(caller, matterId, ref)
+export async function loadSource(
+  caller: Caller,
+  matterId: string,
+  ref: SourceRef,
+  matterLabel: Classification
+): Promise<LoadedSource> {
+  if (ref.kind === "document") return loadDocumentSource(caller, matterId, ref, matterLabel)
+  return loadDraftSource(caller, matterId, ref, matterLabel)
 }
 
-export async function listCandidates(caller: Caller, matterId: string): Promise<Array<Record<string, unknown>>> {
+export async function listCandidates(
+  caller: Caller,
+  matterId: string,
+  matterLabel: Classification
+): Promise<Array<Record<string, unknown>>> {
   await requireOcrMatter(caller, matterId)
   const docs = await adminDb()
     .collection("documents")
@@ -145,7 +174,8 @@ export async function listCandidates(caller: Caller, matterId: string): Promise<
     .collection("drafts")
     .where("firmId", "==", caller.firmId)
     .where("matterId", "==", matterId)
-    .orderBy(FieldPath.documentId())
+    .orderBy("updatedAt", "desc")
+    .orderBy(FieldPath.documentId(), "desc")
     .limit(LIST_CAP)
     .get()
   const items: Array<Record<string, unknown>> = []
@@ -165,6 +195,8 @@ export async function listCandidates(caller: Caller, matterId: string): Promise<
       }
     }
     if (rankOf(caller.clearanceLevel) < rankOf(classification)) continue
+    classification = maxLabel(matterLabel, classification)
+    if (rankOf(caller.clearanceLevel) < rankOf(classification)) continue
     const title = await documentTitle(row.id, caller.firmId, caller.clearanceLevel, classification)
     items.push({
       kind: "document",
@@ -183,7 +215,7 @@ export async function listCandidates(caller: Caller, matterId: string): Promise<
     const ver = (await adminDb().collection("draft_versions").doc(versionId(row.id, version)).get()).data()
     if (!ver || ver.firmId !== caller.firmId || ver.draftId !== row.id) continue
     if (!isKnownClassification(ver.classification)) continue
-    const classification = maxLabel(data.classification, ver.classification)
+    const classification = maxLabel(matterLabel, maxLabel(data.classification, ver.classification))
     if (rankOf(caller.clearanceLevel) < rankOf(classification)) continue
     const title =
       typeof ver.title === "string" && ver.title.trim() !== ""

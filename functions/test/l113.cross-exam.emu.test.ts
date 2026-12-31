@@ -279,6 +279,137 @@ describe.skipIf(!EMULATORS)("L11.3 cross-exam (emulator)", () => {
     expect(JSON.stringify(revoked.body)).not.toContain("12/01/2024")
   })
 
+  it("F09: replay after the live matter label is raised returns not_found and no questions", async () => {
+    const s = await seed({ docClassification: "confidential", matterClassification: "confidential" })
+    const router = createRouter(ROUTES)
+    const key = randomUUID()
+    const post = async (token: string) => {
+      const { res, out } = mockRes()
+      const body = {
+        matterId: s.matterId,
+        witnesses: [
+          {
+            name: "Synthetic opposing witness",
+            statementIds: [{ kind: "document", id: s.statementId }],
+            recordIds: [{ kind: "document", id: s.recordId }],
+          },
+        ],
+        factsInIssue: ["12 January 2024"],
+      }
+      await router(
+        {
+          method: "POST",
+          path: "/api/d7/cross-exam/generateCrossQuestions",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+            "x-firm-id": s.firmId,
+            "idempotency-key": key,
+            "x-forwarded-for": "198.51.100.43",
+          },
+          body,
+          rawBody: Buffer.from(JSON.stringify(body)),
+          ip: "127.0.0.1",
+        } as never,
+        res as never
+      )
+      return out
+    }
+    const first = await post(s.associate.token)
+    expect(first.status).toBe(200)
+    expect(JSON.stringify(first.body)).toContain("12/01/2024")
+    await adminDb().collection("matters").doc(s.matterId).update({ classification: "privileged" })
+    const upgraded = await post(s.associate.token)
+    expect(upgraded.status).toBe(404)
+    expect((upgraded.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(upgraded.body)).not.toContain("12/01/2024")
+  })
+
+  it("loads a draft as a record source and returns 404 for an unlabelled document", async () => {
+    const s = await seed()
+    const draftId = uniq("cx-draft")
+    await adminDb()
+      .collection("drafts")
+      .doc(draftId)
+      .set({
+        firmId: s.firmId,
+        matterId: s.matterId,
+        documentTypeId: "constitutional_petition_199",
+        title: "Synthetic petition",
+        classification: "internal",
+        status: "draft",
+        currentVersion: 1,
+        currentBodySha256: "ef".repeat(32),
+        locked: false,
+        masterVersion: null,
+        gateResult: null,
+        createdBy: s.partner.uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
+    await adminDb()
+      .collection("draft_versions")
+      .doc(`${draftId}_1`)
+      .set({
+        firmId: s.firmId,
+        draftId,
+        matterId: s.matterId,
+        version: 1,
+        title: "Synthetic petition",
+        body: "Attendance sheet: 11/01/2024 at 09:00 in Karachi. Receipt: Rs 250,000.",
+        classification: "internal",
+        bodySha256: "ef".repeat(32),
+        kind: "create",
+        createdBy: s.partner.uid,
+        createdAt: Timestamp.now(),
+      })
+    const built = await generate({
+      token: s.partner.token,
+      data: {
+        ...payload(s),
+        witnesses: [
+          {
+            name: "Synthetic opposing witness",
+            statementIds: [{ kind: "document", id: s.statementId }],
+            recordIds: [{ kind: "draft", id: draftId }],
+          },
+        ],
+      },
+    })
+    const questions = built.questions as Array<Record<string, unknown>>
+    expect(questions.some((q) => String(q.sourceKind) === "draft" && String(q.sourceId) === draftId)).toBe(true)
+    const blank = uniq("cx-blank")
+    await adminDb().collection("documents").doc(blank).set({
+      id: blank,
+      firmId: s.firmId,
+      matterId: s.matterId,
+      contentHash: HASH,
+      sourceChannel: "web",
+      storagePath: `memory://${s.firmId}/${blank}`,
+      isImmutable: true,
+      byteSize: 4,
+      mimeType: "text/plain",
+      objectVersion: 1,
+      uploadedBy: s.partner.uid,
+      objectBytesStatus: "available",
+    })
+    await expect(
+      generate({
+        token: s.partner.token,
+        data: {
+          ...payload(s),
+          witnesses: [
+            {
+              name: "Synthetic opposing witness",
+              statementIds: [{ kind: "document", id: blank }],
+              recordIds: [{ kind: "document", id: s.recordId }],
+            },
+          ],
+        },
+      })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
   it("rejects intern role before any source load", async () => {
     const s = await seed()
     const intern = await mintIdToken({ firmId: s.firmId, role: "intern", clearanceLevel: "internal" })

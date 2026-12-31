@@ -46,11 +46,15 @@ describe("L11.3 cross-exam source collection rules", () => {
         firmId: "firm-a",
         matterId: "matter-1",
         userId: "partner",
+        role: "partner",
+        active: true,
       })
       await setDoc(doc(db, "matter_members", "matter-1_associate"), {
         firmId: "firm-a",
         matterId: "matter-1",
         userId: "associate",
+        role: "associate",
+        active: true,
       })
       await setDoc(doc(db, "documents", "doc-internal"), {
         firmId: "firm-a",
@@ -128,14 +132,51 @@ describe("L11.3 cross-exam source collection rules", () => {
     await assertFails(getDocs(query(collection(db, "drafts"), where("firmId", "==", "firm-a"))))
   })
 
-  it("returns only permitted documents on a matter-constrained list", async () => {
+  it("denies an associate's matter list that is not constrained to a cleared label", async () => {
     const db = asUser("associate", "firm-a", "associate", "confidential")
-    const snap = await assertSucceeds(
+    await assertFails(
       getDocs(query(collection(db, "documents"), where("firmId", "==", "firm-a"), where("matterId", "==", "matter-1")))
     )
-    const ids = snap.docs.map((d) => d.id)
-    expect(ids).toContain("doc-internal")
-    expect(ids).not.toContain("doc-priv")
+  })
+
+  it("returns only internal documents on a label-constrained list", async () => {
+    const db = asUser("associate", "firm-a", "associate", "confidential")
+    const snap = await assertSucceeds(
+      getDocs(
+        query(
+          collection(db, "documents"),
+          where("firmId", "==", "firm-a"),
+          where("matterId", "==", "matter-1"),
+          where("classification", "==", "internal")
+        )
+      )
+    )
+    expect(snap.docs.map((d) => d.id)).toEqual(["doc-internal"])
+    await assertFails(
+      getDocs(
+        query(
+          collection(db, "documents"),
+          where("firmId", "==", "firm-a"),
+          where("matterId", "==", "matter-1"),
+          where("classification", "==", "privileged")
+        )
+      )
+    )
+  })
+
+  it("returns only the matter's drafts on a firm-matter-and-label constrained list", async () => {
+    const db = asUser("associate", "firm-a", "associate", "confidential")
+    const snap = await assertSucceeds(
+      getDocs(
+        query(
+          collection(db, "drafts"),
+          where("firmId", "==", "firm-a"),
+          where("matterId", "==", "matter-1"),
+          where("classification", "==", "confidential")
+        )
+      )
+    )
+    expect(snap.docs.map((d) => d.id)).toEqual(["draft-1"])
   })
 
   it("denies client writes of a stored cross-exam set", async () => {
