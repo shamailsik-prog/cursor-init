@@ -520,6 +520,159 @@ describe.skipIf(!EMULATORS)("Module 16 knowledge injection (emulator)", () => {
     expect(stored.data()?.error).toContain("synthetic index boom")
   })
 
+  async function seedDraft(
+    s: Awaited<ReturnType<typeof seed>>,
+    body: string,
+    classification: string
+  ): Promise<string> {
+    const draftId = uniq("kn-draft")
+    await adminDb()
+      .collection("drafts")
+      .doc(draftId)
+      .set({
+        firmId: s.firmId,
+        matterId: s.matterId,
+        documentTypeId: "bail_application",
+        title: "Synthetic knowledge draft",
+        classification,
+        status: "draft",
+        currentVersion: 1,
+        currentBodySha256: "synthetic",
+        locked: false,
+        createdBy: s.partner.uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
+    await adminDb()
+      .collection("draft_versions")
+      .doc(`${draftId}_1`)
+      .set({
+        firmId: s.firmId,
+        draftId,
+        matterId: s.matterId,
+        version: 1,
+        body,
+        bodySha256: "synthetic",
+        kind: "autosave",
+        createdBy: s.partner.uid,
+        createdAt: Timestamp.now(),
+        classification,
+      })
+    return draftId
+  }
+
+  it("omits draft-kind hits after the live draft is upgraded without reindex (MED-R2-1)", async () => {
+    const s = await seed()
+    const draftId = await seedDraft(
+      s,
+      "Confidential mandamusliveupgrade notes from the selected draft.",
+      "confidential"
+    )
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "draft",
+      title: "Draft DNA",
+      sourceType: "draft",
+      classification: "confidential",
+      draftId,
+      matterId: s.matterId,
+      scope: "matter",
+    })
+    expect(injected.status).toBe("ready")
+    const before = await call(search, s.associate.token, { firmId: s.firmId, q: "mandamusliveupgrade" })
+    expect(before.items.some((row) => row.sourceId === injected.sourceId)).toBe(true)
+    await expect(call(status, s.associate.token, { firmId: s.firmId, sourceId: injected.sourceId })).resolves.toMatchObject({
+      sourceId: injected.sourceId,
+      status: "ready",
+    })
+    await adminDb().collection("drafts").doc(draftId).update({ classification: "privileged" })
+    const after = await call(search, s.associate.token, { firmId: s.firmId, q: "mandamusliveupgrade" })
+    expect(after.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+    expect(after.items).toHaveLength(0)
+    await expect(call(status, s.associate.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("fails closed when a draft-kind source's live draft is missing or unlabelled", async () => {
+    const s = await seed()
+    const missingId = await seedDraft(s, "Synthetic missingdraftcorpus notes for fail-closed.", "confidential")
+    const missing = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "draft",
+      title: "Missing draft DNA",
+      sourceType: "draft",
+      classification: "confidential",
+      draftId: missingId,
+      matterId: s.matterId,
+      scope: "matter",
+    })
+    await adminDb().collection("drafts").doc(missingId).delete()
+    const missingSearch = await call(search, s.associate.token, { firmId: s.firmId, q: "missingdraftcorpus" })
+    expect(missingSearch.items.every((row) => row.sourceId !== missing.sourceId)).toBe(true)
+    await expect(call(status, s.associate.token, { firmId: s.firmId, sourceId: missing.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    const unlabelledId = await seedDraft(s, "Synthetic unlabelleddraftcorpus notes for fail-closed.", "confidential")
+    const unlabelled = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "draft",
+      title: "Unlabelled draft DNA",
+      sourceType: "draft",
+      classification: "confidential",
+      draftId: unlabelledId,
+      matterId: s.matterId,
+      scope: "matter",
+    })
+    await adminDb().collection("drafts").doc(unlabelledId).update({ classification: FieldValue.delete() })
+    const unlabelledSearch = await call(search, s.associate.token, { firmId: s.firmId, q: "unlabelleddraftcorpus" })
+    expect(unlabelledSearch.items.every((row) => row.sourceId !== unlabelled.sourceId)).toBe(true)
+    await expect(call(status, s.associate.token, { firmId: s.firmId, sourceId: unlabelled.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("denies a firm-scope source whose matterId field is absent (LOW-1)", async () => {
+    const s = await seed()
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Firm DNA",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Firm-wide absentmatteridcorpus about affidavits.",
+    })
+    await adminDb().collection("knowledge_sources").doc(injected.sourceId).update({ matterId: FieldValue.delete() })
+    const listed = await call(list, s.partner.token, { firmId: s.firmId, limit: "40" })
+    expect(listed.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+    const found = await call(search, s.partner.token, { firmId: s.firmId, q: "absentmatteridcorpus" })
+    expect(found.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+    await expect(call(status, s.partner.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("K18: confidential partner reindexing privileged chunks is 404", async () => {
+    const s = await seed()
+    const confidentialPartner = await mintIdToken({ firmId: s.firmId, role: "partner", clearanceLevel: "confidential" })
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Privileged chunks",
+      sourceType: "notes",
+      classification: "privileged",
+      text: "Privileged reindex floor corpus about habeas.",
+    })
+    await adminDb().collection("knowledge_sources").doc(injected.sourceId).update({ classification: "confidential" })
+    await expect(
+      call(reindex, confidentialPartner.token, { firmId: s.firmId, sourceId: injected.sourceId })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
   it("F09: reindexKnowledge same-key replay is redacted after clearance drop", async () => {
     const s = await seed()
     const injected = await call(inject, s.partner.token, {

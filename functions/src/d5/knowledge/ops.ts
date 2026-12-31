@@ -154,10 +154,10 @@ async function matterVisible(caller: Caller, matterId: string): Promise<boolean>
   }
 }
 
-/** Firm-wide requires explicit scope "firm" and a stored null matterId. Anything else fails closed. */
+/** Firm-wide requires explicit scope "firm" and a stored null matterId. Missing field fails closed. */
 async function scopeAllows(caller: Caller, row: DocumentData): Promise<boolean> {
   const scope = asScope(row.scope)
-  if (scope === "firm") return row.matterId == null
+  if (scope === "firm") return Object.hasOwn(row, "matterId") && row.matterId === null
   if (scope === "matter") {
     if (typeof row.matterId !== "string") return false
     if (!(await memberOf(caller, row.matterId))) return false
@@ -166,11 +166,46 @@ async function scopeAllows(caller: Caller, row: DocumentData): Promise<boolean> 
   return false
 }
 
-async function sourceVisible(caller: Caller, row: DocumentData): Promise<boolean> {
+async function liveDraftLabel(
+  firmId: string,
+  draftId: string,
+  cache: Map<string, Classification | null>
+): Promise<Classification | null> {
+  if (cache.has(draftId)) return cache.get(draftId) ?? null
+  let live: Classification | null = null
+  if (isSafeDocId(draftId)) {
+    const row = (await adminDb().collection("drafts").doc(draftId).get()).data()
+    if (row && row.firmId === firmId) live = labelled(row.classification)
+  }
+  cache.set(draftId, live)
+  return live
+}
+
+/** Stored label, raised by the live draft when kind is draft. Missing or unlabelled draft fails closed. */
+async function foldLiveDraft(
+  firmId: string,
+  row: DocumentData,
+  cache: Map<string, Classification | null>
+): Promise<Classification | null> {
+  const stored = labelled(row.classification)
+  if (stored === null) return null
+  if (row.kind !== "draft") return stored
+  const draftId = typeof row.draftId === "string" ? row.draftId : ""
+  if (!draftId) return null
+  const live = await liveDraftLabel(firmId, draftId, cache)
+  if (live === null) return null
+  return maxClassification(stored, live)
+}
+
+async function sourceVisible(
+  caller: Caller,
+  row: DocumentData,
+  drafts: Map<string, Classification | null> = new Map()
+): Promise<boolean> {
   if (row.firmId !== caller.firmId) return false
-  if (hideUnlabelled(row)) return false
-  const label = row.classification as Classification
-  if (!withinClearance(label, caller.clearanceLevel)) return false
+  const live = await foldLiveDraft(caller.firmId, row, drafts)
+  if (live === null) return false
+  if (!withinClearance(live, caller.clearanceLevel)) return false
   return scopeAllows(caller, row)
 }
 
@@ -219,7 +254,8 @@ async function chunkVisible(
   caller: Caller,
   chunk: DocumentData,
   filterMatter: string | null,
-  parents: Map<string, DocumentData | null>
+  parents: Map<string, DocumentData | null>,
+  drafts: Map<string, Classification | null>
 ): Promise<{ label: Classification; matterId: string | null; sourceId: string } | null> {
   if (chunk.firmId !== caller.firmId) return null
   if (hideUnlabelled(chunk)) return null
@@ -227,11 +263,11 @@ async function chunkVisible(
   if (!sourceId) return null
   const parent = await loadParentSource(sourceId, parents)
   if (!parent || parent.firmId !== caller.firmId) return null
-  if (hideUnlabelled(parent)) return null
   const chunkLabel = labelled(chunk.classification)
-  const parentLabel = labelled(parent.classification)
-  if (chunkLabel === null || parentLabel === null) return null
-  const liveLabel = maxClassification(chunkLabel, parentLabel)
+  if (chunkLabel === null) return null
+  const parentLive = await foldLiveDraft(caller.firmId, parent, drafts)
+  if (parentLive === null) return null
+  const liveLabel = maxClassification(chunkLabel, parentLive)
   if (!withinClearance(liveLabel, caller.clearanceLevel)) return null
   if (!(await scopeAllows(caller, parent))) return null
   const parentMatter = typeof parent.matterId === "string" ? parent.matterId : null
@@ -474,8 +510,6 @@ async function reindexFloor(
   if (draftId) {
     const live = await readDraftBody(caller, draftId)
     floor = neverLower(floor, live.classification)
-    const again = await readDraftBody(caller, draftId)
-    floor = neverLower(floor, again.classification)
   }
   return floor
 }
@@ -580,9 +614,10 @@ export const listSourcesOp: FirmOperation<{ items: KnowledgeSourceView[] }> = {
     audit.target = KNOWLEDGE_SOURCES
     const snaps = await adminDb().collection(KNOWLEDGE_SOURCES).where("firmId", "==", caller.firmId).limit(80).get()
     const ranked: Array<{ ms: number; id: string; view: KnowledgeSourceView }> = []
+    const drafts = new Map<string, Classification | null>()
     for (const snap of snaps.docs) {
       const row = snap.data()
-      if (!(await sourceVisible(caller, row))) continue
+      if (!(await sourceVisible(caller, row, drafts))) continue
       if (filterMatter !== null && row.matterId !== filterMatter) continue
       ranked.push({ ms: createdMs(row.createdAt), id: snap.id, view: presentSource(snap.id, row) })
     }
@@ -604,10 +639,13 @@ export const getInjectionStatusOp: FirmOperation<KnowledgeStatusView> = {
     const sourceId = parseId(data.sourceId)
     const loaded = await loadSource(caller, sourceId)
     if (typeof loaded.row.matterId === "string") await requireResearch(caller, loaded.row.matterId)
+    const live = await foldLiveDraft(caller.firmId, loaded.row, new Map())
+    if (live === null) throw notFound()
+    if (!withinClearance(live, caller.clearanceLevel)) throw notFound()
     audit.target = `${KNOWLEDGE_SOURCES}/${sourceId}`
-    audit.classification = loaded.row.classification as Classification
+    audit.classification = live
     await audit.allow()
-    return presentSource(loaded.id, loaded.row)
+    return { ...presentSource(loaded.id, loaded.row), classification: live }
   },
 }
 
@@ -647,10 +685,11 @@ export const searchKnowledgeOp: FirmOperation<{ items: KnowledgeHit[] }> = {
       const snaps = await adminDb().getAll(...refs)
       const seen = new Set<string>()
       const parents = new Map<string, DocumentData | null>()
+      const drafts = new Map<string, Classification | null>()
       for (const snap of snaps) {
         const row = snap.data()
         if (!row) continue
-        const visible = await chunkVisible(caller, row, filterMatter, parents)
+        const visible = await chunkVisible(caller, row, filterMatter, parents, drafts)
         if (!visible) continue
         const text = typeof row.text === "string" ? row.text : ""
         const excerpt = markUnverifiedExcerpt(text.length > EXCERPT_CHARS ? text.slice(0, EXCERPT_CHARS) : text)
