@@ -1253,24 +1253,52 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     // Module 16: knowledge sources and chunks are server-written. Missing classification denies.
-    // Matter-bound rows need membership of that matter; firm-wide rows (matterId null) need clearance only.
+    // Firm-wide is an explicit scope "firm" with a stored null matterId. Missing matterId fails closed.
+    // Chunk reads also check the parent source's LIVE classification, scope, and membership.
     function knowledgeLabelCleared(doc) {
       let label = doc.get('classification', '');
       return label is string && label.size() > 0 && cleared(label);
     }
-    function knowledgeMatterGate(matterId) {
-      return matterId == null || (matterId is string && researchMatterGate(matterId));
+    function knowledgeMembershipLive(matterId) {
+      let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+      return exists(path) && get(path).data.get('active', true) != false;
+    }
+    function knowledgeFirmWide(doc) {
+      return doc.get('scope', '') == 'firm' && doc.get('matterId', 'missing') == null;
+    }
+    function knowledgeMatterBound(doc) {
+      let mid = doc.get('matterId', '');
+      return doc.get('scope', '') == 'matter'
+        && mid is string
+        && mid.size() > 0
+        && researchMatterGate(mid)
+        && knowledgeMembershipLive(mid);
+    }
+    function knowledgeScopeOk(doc) {
+      return knowledgeFirmWide(doc) || knowledgeMatterBound(doc);
+    }
+    function knowledgeSourceReadable(parent) {
+      return parent != null
+        && parent.firmId == tok().firmId
+        && knowledgeLabelCleared(parent)
+        && knowledgeScopeOk(parent);
+    }
+    function parentKnowledgeReadable(sourceId) {
+      return sourceId is string
+        && exists(/databases/$(database)/documents/knowledge_sources/$(sourceId))
+        && knowledgeSourceReadable(get(/databases/$(database)/documents/knowledge_sources/$(sourceId)).data);
     }
     match /knowledge_sources/{id} {
       allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
         && knowledgeLabelCleared(resource.data)
-        && knowledgeMatterGate(resource.data.matterId);
+        && knowledgeScopeOk(resource.data);
       allow create, update, delete: if false;
     }
     match /knowledge_chunks/{id} {
       allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
         && knowledgeLabelCleared(resource.data)
-        && knowledgeMatterGate(resource.data.matterId);
+        && resource.data.sourceId is string
+        && parentKnowledgeReadable(resource.data.sourceId);
       allow create, update, delete: if false;
     }
     match /knowledge_terms/{id} {

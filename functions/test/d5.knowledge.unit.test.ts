@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { chunkText, keywordsOf } from "../src/d5/knowledge/chunk"
-import { maxClassification, neverLower } from "../src/d5/knowledge/classify"
+import { markUnverifiedExcerpt, maxClassification, neverLower, REQUIRES_VERIFICATION } from "../src/d5/knowledge/classify"
 import { knowledgeChunkId, knowledgeSourceId, knowledgeTermId } from "../src/d5/knowledge/ids"
+import { CHUNK_CHARS, MAX_CHUNKS } from "../src/d5/knowledge/types"
 
 describe("Module 16 knowledge chunking", () => {
   it("extracts unique lowercase tokens of length >= 3 and drops stopwords", () => {
@@ -25,6 +26,24 @@ describe("Module 16 knowledge chunking", () => {
     expect(chunks[0]?.keywords.includes("bail")).toBe(true)
     expect(chunks[1]?.index).toBe(1)
     expect(chunks.every((row) => row.text.length <= 700)).toBe(true)
+  })
+
+  it("caps chunk count at MAX_CHUNKS (K03)", () => {
+    const text = "keyword ".repeat(CHUNK_CHARS * (MAX_CHUNKS + 5))
+    const chunks = chunkText(text)
+    expect(MAX_CHUNKS).toBe(48)
+    expect(chunks).toHaveLength(MAX_CHUNKS)
+    expect(chunks[MAX_CHUNKS - 1]?.index).toBe(MAX_CHUNKS - 1)
+    expect(chunks.length).toBeLessThanOrEqual(MAX_CHUNKS)
+  })
+})
+
+describe("Module 16 knowledge provenance", () => {
+  it("tags citation-like excerpts at the boundary and leaves non-citation text unmarked", () => {
+    expect(markUnverifiedExcerpt("Opening under section 497 CrPC.")).toContain(REQUIRES_VERIFICATION)
+    expect(markUnverifiedExcerpt("Opening under section 497 CrPC.")).toMatch(/497 CrPC\.? \[REQUIRES VERIFICATION\]$/)
+    expect(markUnverifiedExcerpt("plain drafting note without authorities")).toBe("plain drafting note without authorities")
+    expect(markUnverifiedExcerpt("already tagged [REQUIRES VERIFICATION]")).toBe("already tagged [REQUIRES VERIFICATION]")
   })
 })
 

@@ -29,6 +29,7 @@ describe("knowledge rules", () => {
       await setDoc(doc(db, "firms", "firm-b"), { firmId: "firm-b", mfaEnforcedRoles: [] })
       await setDoc(doc(db, "users", "partner"), { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted", active: true })
       await setDoc(doc(db, "users", "associate"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
+      await setDoc(doc(db, "users", "inactive"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
       await setDoc(doc(db, "users", "intern"), { firmId: "firm-a", role: "intern", clearanceLevel: "internal", active: true })
       await setDoc(doc(db, "users", "other"), { firmId: "firm-b", role: "partner", clearanceLevel: "privileged-restricted", active: true })
       await setDoc(doc(db, "users", "peer"), { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted", active: true })
@@ -36,33 +37,57 @@ describe("knowledge rules", () => {
       await setDoc(doc(db, "matters", "matter-2"), { firmId: "firm-a", classification: "confidential", title: "M2" })
       await setDoc(doc(db, "matter_members", "matter-1_partner"), { firmId: "firm-a", matterId: "matter-1", userId: "partner" })
       await setDoc(doc(db, "matter_members", "matter-1_associate"), { firmId: "firm-a", matterId: "matter-1", userId: "associate" })
+      await setDoc(doc(db, "matter_members", "matter-1_inactive"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        userId: "inactive",
+        active: false,
+      })
       await setDoc(doc(db, "matter_members", "matter-2_partner"), { firmId: "firm-a", matterId: "matter-2", userId: "partner" })
       await setDoc(doc(db, "knowledge_sources", "src-firm"), {
         firmId: "firm-a",
+        scope: "firm",
         matterId: null,
         classification: "internal",
         title: "DNA",
       })
       await setDoc(doc(db, "knowledge_sources", "src-priv"), {
         firmId: "firm-a",
+        scope: "firm",
         matterId: null,
         classification: "privileged",
         title: "Secret DNA",
       })
       await setDoc(doc(db, "knowledge_sources", "src-matter"), {
         firmId: "firm-a",
+        scope: "matter",
         matterId: "matter-1",
         classification: "confidential",
         title: "Matter notes",
       })
       await setDoc(doc(db, "knowledge_sources", "src-unlabelled"), {
         firmId: "firm-a",
+        scope: "firm",
         matterId: null,
         title: "No label",
+      })
+      await setDoc(doc(db, "knowledge_sources", "src-noscope"), {
+        firmId: "firm-a",
+        matterId: null,
+        classification: "internal",
+        title: "Missing scope",
+      })
+      await setDoc(doc(db, "knowledge_sources", "src-upgraded"), {
+        firmId: "firm-a",
+        scope: "firm",
+        matterId: null,
+        classification: "privileged",
+        title: "Upgraded parent",
       })
       await setDoc(doc(db, "knowledge_chunks", "src-firm_0000"), {
         firmId: "firm-a",
         sourceId: "src-firm",
+        scope: "firm",
         matterId: null,
         classification: "internal",
         text: "Synthetic DNA chunk",
@@ -70,6 +95,7 @@ describe("knowledge rules", () => {
       await setDoc(doc(db, "knowledge_chunks", "src-priv_0000"), {
         firmId: "firm-a",
         sourceId: "src-priv",
+        scope: "firm",
         matterId: null,
         classification: "privileged",
         text: "Privileged chunk",
@@ -77,9 +103,18 @@ describe("knowledge rules", () => {
       await setDoc(doc(db, "knowledge_chunks", "src-matter_0000"), {
         firmId: "firm-a",
         sourceId: "src-matter",
+        scope: "matter",
         matterId: "matter-1",
         classification: "confidential",
         text: "Matter chunk",
+      })
+      await setDoc(doc(db, "knowledge_chunks", "src-upgraded_0000"), {
+        firmId: "firm-a",
+        sourceId: "src-upgraded",
+        scope: "firm",
+        matterId: null,
+        classification: "confidential",
+        text: "Stale confidential chunk",
       })
       await setDoc(doc(db, "knowledge_terms", "term-bail"), {
         firmId: "firm-a",
@@ -122,6 +157,21 @@ describe("knowledge rules", () => {
     const db = env.authenticatedContext("intern", claims("firm-a", "intern", "internal")).firestore()
     await assertFails(getDoc(doc(db, "knowledge_sources", "src-firm")))
     await assertFails(getDoc(doc(db, "knowledge_chunks", "src-firm_0000")))
+  })
+
+  it("chunk read uses the live parent classification and explicit scope", async () => {
+    const associate = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
+    await assertFails(getDoc(doc(associate, "knowledge_chunks", "src-upgraded_0000")))
+    await assertFails(getDoc(doc(associate, "knowledge_sources", "src-noscope")))
+    const partner = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
+    await assertSucceeds(getDoc(doc(partner, "knowledge_chunks", "src-upgraded_0000")))
+    await assertFails(getDoc(doc(partner, "knowledge_sources", "src-noscope")))
+  })
+
+  it("treats active:false membership as non-member", async () => {
+    const db = env.authenticatedContext("inactive", claims("firm-a", "associate", "confidential")).firestore()
+    await assertFails(getDoc(doc(db, "knowledge_sources", "src-matter")))
+    await assertFails(getDoc(doc(db, "knowledge_chunks", "src-matter_0000")))
   })
 
   it("term index is server-only and client writes are denied", async () => {

@@ -8,6 +8,7 @@ import {
   KNOWLEDGE_TERMS,
   MAX_TERM_CHUNKS,
   type InjectionStatus,
+  type KnowledgeScope,
   type SourceType,
 } from "./types"
 
@@ -59,6 +60,7 @@ export async function writeChunks(input: {
   title: string
   sourceType: SourceType
   classification: Classification
+  scope: KnowledgeScope
   matterId: string | null
   chunks: readonly TextChunk[]
 }): Promise<string[]> {
@@ -78,6 +80,7 @@ export async function writeChunks(input: {
         text: chunk.text,
         keywords: chunk.keywords,
         classification: input.classification,
+        scope: input.scope,
         matterId: input.matterId,
         sourceType: input.sourceType,
         title: input.title,

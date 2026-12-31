@@ -36,7 +36,8 @@ test("knowledge screen is on the practice nav and injects pasted text", async ({
   )
   await page.getByTestId("knowledge-inject").click()
   const response = await injected
-  expect([200, 400, 404, 401]).toContain(response.status())
+  expect(response.status()).toBe(200)
+  await expect(page.getByTestId("knowledge-unverified-banner")).toBeVisible()
   await expect(page.getByTestId("knowledge-search")).toBeVisible()
   await expect(page.getByTestId("knowledge-list")).toBeVisible()
 })

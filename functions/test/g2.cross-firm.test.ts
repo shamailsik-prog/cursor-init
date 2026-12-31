@@ -1013,6 +1013,12 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "firm_style_feedback"
       ? { matterId: MATTER_A, draftId: "g2-a-doc", profileId: `${FIRM_A}_firm`, createdBy: A_PARTNER }
       : {}),
+    ...(name === "knowledge_sources"
+      ? { scope: "matter", title: "G2 knowledge source", kind: "paste", sourceType: "notes", status: "ready" }
+      : {}),
+    ...(name === "knowledge_chunks"
+      ? { scope: "matter", sourceId: ARG_SET_ID, title: "G2 knowledge source", text: "G2-ALPHA-SECRET", chunkIndex: 0 }
+      : {}),
   })
 
   beforeAll(async () => {

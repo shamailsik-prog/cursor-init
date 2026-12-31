@@ -30,6 +30,8 @@ type Hit = {
   score: number
   classification: string
   sourceType: string
+  provenance?: string
+  verification?: string
 }
 
 function asInjected(body: unknown): { sourceId: string; chunkCount: number; status: string; classification: string } | null {
@@ -98,6 +100,7 @@ export default function KnowledgePage() {
       sourceType,
       title: title.trim(),
       classification,
+      scope: matterId.trim() ? "matter" : "firm",
     }
     if (matterId.trim()) body.matterId = matterId.trim()
     if (moduleName.trim()) body.moduleName = moduleName.trim()
@@ -162,6 +165,9 @@ export default function KnowledgePage() {
       <p className="text-sm text-muted-foreground">
         Add firm Drafting DNA, treatises, notes and precedents as pasted text, a DOCX file, or a readable draft. Sources
         are chunked and keyword-indexed. No URL fetch and no embeddings.
+      </p>
+      <p className="rounded-md border border-amber-400/60 bg-amber-50 px-3 py-2 text-sm" data-testid="knowledge-unverified-banner">
+        User-supplied · UNVERIFIED. Hits are not verified law. Citation-like text is marked [REQUIRES VERIFICATION].
       </p>
       {!signedIn ? <p className="text-sm">Sign in to inject knowledge.</p> : null}
       <form className="flex flex-col gap-3" onSubmit={onInject}>
@@ -306,6 +312,8 @@ export default function KnowledgePage() {
         <ol className="list-decimal pl-5 text-sm" data-testid="knowledge-hits">
           {hits.map((hit) => (
             <li key={hit.chunkId}>
+              <span data-testid="knowledge-hit-provenance">User-supplied · UNVERIFIED</span>
+              {" — "}
               {hit.title} ({hit.score}) — {hit.excerpt}
             </li>
           ))}

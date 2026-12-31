@@ -2,9 +2,11 @@
  * Module 16 knowledge injection routes. Synthetic data only. No provider keys.
  */
 import { randomUUID } from "node:crypto"
-import { afterEach, describe, expect, it } from "vitest"
+import { FieldValue, Timestamp } from "firebase-admin/firestore"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { adminAuth, adminDb } from "../src/admin"
 import { ROUTES, createRouter } from "../src/http/router"
+import * as indexWrite from "../src/d5/knowledge/indexWrite"
 import { viaApi } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
 
@@ -18,7 +20,16 @@ const inject = viaApi<{
 const reindex = viaApi<{ sourceId: string; classification: string; chunkCount: number; status: string }>("reindexKnowledge")
 const list = viaApi<{ items: Array<{ sourceId: string; title: string; classification: string }> }>("listSources")
 const status = viaApi<{ sourceId: string; status: string; classification: string; title: string }>("getInjectionStatus")
-const search = viaApi<{ items: Array<{ excerpt: string; classification: string; sourceId: string; score: number }> }>("searchKnowledge")
+const search = viaApi<{
+  items: Array<{
+    excerpt: string
+    classification: string
+    sourceId: string
+    score: number
+    provenance: string
+    verification: string
+  }>
+}>("searchKnowledge")
 
 function call<T>(api: (c: never) => Promise<T>, token: string, data: Record<string, unknown>, headers?: Record<string, string>): Promise<T> {
   return api({ token, data, headers } as never)
@@ -77,8 +88,11 @@ async function seed() {
   await adminDb().collection("firms").doc(firmId).set({ name: "Knowledge firm", plan: "internal", dataResidency: "PK" })
   await adminDb().collection("firms").doc(otherFirm).set({ name: "Other firm", plan: "internal", dataResidency: "PK" })
   const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+  const limitedPartner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "internal" })
   const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+  const clerk = await mintIdToken({ firmId, role: "clerk", clearanceLevel: "internal" })
   const intern = await mintIdToken({ firmId, role: "intern", clearanceLevel: "internal" })
+  const client = await mintIdToken({ firmId, role: "client", clearanceLevel: "public" })
   const outsider = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
   const foreign = await mintIdToken({ firmId: otherFirm, role: "partner", clearanceLevel: "privileged-restricted" })
   await adminDb().collection("matters").doc(matterId).set({
@@ -93,12 +107,19 @@ async function seed() {
     classification: "confidential",
     status: "open",
   })
-  for (const uid of [partner.uid, associate.uid, intern.uid]) {
+  for (const uid of [partner.uid, limitedPartner.uid, associate.uid, clerk.uid, intern.uid]) {
     await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({
       firmId,
       matterId,
       userId: uid,
-      role: uid === intern.uid ? "intern" : uid === associate.uid ? "associate" : "partner",
+      role:
+        uid === intern.uid
+          ? "intern"
+          : uid === associate.uid
+            ? "associate"
+            : uid === clerk.uid
+              ? "clerk"
+              : "partner",
       active: true,
     })
   }
@@ -109,11 +130,25 @@ async function seed() {
     role: "partner",
     active: true,
   })
-  return { firmId, otherFirm, matterId, otherMatter, partner, associate, intern, outsider, foreign }
+  return {
+    firmId,
+    otherFirm,
+    matterId,
+    otherMatter,
+    partner,
+    limitedPartner,
+    associate,
+    clerk,
+    intern,
+    client,
+    outsider,
+    foreign,
+  }
 }
 
 describe.skipIf(!EMULATORS)("Module 16 knowledge injection (emulator)", () => {
   afterEach(() => {
+    vi.restoreAllMocks()
     for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) {
       if (process.env[key]) {
         const name = key
@@ -147,7 +182,10 @@ describe.skipIf(!EMULATORS)("Module 16 knowledge injection (emulator)", () => {
     const found = await call(search, s.partner.token, { firmId: s.firmId, q: "bail 497" })
     expect(found.items.length).toBeGreaterThan(0)
     expect(found.items[0]?.excerpt.toLowerCase()).toContain("bail")
+    expect(found.items[0]?.excerpt).toContain("[REQUIRES VERIFICATION]")
     expect(found.items.every((row) => row.classification === "internal")).toBe(true)
+    expect(found.items.every((row) => row.provenance === "user_supplied")).toBe(true)
+    expect(found.items.every((row) => row.verification === "UNVERIFIED")).toBe(true)
   })
 
   it("refuses URL fetch fields with 400 invalid_query", async () => {
@@ -308,5 +346,208 @@ describe.skipIf(!EMULATORS)("Module 16 knowledge injection (emulator)", () => {
       const out = await routerCall(s.partner.token, s.firmId, method, path, data)
       expect(out.headers["cache-control"], path).toBe("no-store")
     }
+  })
+
+  it("404s intern and client getInjectionStatus (HIGH-1)", async () => {
+    const s = await seed()
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Status DNA",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Synthetic status corpus.",
+    })
+    await expect(call(status, s.intern.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    await expect(call(status, s.client.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("404s associate and clerk inject and reindex (MED-3)", async () => {
+    const s = await seed()
+    const body = {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Staff note",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Associates must not inject.",
+    }
+    await expect(call(inject, s.associate.token, body)).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(call(inject, s.clerk.token, body)).rejects.toMatchObject({ status: 404, code: "not_found" })
+    const injected = await call(inject, s.partner.token, body)
+    await expect(call(reindex, s.associate.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    await expect(call(reindex, s.clerk.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("404s inject when computed label exceeds partner clearance (K05)", async () => {
+    const s = await seed()
+    await expect(
+      call(inject, s.limitedPartner.token, {
+        firmId: s.firmId,
+        kind: "paste",
+        title: "Too high",
+        sourceType: "notes",
+        classification: "privileged",
+        text: "Privileged corpus the internal partner cannot hold.",
+      })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("omits chunks after the parent source is upgraded (HIGH-2)", async () => {
+    const s = await seed()
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Confidential DNA",
+      sourceType: "notes",
+      classification: "confidential",
+      text: "Confidential habeas notes for the associate.",
+    })
+    const before = await call(search, s.associate.token, { firmId: s.firmId, q: "habeas" })
+    expect(before.items.some((row) => row.sourceId === injected.sourceId)).toBe(true)
+    await adminDb().collection("knowledge_sources").doc(injected.sourceId).update({ classification: "privileged" })
+    const after = await call(search, s.associate.token, { firmId: s.firmId, q: "habeas" })
+    expect(after.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+  })
+
+  it("fails closed on missing scope and treats inactive membership as non-member", async () => {
+    const s = await seed()
+    const firmWide = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "No scope later",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Firm-wide corpus about affidavits.",
+    })
+    await adminDb().collection("knowledge_sources").doc(firmWide.sourceId).update({ scope: "unknown" })
+    const listed = await call(list, s.partner.token, { firmId: s.firmId, limit: "40" })
+    expect(listed.items.every((row) => row.sourceId !== firmWide.sourceId)).toBe(true)
+    const scopedOut = await call(search, s.partner.token, { firmId: s.firmId, q: "affidavits" })
+    expect(scopedOut.items.every((row) => row.sourceId !== firmWide.sourceId)).toBe(true)
+    const matterBound = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Matter notes",
+      sourceType: "notes",
+      classification: "confidential",
+      matterId: s.matterId,
+      scope: "matter",
+      text: "Matter-bound remanding notes.",
+    })
+    const before = await call(search, s.associate.token, { firmId: s.firmId, q: "remanding" })
+    expect(before.items.some((row) => row.sourceId === matterBound.sourceId)).toBe(true)
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.associate.uid}`).update({ active: false })
+    const after = await call(search, s.associate.token, { firmId: s.firmId, q: "remanding" })
+    expect(after.items.every((row) => row.sourceId !== matterBound.sourceId)).toBe(true)
+  })
+
+  it("lists newest first and honours parsePage limit", async () => {
+    const s = await seed()
+    const first = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Older DNA",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Older corpus.",
+    })
+    const second = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Newer DNA",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Newer corpus.",
+    })
+    await adminDb().collection("knowledge_sources").doc(first.sourceId).update({ createdAt: Timestamp.fromMillis(1_000) })
+    await adminDb().collection("knowledge_sources").doc(second.sourceId).update({ createdAt: Timestamp.fromMillis(2_000) })
+    const listed = await call(list, s.partner.token, { firmId: s.firmId, limit: "1" })
+    expect(listed.items).toHaveLength(1)
+    expect(listed.items[0]?.sourceId).toBe(second.sourceId)
+    expect(listed.items[0]?.sourceId).not.toBe(first.sourceId)
+  })
+
+  it("404s reindex when a stored chunk is unlabelled (MED-1)", async () => {
+    const s = await seed()
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Labelled DNA",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Synthetic labelled corpus for reindex.",
+    })
+    const stored = await adminDb().collection("knowledge_sources").doc(injected.sourceId).get()
+    const chunkId = (stored.data()?.chunkIds as string[])[0]
+    expect(chunkId).toBeTruthy()
+    await adminDb().collection("knowledge_chunks").doc(chunkId).update({ classification: FieldValue.delete() })
+    await expect(call(reindex, s.partner.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    const after = await adminDb().collection("knowledge_sources").doc(injected.sourceId).get()
+    expect(after.data()?.status).toBe("ready")
+  })
+
+  it("marks the source failed when indexSource throws after the indexing transaction", async () => {
+    const s = await seed()
+    vi.spyOn(indexWrite, "writeChunks").mockRejectedValueOnce(new Error("synthetic index boom"))
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Boom DNA",
+      sourceType: "notes",
+      classification: "internal",
+      text: "This index must fail closed.",
+    })
+    expect(injected.status).toBe("failed")
+    expect(injected.chunkCount).toBe(0)
+    const stored = await adminDb().collection("knowledge_sources").doc(injected.sourceId).get()
+    expect(stored.data()?.status).toBe("failed")
+    expect(stored.data()?.error).toContain("synthetic index boom")
+  })
+
+  it("F09: reindexKnowledge same-key replay is redacted after clearance drop", async () => {
+    const s = await seed()
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Replay reindex",
+      sourceType: "notes",
+      classification: "confidential",
+      matterId: s.matterId,
+      text: "Confidential reindex corpus about section 497 bail.",
+    })
+    const key = randomUUID()
+    const body = { sourceId: injected.sourceId }
+    const first = await routerCall(s.partner.token, s.firmId, "POST", "/api/d5/knowledge/reindexKnowledge", body, key)
+    expect(first.status).toBe(200)
+    expect(JSON.stringify(first.body)).toContain("confidential")
+    const replay = await routerCall(s.partner.token, s.firmId, "POST", "/api/d5/knowledge/reindexKnowledge", body, key)
+    expect(replay.status).toBe(200)
+    expect(replay.body).toMatchObject({ redacted: true, reused: true, classification: "confidential" })
+    expect(JSON.stringify(replay.body)).not.toContain("497 bail")
+    const loweredToken = await tokenAfterClearanceDrop(s.partner.uid, s.partner.email, {
+      firmId: s.firmId,
+      role: "partner",
+      clearanceLevel: "public",
+    })
+    const lowered = await routerCall(loweredToken, s.firmId, "POST", "/api/d5/knowledge/reindexKnowledge", body, key)
+    expect(lowered.status).toBe(404)
+    expect((lowered.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(lowered.body)).not.toContain("497 bail")
   })
 })

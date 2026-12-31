@@ -92,6 +92,7 @@ describe("knowledge page", () => {
       root!.render(createElement(KnowledgePage))
     })
     expect(document.querySelector("[data-testid='knowledge-heading']")?.textContent).toBe("Knowledge")
+    expect(document.querySelector("[data-testid='knowledge-unverified-banner']")?.textContent).toContain("UNVERIFIED")
     expect(document.querySelector("[data-testid='knowledge-title']")).toBeTruthy()
     expect(document.querySelector("[data-testid='knowledge-inject']")).toBeTruthy()
     expect(document.querySelector("[data-testid='knowledge-list']")).toBeTruthy()

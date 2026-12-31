@@ -14,8 +14,15 @@ export type SourceKind = (typeof SOURCE_KINDS)[number]
 export const SOURCE_TYPES = ["drafting_dna", "treatise", "notes", "precedent", "draft"] as const
 export type SourceType = (typeof SOURCE_TYPES)[number]
 
+/** Firm-wide is an explicit stored value. Missing or unknown scope fails closed. */
+export const KNOWLEDGE_SCOPES = ["firm", "matter"] as const
+export type KnowledgeScope = (typeof KNOWLEDGE_SCOPES)[number]
+
 export const INJECTION_STATUSES = ["indexing", "ready", "failed"] as const
 export type InjectionStatus = (typeof INJECTION_STATUSES)[number]
+
+export const HIT_PROVENANCE = "user_supplied" as const
+export const HIT_VERIFICATION = "UNVERIFIED" as const
 
 export const CHUNK_CHARS = 700
 export const CHUNK_OVERLAP = 80
@@ -35,6 +42,7 @@ export type KnowledgeSourceRow = {
   kind: SourceKind
   sourceType: SourceType
   classification: Classification
+  scope: KnowledgeScope
   matterId: string | null
   draftId: string | null
   moduleName: string | null
@@ -56,6 +64,7 @@ export type KnowledgeChunkRow = {
   text: string
   keywords: string[]
   classification: Classification
+  scope: KnowledgeScope
   matterId: string | null
   sourceType: SourceType
   title: string
@@ -73,6 +82,7 @@ export type KnowledgeSourceView = {
   kind: SourceKind
   sourceType: SourceType
   classification: Classification
+  scope: KnowledgeScope
   matterId: string | null
   draftId: string | null
   moduleName: string | null
@@ -94,4 +104,6 @@ export type KnowledgeHit = {
   classification: Classification
   sourceType: SourceType
   matterId: string | null
+  provenance: typeof HIT_PROVENANCE
+  verification: typeof HIT_VERIFICATION
 }
