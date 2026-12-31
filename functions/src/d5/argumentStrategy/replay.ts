@@ -1,6 +1,13 @@
 /**
  * L11.2 replay revalidation. Re-runs live role, firm, membership, matter deletion
- * and live matter, argument-set, version and record labels. Any refusal is 404.
+ * and live matter, argument-set, version, corpus citation and record labels.
+ * Any refusal is 404.
+ *
+ * buildStrategy and exportStrategy use idempotency mode `rebuild`, which re-runs
+ * the handler on the same key. That handler path calls loadStrategySet and
+ * loadRecordSources, so live checks run even when replayLiveCheck is not
+ * invoked for a stored body. replayLiveCheck remains registered for any
+ * stored-response replay of these routes.
  */
 
 import type { Caller } from "../../p5/auth"

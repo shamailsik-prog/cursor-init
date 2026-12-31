@@ -4,14 +4,16 @@
  * Missing or unknown labels deny. Access refusals are 404.
  */
 
-import type { Classification } from "@/platform/p1/types"
+import { isClassification, type Classification } from "@/platform/p1/types"
 import type { DocumentData } from "firebase-admin/firestore"
 import type { ArgumentPoint, ArgumentPointKind, ArgumentPointStatus } from "@/services/d5-1/argumentDraft"
+import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
 import { isKnownClassification } from "../../p5/classification"
 import { isSafeDocId } from "../../p5/common"
+import { activeCitationCorpus } from "../citationCorpus"
 import { maxClassification } from "../knowledge/classify"
 import {
   activeMember,
@@ -32,6 +34,7 @@ const SET_VERSIONS = "argument_set_versions"
 const KNOWN_KINDS: readonly ArgumentPointKind[] = ["main", "counter", "rebuttal", "cross_exam"]
 const KNOWN_STATUS: readonly ArgumentPointStatus[] = ["suggested", "accepted", "edited", "rejected"]
 const LIST_CAP = 80
+const FAIL_CLOSED_LABEL: Classification = "privileged"
 
 export { notFound, parseId, requireTargetMatter }
 
@@ -62,6 +65,30 @@ export function knownStatus(value: unknown): ArgumentPointStatus | null {
 function matterIdsOf(row: DocumentData): string[] {
   if (!Array.isArray(row.matterIds)) return []
   return row.matterIds.filter((id): id is string => typeof id === "string" && isSafeDocId(id))
+}
+
+async function liveCitationLabel(caller: Caller, corpusId: string): Promise<Classification> {
+  let detail
+  try {
+    detail = await activeCitationCorpus().get({ id: corpusId })
+  } catch (err) {
+    if (err instanceof CorpusUnavailableError) throw new HttpError(503, "corpus_unavailable")
+    mapAccessError(err)
+  }
+  if (detail === null) throw notFound()
+  const label = isClassification(detail.classification) ? detail.classification : FAIL_CLOSED_LABEL
+  if (!withinClearance(label, caller.clearanceLevel)) throw notFound()
+  return label
+}
+
+async function liveCitationLabels(caller: Caller, points: readonly ArgumentPoint[]): Promise<Classification[]> {
+  const labels: Classification[] = []
+  for (const point of points) {
+    for (const auth of point.authorities) {
+      labels.push(await liveCitationLabel(caller, auth.corpusId))
+    }
+  }
+  return labels
 }
 
 async function liveLinkedMatterLabels(caller: Caller, matterIds: readonly string[]): Promise<Classification[]> {
@@ -151,9 +178,10 @@ export async function loadStrategySet(caller: Caller, matterId: string, setId: s
   const versionCit = isKnownClassification(vRow.maxCitationClassification) ? vRow.maxCitationClassification : null
   if (versionLabel === null || versionCit === null) throw notFound()
   const linked = await liveLinkedMatterLabels(caller, matterIds)
-  const classification = maxClassification(stored, maxCit, versionLabel, versionCit, ...linked)
-  if (!withinClearance(classification, caller.clearanceLevel)) throw notFound()
   const points = parseStoredPoints(vRow.points ?? row.points)
+  const citations = await liveCitationLabels(caller, points)
+  const classification = maxClassification(stored, maxCit, versionLabel, versionCit, ...linked, ...citations)
+  if (!withinClearance(classification, caller.clearanceLevel)) throw notFound()
   return {
     setId,
     noteId: typeof row.noteId === "string" ? row.noteId : "",
