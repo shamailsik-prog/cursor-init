@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
-import { doc, getDoc, setDoc } from "firebase/firestore"
+import { collection, doc, getDoc, getDocs, query, setDoc, where } from "firebase/firestore"
 
 const RULES = readFileSync(resolve(__dirname, "../firestore.rules"), "utf8")
 
@@ -48,6 +48,7 @@ describe("knowledge rules", () => {
       await setDoc(doc(db, "matter_members", "matter-2_partner"), { firmId: "firm-a", matterId: "matter-2", userId: "partner" })
       await setDoc(doc(db, "knowledge_sources", "src-firm"), {
         firmId: "firm-a",
+        kind: "paste",
         scope: "firm",
         matterId: null,
         classification: "internal",
@@ -55,6 +56,7 @@ describe("knowledge rules", () => {
       })
       await setDoc(doc(db, "knowledge_sources", "src-priv"), {
         firmId: "firm-a",
+        kind: "paste",
         scope: "firm",
         matterId: null,
         classification: "privileged",
@@ -62,6 +64,7 @@ describe("knowledge rules", () => {
       })
       await setDoc(doc(db, "knowledge_sources", "src-matter"), {
         firmId: "firm-a",
+        kind: "paste",
         scope: "matter",
         matterId: "matter-1",
         classification: "confidential",
@@ -81,10 +84,58 @@ describe("knowledge rules", () => {
       })
       await setDoc(doc(db, "knowledge_sources", "src-upgraded"), {
         firmId: "firm-a",
+        kind: "paste",
         scope: "firm",
         matterId: null,
         classification: "privileged",
         title: "Upgraded parent",
+      })
+      await setDoc(doc(db, "knowledge_sources", "src-nokind"), {
+        firmId: "firm-a",
+        scope: "firm",
+        matterId: null,
+        classification: "internal",
+        title: "Absent kind",
+      })
+      await setDoc(doc(db, "knowledge_sources", "src-emptykind"), {
+        firmId: "firm-a",
+        kind: "",
+        scope: "firm",
+        matterId: null,
+        classification: "internal",
+        title: "Empty kind",
+      })
+      await setDoc(doc(db, "knowledge_sources", "src-badkind"), {
+        firmId: "firm-a",
+        kind: "url",
+        scope: "firm",
+        matterId: null,
+        classification: "internal",
+        title: "Unknown kind",
+      })
+      await setDoc(doc(db, "knowledge_chunks", "src-nokind_0000"), {
+        firmId: "firm-a",
+        sourceId: "src-nokind",
+        scope: "firm",
+        matterId: null,
+        classification: "internal",
+        text: "Absent-kind chunk",
+      })
+      await setDoc(doc(db, "knowledge_chunks", "src-emptykind_0000"), {
+        firmId: "firm-a",
+        sourceId: "src-emptykind",
+        scope: "firm",
+        matterId: null,
+        classification: "internal",
+        text: "Empty-kind chunk",
+      })
+      await setDoc(doc(db, "knowledge_chunks", "src-badkind_0000"), {
+        firmId: "firm-a",
+        sourceId: "src-badkind",
+        scope: "firm",
+        matterId: null,
+        classification: "internal",
+        text: "Unknown-kind chunk",
       })
       await setDoc(doc(db, "knowledge_chunks", "src-firm_0000"), {
         firmId: "firm-a",
@@ -236,6 +287,57 @@ describe("knowledge rules", () => {
   it("denies SDK reads when the live draft is missing, unlabelled, cross-firm, or has no draftId", async () => {
     const associate = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
     for (const id of ["src-draft-missing", "src-draft-unlabelled", "src-draft-xfirm", "src-draft-nodraftid"]) {
+      await assertFails(getDoc(doc(associate, "knowledge_sources", id)))
+      await assertFails(getDoc(doc(associate, "knowledge_chunks", `${id}_0000`)))
+    }
+  })
+
+  it("denies a broad knowledge_sources list that does not constrain kind (MED-R4-1)", async () => {
+    for (const [uid, role] of [
+      ["associate", "associate"],
+      ["clerk", "clerk"],
+    ] as const) {
+      const db = env.authenticatedContext(uid, claims("firm-a", role, "confidential")).firestore()
+      await assertFails(getDocs(query(collection(db, "knowledge_sources"), where("firmId", "==", "firm-a"))))
+      await assertFails(getDocs(query(collection(db, "knowledge_chunks"), where("firmId", "==", "firm-a"))))
+    }
+  })
+
+  it("allows a kind-constrained non-draft list and denies a draft-kind list for uncleared users (MED-R4-1)", async () => {
+    for (const [uid, role] of [
+      ["associate", "associate"],
+      ["clerk", "clerk"],
+    ] as const) {
+      const db = env.authenticatedContext(uid, claims("firm-a", role, "confidential")).firestore()
+      const allowed = await assertSucceeds(
+        getDocs(
+          query(
+            collection(db, "knowledge_sources"),
+            where("firmId", "==", "firm-a"),
+            where("kind", "in", ["paste", "docx"]),
+            where("scope", "==", "firm"),
+            where("matterId", "==", null),
+            where("classification", "==", "internal")
+          )
+        )
+      )
+      const ids = allowed.docs.map((row) => row.id)
+      expect(ids).toContain("src-firm")
+      expect(ids).not.toContain("src-draft-upgraded")
+      expect(ids).not.toContain("src-draft-missing")
+      expect(ids).not.toContain("src-draft-unlabelled")
+      expect(ids).not.toContain("src-draft-xfirm")
+      await assertFails(
+        getDocs(
+          query(collection(db, "knowledge_sources"), where("firmId", "==", "firm-a"), where("kind", "==", "draft"))
+        )
+      )
+    }
+  })
+
+  it("denies SDK reads when kind is absent, empty, or unknown (LOW-R4-1)", async () => {
+    const associate = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
+    for (const id of ["src-nokind", "src-emptykind", "src-badkind"]) {
       await assertFails(getDoc(doc(associate, "knowledge_sources", id)))
       await assertFails(getDoc(doc(associate, "knowledge_chunks", `${id}_0000`)))
     }
