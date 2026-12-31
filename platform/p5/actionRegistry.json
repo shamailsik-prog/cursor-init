@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 353,
-  "uniqueLiveActionCount": 61,
-  "literalCount": 332,
+  "inventoryCount": 356,
+  "uniqueLiveActionCount": 64,
+  "literalCount": 335,
   "parameterCount": 21,
   "genericActions": [
     "research",
@@ -82,6 +82,9 @@
     "mfa.approve_disable",
     "mfa.enforce",
     "normalise_case_number",
+    "notify.mark_read",
+    "notify.prefs",
+    "notify.read",
     "research",
     "retention.approve_deletion",
     "retention.hold.place",
@@ -3628,6 +3631,39 @@
       "note": null
     },
     {
+      "file": "functions/src/p4/notify/ops.ts",
+      "line": 231,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "notify.read",
+      "actions": [
+        "notify.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/p4/notify/ops.ts",
+      "line": 357,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "notify.mark_read",
+      "actions": [
+        "notify.mark_read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/p4/notify/ops.ts",
+      "line": 403,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "notify.prefs",
+      "actions": [
+        "notify.prefs"
+      ],
+      "note": null
+    },
+    {
       "file": "functions/src/p5/common.ts",
       "line": 201,
       "via": "requirePermission",
@@ -3711,7 +3747,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 94,
+      "line": 96,
       "via": "checkPermission",
       "binding": "parameter",
       "action": null,
@@ -3720,7 +3756,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 135,
+      "line": 137,
       "via": "decide",
       "binding": "parameter",
       "action": null,

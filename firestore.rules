@@ -1385,6 +1385,29 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // P4 Notification Centre. Server writes; staff read only their own in-app rows.
+    // Client and accounts roles are denied, matching permissionDecision notify actions.
+    function p4ActiveMember(matterId) {
+      let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+      return exists(path) && get(path).data.get('active', true) != false;
+    }
+    match /p4_notifications/{id} {
+      allow get: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid
+        && matterLive(resource.data.get('matterId', null))
+        && cleared(resource.data.classification)
+        && (resource.data.get('matterId', null) == null || (p4ActiveMember(resource.data.matterId) && clearedLiveMatter(resource.data.matterId)));
+      allow list: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid
+        && matterLive(resource.data.matterId)
+        && cleared(resource.data.classification)
+        && (resource.data.matterId == null || (p4ActiveMember(resource.data.matterId) && clearedLiveMatter(resource.data.matterId)));
+      allow create, update, delete: if false;
+    }
+    match /p4_channel_prefs/{id} {
+      allow get: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid;
+      allow list: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

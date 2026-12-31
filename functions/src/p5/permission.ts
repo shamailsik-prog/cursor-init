@@ -10,6 +10,7 @@ import {
   type DraftAction,
   type FirmAdminAction,
   type JobAction,
+  type NotifyAction,
   type PermissionDecision,
   type RetentionAction, type TemplateAction,
 } from "@/platform/p5/permissionDecision"
@@ -88,7 +89,8 @@ export async function requirePermission(
     | TemplateAction
     | RetentionAction
     | AlertAction
-    | CourtAction,
+    | CourtAction
+    | NotifyAction,
   matterId?: string
 ): Promise<void> {
   const decision = await checkPermission(caller, action, matterId)
