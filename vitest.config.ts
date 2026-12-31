@@ -122,6 +122,7 @@ export default defineConfig({
             "tests/matter-index.rules.test.ts",
             "tests/p4-notify.rules.test.ts",
             "tests/style-learner.rules.test.ts",
+            "tests/l111-draft-critique.rules.test.ts",
             "tests/d7-trial.rules.test.ts",
             "tests/pr310-e003-resolve-workflow.two-next.test.ts",
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",

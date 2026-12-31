@@ -157,6 +157,7 @@
     {"id": "firestore:document_versions", "kind": "firestore", "name": "document_versions", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:document_workflow", "kind": "firestore", "name": "document_workflow", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:documents", "kind": "firestore", "name": "documents", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
+    {"id": "firestore:draft_critiques", "kind": "firestore", "name": "draft_critiques", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:draft_gate_overrides", "kind": "firestore", "name": "draft_gate_overrides", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:draft_gate_results", "kind": "firestore", "name": "draft_gate_results", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:draft_template_analytics", "kind": "firestore", "name": "draft_template_analytics", "profile": "firm_governance", "key": {"kind": "none"}},
