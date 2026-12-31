@@ -1,0 +1,14 @@
+diff --git a/functions/src/http/routerRuntime.ts b/functions/src/http/routerRuntime.ts
+--- a/functions/src/http/routerRuntime.ts
++++ b/functions/src/http/routerRuntime.ts
+@@ -306,9 +306,7 @@
+               replayAccessHook:
+                 route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
+                   ? internalDiscoveryReuseReplayHook
+-                  : route.method === "POST" && route.path.startsWith("/api/d5/unreported/")
+-                    ? unreportedReplayHook
+-                    : undefined,
++                  : undefined,
+             },
+             run
+           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))

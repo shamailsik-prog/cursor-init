@@ -1,13 +1,35 @@
 
 > functions@0.0.0 test
-> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t folds a live matter
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t folds the live matter label on get
 
 
  RUN  v5.1.0 /agent/repos/cursor-init/functions
 
+ ❯ test/l35.unreported.emu.test.ts (20 tests | 1 failed | 19 skipped) 398ms
+   ❯ L3.5 unreported judgments (emulator) (20)
+     × folds the live matter label on get for a caller who can still read 396ms
 
- Test Files  1 passed (1)
-      Tests  1 passed | 11 skipped (12)
-   Start at  18:09:16
-   Duration  5.05s (tests 75%, import 15%, transform 5%, setup 5%)
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > folds the live matter label on get for a caller who can still read
+AssertionError: expected 'confidential' to be 'privileged' // Object.is equality
+
+Expected: "privileged"
+Received: "confidential"
+
+ ❯ test/l35.unreported.emu.test.ts:731:38
+    729|     await adminDb().collection("matters").doc(s.matterId).update({ cla…
+    730|     const asPartner = await call(getOne, s.partner.token, { firmId: s.…
+    731|     expect(asPartner.classification).toBe("privileged")
+       |                                      ^
+    732|     const found = await call(search, s.partner.token, {
+    733|       firmId: s.firmId,
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 19 skipped (20)
+   Start at  18:59:22
+   Duration  1.94s (import 42%, tests 22%, transform 20%, setup 16%)
 

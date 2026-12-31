@@ -1,0 +1,17 @@
+diff --git a/functions/src/d5/unreported/replay.ts b/functions/src/d5/unreported/replay.ts
+--- a/functions/src/d5/unreported/replay.ts
++++ b/functions/src/d5/unreported/replay.ts	2026-12-31 18:58:32.225500252 +0000
+@@ -70,10 +70,9 @@
+     const judgmentId = replayJudgmentId(data, response)
+     if (!judgmentId) throw notFound()
+     await requireUnreportedRead(caller)
+-    const loaded = await loadJudgmentForCaller(caller, parseId(judgmentId))
+-    if (typeof loaded.row.matterId === "string" && !(await activeMember(caller, loaded.row.matterId))) {
+-      throw notFound()
+-    }
++    // mutant H1: skip live judgment load; request membership only
++    const matterId = typeof data.matterId === "string" && data.matterId !== "" ? parseId(data.matterId) : null
++    if (matterId && !(await activeMember(caller, matterId))) throw notFound()
+     return
+   }
+   throw notFound()

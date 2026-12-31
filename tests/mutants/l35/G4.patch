@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/unreported/ops.ts b/functions/src/d5/unreported/ops.ts
+index 11111111..22222222 100644
+--- a/functions/src/d5/unreported/ops.ts
++++ b/functions/src/d5/unreported/ops.ts
+@@ -220,7 +220,7 @@ export async function loadJudgmentForCaller(
+   const snap = await adminDb().collection(UNREPORTED_JUDGMENTS).doc(judgmentId).get()
+   const row = snap.data()
+   if (!row || row.firmId !== caller.firmId) throw notFound()
+-  if (row.source !== UNREPORTED_SOURCE) throw notFound()
++  // mutant G4: skip source === unreported
+   if (asKind(row.kind) === null) throw notFound()
+   if (!(await scopeAllows(caller, row))) throw notFound()
+   const live = await effectiveJudgmentLabel(caller, row)

@@ -1,0 +1,14 @@
+diff --git a/functions/src/d5/unreported/ops.ts b/functions/src/d5/unreported/ops.ts
+index 11111111..22222222 100644
+--- a/functions/src/d5/unreported/ops.ts
++++ b/functions/src/d5/unreported/ops.ts
+@@ -408,7 +408,7 @@ async function searchUnreported(
+       if (!row || row.source !== UNREPORTED_SOURCE) continue
+       if (asKind(row.kind) === null) continue
+       if (!(await scopeAllows(caller, row))) continue
+       const live = await effectiveJudgmentLabel(caller, row)
+-      if (live === null || !withinClearance(live, caller.clearanceLevel)) continue
++      if (live === null) continue
+       if (filterMatter !== null && row.matterId !== filterMatter) continue
+       const keywords = Array.isArray(row.keywords) ? row.keywords.filter((k: unknown): k is string => typeof k === "string") : []
+       const hay = `${typeof row.title === "string" ? row.title : ""} ${typeof row.plainText === "string" ? row.plainText : ""}`.toLowerCase()

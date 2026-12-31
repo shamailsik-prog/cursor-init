@@ -1,0 +1,40 @@
+
+ RUN  v5.1.0 /agent/repos/cursor-init
+
+ ❯ tests/l35-unreported.rules.test.ts (10 tests | 1 failed | 9 skipped) 1871ms
+   ❯ L3.5 unreported_judgments rules (10)
+     × treats membership active 'yes' or null as not active 212ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/l35-unreported.rules.test.ts > L3.5 unreported_judgments rules > treats membership active 'yes' or null as not active
+AssertionError: promise resolved "DocumentSnapshot{ …(7) }" instead of rejecting
+
+- Expected
++ Received
+
+- Error {
+-   "message": "rejected promise",
++ {
++   "bundle": "136{\"metadata\":{\"id\":\"w5RDtcnuhks7zXRiLiBO\",\"createTime\":\"2026-12-31T18:59:27.132099000Z\",\"version\":1,\"totalDocuments\":1,\"totalBytes\":754}}179{\"documentMetadata\":{\"name\":\"projects/demo-l35-unreported/databases/(default)/documents/unreported_judgments/ur-matter\",\"readTime\":\"2026-12-31T18:59:27.132099000Z\",\"exists\":true}}569{\"document\":{\"name\":\"projects/demo-l35-unreported/databases/(default)/documents/unreported_judgments/ur-matter\",\"fields\":{\"firmId\":{\"stringValue\":\"firm-a\"},\"source\":{\"stringValue\":\"unreported\"},\"kind\":{\"stringValue\":\"paste\"},\"scope\":{\"stringValue\":\"matter\"},\"matterId\":{\"stringValue\":\"matter-1\"},\"classification\":{\"stringValue\":\"confidential\"},\"title\":{\"stringValue\":\"Synthetic unreported\"},\"parties\":{\"arrayValue\":{\"values\":[{\"stringValue\":\"Ali\"},{\"stringValue\":\"State\"}]}}},\"updateTime\":\"2026-12-31T18:59:27.080673000Z\",\"createTime\":\"2026-12-31T18:59:27.080673000Z\"}}",
++   "bundleName": "unreported_judgments/ur-matter",
++   "bundleSource": "DocumentSnapshot",
++   "type": "firestore/documentSnapshot/1.0",
+  }
+
+ ❯ tests/l35-unreported.rules.test.ts:183:71
+    181|   it("treats membership active 'yes' or null as not active", async () …
+    182|     const yes = env.authenticatedContext("yesactive", claims("firm-a",…
+    183|     await expect(getDoc(doc(yes, "unreported_judgments", "ur-matter"))…
+       |                                                                       ^
+    184|       code: "permission-denied",
+    185|     })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 9 skipped (10)
+   Start at  18:59:25
+   Duration  2.22s (tests 89%, import 6%, transform 4%, setup 1%)
+

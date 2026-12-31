@@ -1,0 +1,13 @@
+diff --git a/firestore.rules b/firestore.rules
+index 11111111..22222222 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -1577,7 +1577,7 @@ service cloud.firestore {
+     }
+     function unreportedMembershipLive(matterId) {
+       let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+-      return exists(path) && get(path).data.get('active', true) == true;
++      return exists(path) && get(path).data.get('active', true) != false;
+     }
+     function unreportedFirmWide(doc) {
+       return doc.get('scope', '') == 'firm' && doc.get('matterId', 'missing') == null;
