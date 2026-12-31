@@ -5,6 +5,7 @@ import { loadDraftForCaller, versionId } from "../../d4/drafts"
 import type { Caller } from "../../p5/auth"
 import { isSafeDocId } from "../../p5/common"
 import { COMPENDIUMS } from "../compendium/types"
+import { refuseArtifactExistenceLeak } from "./errors"
 import {
   type LabelCache,
   effectiveDraftLabel,
@@ -257,7 +258,12 @@ export async function loadArtifactText(
     const matterIds = typeof row.matterId === "string" ? [row.matterId] : []
     return { text: compendiumText(row), row, matterIds }
   }
-  const { draft } = await loadDraftForCaller(caller, artifactId, "draft.read")
+  let draft: DocumentData
+  try {
+    ;({ draft } = await loadDraftForCaller(caller, artifactId, "draft.read"))
+  } catch (err) {
+    refuseArtifactExistenceLeak(err)
+  }
   const version = draft.currentVersion
   const row = (await adminDb().collection(DRAFTS).doc(artifactId).get()).data() ?? {}
   const cache: LabelCache = new Map()

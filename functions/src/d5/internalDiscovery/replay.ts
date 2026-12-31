@@ -44,7 +44,8 @@ export async function revalidateReuseArtifactReplay(scope: IdempotencyScope): Pr
   let loaded: Awaited<ReturnType<typeof loadArtifactText>>
   try {
     loaded = await loadArtifactText(caller, artifactType, artifactId)
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 503) throw err
     throw notFoundErr()
   }
   const sourceMatterId = loaded.matterIds.find((id) => id !== targetMatterId) ?? loaded.matterIds[0]
@@ -97,7 +98,7 @@ export const internalDiscoveryReuseReplayHook: ReplayAccessHook = async (
   } catch (err) {
     if (err instanceof HttpError) {
       if (err.status === 503) throw err
-      if (err.status === 403) return "clearance"
+      if (err.status === 403 && err.code === "clearance") return "clearance"
       return "not_found"
     }
     return "not_found"

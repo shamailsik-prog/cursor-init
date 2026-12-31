@@ -17,6 +17,7 @@ import {
   requireTargetMatter,
   storedLabel,
 } from "./access"
+import { refuseArtifactExistenceLeak } from "./errors"
 import { loadArtifactText } from "./catalog"
 import { parseArtifactRef } from "./search"
 import { REVIEW_BANNER, type ArtifactType, type ReuseResult } from "./types"
@@ -58,8 +59,7 @@ export async function reuseArtifactHandler(session: Session, data: Data, audit: 
   try {
     loaded = await loadArtifactText(caller, artifactType, artifactId)
   } catch (err) {
-    if (err instanceof HttpError) throw err
-    throw notFound()
+    refuseArtifactExistenceLeak(err)
   }
   const sourceMatterId = loaded.matterIds.find((id) => id !== targetMatterId) ?? loaded.matterIds[0]
   if (!sourceMatterId || typeof sourceMatterId !== "string") throw notFound()
