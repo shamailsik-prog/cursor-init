@@ -22,27 +22,37 @@ describe("L11.3 deterministic findings", () => {
   it("extracts dates, times, places and quantities", () => {
     const facts = extractFacts(
       source("stmt", [
-        { line: 1, text: "The meeting was on 12/01/2024 at 14:00 in Karachi." },
+        { line: 1, text: "The meeting was on 15/01/2024 at 14:00 in Karachi." },
         { line: 2, text: "The consideration was Rs 500,000 and 2 acres." },
       ])
     )
-    expect(facts.some((f) => f.kind === "date" && f.value === "2024-01-12")).toBe(true)
+    expect(facts.some((f) => f.kind === "date" && f.value === "2024-01-15")).toBe(true)
     expect(facts.some((f) => f.kind === "time" && f.value === "14:00")).toBe(true)
     expect(facts.some((f) => f.kind === "place" && f.value === "karachi")).toBe(true)
     expect(facts.some((f) => f.kind === "quantity" && f.value === "PKR:500000")).toBe(true)
     expect(facts.some((f) => f.kind === "quantity" && f.value === "acre:2")).toBe(true)
   })
 
-  it("finds a date contradiction and an admission of the same time", () => {
+  it("treats ambiguous numeric dates as ambiguous, not as a contradiction", () => {
     const witness = extractFacts(source("stmt", [{ line: 3, text: "I arrived on 12/01/2024 at 09:00." }]))
     const record = extractFacts(source("rec", [{ line: 8, text: "Attendance sheet: 11/01/2024 at 09:00." }]))
+    expect(witness.some((f) => f.kind === "date" && f.ambiguous === true)).toBe(true)
+    expect(record.some((f) => f.kind === "date" && f.ambiguous === true)).toBe(true)
+    const findings = findContradictionsAndAdmissions(witness, record)
+    expect(findings.some((f) => f.kind === "contradiction" && f.factKind === "date")).toBe(false)
+    expect(findings.some((f) => f.kind === "admission" && f.factKind === "time")).toBe(true)
+  })
+
+  it("finds a date contradiction for an unambiguous numeric date and an admission of the same time", () => {
+    const witness = extractFacts(source("stmt", [{ line: 3, text: "I arrived on 15/01/2024 at 09:00." }]))
+    const record = extractFacts(source("rec", [{ line: 8, text: "Attendance sheet: 16/01/2024 at 09:00." }]))
     const findings = findContradictionsAndAdmissions(witness, record)
     expect(findings.some((f) => f.kind === "contradiction" && f.factKind === "date")).toBe(true)
     expect(findings.some((f) => f.kind === "admission" && f.factKind === "time")).toBe(true)
     const contra = findings.find((f) => f.kind === "contradiction")
     expect(contra?.candidateForReview).toBe(true)
-    expect(contra?.witnessQuote?.text).toContain("12/01/2024")
-    expect(contra?.recordQuote?.text).toContain("11/01/2024")
+    expect(contra?.witnessQuote?.text).toContain("15/01/2024")
+    expect(contra?.recordQuote?.text).toContain("16/01/2024")
   })
 
   it("flags omissions only against lawyer-entered facts in issue that appear in the record", () => {
@@ -98,6 +108,32 @@ describe("L11.3 deterministic findings", () => {
     const witness = [source("stmt", [{ line: 1, text: "I was present at the office." }])]
     const record = [source("rec", [{ line: 4, text: "The cheque of 12 January 2024 was presented." }])]
     expect(findOmissions([], witness, record)).toEqual([])
+  })
+
+  it("omission match is token-boundary based, not substring", () => {
+    const witness = [source("stmt", [{ line: 1, text: "I was the officer on duty." }])]
+    const record = [source("rec", [{ line: 4, text: "The officer signed the presentation in Karachi." }])]
+    expect(findOmissions(["office"], witness, record)).toHaveLength(0)
+    expect(findOmissions(["present"], witness, record)).toHaveLength(0)
+    expect(findOmissions(["kar"], witness, record)).toHaveLength(0)
+    const hit = findOmissions(["officer signed"], witness, record)
+    expect(hit).toHaveLength(1)
+    expect(hit[0]?.factInIssue).toBe("officer signed")
+  })
+
+  it("dedupes identical admission questions", () => {
+    const witness = extractFacts(
+      source("stmt", [
+        { line: 1, text: "I arrived at 09:00 in Karachi." },
+        { line: 2, text: "I arrived at 09:00 in Karachi." },
+      ])
+    )
+    const record = extractFacts(source("rec", [{ line: 8, text: "Attendance sheet: 09:00 in Karachi." }]))
+    const findings = findContradictionsAndAdmissions(witness, record)
+    const questions = questionsFromFindings({ witnessId: "w1", witnessName: "Synthetic witness", findings })
+    const admissionQs = questions.filter((q) => q.findingKind === "admission")
+    const texts = admissionQs.map((q) => q.question)
+    expect(texts.length).toBe(new Set(texts).size)
   })
 
   it("applyOrder dismisses named ids and keeps others", () => {

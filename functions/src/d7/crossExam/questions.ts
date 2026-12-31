@@ -45,6 +45,7 @@ export function questionsFromFindings(input: {
   }
   const order = [...grouped.keys()].sort((a, b) => a.localeCompare(b))
   const out: CrossQuestion[] = []
+  const seenQuestions = new Set<string>()
   let sequence = 1
   for (const pointKey of order) {
     const list = grouped.get(pointKey)!
@@ -67,6 +68,8 @@ export function questionsFromFindings(input: {
       } else {
         continue
       }
+      if (seenQuestions.has(question)) continue
+      seenQuestions.add(question)
       const flags = flagRisky(question)
       out.push({
         questionId: questionId(input.witnessId, finding.findingId, sequence),

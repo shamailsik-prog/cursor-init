@@ -82,7 +82,8 @@ function pushFact(
   kind: FactKind,
   value: string,
   line: LineQuote,
-  source: LoadedSource
+  source: LoadedSource,
+  ambiguous = false
 ): void {
   out.push({
     kind,
@@ -94,6 +95,7 @@ function pushFact(
     sourceTitle: source.title,
     page: source.pageConfirmed ? source.page : null,
     pageConfirmed: source.pageConfirmed,
+    ...(ambiguous ? { ambiguous: true } : {}),
   })
 }
 
@@ -113,6 +115,11 @@ export function extractFacts(source: LoadedSource): ExtractedFact[] {
       const a = Number(m[1])
       const b = Number(m[2])
       if (!Number.isInteger(a) || !Number.isInteger(b)) continue
+      const bothMonths = a >= 1 && a <= 12 && b >= 1 && b <= 12
+      if (bothMonths && a !== b) {
+        pushFact(out, "date", `ambiguous:${pad2(a)}/${pad2(b)}/${year}`, line, source, true)
+        continue
+      }
       for (const key of ambiguousDateKeys(a, b, year)) pushFact(out, "date", key, line, source)
     }
     DATE_WRITTEN.lastIndex = 0
@@ -197,10 +204,14 @@ export function findContradictionsAndAdmissions(witnessFacts: ExtractedFact[], r
     if (w.length === 0 || r.length === 0) continue
     const recordValues = new Set(r.map((f) => f.value))
     const witnessValues = new Set(w.map((f) => f.value))
+    const seenAdmission = new Set<string>()
     for (const wf of w) {
       if (recordValues.has(wf.value)) {
         const match = r.find((rf) => rf.value === wf.value)
         if (!match) continue
+        const admissionKey = `${kind}:${wf.value}:${wf.sourceId}:${match.sourceId}`
+        if (seenAdmission.has(admissionKey)) continue
+        seenAdmission.add(admissionKey)
         findings.push({
           findingId: findingId("admission", wf.quote, match.quote, wf.value),
           kind: "admission",
@@ -215,7 +226,8 @@ export function findContradictionsAndAdmissions(witnessFacts: ExtractedFact[], r
         })
         continue
       }
-      const contra = r.find((rf) => rf.value !== wf.value)
+      if (wf.ambiguous === true) continue
+      const contra = r.find((rf) => rf.value !== wf.value && rf.ambiguous !== true)
       if (!contra) continue
       if (witnessValues.has(contra.value)) continue
       findings.push({
@@ -240,11 +252,20 @@ export function findContradictionsAndAdmissions(witnessFacts: ExtractedFact[], r
   })
 }
 
+function tokensOf(text: string): string[] {
+  return text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+}
+
 function containsIssue(text: string, issue: string): boolean {
-  const hay = text.toLowerCase()
-  const needle = issue.trim().toLowerCase()
-  if (needle.length < 3) return false
-  return hay.includes(needle)
+  const trimmed = issue.trim()
+  if (trimmed.length < 3) return false
+  const hay = tokensOf(text)
+  const needle = tokensOf(trimmed)
+  if (needle.length === 0) return false
+  for (let i = 0; i <= hay.length - needle.length; i++) {
+    if (needle.every((tok, j) => hay[i + j] === tok)) return true
+  }
+  return false
 }
 
 export function findOmissions(
