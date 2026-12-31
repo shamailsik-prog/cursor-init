@@ -142,6 +142,7 @@ function canSeeNote(caller: Caller, note: DocumentData): boolean {
   if (caller.role === "partner") return true
   const matterIds: unknown = note.matterIds
   if (!Array.isArray(matterIds) || matterIds.length === 0) return note.createdBy === caller.uid
+  // me-mutant:R19-M14 (matter membership is enforced in visibleNote / assertCanSeeSet — not here)
   return true
 }
 
@@ -292,7 +293,7 @@ function setView(id: string, data: DocumentData) {
     noteId: typeof data.noteId === "string" ? data.noteId : "",
     matterIds: Array.isArray(data.matterIds) ? data.matterIds.filter((m): m is string => typeof m === "string") : [],
     proposition: typeof data.proposition === "string" ? data.proposition : "",
-    classification: data.classification as Classification,
+    classification: effectiveSetClassification(data),
     generationMode: data.generationMode === "provider" ? "provider" : "deterministic",
     currentVersion: typeof data.currentVersion === "number" ? data.currentVersion : 1,
     points: parsePoints(data.points),
@@ -347,9 +348,9 @@ async function deterministicOrProviderSynopsis(
   classification: Classification,
   proposition: string,
   citations: readonly NoteCitationRow[]
-): Promise<"deterministic" | "provider"> {
+): Promise<{ mode: "deterministic" | "provider"; p1SynopsisDiscarded?: boolean }> {
   const policy = providerAllowedFor("ai-gateway", classification)
-  if (!policy.allowed) return "deterministic"
+  if (!policy.allowed) return { mode: "deterministic" }
   const maskedLines = citations.map((c) => `${c.corpusId}|${c.locator}|${c.treatment}`)
   try {
     const result = await callP1({
@@ -364,13 +365,13 @@ async function deterministicOrProviderSynopsis(
     })
     if (result.outcome === "ok") {
       // callP1 may bill this path; synopsis text is discarded when empty or whitespace-only.
-      if (typeof result.text === "string" && result.text.trim() !== "") return "provider"
-      return "deterministic"
+      if (typeof result.text === "string" && result.text.trim() !== "") return { mode: "provider" }
+      return { mode: "deterministic", p1SynopsisDiscarded: true }
     }
   } catch {
     // fall through
   }
-  return "deterministic"
+  return { mode: "deterministic" }
 }
 
 async function createOrUpdateSet(
@@ -412,13 +413,15 @@ async function createOrUpdateSet(
     await assertCanSeeSet(caller, prior)
   }
   let labels = await argumentSetLabel(note, matterIds, prior)
-  const generationMode = await deterministicOrProviderSynopsis(
+  const synopsis = await deterministicOrProviderSynopsis(
     caller,
     opts.matterId,
     labels.classification,
     proposition,
     citations
   )
+  const generationMode = synopsis.mode
+  const stageReason = synopsis.p1SynopsisDiscarded ? "ok_p1_synopsis_discarded" : "ok"
   audit.classification = labels.classification
 
   let points: ArgumentPoint[] = []
@@ -445,7 +448,7 @@ async function createOrUpdateSet(
         { merge: true }
       )
       await writeVersion(tx, ref.id, version, caller, labels, ["points"], { proposition, points: merged })
-      await audit.stage(tx, "allow", "ok")
+      await audit.stage(tx, "allow", stageReason)
     } else {
       labels = await argumentSetLabel(note, matterIds, null)
       points = applyGrounding(opts.merge([], proposition, citations), groundingCtx)
@@ -465,7 +468,7 @@ async function createOrUpdateSet(
       }
       tx.create(ref, row)
       await writeVersion(tx, ref.id, 1, caller, labels, ["points"], { proposition, points })
-      await audit.stage(tx, "allow", "ok")
+      await audit.stage(tx, "allow", stageReason)
     }
   })
   audit.committed()

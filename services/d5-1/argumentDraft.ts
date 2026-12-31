@@ -1,6 +1,7 @@
 /**
  * Module 19 — deterministic argument draft from research-note citations only (spec §D Module 19).
  * No invented authorities: every corpus id must appear in the supplied citation rows.
+ * Prose grounding delegates to the Module 20 / #351 D4 scanner (`extractCitations` → NFKC, digit fold, exact keys).
  */
 import { randomUUID } from "node:crypto"
 import { extractCitations, isUnrecognisedRef, normaliseCitation } from "@/services/d4-2/citations"
@@ -42,6 +43,7 @@ export type NoteCitationRow = {
 const VERIFY = "[REQUIRES VERIFICATION]"
 
 function treatmentBlocksSilentUse(treatment: CitationVerdict, treatmentAlert: boolean): boolean {
+  // me-mutant:R19-M28
   return treatmentAlert || treatment === "OVERRULED" || treatment === "UNVERIFIED"
 }
 
@@ -84,6 +86,7 @@ export function buildMainPoints(proposition: string, citations: readonly NoteCit
       linkedPointId: null,
     })
   }
+  // me-mutant:R19-M26
   if (points.length === 0) {
     points.push({
       pointId: randomUUID(),
@@ -175,6 +178,7 @@ export function mergePoints(existing: readonly ArgumentPoint[], added: readonly 
   const ids = new Set(existing.map((p) => p.pointId))
   const out = [...existing]
   for (const p of added) {
+    // me-mutant:R19-M27
     if (ids.has(p.pointId)) continue
     out.push(p)
     ids.add(p.pointId)
@@ -188,6 +192,7 @@ export function exportArgumentDocument(
 ): { format: "markdown"; text: string } {
   const lines: string[] = [`# Argument set`, ``, `Proposition: ${proposition}`, ``]
   for (const kind of ["main", "counter", "rebuttal", "cross_exam"] as const) {
+    // me-mutant:R19-M25
     const section = points.filter((p) => p.kind === kind && p.status !== "rejected")
     if (section.length === 0) continue
     lines.push(`## ${kind.replace("_", " ")}`)
@@ -219,6 +224,7 @@ export type NoteGroundingContext = {
 
 function addCitationAnchor(anchors: Set<string>, raw: string | null | undefined): void {
   if (typeof raw !== "string" || raw.trim() === "") return
+  // me-mutant:R19-M33
   const norm = normaliseCitation(raw.trim())
   if (norm !== null) anchors.add(norm)
 }
@@ -274,6 +280,7 @@ function scanPointBodyCitationTokens(point: ArgumentPoint): string[] {
 
 function assertProseCitationsAnchored(tokens: readonly string[], ctx: NoteGroundingContext): void {
   for (const token of tokens) {
+    // me-mutant:D19-1
     if (isUnrecognisedRef(token)) {
       throw new Error("grounding: unanchored reporter citation in point body")
     }

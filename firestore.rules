@@ -1118,6 +1118,14 @@ service cloud.firestore {
       let maxCit = setDoc.get('maxCitationClassification', '');
       return maxCit is string && maxCit.size() > 0 && cleared(maxCit);
     }
+    function argumentSetClassificationPresent(setDoc) {
+      let cls = setDoc.get('classification', '');
+      return cls is string && cls.size() > 0;
+    }
+    function argumentSetStoredClassificationCleared(setDoc) {
+      return argumentSetClassificationPresent(setDoc)
+        && cleared(setDoc.get('classification', ''));
+    }
     function argumentSetMatterMember() {
       let mids = resource.data.get('matterIds', []);
       return mids is list && mids.size() > 0
@@ -1137,9 +1145,8 @@ service cloud.firestore {
       return setDoc != null
         && signedIn()
         && tok().firmId == setDoc.firmId
-        && setDoc.get('classification', '') is string
-        && setDoc.get('classification', '').size() > 0
-        && cleared(setDoc.get('classification', 'privileged'))
+        && argumentSetClassificationPresent(setDoc)
+        && argumentSetStoredClassificationCleared(setDoc)
         && argumentSetCitationMaxCleared(setDoc)
         && (
           role() == 'partner'
@@ -1216,13 +1223,15 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /argument_sets/{id} {
-      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && argumentSetStoredClassificationCleared(resource.data)
         && argumentSetCitationMaxCleared(resource.data)
         && argumentSetReadable();
       allow create, update, delete: if false;
     }
     match /argument_set_versions/{id} {
-      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && argumentSetStoredClassificationCleared(resource.data)
         && argumentSetCitationMaxCleared(resource.data)
         && exists(/databases/$(database)/documents/argument_sets/$(resource.data.setId))
         && argumentSetDocReadable(get(/databases/$(database)/documents/argument_sets/$(resource.data.setId)).data);

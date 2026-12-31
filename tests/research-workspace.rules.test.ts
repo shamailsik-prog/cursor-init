@@ -312,6 +312,23 @@ describe("argument set rules (Module 19)", () => {
     await assertFails(getDoc(doc(other, "argument_sets", "set-a")))
   })
 
+  it("mutant argument-class guard: missing classification denies read", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "argument_sets", "set-nolabel"), {
+        firmId: "firm-a",
+        noteId: "note-a",
+        matterIds: ["matter-1"],
+        maxCitationClassification: "confidential",
+        createdBy: "member",
+        proposition: "Bail",
+        points: [],
+      })
+    })
+    const member = env.authenticatedContext("member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(member, "argument_sets", "set-nolabel")))
+  })
+
   it("mutant argument-max guard: confidential reader denied when maxCitationClassification is privileged", async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore()

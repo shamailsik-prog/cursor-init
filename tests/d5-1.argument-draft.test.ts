@@ -4,6 +4,7 @@ import {
   buildMainPoints,
   enforceGroundedArgumentPoints,
   exportArgumentDocument,
+  mergePoints,
   noteGroundingContextFromCitations,
   validateGroundedArgumentPoints,
   type ArgumentPoint,
@@ -172,5 +173,117 @@ describe("argumentDraft", () => {
     ])
     const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
     expect(() => assertGroundedArgumentPoints(points, ctx)).toThrow(/grounding/)
+  })
+
+  it("mutant R19-M25 guard: export omits rejected points", () => {
+    const points = buildMainPoints("Prop", [
+      {
+        corpusId: PUBLIC_ID,
+        citation: "2099 SCMR 1",
+        locator: "p.1",
+        treatment: "VERIFIED",
+        treatmentAlert: false,
+        ratioLine: "Ratio.",
+      },
+    ])
+    const rejected: ArgumentPoint = { ...points[0]!, pointId: "rej", status: "rejected" }
+    const merged = mergePoints(points, [rejected])
+    const exported = exportArgumentDocument("Prop", merged)
+    expect(exported.text).not.toContain("rej")
+    expect(exported.text).toContain("Ground 1")
+  })
+
+  it("mutant R19-M26 guard: empty citations still yields a verification placeholder main point", () => {
+    const points = buildMainPoints("Empty?", [])
+    expect(points).toHaveLength(1)
+    expect(points[0]!.requiresVerification).toBe(true)
+    expect(points[0]!.body).toContain("[REQUIRES VERIFICATION]")
+  })
+
+  it("mutant R19-M27 guard: mergePoints does not duplicate point ids", () => {
+    const base = buildMainPoints("Prop", [
+      {
+        corpusId: PUBLIC_ID,
+        citation: "2099 SCMR 1",
+        locator: "p.1",
+        treatment: "VERIFIED",
+        treatmentAlert: false,
+        ratioLine: "Ratio.",
+      },
+    ])
+    const dup = { ...base[0]! }
+    const merged = mergePoints(base, [dup])
+    expect(merged.filter((p) => p.pointId === base[0]!.pointId)).toHaveLength(1)
+  })
+
+  it("mutant R19-M28 guard: OVERRULED treatment forces verification prose", () => {
+    const points = buildMainPoints("Prop", [
+      {
+        corpusId: PUBLIC_ID,
+        citation: "2099 SCMR 1",
+        locator: "p.1",
+        treatment: "OVERRULED",
+        treatmentAlert: false,
+        ratioLine: "Old ratio.",
+      },
+    ])
+    expect(points[0]!.requiresVerification).toBe(true)
+    expect(points[0]!.body).toContain("[REQUIRES VERIFICATION]")
+  })
+
+  it("mutant R19-M33 guard: locators stay out of citation anchor keys", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2024 SCMR 100", locator: "p.12" }])
+    expect(ctx.locatorLabels.has("p.12")).toBe(true)
+    expect(ctx.citationAnchors.has("p.12")).toBe(false)
+    expect(ctx.citationAnchors.has("2024 SCMR 100")).toBe(true)
+  })
+
+  it("grounding: Arabic-Indic year digits fold to the anchored SCMR key", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2024 SCMR 100", locator: "p.1" }])
+    const authority = {
+      corpusId: PUBLIC_ID,
+      citation: "2024 SCMR 100",
+      locator: "p.1",
+      treatment: "VERIFIED" as const,
+      treatmentAlert: false,
+    }
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Per ۲۰۲۴ SCMR 100 bail is discretionary.",
+      statutoryBasis: null,
+      authorities: [authority],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).not.toThrow()
+  })
+
+  it("grounding: scans heading and statutoryBasis for reporter tokens", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "Per 2099 PLD SC 12 anchor breach",
+      body: "Safe body.",
+      statutoryBasis: "See also 2099 SCMR 2 (not on note).",
+      authorities: [
+        {
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 1",
+          locator: "p.1",
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+        },
+      ],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
   })
 })

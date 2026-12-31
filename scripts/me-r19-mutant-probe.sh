@@ -188,7 +188,7 @@ fail_guard "mutant-R19-M04-export-redact" run_emu_guard "mutant R19-M04 guard"
 # M09 — requireResearch bypass
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M09/,+4 s/if (decision.allow) return/if (false \&\& decision.allow) return/' "$OPS"
+sed -i '/me-mutant:R19-M09/,+3 s/if (decision.allow) return/if (false \&\& decision.allow) return/' "$OPS"
 fail_guard "mutant-R19-M09-require-research" run_emu_guard "mutant R19-M09 guard"
 
 # M12 — visibleNote matter membership bypass
@@ -196,6 +196,55 @@ RESTORE_FILES=$OPS
 restore "$OPS"
 sed -i '/me-mutant:R19-M12/,+4 s/return false/return true \/\/ mutant-M12/' "$OPS"
 fail_guard "mutant-R19-M12-visible-note" run_emu_guard "mutant R19-M12 guard"
+
+# M13 — assertCanSeeSet matter membership bypass
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M13/,+4 s/throw notFound()/return \/\/ mutant-M13/' "$OPS"
+fail_guard "mutant-R19-M13-assert-see-set" run_emu_guard "mutant R19-M13 guard"
+
+# M14 — visibleNote proceeds when canSeeNote alone would (no-op if visibleNote still gates)
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M12/,+4 s/return false/return true \/\/ mutant-M12/' "$OPS"
+sed -i '/me-mutant:R19-M14/,+1 s/return true/return false \/\/ mutant-M14-canSee/' "$OPS"
+fail_guard "mutant-R19-M14-can-see-note" run_emu_guard "mutant R19-M12 guard"
+
+# M20 — classification label drops prior on regenerate (F5)
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-F5/,+1 s/if (isKnownClassification(prior.classification)) parts.push(prior.classification)/\/\/ mutant-M20 prior label dropped/' "$OPS"
+fail_guard "mutant-R19-M20-label-prior" run_emu_guard "mutant R19-F5 guard"
+
+# M25 — export includes rejected points
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:R19-M25/,+1 s/p.status !== "rejected"/true \/\/ mutant-M25/' "$DRAFT"
+fail_guard "mutant-R19-M25-export-rejected" run_unit_guard "mutant R19-M25 guard"
+
+# M26 — skip empty-citation placeholder main
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:R19-M26/,+1 s/if (points.length === 0)/if (false \&\& points.length === 0)/' "$DRAFT"
+fail_guard "mutant-R19-M26-empty-main" run_unit_guard "mutant R19-M26 guard"
+
+# M27 — mergePoints allows duplicate ids
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:R19-M27/,+1 s/if (ids.has(p.pointId)) continue/if (false \&\& ids.has(p.pointId)) continue/' "$DRAFT"
+fail_guard "mutant-R19-M27-merge-dup" run_unit_guard "mutant R19-M27 guard"
+
+# M28 — silent use of OVERRULED authority
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:R19-M28/,+1 s/return treatmentAlert/return false \/\/ mutant-M28/' "$DRAFT"
+fail_guard "mutant-R19-M28-treatment-flag" run_unit_guard "mutant R19-M28 guard"
+
+# M33 — locator folded into citation anchors
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:R19-M33/,+1 s/const norm = normaliseCitation/if (typeof raw === "string") anchors.add(raw.trim()); const norm = normaliseCitation/' "$DRAFT"
+fail_guard "mutant-R19-M33-locator-anchor" run_unit_guard "mutant R19-M33 guard"
 
 # M18 — update skips assertCanSeeSet
 RESTORE_FILES=$OPS
