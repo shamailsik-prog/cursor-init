@@ -148,7 +148,7 @@ export default function AssociateRosterPage() {
           Download sheet
         </Button>
       </div>
-      {call ? <ApiOutcome call={call} /> : null}
+      {call ? <ApiOutcome step="associate-roster" status={call.status} body={call.body} identifier={call.ok ? "roster" : null} /> : null}
       {sheet?.banner ? <p data-testid="roster-banner">{sheet.banner}</p> : null}
       {sheet?.groups ? (
         <div data-testid="roster-sheet">

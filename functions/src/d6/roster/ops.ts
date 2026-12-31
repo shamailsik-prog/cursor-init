@@ -10,6 +10,7 @@ import { COURT_APPEARANCES_COLLECTION } from "@/lib/court-presence/collections"
 import { pktDayEndMs, pktDayStartMs } from "@/lib/court-presence/time"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
+import type { Classification } from "@/platform/p1/types"
 import type { Caller } from "../../p5/auth"
 import type { Data, FirmOperation } from "../../p5/common"
 import { exportBytes, type ExportFormat } from "../../d4/contractMaker/exportBinary"
@@ -59,7 +60,7 @@ async function matterTitle(matterId: string): Promise<string> {
 export async function loadVisibleSheet(caller: Caller, from: string, to: string, groupBy: "court" | "associate") {
   const markSnap = await marks().where("firmId", "==", caller.firmId).limit(MAX_MARKS).get()
   const sheetMarks: SheetMark[] = []
-  const labelCache = new Map<string, string | null>()
+  const labelCache = new Map<string, Classification | null>()
   for (const doc of markSnap.docs) {
     const row = doc.data()
     if (row.firmId !== caller.firmId) continue
@@ -395,7 +396,7 @@ export const getRosterHistoryOp: FirmOperation = {
       if (row.status !== "recorded") continue
       const stored = labelled(row.classification)
       if (stored === null) continue
-      let live: string
+      let live: Classification
       try {
         live = await requireReadableMatter(caller, row.matterId)
       } catch (err) {
