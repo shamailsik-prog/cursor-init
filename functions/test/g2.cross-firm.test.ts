@@ -23,6 +23,7 @@ import * as matterMembers from "../src/d1/matter/members"
 import * as vaultExport from "../src/d3/vault/generateExport"
 import * as vaultViewer from "../src/d3/vault/viewer"
 import * as ocrOps from "../src/d3/ocr/ops"
+import * as matterIndexOps from "../src/d3/matterIndex/ops"
 import * as entityRead from "../src/d1/entity/read"
 import * as entityOps from "../src/d1/entity/ops"
 import * as entityUnmerge from "../src/d1/entity/unmerge"
@@ -156,6 +157,9 @@ const PROBES: Record<string, Probe> = {
   listLowConfidenceOcr: { data: (a) => ({ matterId: a.matterId }), target: true },
   reprocessOcr: { data: (a) => ({ documentId: a.matterId }), target: true },
   reviewOcr: { data: (a) => ({ documentId: a.matterId }), target: true },
+  buildMatterIndex: { data: (a) => ({ matterId: a.matterId }), target: true },
+  refreshIndex: { data: (a) => ({ matterId: a.matterId }), target: true },
+  exportIndex: { data: (a) => ({ matterId: a.matterId, format: "pdf" }), target: true },
   listReviewQueue: { data: () => ({}), target: false },
   getEntity: { data: (a) => ({ entityId: a.entityId }), target: true },
   listAliases: { data: (a) => ({ entityId: a.entityId }), target: true },
@@ -348,6 +352,7 @@ const HANDLER_MODULES = [
   vaultExport,
   vaultViewer,
   ocrOps,
+  matterIndexOps,
   entityRead,
   entityOps,
   entityUnmerge,
