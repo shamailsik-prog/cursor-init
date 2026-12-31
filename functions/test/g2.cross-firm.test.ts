@@ -46,6 +46,7 @@ import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
 import * as unreportedOps from "../src/d5/unreported/ops"
+import * as argumentStrategyOps from "../src/d5/argumentStrategy/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -352,6 +353,9 @@ const PROBES: Record<string, Probe> = {
   getUnreported: { data: (a) => ({ judgmentId: a.matterId }), target: true },
   searchWithSourceFilter: { data: () => ({ q: "bail", filter: "unreported" }), target: false },
   exportUnreportedCitation: { data: (a) => ({ judgmentId: a.matterId, format: "pdf" }), target: true },
+  listStrategyInputs: { data: (a) => ({ matterId: a.matterId }), target: true },
+  buildStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId }), target: true },
+  exportStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId, format: "pdf" }), target: true },
   listTrialSources: { data: (a) => ({ matterId: a.matterId }), target: true },
   ingestTrialFile: { data: (a) => ({ matterId: a.matterId, items: [{ kind: "document", id: a.matterId }] }), target: true },
   getTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
@@ -485,6 +489,7 @@ const HANDLER_MODULES = [
   compendiumOps,
   internalDiscoveryOps,
   unreportedOps,
+  argumentStrategyOps,
   courtPresenceOps,
   notifyOps,
   dashboardOps,

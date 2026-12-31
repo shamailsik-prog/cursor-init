@@ -126,6 +126,7 @@ export default defineConfig({
             "tests/style-learner.rules.test.ts",
             "tests/l111-draft-critique.rules.test.ts",
             "tests/d7-trial.rules.test.ts",
+            "tests/l112-argument-strategy.rules.test.ts",
             "tests/pr310-e003-resolve-workflow.two-next.test.ts",
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",
             "tests/e2e-api-001-filing-gate.e2e.firestore.test.ts",

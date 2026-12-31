@@ -170,6 +170,11 @@ import {
   uploadUnreportedOp,
 } from "../d5/unreported/ops"
 import {
+  buildStrategyOp,
+  exportStrategyOp,
+  listStrategyInputsOp,
+} from "../d5/argumentStrategy/ops"
+import {
   exportCrossQuestionsOp,
   generateCrossQuestionsOp,
   listCrossExamSourcesOp,
@@ -258,6 +263,8 @@ const D5_KNOWLEDGE = "/api/d5/knowledge"
 const D5_INTERNAL_DISCOVERY = "/api/d5/internal-discovery"
 /** L3.5 Unreported Judgments — Manual Library. Outside /api/d5/knowledge so route pins stay stable. */
 const D5_UNREPORTED = "/api/d5/unreported"
+/** L11.2 Argument Strategist. Outside /api/d5/arguments so pinned route counts stay put. */
+const D5_ARGUMENT_STRATEGY = "/api/d5/argument-strategy"
 /** D7 Trial Case Analyzer. Selects existing matter documents and drafts. */
 const D7_TRIAL = "/api/d7/trial"
 /** L11.3 Cross-Examination Question Builder. Outside /api/d5 so pinned route counts stay put. */
@@ -580,6 +587,20 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_UNREPORTED}/getUnreported`, getUnreportedOp),
   get(`${D5_UNREPORTED}/searchWithSourceFilter`, searchWithSourceFilterOp),
   post(`${D5_UNREPORTED}/exportUnreportedCitation`, exportUnreportedCitationOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  // L11.2: advisory deployment plan from an existing argument set. Recomputed, never stored.
+  get(`${D5_ARGUMENT_STRATEGY}/listStrategyInputs`, listStrategyInputsOp),
+  post(`${D5_ARGUMENT_STRATEGY}/buildStrategy`, buildStrategyOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D5_ARGUMENT_STRATEGY}/exportStrategy`, exportStrategyOp, {
+    idempotency: "rebuild",
     redactReplay: true,
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,

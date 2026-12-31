@@ -68,6 +68,11 @@ const D5_UNREPORTED_ROUTES = [
   "GET /api/d5/unreported/searchWithSourceFilter general",
   "POST /api/d5/unreported/exportUnreportedCitation general",
 ]
+const D5_ARGUMENT_STRATEGY_ROUTES = [
+  "GET /api/d5/argument-strategy/listStrategyInputs general",
+  "POST /api/d5/argument-strategy/buildStrategy general",
+  "POST /api/d5/argument-strategy/exportStrategy general",
+]
 
 describe("D5 library boot", () => {
   const saved: Record<string, string | undefined> = {}
@@ -98,6 +103,7 @@ describe("D5 library boot", () => {
         ...D5_COMPENDIUM_ROUTES,
         ...D5_INTERNAL_DISCOVERY_ROUTES,
         ...D5_UNREPORTED_ROUTES,
+        ...D5_ARGUMENT_STRATEGY_ROUTES,
       ].sort()
     )
   })

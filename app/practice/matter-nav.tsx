@@ -15,6 +15,7 @@ export function MatterNav({ matterId, draftId }: { matterId: string; draftId?: s
       <Link href={`${base}/drafts#generate`}>Generate draft</Link>
       <Link href={`${base}/contracts`}>Contract Maker</Link>
       <Link href={`${base}/arguments`}>Arguments</Link>
+      <Link href={`${base}/strategy`}>Argument strategy</Link>
       <Link href={`${base}/agreements`}>Corporate agreements</Link>
       <Link href={`${base}/contract-reviews`}>Contract Review</Link>
       <Link href={`${base}/compendium`}>Compendium</Link>
