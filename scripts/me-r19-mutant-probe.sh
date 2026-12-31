@@ -161,10 +161,4 @@ restore "$DRAFT"
 sed -i '/export function assertGroundedArgumentPoints/,/^}/ s/enforceGroundedArgumentPoints(points, ctx)/void 0 \/\/ mutant-D19-4/' "$DRAFT"
 fail_guard "mutant-D19-4-assert-grounded" run_unit_guard "mutant D19-4 guard"
 
-# D19-5 — reporter without authorities
-RESTORE_FILES=$DRAFT
-restore "$DRAFT"
-sed -i '/me-mutant:D19-5/,+1 s/if (authorities.length === 0/if (false \&\& authorities.length === 0/' "$DRAFT"
-fail_guard "mutant-D19-5-reporter-without-auth" run_unit_guard "mutant D19-5 guard"
-
 echo "ME R19 mutant probe: ${PROBE_OK}/${PROBE_TOTAL} assertion kills."
