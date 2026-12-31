@@ -261,6 +261,8 @@ export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], 
       }
       authorities.push(auth)
     }
+    // me-mutant:D19-5
+    // me-mutant:D19-5
     if (authorities.length === 0 && !point.body.includes(VERIFY) && REPORTER_CITE_RE.test(point.body)) {
       throw new Error("grounding: body cites reporters without authorities")
     }
