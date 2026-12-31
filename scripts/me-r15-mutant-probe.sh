@@ -24,7 +24,8 @@ run_emu_guard() {
 
 run_rules_guard() {
   local pattern="$1"
-  npm run test:rules -- tests/style-learner.rules.test.ts -t "${pattern}"
+  npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+    "npx vitest run tests/style-learner.rules.test.ts -t '${pattern}'"
 }
 
 fail_guard() {
@@ -67,7 +68,8 @@ fi
 echo "Preflight: Module 15 mutant guards..."
 npx firebase emulators:exec --only auth,firestore --project demo-sikander \
   "npm --prefix functions test -- test/d4.style-learner.mutant-guards.emu.test.ts -t 'mutant'" || exit 1
-npm run test:rules -- tests/style-learner.rules.test.ts -t 'mutant M14' || exit 1
+npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+  "npx vitest run tests/style-learner.rules.test.ts -t 'mutant M14'" || exit 1
 
 RESTORE_FILES=$OPS
 sed -i 's/if (!isKnownClassification(draft.classification)) throw notFound()/if (false \&\& !isKnownClassification(draft.classification)) throw notFound()/' "$OPS"
