@@ -37,6 +37,7 @@ import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
+import * as compendiumOps from "../src/d5/compendium/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -279,6 +280,10 @@ const PROBES: Record<string, Probe> = {
   listResearchNotes: { data: () => ({ limit: "10" }), target: false },
   listResearchNoteVersions: { data: (a) => ({ noteId: a.matterId }), target: true },
   runResearchNote: { data: (a) => ({ noteId: a.matterId, runNo: 1 }), target: true },
+  generateCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
+  getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
+  listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
+  exportCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId, format: "pdf" }), target: true },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -350,6 +355,7 @@ const HANDLER_MODULES = [
   agreementOps,
   libraryOps,
   researchOps,
+  compendiumOps,
   courtPresenceOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {
@@ -845,6 +851,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "research_notes" ? { matterIds: [MATTER_A], createdBy: A_PARTNER } : {}),
     ...(name === "research_note_versions" ? { noteId: "g2-a-doc" } : {}),
     ...(name === "research_sessions" || name === "research_subscriptions" ? { createdBy: A_PARTNER } : {}),
+    ...(name === "compendium_versions" ? { compendiumId: "g2-a-doc" } : {}),
   })
 
   beforeAll(async () => {

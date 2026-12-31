@@ -1185,6 +1185,46 @@ service cloud.firestore {
         );
       allow create, update, delete: if false;
     }
+    // Module 20: a court compendium is a classified matter artefact. The API is the writer.
+    // Missing maxCitationClassification denies when authority rows exist (fail closed, not fall back to classification).
+    function compendiumHasAuthorities(doc) {
+      let authorities = doc.get('authorities', []);
+      return authorities is list && authorities.size() > 0;
+    }
+    function compendiumCitationMaxCleared(doc) {
+      let maxCit = doc.get('maxCitationClassification', '');
+      return !compendiumHasAuthorities(doc)
+        || (maxCit is string && maxCit.size() > 0 && cleared(maxCit));
+    }
+    function parentCompendiumReadable(parent) {
+      return parent != null
+        && parent.firmId == tok().firmId
+        && parent.matterId is string
+        && cleared(parent.classification)
+        && compendiumCitationMaxCleared(parent)
+        && researchMatterGate(parent.matterId);
+    }
+    match /compendiums/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && cleared(resource.data.classification)
+        && compendiumCitationMaxCleared(resource.data)
+        && resource.data.matterId is string
+        && researchMatterGate(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
+    match /compendium_versions/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && resource.data.compendiumId is string
+        && cleared(resource.data.classification)
+        && compendiumCitationMaxCleared(resource.data)
+        && exists(/databases/$(database)/documents/compendiums/$(resource.data.compendiumId))
+        && parentCompendiumReadable(get(/databases/$(database)/documents/compendiums/$(resource.data.compendiumId)).data)
+        && (
+          !('matterId' in resource.data)
+          || resource.data.matterId == get(/databases/$(database)/documents/compendiums/$(resource.data.compendiumId)).data.matterId
+        );
+      allow create, update, delete: if false;
+    }
     match /feature_flags/{id}  { allow read: if signedIn() && !isRegisterOnly(); allow write: if false; }
     match /firm_feature_overrides/{id} { allow read: if sameFirm() && !isRegisterOnly(); allow write: if false; }
 

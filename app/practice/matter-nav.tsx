@@ -14,6 +14,7 @@ export function MatterNav({ matterId, draftId }: { matterId: string; draftId?: s
       <Link href={`${base}/contracts`}>Contract Maker</Link>
       <Link href={`${base}/agreements`}>Corporate agreements</Link>
       <Link href={`${base}/contract-reviews`}>Contract Review</Link>
+      <Link href={`${base}/compendium`}>Compendium</Link>
       {draftId ? <Link href={`${base}/drafts/${draftId}/gate`}>Citation gate</Link> : null}
       {draftId ? <Link href={`${base}/drafts/${draftId}/approve`}>Partner approval</Link> : null}
       <Link href={draftId ? `${base}/filing?draftId=${encodeURIComponent(draftId)}` : `${base}/filing`}>

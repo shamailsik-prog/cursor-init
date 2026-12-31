@@ -111,6 +111,12 @@ import {
   subscribeTopicOp,
 } from "../d5/researchOps"
 import {
+  exportCompendiumOp,
+  generateCompendiumOp,
+  getCompendiumOp,
+  listCompendiumVersionsOp,
+} from "../d5/compendium/ops"
+import {
   assignAppearanceOp,
   checkInOp,
   checkOutOp,
@@ -173,6 +179,8 @@ const D3_OCR = "/api/d3/ocr"
 const D5_LIBRARY = "/api/d5/library"
 /** Module 18 Living Research (D5-1). Outside /api/d5/library so the pinned library route count stays put. */
 const D5_RESEARCH = "/api/d5/research"
+/** Module 20 Compendium & Note (D5-1 exportNote). Outside /api/d5/library so the pinned library route count stays put. */
+const D5_COMPENDIUM = "/api/d5/compendium"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
@@ -362,6 +370,11 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_RESEARCH}/listResearchNotes`, listResearchNotesOp),
   get(`${D5_RESEARCH}/listResearchNoteVersions`, listResearchNoteVersionsOp),
   post(`${D5_RESEARCH}/runResearchNote`, runResearchNoteOp, { idempotency: "rebuild", revalidateReplay: true }),
+  // Module 20: citation package from a research note and matter pins. Download only.
+  post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }), // m20-redact-replay
+  get(`${D5_COMPENDIUM}/getCompendium`, getCompendiumOp),
+  get(`${D5_COMPENDIUM}/listCompendiumVersions`, listCompendiumVersionsOp),
+  get(`${D5_COMPENDIUM}/exportCompendium`, exportCompendiumOp),
   post(`${D6_COURT_PRESENCE}/upsertCourtGeofence`, upsertCourtGeofenceOp),
   get(`${D6_COURT_PRESENCE}/listCourtGeofences`, listCourtGeofencesOp),
   post(`${D6_COURT_PRESENCE}/assignAppearance`, assignAppearanceOp),

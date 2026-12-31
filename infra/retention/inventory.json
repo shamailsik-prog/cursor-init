@@ -129,6 +129,8 @@
     {"id": "firestore:claims_sync", "kind": "firestore", "name": "claims_sync", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:clients", "kind": "firestore", "name": "clients", "profile": "conflict_register", "key": {"kind": "none"}},
     {"id": "firestore:committee_outputs", "kind": "firestore", "name": "committee_outputs", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "millis"}},
+    {"id": "firestore:compendium_versions", "kind": "firestore", "name": "compendium_versions", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
+    {"id": "firestore:compendiums", "kind": "firestore", "name": "compendiums", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:conflict_checks", "kind": "firestore", "name": "conflict_checks", "profile": "conflict_register", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:conflict_events", "kind": "firestore", "name": "conflict_events", "profile": "conflict_register", "key": {"kind": "none"}},
     {"id": "firestore:conflict_index_breaks", "kind": "firestore", "name": "conflict_index_breaks", "profile": "operational_ttl", "key": {"kind": "none"}},
