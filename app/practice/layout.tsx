@@ -11,6 +11,7 @@ export default function PracticeLayout({ children }: { children: React.ReactNode
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6">
         <nav className="flex flex-wrap gap-3 text-sm" data-testid="practice-nav">
           <Link href="/practice">Practice</Link>
+          <Link href="/practice/dashboard">Dashboard</Link>
           <Link href="/practice/intake">Client intake</Link>
           <Link href="/practice/conflicts">Conflict check</Link>
           <Link href="/practice/matters/open">Open matter</Link>
