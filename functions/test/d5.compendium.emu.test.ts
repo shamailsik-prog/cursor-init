@@ -196,7 +196,7 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     expect(body.authorities[0]?.extract).toBe("This ratio is no longer good law.")
     for (const row of body.authorities) {
       const rec = row as { corpusId?: string | null; locator?: string; extract?: string | null }
-      const grounded = Boolean(rec.corpusId) || Boolean(rec.locator)
+      const grounded = Boolean(rec.corpusId && rec.corpusId.trim() !== "")
       expect(grounded || (rec.extract ?? "").includes("[REQUIRES VERIFICATION]")).toBe(true)
     }
     expect(JSON.stringify(body)).not.toContain("PLD 2020 SC 1")
@@ -205,7 +205,7 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     expect(stored.data()?.currentVersion).toBe(1)
   })
 
-  it("grounds every authority and extract to a corpus id or locator, or marks [REQUIRES VERIFICATION]", async () => {
+  it("grounds every authority to a corpus id, or marks [REQUIRES VERIFICATION]", async () => {
     const s = await seed()
     await adminDb()
       .collection("research_notes")
@@ -237,8 +237,7 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     expect(body.authorities.length).toBeGreaterThanOrEqual(2)
     for (const row of body.authorities) {
       const rec = row as { corpusId?: string | null; locator?: string | null; extract?: string | null }
-      const grounded =
-        Boolean(rec.corpusId && rec.corpusId.trim() !== "") || Boolean(rec.locator && rec.locator.trim() !== "")
+      const grounded = Boolean(rec.corpusId && rec.corpusId.trim() !== "")
       if (!grounded) {
         expect(rec.extract ?? "").toContain("[REQUIRES VERIFICATION]")
         expect(rec.locator).toBe("[REQUIRES VERIFICATION]")
@@ -247,8 +246,54 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     const synth = body.authorities.find((row) => row.citation === "ungrounded-synth-2099")
     expect(synth).toBeTruthy()
     expect(synth?.extract ?? "").toContain("[REQUIRES VERIFICATION]")
+    expect(synth?.locator).toBe("[REQUIRES VERIFICATION]")
     expect(body.filed).toBe(false)
     expect(body.transmitted).toBe(false)
+  })
+
+  it("marks unresolved citation-like note prose and unverified pin locators in JSON", async () => {
+    const s = await seed()
+    await adminDb()
+      .collection("research_notes")
+      .doc(s.noteId)
+      .update({
+        proposition: "Whether PLD 2099 SC 77 still governs bail under section 497?",
+        leadingAuthority: "PLD 2099 SC 77",
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: PUBLIC_ID,
+            citation: CITATION,
+            locator: CITATION,
+            score: 80,
+            treatment: "OVERRULED",
+            treatmentAlert: true,
+            classification: "public",
+          },
+        ],
+      })
+    await adminDb()
+      .collection("citation_pins")
+      .doc(`pin_unverified_${s.noteId}`)
+      .set({
+        firmId: s.firmId,
+        matterId: s.matterId,
+        citation: "2099 CLC 12",
+        classification: "internal",
+        createdBy: s.partner.uid,
+        createdAt: Timestamp.now(),
+      })
+    const body = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(body.note.proposition).toContain("[REQUIRES VERIFICATION]")
+    expect(body.note.proposition).toContain("PLD 2099 SC 77")
+    expect(body.note.leadingAuthority ?? "").toContain("[REQUIRES VERIFICATION]")
+    const pin = body.authorities.find((row) => row.citation === "2099 CLC 12")
+    expect(pin).toBeTruthy()
+    expect(pin?.locator).toBe("[REQUIRES VERIFICATION]")
+    expect(pin?.extract ?? "").toContain("[REQUIRES VERIFICATION]")
+    const got = await call(getCmp, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(JSON.stringify(got)).toContain("[REQUIRES VERIFICATION]")
+    expect(got.note.proposition).toContain("[REQUIRES VERIFICATION]")
   })
 
   it("get and export return the artefact; PDF and DOCX are real bytes", async () => {

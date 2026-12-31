@@ -41,12 +41,64 @@ export function unresolvableRowLabel(priorMax: Classification | null): Classific
   return maxClassification(floor, FAIL_CLOSED_UNRESOLVED)
 }
 
-/** An authority is grounded when it names a corpus id or a locator; otherwise it is marked. */
+/** Only a corpus-resolved authority (non-empty corpus id) is grounded. A locator or pin citation is not. */
+export function isCorpusResolved(row: Pick<CompendiumAuthority, "corpusId">): boolean {
+  return typeof row.corpusId === "string" && row.corpusId.trim() !== ""
+}
+
 export function groundAuthority(row: CompendiumAuthority): CompendiumAuthority {
-  const grounded = (typeof row.corpusId === "string" && row.corpusId.trim() !== "") || (typeof row.locator === "string" && row.locator.trim() !== "")
-  if (grounded) return row
+  if (isCorpusResolved(row)) return row
   const extract = row.extract && row.extract.includes(REQUIRES_VERIFICATION) ? row.extract : `${REQUIRES_VERIFICATION}${row.extract ? ` ${row.extract}` : ""}`
-  return { ...row, extract, locator: row.locator && row.locator.trim() !== "" ? row.locator : REQUIRES_VERIFICATION }
+  return { ...row, extract, locator: REQUIRES_VERIFICATION }
+}
+
+const CITATION_LIKE =
+  /\b(?:PLD|PCrLJ|SCMR|CLC|PLC|MLD|YLR|NLR|PTD|PLJ|CLD|PTCL)\s+\d{4}(?:\s+\(?[A-Z][A-Za-z.&]*\)?){0,4}\s+\d+\b|\b\d{4}\s+(?:SCMR|CLC|PLC|MLD|YLR|NLR|PTD|PLJ|CLD|PTCL)\s+\d+\b/gi
+
+function normCite(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+export function resolvedCitations(rows: readonly Pick<CompendiumAuthority, "corpusId" | "citation">[]): Set<string> {
+  const out = new Set<string>()
+  for (const row of rows) {
+    if (isCorpusResolved(row) && row.citation.trim() !== "") out.add(normCite(row.citation))
+  }
+  return out
+}
+
+function citationResolved(raw: string, resolved: Set<string>): boolean {
+  const n = normCite(raw)
+  if (resolved.has(n)) return true
+  for (const item of resolved) {
+    if (n.includes(item) || item.includes(n)) return true
+  }
+  return false
+}
+
+/** Mark citation-like strings in note prose that did not resolve to a corpus id. */
+export function markUnresolvedProse(text: string | null, resolved: Set<string>): string | null {
+  if (text == null || text === "") return text
+  return text.replace(CITATION_LIKE, (match, offset: number, full: string) => {
+    const after = full.slice(offset + match.length, offset + match.length + REQUIRES_VERIFICATION.length + 2)
+    if (after.includes(REQUIRES_VERIFICATION) || match.includes(REQUIRES_VERIFICATION)) return match
+    return citationResolved(match, resolved) ? match : `${match} ${REQUIRES_VERIFICATION}`
+  })
+}
+
+export function markNoteProse(note: CompendiumNote, resolved: Set<string>): CompendiumNote {
+  return {
+    ...note,
+    proposition: markUnresolvedProse(note.proposition, resolved) ?? "",
+    settledPosition: markUnresolvedProse(note.settledPosition, resolved),
+    split: markUnresolvedProse(note.split, resolved),
+    qualifications: markUnresolvedProse(note.qualifications, resolved),
+    leadingAuthority: markUnresolvedProse(note.leadingAuthority, resolved),
+    removed: note.removed.map((row) => ({
+      ...row,
+      citation: markUnresolvedProse(row.citation, resolved) ?? row.citation,
+    })),
+  }
 }
 
 export function corpusExtract(headnotes: string | null, summary: string | null, fullText: string | null): string | null {

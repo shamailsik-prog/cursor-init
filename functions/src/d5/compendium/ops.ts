@@ -18,10 +18,14 @@ import {
   corpusExtract,
   emptyNote,
   groundAuthority,
+  isCorpusResolved,
+  markNoteProse,
   maxClassification,
   mergeAuthorities,
   neverLower,
   renderCompendiumBody,
+  REQUIRES_VERIFICATION,
+  resolvedCitations,
   treatmentFlag,
   unresolvableRowLabel,
 } from "./assemble"
@@ -146,7 +150,7 @@ async function pinAuthorities(
     const data = doc.data()
     if (data.firmId !== callerFirm) continue
     if (!isKnownClassification(data.classification)) continue
-    if (!withinClearance(data.classification, callerClearance)) continue
+    if (!withinClearance(data.classification, callerClearance)) continue // m20-pin-clearance
     const citation = stringOrNull(data.citation)
     if (!citation) continue
     const judgmentId = stringOrNull(data.judgmentId)
@@ -160,7 +164,7 @@ async function pinAuthorities(
       decisionDate: null,
       treatment,
       treatmentFlag: treatmentFlag(treatment),
-      locator: citation,
+      locator: judgmentId ? citation : "",
       extract: null,
       classification: data.classification,
     })
@@ -178,6 +182,7 @@ async function enrichFromCorpus(
   if (detail === null) {
     return groundAuthority({
       ...row,
+      corpusId: null,
       extract: null,
       classification: unresolvableRowLabel(priorMax ?? row.classification),
     })
@@ -202,12 +207,15 @@ async function enrichFromCorpus(
 function requireClearedCompendium(data: DocumentData, caller: Caller): void {
   if (!isKnownClassification(data.classification)) throw notFound()
   if (!withinClearance(data.classification, caller.clearanceLevel)) throw notFound()
+  const hasAuthorities = Array.isArray(data.authorities) && data.authorities.length > 0
   const maxCit = data.maxCitationClassification
+  if (hasAuthorities && !isKnownClassification(maxCit)) throw notFound() // m20-require-max
   if (isKnownClassification(maxCit) && !withinClearance(maxCit, caller.clearanceLevel)) throw notFound()
 }
 
 function viewFromRow(id: string, data: DocumentData): CompendiumView {
-  const authorities = Array.isArray(data.authorities) ? (data.authorities as CompendiumAuthority[]) : []
+  const raw = Array.isArray(data.authorities) ? (data.authorities as CompendiumAuthority[]) : []
+  const authorities = raw.map((row) => groundAuthority(row))
   const note = data.note && typeof data.note === "object" ? (data.note as CompendiumNote) : emptyNote("")
   return {
     compendiumId: id,
@@ -216,13 +224,54 @@ function viewFromRow(id: string, data: DocumentData): CompendiumView {
     classification: data.classification as Classification,
     version: typeof data.currentVersion === "number" ? data.currentVersion : 1,
     authorities,
-    note,
+    note: markNoteProse(note, resolvedCitations(authorities)),
     filed: false,
     transmitted: false,
     createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
     createdAt: iso(data.createdAt),
     updatedAt: iso(data.updatedAt),
   }
+}
+
+async function liveAuthorities(rows: CompendiumAuthority[], caller: Caller): Promise<CompendiumAuthority[]> {
+  const out: CompendiumAuthority[] = []
+  for (const row of rows) {
+    let next = row
+    if (isCorpusResolved(row) && row.corpusId) {
+      const detail = await useCorpus((corpus) => corpus.get({ id: row.corpusId as string }))
+      if (detail === null) {
+        next = groundAuthority({
+          ...row,
+          corpusId: null,
+          classification: unresolvableRowLabel(row.classification),
+        })
+      } else {
+        const liveClass = isKnownClassification(detail.classification)
+          ? maxClassification(row.classification, detail.classification)
+          : row.classification
+        next = {
+          ...row,
+          classification: liveClass,
+          court: detail.court ?? row.court,
+          decisionDate: detail.decisionDate ?? row.decisionDate,
+          treatment: detail.treatment ?? row.treatment,
+          treatmentFlag: treatmentFlag(detail.treatment ?? row.treatment),
+          extract: row.extract ?? corpusExtract(detail.headnotes, detail.summary, detail.fullText),
+        }
+      }
+    } else {
+      next = groundAuthority(row)
+    }
+    if (!withinClearance(next.classification, caller.clearanceLevel)) throw notFound()
+    out.push(next)
+  }
+  return out
+}
+
+async function presentCompendium(id: string, data: DocumentData, caller: Caller): Promise<CompendiumView> {
+  const view = viewFromRow(id, data)
+  const authorities = await liveAuthorities(view.authorities, caller)
+  return { ...view, authorities, note: markNoteProse(view.note, resolvedCitations(authorities)) }
 }
 
 async function loadCompendium(caller: Caller, id: string): Promise<{ id: string; data: DocumentData }> {
@@ -242,17 +291,18 @@ async function citationRowLabels(note: DocumentData, priorMax: Classification | 
     for (const row of list) {
       if (row === null || typeof row !== "object") continue
       const rec = row as Record<string, unknown>
-      if (isKnownClassification(rec.classification)) {
-        labels.push(rec.classification)
-        continue
-      }
+      const stored = isKnownClassification(rec.classification) ? rec.classification : null
       const corpusId = stringOrNull(rec.corpusId)
-      if (!corpusId) {
-        labels.push(unresolvableRowLabel(priorMax))
-        continue
+      const citation = stringOrNull(rec.citation)
+      let live: Classification | null = null
+      if (corpusId || citation) {
+        const detail = await useCorpus((corpus) => corpus.get(corpusId ? { id: corpusId } : { citation: citation as string }))
+        if (detail !== null && isKnownClassification(detail.classification)) live = detail.classification
+        else live = unresolvableRowLabel(priorMax ?? stored)
       }
-      const detail = await useCorpus((corpus) => corpus.get({ id: corpusId }))
-      if (detail !== null && isKnownClassification(detail.classification)) labels.push(detail.classification)
+      if (live && stored) labels.push(maxClassification(stored, live))
+      else if (live) labels.push(live)
+      else if (stored) labels.push(stored)
       else labels.push(unresolvableRowLabel(priorMax))
     }
   }
@@ -316,8 +366,12 @@ export const generateCompendiumOp: FirmOperation<{
     for (const row of enriched) labels.push(row.classification)
     labels.push(...(await citationRowLabels(note, priorMaxCit)))
     const computed = maxClassification(...labels)
-    const writtenNote = noteBody(note)
-    if (enriched[0] && !writtenNote.leadingAuthority) writtenNote.leadingAuthority = enriched[0].citation
+    const writtenNote = markNoteProse(noteBody(note), resolvedCitations(enriched))
+    if (enriched[0] && !writtenNote.leadingAuthority) {
+      writtenNote.leadingAuthority = isCorpusResolved(enriched[0])
+        ? enriched[0].citation
+        : `${enriched[0].citation} ${REQUIRES_VERIFICATION}`
+    }
     let version = 1
     let storedClass = computed
     await adminDb().runTransaction(async (tx) => {
@@ -378,7 +432,7 @@ export const generateCompendiumOp: FirmOperation<{
       classification: storedClass,
       filed: false,
       transmitted: false,
-      authorities: enriched,
+      authorities: enriched.map((row) => groundAuthority(row)),
       note: writtenNote,
     }
   },
@@ -399,7 +453,7 @@ export const getCompendiumOp: FirmOperation<CompendiumView> = {
     audit.target = `${COMPENDIUMS}/${id}`
     audit.classification = loaded.data.classification as Classification
     await audit.allow()
-    return viewFromRow(id, loaded.data)
+    return presentCompendium(id, loaded.data, caller)
   },
 }
 
@@ -424,6 +478,8 @@ export const listCompendiumVersionsOp: FirmOperation<{ items: CompendiumVersionV
       const row = snap.data()
       if (!row || row.firmId !== caller.firmId) continue
       if (!isKnownClassification(row.classification) || !withinClearance(row.classification, caller.clearanceLevel)) continue // m20-clearance-list-row
+      if (isKnownClassification(row.maxCitationClassification) && !withinClearance(row.maxCitationClassification, caller.clearanceLevel)) continue // m20-clearance-list-row-max
+      if (Array.isArray(row.authorities) && row.authorities.length > 0 && !isKnownClassification(row.maxCitationClassification)) continue // m20-list-row-max
       items.push({
         version,
         author: typeof row.author === "string" ? row.author : "",
@@ -459,7 +515,7 @@ export const exportCompendiumOp: FirmOperation<{
     requireClearedCompendium(loaded.data, caller) // m20-clearance-export
     audit.target = `${COMPENDIUMS}/${id}`
     audit.classification = loaded.data.classification as Classification
-    const view = viewFromRow(id, loaded.data)
+    const view = await presentCompendium(id, loaded.data, caller)
     const title = `Research Compendium — ${view.note.proposition || view.compendiumId}`
     const body = [
       renderCompendiumBody(title, view.note, view.authorities),

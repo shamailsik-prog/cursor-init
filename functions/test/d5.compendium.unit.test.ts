@@ -3,11 +3,13 @@ import {
   corpusExtract,
   emptyNote,
   groundAuthority,
+  markUnresolvedProse,
   maxClassification,
   mergeAuthorities,
   neverLower,
   renderCompendiumBody,
   REQUIRES_VERIFICATION,
+  resolvedCitations,
   treatmentFlag,
   unresolvableRowLabel,
 } from "../src/d5/compendium/assemble"
@@ -55,13 +57,29 @@ describe("Module 20 assembly", () => {
     expect(unresolvableRowLabel("confidential")).toBe("privileged")
   })
 
-  it("grounds authorities that lack a corpus id and a locator", () => {
+  it("grounds only corpus-resolved authorities; a locator or pin citation is not enough", () => {
     const marked = groundAuthority(auth({ citation: "ungrounded-synth", locator: "", corpusId: null }))
     expect(marked.locator).toBe(REQUIRES_VERIFICATION)
     expect(marked.extract).toContain(REQUIRES_VERIFICATION)
-    const ok = groundAuthority(auth({ citation: "2099 SCMR 4401", locator: "2099 SCMR 4401", corpusId: null }))
+    const pin = groundAuthority(auth({ citation: "2099 SCMR 4401", locator: "2099 SCMR 4401", corpusId: null }))
+    expect(pin.locator).toBe(REQUIRES_VERIFICATION)
+    expect(pin.extract).toContain(REQUIRES_VERIFICATION)
+    const ok = groundAuthority(
+      auth({ citation: "2099 SCMR 4401", locator: "2099 SCMR 4401", corpusId: "11111111-1111-4111-8111-111111111111" })
+    )
     expect(ok.locator).toBe("2099 SCMR 4401")
     expect(ok.extract).toBe(null)
+  })
+
+  it("marks citation-like note prose that did not resolve to a corpus id", () => {
+    const resolved = resolvedCitations([
+      auth({ citation: "2099 SCMR 4401", locator: "2099 SCMR 4401", corpusId: "11111111-1111-4111-8111-111111111111" }),
+    ])
+    expect(markUnresolvedProse("Leading case is 2099 SCMR 4401 on bail.", resolved)).toBe("Leading case is 2099 SCMR 4401 on bail.")
+    expect(markUnresolvedProse("Contrast PLD 2099 SC 77 which is not in the library.", resolved)).toBe(
+      `Contrast PLD 2099 SC 77 ${REQUIRES_VERIFICATION} which is not in the library.`
+    )
+    expect(markUnresolvedProse("Bare discussion of section 497.", resolved)).toBe("Bare discussion of section 497.")
   })
 
   it("takes extracts from corpus text only and drops empty fragments", () => {
