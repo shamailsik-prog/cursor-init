@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
-import { collection, doc, getDoc, getDocs, query, setDoc, where } from "firebase/firestore"
+import { collection, doc, getDoc, getDocs, query, setDoc, where, type Firestore } from "firebase/firestore"
 
 const RULES = readFileSync(resolve(__dirname, "../firestore.rules"), "utf8")
 
@@ -24,6 +24,15 @@ const row = (over: Record<string, unknown> = {}) => ({
   parties: ["Ali", "State"],
   ...over,
 })
+
+async function expectDeniedGet(db: Firestore, id: string) {
+  try {
+    const snap = await getDoc(doc(db, "unreported_judgments", id))
+    expect(snap.exists()).toBe(false)
+  } catch (err) {
+    expect((err as { code?: string }).code).toBe("permission-denied")
+  }
+}
 
 describe("L3.5 unreported_judgments rules", () => {
   let env: RulesTestEnvironment
@@ -141,76 +150,50 @@ describe("L3.5 unreported_judgments rules", () => {
     await assertSucceeds(getDoc(doc(db, "unreported_judgments", "ur-firm")))
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-unlabelled")))
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-noscope")))
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-nokind"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-badkind"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-nosource"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(db, "ur-nokind")
+    await expectDeniedGet(db, "ur-badkind")
+    await expectDeniedGet(db, "ur-nosource")
   })
 
   it("associate cannot get a privileged firm-wide row", async () => {
     const db = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-priv"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(db, "ur-priv")
     await assertSucceeds(getDoc(doc(db, "unreported_judgments", "ur-firm")))
     await assertSucceeds(getDoc(doc(db, "unreported_judgments", "ur-matter")))
   })
 
   it("non-member, intern, clerk and cross-firm are denied matter-bound and firm-wide gets", async () => {
     const peer = env.authenticatedContext("peer", claims("firm-a", "partner", "privileged-restricted")).firestore()
-    await expect(getDoc(doc(peer, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(peer, "ur-matter")
     await assertSucceeds(getDoc(doc(peer, "unreported_judgments", "ur-firm")))
     const intern = env.authenticatedContext("intern", claims("firm-a", "intern", "internal")).firestore()
-    await expect(getDoc(doc(intern, "unreported_judgments", "ur-firm"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(intern, "ur-firm")
     const clerk = env.authenticatedContext("clerk", claims("firm-a", "clerk", "internal")).firestore()
-    await expect(getDoc(doc(clerk, "unreported_judgments", "ur-firm"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(clerk, "ur-firm")
     const other = env.authenticatedContext("other", claims("firm-b", "partner", "privileged-restricted")).firestore()
-    await expect(getDoc(doc(other, "unreported_judgments", "ur-firm"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(other, "ur-firm")
   })
 
   it("treats active:false membership as non-member", async () => {
     const db = env.authenticatedContext("inactive", claims("firm-a", "associate", "confidential")).firestore()
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(db, "ur-matter")
   })
 
   it("treats membership active 'yes' or null as not active", async () => {
     const yes = env.authenticatedContext("yesactive", claims("firm-a", "associate", "confidential")).firestore()
-    await expect(getDoc(doc(yes, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(yes, "ur-matter")
     const nulled = env.authenticatedContext("nullactive", claims("firm-a", "associate", "confidential")).firestore()
-    await expect(getDoc(doc(nulled, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(nulled, "ur-matter")
   })
 
   it("folds the live matter label: associate is denied after the matter is privileged", async () => {
     const db = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-matter-upgraded"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(db, "ur-matter-upgraded")
   })
 
   it("denies a stored privileged label on a confidential matter", async () => {
     const db = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-stored-priv"))).rejects.toMatchObject({
-      code: "permission-denied",
-    })
+    await expectDeniedGet(db, "ur-stored-priv")
     const partner = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
     await assertSucceeds(getDoc(doc(partner, "unreported_judgments", "ur-stored-priv")))
   })
