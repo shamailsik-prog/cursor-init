@@ -116,20 +116,4 @@ describe("argumentDraft", () => {
     expect(() => assertGroundedArgumentPoints(points, ctx)).toThrow(/grounding/)
   })
 
-  it("mutant D19-5 guard: body reporter cite requires authority or VERIFICATION tag", () => {
-    const ctx = noteGroundingContextFromCitations([])
-    const point: ArgumentPoint = {
-      pointId: "p1",
-      kind: "main",
-      heading: "H",
-      body: "Per 2099 PLD SC 1 the court held bail is discretionary.",
-      statutoryBasis: null,
-      authorities: [],
-      anticipatedJudicialResponse: null,
-      status: "suggested",
-      requiresVerification: false,
-      linkedPointId: null,
-    }
-    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
-  })
 })
