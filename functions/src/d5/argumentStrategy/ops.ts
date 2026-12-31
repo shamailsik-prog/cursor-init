@@ -49,7 +49,7 @@ async function assemblePlan(caller: Caller, data: Data, audit: { classification:
   const lawyerResponses = parseLawyerResponses(data.lawyerResponses, false)
   const records = parseRecordSelections(data.recordSources, false)
   const loadedRecords = records.length > 0 ? await loadRecordSources(caller, matterId, records) : []
-  let classification = maxClassification(matterLabel, loaded.classification, ...loadedRecords.map((row) => row.classification))
+  const classification = maxClassification(matterLabel, loaded.classification, ...loadedRecords.map((row) => row.classification))
   if (!isKnownClassification(classification)) throw notFound()
   if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
   const contentions = [...toContentions(loaded.points), ...added]

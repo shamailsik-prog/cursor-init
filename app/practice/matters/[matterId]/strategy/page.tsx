@@ -274,7 +274,7 @@ export default function ArgumentStrategyPage() {
           </div>
         </section>
       ) : null}
-      <ApiOutcome call={call} />
+      {call ? <ApiOutcome step="argumentStrategy" status={call.status} body={call.body} identifier={matterId} /> : null}
     </main>
   )
 }

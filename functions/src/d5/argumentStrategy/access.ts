@@ -10,7 +10,7 @@ import type { ArgumentPoint, ArgumentPointKind, ArgumentPointStatus } from "@/se
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
-import { isKnownClassification, rankOf } from "../../p5/classification"
+import { isKnownClassification } from "../../p5/classification"
 import { isSafeDocId } from "../../p5/common"
 import { maxClassification } from "../knowledge/classify"
 import {
