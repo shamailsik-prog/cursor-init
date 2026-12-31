@@ -6,6 +6,7 @@ import { handleConsoleCors } from "./cors"
 import { header, type Headers } from "./headers"
 import { CommittedEffectError, EFFECT_COMMITTED_HEADER, HttpError } from "./errors"
 import { internalDiscoveryReuseReplayHook } from "../d5/internalDiscovery/replay"
+import { unreportedReplayHook } from "../d5/unreported/replay"
 import { assertStrategyReplayLive } from "../d5/argumentStrategy/replay"
 import { withIdempotency, type HttpResult, type IdempotencyMode, type IdempotentOperation } from "./idempotency"
 import { revalidateDraftCritiqueReplay } from "../d4/draftCritique/replay"
@@ -311,7 +312,9 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
               replayAccessHook:
                 route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
                   ? internalDiscoveryReuseReplayHook
-                  : undefined,
+                  : route.method === "POST" && route.path.startsWith("/api/d5/unreported/")
+                    ? unreportedReplayHook
+                    : undefined,
             },
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))

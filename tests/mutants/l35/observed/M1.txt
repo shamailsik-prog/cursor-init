@@ -1,0 +1,61 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t canonical membership
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (12 tests | 1 failed | 11 skipped) 460ms
+   ❯ L3.5 unreported judgments (emulator) (12)
+     × treats canonical membership (no active field) as active and active:false as denied 459ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > treats canonical membership (no active field) as active and active:false as denied
+AssertionError: promise resolved "{ …(15) }" instead of rejecting
+
+- Expected
++ Received
+
+- Error {
+-   "message": "rejected promise",
++ {
++   "caseNumber": null,
++   "classification": "confidential",
++   "coram": null,
++   "court": null,
++   "createdAt": "2026-12-31T18:07:57.340Z",
++   "decisionDate": null,
++   "judgmentId": "urj_ed01c51c9f52d9d8e1ca140c109d6ec7",
++   "kind": "paste",
++   "matterId": "ur-matter-5b8abe30",
++   "parties": [],
++   "scope": "matter",
++   "source": "unreported",
++   "text": "Ali Khan versus State
++ IN THE LAHORE HIGH COURT
++ Crl. Appeal No. 12 of 2024
++ Dated: 31st December, 2024
++ CORAM: Hon'ble Mr. Justice Synthetic
++ JUDGMENT
++ This synthetic unreported text discusses bail under section 497. member unique cc953cbd-4411-423b-9d95-af8610815bfc",
++   "title": "Membership",
++   "updatedAt": "2026-12-31T18:07:57.340Z",
+  }
+
+ ❯ test/l35.unreported.emu.test.ts:477:104
+    475|     expect(got.judgmentId).toBe(uploaded.judgmentId)
+    476|     await adminDb().collection("matter_members").doc(`${s.matterId}_${…
+    477|     await expect(call(getOne, s.associate.token, { firmId: s.firmId, j…
+       |                                                                                                        ^
+    478|       status: 404,
+    479|       code: "not_found",
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 11 skipped (12)
+   Start at  18:07:55
+   Duration  1.83s (import 42%, tests 27%, transform 17%, setup 14%)
+

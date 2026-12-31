@@ -1,0 +1,38 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t firm-wide privileged row
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (20 tests | 1 failed | 19 skipped) 460ms
+   ❯ L3.5 unreported judgments (emulator) (20)
+     × search omits a firm-wide privileged row from a limited-clearance partner 458ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > search omits a firm-wide privileged row from a limited-clearance partner
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ test/l35.unreported.emu.test.ts:706:85
+    704|       limit: "20",
+    705|     })
+    706|     expect(found.unreported.every((row) => row.judgmentId !== uploaded…
+       |                                                                                     ^
+    707|     expect(found.unreported.every((row) => row.classification !== "pri…
+    708|     const asPartner = await call(search, s.partner.token, {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 19 skipped (20)
+   Start at  18:59:15
+   Duration  2.06s (import 40%, tests 24%, transform 22%, setup 14%)
+

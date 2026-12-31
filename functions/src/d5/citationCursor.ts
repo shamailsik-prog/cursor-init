@@ -20,7 +20,6 @@ const DOMAIN = "sikander.citation-viewer.cursor.v1"
 
 function cursorFallbackAllowed(): boolean {
   if (process.env.FUNCTIONS_EMULATOR === "true") return true
-  if (typeof process.env.FIRESTORE_EMULATOR_HOST === "string" && process.env.FIRESTORE_EMULATOR_HOST !== "") return true
   if (process.env.NODE_ENV === "test" || process.env.VITEST === "true") return true
   return false
 }

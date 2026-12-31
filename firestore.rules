@@ -1561,6 +1561,54 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // L3.5 Unreported Judgments — Manual Library. Functions write only.
+    // kind and source are positive allowlists so a broad list cannot skip them.
+    // Firm-wide requires explicit scope "firm" and a stored null matterId.
+    // Missing `active` on membership means active; present and not true denies.
+    function unreportedKindOk(doc) {
+      return doc.get('kind', '') in ['paste', 'docx'];
+    }
+    function unreportedSourceOk(doc) {
+      return doc.get('source', '') == 'unreported';
+    }
+    function unreportedLabelCleared(doc) {
+      let label = doc.get('classification', '');
+      return label is string && label.size() > 0 && cleared(label);
+    }
+    function unreportedMembershipLive(matterId) {
+      let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+      return exists(path) && get(path).data.get('active', true) == true;
+    }
+    function unreportedFirmWide(doc) {
+      return doc.get('scope', '') == 'firm' && doc.get('matterId', 'missing') == null;
+    }
+    function unreportedMatterBound(doc) {
+      let mid = doc.get('matterId', '');
+      return doc.get('scope', '') == 'matter'
+        && mid is string
+        && mid.size() > 0
+        && unreportedMembershipLive(mid)
+        && notDeleted(mid)
+        && matterOwned(mid)
+        && cleared(matterLabel(mid));
+    }
+    function unreportedScopeOk(doc) {
+      return unreportedFirmWide(doc) || unreportedMatterBound(doc);
+    }
+    match /unreported_judgments/{id} {
+      allow get: if sameFirm() && role() in ['partner', 'associate']
+        && unreportedKindOk(resource.data)
+        && unreportedSourceOk(resource.data)
+        && unreportedLabelCleared(resource.data)
+        && unreportedScopeOk(resource.data);
+      allow list: if sameFirm() && role() in ['partner', 'associate']
+        && unreportedKindOk(resource.data)
+        && unreportedSourceOk(resource.data)
+        && unreportedLabelCleared(resource.data)
+        && unreportedScopeOk(resource.data);
+      allow create, update, delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

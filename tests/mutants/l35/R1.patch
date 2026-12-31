@@ -1,0 +1,13 @@
+diff --git a/firestore.rules b/firestore.rules
+index ca64c760..4c10cb6f 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -1566,7 +1566,7 @@ service cloud.firestore {
+     // Firm-wide requires explicit scope "firm" and a stored null matterId.
+     // Missing `active` on membership means active; present and not true denies.
+     function unreportedKindOk(doc) {
+-      return doc.get('kind', '') in ['paste', 'docx'];
++      return doc.get('kind', '') != 'url';
+     }
+     function unreportedSourceOk(doc) {
+       return doc.get('source', '') == 'unreported';

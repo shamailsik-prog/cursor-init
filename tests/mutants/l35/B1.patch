@@ -1,0 +1,14 @@
+diff --git a/firestore.rules b/firestore.rules
+index ca64c760..35eeb7f2 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -1572,8 +1572,7 @@ service cloud.firestore {
+       return doc.get('source', '') == 'unreported';
+     }
+     function unreportedLabelCleared(doc) {
+-      let label = doc.get('classification', '');
+-      return label is string && label.size() > 0 && cleared(label);
++      return true;
+     }
+     function unreportedMembershipLive(matterId) {
+       let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);

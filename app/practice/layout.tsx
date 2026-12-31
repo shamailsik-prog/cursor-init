@@ -20,6 +20,7 @@ export default function PracticeLayout({ children }: { children: React.ReactNode
           <Link href="/practice/statutes">Statutes</Link>
           <Link href="/practice/research">Research</Link>
           <Link href="/practice/knowledge">Knowledge</Link>
+          <Link href="/practice/unreported-judgments">Unreported</Link>
           <Link href="/practice/compendium">Compendium</Link>
           <Link href="/practice/internal-discovery">Internal discovery</Link>
           <Link href="/practice/style-profile">Style profile</Link>

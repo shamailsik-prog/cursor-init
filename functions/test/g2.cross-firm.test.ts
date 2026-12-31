@@ -45,6 +45,7 @@ import * as knowledgeOps from "../src/d5/knowledge/ops"
 import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
+import * as unreportedOps from "../src/d5/unreported/ops"
 import * as argumentStrategyOps from "../src/d5/argumentStrategy/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
@@ -334,6 +335,24 @@ const PROBES: Record<string, Probe> = {
     data: (a) => ({ artifactType: "argument_set", artifactId: a.argumentSetId, targetMatterId: a.matterId }),
     target: true,
   },
+  extractJudgmentMeta: {
+    data: () => ({ kind: "paste", text: "Ali Khan versus State. Synthetic unreported caption." }),
+    target: false,
+  },
+  uploadUnreported: {
+    data: (a) => ({
+      kind: "paste",
+      scope: "matter",
+      matterId: a.matterId,
+      title: "G2 unreported",
+      classification: "internal",
+      text: "Ali Khan versus State. Synthetic unreported judgment text for G-2.",
+    }),
+    target: true,
+  },
+  getUnreported: { data: (a) => ({ judgmentId: a.matterId }), target: true },
+  searchWithSourceFilter: { data: () => ({ q: "bail", filter: "unreported" }), target: false },
+  exportUnreportedCitation: { data: (a) => ({ judgmentId: a.matterId, format: "pdf" }), target: true },
   listStrategyInputs: { data: (a) => ({ matterId: a.matterId }), target: true },
   buildStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId }), target: true },
   exportStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId, format: "pdf" }), target: true },
@@ -469,6 +488,7 @@ const HANDLER_MODULES = [
   crossExamOps,
   compendiumOps,
   internalDiscoveryOps,
+  unreportedOps,
   argumentStrategyOps,
   courtPresenceOps,
   notifyOps,
@@ -1104,6 +1124,9 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
       ? { scope: "matter", sourceId: ARG_SET_ID, title: "G2 knowledge source", text: "G2-ALPHA-SECRET", chunkIndex: 0 }
       : {}),
     ...(name === "draft_critiques" ? { kind: "paste", draftId: null, status: "ready" } : {}),
+    ...(name === "unreported_judgments"
+      ? { scope: "matter", kind: "paste", source: "unreported", title: "G2 unreported", parties: ["G2", "State"] }
+      : {}),
     ...(name === "trial_briefs" ? { status: "fresh", groundedOnly: true } : {}),
   })
 

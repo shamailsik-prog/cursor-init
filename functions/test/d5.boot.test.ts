@@ -61,6 +61,13 @@ const D5_INTERNAL_DISCOVERY_ROUTES = [
   "GET /api/d5/internal-discovery/getSimilarMatters general",
   "POST /api/d5/internal-discovery/reuseArtifact general",
 ]
+const D5_UNREPORTED_ROUTES = [
+  "POST /api/d5/unreported/extractJudgmentMeta general",
+  "POST /api/d5/unreported/uploadUnreported general",
+  "GET /api/d5/unreported/getUnreported general",
+  "GET /api/d5/unreported/searchWithSourceFilter general",
+  "POST /api/d5/unreported/exportUnreportedCitation general",
+]
 const D5_ARGUMENT_STRATEGY_ROUTES = [
   "GET /api/d5/argument-strategy/listStrategyInputs general",
   "POST /api/d5/argument-strategy/buildStrategy general",
@@ -95,6 +102,7 @@ describe("D5 library boot", () => {
         ...D5_KNOWLEDGE_ROUTES,
         ...D5_COMPENDIUM_ROUTES,
         ...D5_INTERNAL_DISCOVERY_ROUTES,
+        ...D5_UNREPORTED_ROUTES,
         ...D5_ARGUMENT_STRATEGY_ROUTES,
       ].sort()
     )

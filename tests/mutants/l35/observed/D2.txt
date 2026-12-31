@@ -1,0 +1,38 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t active is not true
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (20 tests | 1 failed | 19 skipped) 399ms
+   ❯ L3.5 unreported judgments (emulator) (20)
+     × upload replay 404 when membership is present but active is not true 397ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > upload replay 404 when membership is present but active is not true
+AssertionError: expected 200 to be 404 // Object.is equality
+
+- Expected
++ Received
+
+- 404
++ 200
+
+ ❯ test/l35.unreported.emu.test.ts:632:27
+    630|     await adminDb().collection("matter_members").doc(`${s.matterId}_${…
+    631|     const replay = await routerCall(s.associate.token, s.firmId, "POST…
+    632|     expect(replay.status).toBe(404)
+       |                           ^
+    633|     expect((replay.body as { error?: { code?: string } }).error?.code)…
+    634|     expect(JSON.stringify(replay.body)).not.toContain(s.matterId)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 19 skipped (20)
+   Start at  18:59:12
+   Duration  1.97s (import 42%, tests 21%, transform 20%, setup 16%)
+
