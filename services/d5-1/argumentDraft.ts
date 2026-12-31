@@ -114,6 +114,7 @@ function assertCorpusBackedCitationKeys(
 }
 
 function propositionQuoteMayBeStripped(ctx: NoteGroundingContext): boolean {
+  // me-mutant:R19-M40strip
   const p = ctx.proposition?.trim()
   if (!p) return false
   try {
