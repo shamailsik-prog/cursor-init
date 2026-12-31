@@ -1,0 +1,11 @@
+--- a/functions/src/d5/internalDiscovery/access.ts
++++ b/functions/src/d5/internalDiscovery/access.ts
+@@ -94,7 +94,7 @@
+   const parts: Classification[] = [stored]
+   for (const matterId of matterIds) {
+     const live = await liveMatterLabel(caller, matterId, cache)
+-    if (live === null) return null
++    if (live === null) continue
+     parts.push(live)
+   }
+   return maxClassification(...parts)

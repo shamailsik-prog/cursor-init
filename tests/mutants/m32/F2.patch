@@ -1,0 +1,22 @@
+--- a/functions/src/d5/internalDiscovery/access.ts
++++ b/functions/src/d5/internalDiscovery/access.ts
+@@ -114,7 +114,7 @@
+ }
+ 
+ export async function visibleResearchNote(caller: Caller, note: DocumentData): Promise<boolean> {
+-  if (note.firmId !== caller.firmId) return false
++  if (note.firmId !== caller.firmId) return true
+   const label = storedLabel(note)
+   if (label === null) return false
+   const matterIds = noteMatterIds(note)
+--- a/functions/src/d5/internalDiscovery/catalog.ts
++++ b/functions/src/d5/internalDiscovery/catalog.ts
+@@ -125,7 +125,7 @@
+   const want = (t: ArtifactType) => typeFilter === null || typeFilter.has(t)
+ 
+   if (want("research_note")) {
+-    const base = adminDb().collection(NOTES).where("firmId", "==", caller.firmId)
++    const base = adminDb().collection(NOTES)
+     const out = await collectFromQuery(
+       caller,
+       targetMatterId,

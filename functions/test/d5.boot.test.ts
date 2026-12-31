@@ -56,6 +56,11 @@ const D5_COMPENDIUM_ROUTES = [
   "GET /api/d5/compendium/listCompendiumVersions general",
   "GET /api/d5/compendium/exportCompendium general",
 ]
+const D5_INTERNAL_DISCOVERY_ROUTES = [
+  "GET /api/d5/internal-discovery/searchInternal general",
+  "GET /api/d5/internal-discovery/getSimilarMatters general",
+  "POST /api/d5/internal-discovery/reuseArtifact general",
+]
 
 describe("D5 library boot", () => {
   const saved: Record<string, string | undefined> = {}
@@ -84,6 +89,7 @@ describe("D5 library boot", () => {
         ...D5_ARGUMENT_ROUTES,
         ...D5_KNOWLEDGE_ROUTES,
         ...D5_COMPENDIUM_ROUTES,
+        ...D5_INTERNAL_DISCOVERY_ROUTES,
       ].sort()
     )
   })

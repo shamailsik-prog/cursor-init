@@ -44,6 +44,7 @@ import * as argumentOps from "../src/d5/argumentOps"
 import * as knowledgeOps from "../src/d5/knowledge/ops"
 import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
+import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -320,6 +321,12 @@ const PROBES: Record<string, Probe> = {
   listSources: { data: () => ({ limit: "10" }), target: false },
   getInjectionStatus: { data: (a) => ({ sourceId: a.matterId }), target: true },
   searchKnowledge: { data: () => ({ q: "bail" }), target: false },
+  searchInternal: { data: (a) => ({ q: "bail", targetMatterId: a.matterId }), target: true },
+  getSimilarMatters: { data: (a) => ({ q: "bail", targetMatterId: a.matterId }), target: true },
+  reuseArtifact: {
+    data: (a) => ({ artifactType: "argument_set", artifactId: a.argumentSetId, targetMatterId: a.matterId }),
+    target: true,
+  },
   listTrialSources: { data: (a) => ({ matterId: a.matterId }), target: true },
   ingestTrialFile: { data: (a) => ({ matterId: a.matterId, items: [{ kind: "document", id: a.matterId }] }), target: true },
   getTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
@@ -451,6 +458,7 @@ const HANDLER_MODULES = [
   knowledgeOps,
   crossExamOps,
   compendiumOps,
+  internalDiscoveryOps,
   courtPresenceOps,
   notifyOps,
   trialOps,

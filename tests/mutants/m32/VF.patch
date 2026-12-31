@@ -1,0 +1,28 @@
+--- a/functions/src/d5/internalDiscovery/access.ts
++++ b/functions/src/d5/internalDiscovery/access.ts
+@@ -177,13 +177,7 @@
+ ): Promise<Classification | null> {
+   const stored = storedLabel(row)
+   if (stored === null || typeof row.matterId !== "string" || !isSafeDocId(draftId)) return null
+-  const version = typeof row.currentVersion === "number" ? row.currentVersion : 1
+-  const vSnap = await adminDb().collection("draft_versions").doc(versionId(draftId, version)).get()
+-  const vRow = vSnap.data()
+-  if (!vRow || vRow.firmId !== caller.firmId) return null
+-  const versionLabel = storedLabel(vRow)
+-  if (versionLabel === null || !withinClearance(versionLabel, caller.clearanceLevel)) return null
+-  const artifactLabel = maxClassification(stored, versionLabel)
++  const artifactLabel = stored
+   return foldMatterLabels(caller, [row.matterId], artifactLabel, cache)
+ }
+ 
+--- a/functions/src/d5/internalDiscovery/catalog.ts
++++ b/functions/src/d5/internalDiscovery/catalog.ts
+@@ -48,7 +48,7 @@
+   const row = (await adminDb().collection("draft_versions").doc(versionId(draftId, version)).get()).data()
+   if (!row || row.firmId !== caller.firmId) return ""
+   const label = storedLabel(row)
+-  if (label === null || !withinClearance(label, caller.clearanceLevel)) return ""
++  if (label === null) return ""
+   return typeof row.body === "string" ? row.body : ""
+ }
+ 

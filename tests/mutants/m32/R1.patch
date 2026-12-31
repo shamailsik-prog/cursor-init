@@ -1,0 +1,16 @@
+--- a/functions/src/d5/internalDiscovery/access.ts
++++ b/functions/src/d5/internalDiscovery/access.ts
+@@ -31,9 +31,11 @@
+ 
+ export async function requireTargetMatter(caller: Caller, matterId: string): Promise<Classification> {
+   recordOperationMatter(matterId)
+-  await requireResearch(caller, matterId)
+   if (!(await activeMember(caller, matterId))) throw notFound()
+-  return loadMatterLabel(caller, matterId)
++  const snap = await adminDb().collection("matters").doc(matterId).get()
++  const data = snap.data()
++  if (!data || data.firmId !== caller.firmId || !isKnownClassification(data.classification)) throw notFound()
++  return data.classification
+ }
+ 
+ export async function activeMember(caller: Caller, matterId: string): Promise<boolean> {

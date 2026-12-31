@@ -151,6 +151,11 @@ import {
   searchKnowledgeOp,
 } from "../d5/knowledge/ops"
 import {
+  getSimilarMattersOp,
+  reuseArtifactOp,
+  searchInternalOp,
+} from "../d5/internalDiscovery/ops"
+import {
   exportCrossQuestionsOp,
   generateCrossQuestionsOp,
   listCrossExamSourcesOp,
@@ -233,6 +238,8 @@ const D5_ARGUMENTS = "/api/d5/arguments"
 const D5_COMPENDIUM = "/api/d5/compendium"
 /** Module 16 Knowledge Injection (Drafting DNA). Outside /api/d5/library so the pinned library route count stays put. */
 const D5_KNOWLEDGE = "/api/d5/knowledge"
+/** Module 32 Internal Precedent Discovery. Outside /api/d5/knowledge so route pins stay stable. */
+const D5_INTERNAL_DISCOVERY = "/api/d5/internal-discovery"
 /** D7 Trial Case Analyzer. Selects existing matter documents and drafts. */
 const D7_TRIAL = "/api/d7/trial"
 /** L11.3 Cross-Examination Question Builder. Outside /api/d5 so pinned route counts stay put. */
@@ -526,6 +533,14 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_KNOWLEDGE}/listSources`, listSourcesOp),
   get(`${D5_KNOWLEDGE}/getInjectionStatus`, getInjectionStatusOp),
   get(`${D5_KNOWLEDGE}/searchKnowledge`, searchKnowledgeOp),
+  // Module 32: firm-internal keyword discovery across drafts, arguments, notes and compendiums.
+  get(`${D5_INTERNAL_DISCOVERY}/searchInternal`, searchInternalOp),
+  get(`${D5_INTERNAL_DISCOVERY}/getSimilarMatters`, getSimilarMattersOp),
+  post(`${D5_INTERNAL_DISCOVERY}/reuseArtifact`, reuseArtifactOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   // L11.3: witness cross-examination questions. Recomputed, never stored. Advisory and download only.
   get(`${D7_CROSS_EXAM}/listCrossExamSources`, listCrossExamSourcesOp),
   post(`${D7_CROSS_EXAM}/generateCrossQuestions`, generateCrossQuestionsOp, {
