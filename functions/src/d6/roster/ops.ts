@@ -5,7 +5,7 @@
  * Download only. No SMS, WhatsApp, scraper, or court dispatch. No model call.
  */
 import { randomUUID } from "node:crypto"
-import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore"
+import { FieldValue, Timestamp, type Query, type QueryDocumentSnapshot, type Transaction } from "firebase-admin/firestore"
 import { COURT_APPEARANCES_COLLECTION } from "@/lib/court-presence/collections"
 import { pktDayEndMs, pktDayStartMs } from "@/lib/court-presence/time"
 import { adminDb } from "../../admin"
@@ -38,6 +38,8 @@ import { ASSOCIATE_ROSTER_CHANGES, ASSOCIATE_ROSTER_MARKS, ROSTER_BANNER } from 
 const FETCH_FIELDS = ["url", "href", "sourceUrl", "fetchUrl", "pageUrl", "remoteUrl"] as const
 const MAX_MARKS = 400
 const MAX_APPEARANCES = 500
+const MAX_HISTORY = 200
+const PAGE = 100
 
 const marks = () => adminDb().collection(ASSOCIATE_ROSTER_MARKS)
 const changes = () => adminDb().collection(ASSOCIATE_ROSTER_CHANGES)
@@ -57,18 +59,32 @@ async function matterTitle(matterId: string): Promise<string> {
   return row && typeof row.title === "string" ? row.title : ""
 }
 
+/** Walk a query in pages. The visitor returns true to stop once one extra visible row is known. */
+async function forEachDoc(base: Query, visit: (doc: QueryDocumentSnapshot) => Promise<boolean>): Promise<void> {
+  let cursor: QueryDocumentSnapshot | undefined
+  for (;;) {
+    let page = base.limit(PAGE)
+    if (cursor) page = page.startAfter(cursor)
+    const snap = await page.get()
+    if (snap.empty) return
+    for (const doc of snap.docs) {
+      if (await visit(doc)) return
+    }
+    if (snap.size < PAGE) return
+    cursor = snap.docs[snap.docs.length - 1]
+  }
+}
+
 export async function loadVisibleSheet(caller: Caller, from: string, to: string, groupBy: "court" | "associate") {
-  const markSnap = await marks().where("firmId", "==", caller.firmId).limit(MAX_MARKS + 1).get()
-  const marksTruncated = markSnap.size > MAX_MARKS
-  const markDocs = marksTruncated ? markSnap.docs.slice(0, MAX_MARKS) : markSnap.docs
   const sheetMarks: SheetMark[] = []
   const labelCache = new Map<string, Classification | null>()
-  for (const doc of markDocs) {
+  let marksTruncated = false
+  await forEachDoc(marks().where("firmId", "==", caller.firmId), async (doc) => {
     const row = doc.data()
-    if (row.firmId !== caller.firmId) continue
-    if (typeof row.matterId !== "string" || typeof row.advocateId !== "string") continue
+    if (row.firmId !== caller.firmId) return false
+    if (typeof row.matterId !== "string" || typeof row.advocateId !== "string") return false
     const stored = storedMarkLabel(row)
-    if (stored === null) continue
+    if (stored === null) return false
     let live = labelCache.get(row.matterId)
     if (live === undefined) {
       try {
@@ -79,10 +95,14 @@ export async function loadVisibleSheet(caller: Caller, from: string, to: string,
       }
       labelCache.set(row.matterId, live)
     }
-    if (live === null) continue
+    if (live === null) return false
     const effective = maxClassification(stored, live)
-    if (!withinClearance(effective, caller.clearanceLevel)) continue
-    if (typeof row.initials !== "string" || row.initials === "") continue
+    if (!withinClearance(effective, caller.clearanceLevel)) return false
+    if (typeof row.initials !== "string" || row.initials === "") return false
+    if (sheetMarks.length >= MAX_MARKS) {
+      marksTruncated = true
+      return true
+    }
     sheetMarks.push({
       matterId: row.matterId,
       advocateId: row.advocateId,
@@ -91,50 +111,54 @@ export async function loadVisibleSheet(caller: Caller, from: string, to: string,
       classification: effective,
       title: await matterTitle(row.matterId),
     })
-  }
+    return false
+  })
 
   const start = Timestamp.fromMillis(pktDayStartMs(from))
   const end = Timestamp.fromMillis(pktDayEndMs(to))
-  const appearanceSnap = await adminDb()
-    .collection(COURT_APPEARANCES_COLLECTION)
-    .where("firmId", "==", caller.firmId)
-    .where("scheduledAt", ">=", start)
-    .where("scheduledAt", "<", end)
-    .orderBy("scheduledAt", "asc")
-    .limit(MAX_APPEARANCES + 1)
-    .get()
-  const appearancesTruncated = appearanceSnap.size > MAX_APPEARANCES
-  const appearanceDocs = appearancesTruncated ? appearanceSnap.docs.slice(0, MAX_APPEARANCES) : appearanceSnap.docs
-
   const appearances: SheetAppearance[] = []
   const markedMatters = new Set(sheetMarks.map((mark) => mark.matterId))
-  for (const doc of appearanceDocs) {
-    const row = doc.data()
-    if (row.firmId !== caller.firmId || typeof row.matterId !== "string") continue
-    if (!markedMatters.has(row.matterId)) continue
-    const label = appearanceLabel(row)
-    if (label === null) continue
-    const live = labelCache.get(row.matterId)
-    if (!live) continue
-    const effective = maxClassification(label, live)
-    if (!withinClearance(effective, caller.clearanceLevel)) continue
-    const scheduledMs = row.scheduledAt instanceof Timestamp ? row.scheduledAt.toMillis() : NaN
-    const dayKey = dayKeyOfAppearance(scheduledMs, row.dayKey)
-    if (dayKey === null) continue
-    const courtKey = typeof row.courtKey === "string" ? row.courtKey : ""
-    const court = typeof row.court === "string" ? row.court : ""
-    appearances.push({
-      appearanceId: doc.id,
-      matterId: row.matterId,
-      courtKey,
-      court,
-      dayKey,
-      scheduledAt: iso(scheduledMs),
-      scheduledMs,
-      classification: effective,
-      briefHolderId: typeof row.briefHolderId === "string" ? row.briefHolderId : "",
-    })
-  }
+  let appearancesTruncated = false
+  await forEachDoc(
+    adminDb()
+      .collection(COURT_APPEARANCES_COLLECTION)
+      .where("firmId", "==", caller.firmId)
+      .where("scheduledAt", ">=", start)
+      .where("scheduledAt", "<", end)
+      .orderBy("scheduledAt", "asc"),
+    async (doc) => {
+      const row = doc.data()
+      if (row.firmId !== caller.firmId || typeof row.matterId !== "string") return false
+      if (!markedMatters.has(row.matterId)) return false
+      const label = appearanceLabel(row)
+      if (label === null) return false
+      const live = labelCache.get(row.matterId)
+      if (!live) return false
+      const effective = maxClassification(label, live)
+      if (!withinClearance(effective, caller.clearanceLevel)) return false
+      const scheduledMs = row.scheduledAt instanceof Timestamp ? row.scheduledAt.toMillis() : NaN
+      const dayKey = dayKeyOfAppearance(scheduledMs, row.dayKey)
+      if (dayKey === null) return false
+      if (appearances.length >= MAX_APPEARANCES) {
+        appearancesTruncated = true
+        return true
+      }
+      const courtKey = typeof row.courtKey === "string" ? row.courtKey : ""
+      const court = typeof row.court === "string" ? row.court : ""
+      appearances.push({
+        appearanceId: doc.id,
+        matterId: row.matterId,
+        courtKey,
+        court,
+        dayKey,
+        scheduledAt: iso(scheduledMs),
+        scheduledMs,
+        classification: effective,
+        briefHolderId: typeof row.briefHolderId === "string" ? row.briefHolderId : "",
+      })
+      return false
+    }
+  )
 
   return { ...buildRoster({ from, to, marks: sheetMarks, appearances, groupBy }), truncated: marksTruncated || appearancesTruncated }
 }
@@ -389,28 +413,39 @@ export const getRosterHistoryOp: FirmOperation = {
     await requirePermissionRead(caller)
     const matterId = data.matterId === undefined || data.matterId === "" ? null : parseId(data.matterId)
     if (matterId) await requireReadableMatter(caller, matterId)
-    const snap = matterId
-      ? await changes().where("matterId", "==", matterId).limit(201).get()
-      : await changes().where("firmId", "==", caller.firmId).limit(201).get()
-    const truncated = snap.size > 200
-    const changeDocs = truncated ? snap.docs.slice(0, 200) : snap.docs
-    const items = []
-    for (const doc of changeDocs) {
+    const items: Array<{
+      changeId: string
+      matterId: string
+      kind: string
+      advocateId: string
+      fromAdvocateId: string | null
+      initials: string
+      role: string
+      classification: Classification
+      actorId: string
+    }> = []
+    let truncated = false
+    const historyQuery = matterId ? changes().where("matterId", "==", matterId) : changes().where("firmId", "==", caller.firmId)
+    await forEachDoc(historyQuery, async (doc) => {
       const row = doc.data()
-      if (row.firmId !== caller.firmId || typeof row.matterId !== "string") continue
-      if (row.kind !== "mark" && row.kind !== "unmark" && row.kind !== "reassign") continue
-      if (row.status !== "recorded") continue
+      if (row.firmId !== caller.firmId || typeof row.matterId !== "string") return false
+      if (row.kind !== "mark" && row.kind !== "unmark" && row.kind !== "reassign") return false
+      if (row.status !== "recorded") return false
       const stored = labelled(row.classification)
-      if (stored === null) continue
+      if (stored === null) return false
       let live: Classification
       try {
         live = await requireReadableMatter(caller, row.matterId)
       } catch (err) {
         if (err instanceof HttpError && err.status === 503) throw err
-        continue
+        return false
       }
       const effective = maxClassification(stored, live)
-      if (!withinClearance(effective, caller.clearanceLevel)) continue
+      if (!withinClearance(effective, caller.clearanceLevel)) return false
+      if (items.length >= MAX_HISTORY) {
+        truncated = true
+        return true
+      }
       items.push({
         changeId: doc.id,
         matterId: row.matterId,
@@ -422,7 +457,8 @@ export const getRosterHistoryOp: FirmOperation = {
         classification: effective,
         actorId: typeof row.actorId === "string" ? row.actorId : "",
       })
-    }
+      return false
+    })
     audit.classification = items[0]?.classification ?? "internal"
     await audit.allow()
     return { banner: ROSTER_BANNER, items, truncated }

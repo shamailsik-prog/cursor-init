@@ -524,4 +524,115 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
     expect(replayInactive.body).toEqual({ error: { code: "not_found" } })
     expect(JSON.stringify(replayInactive.body)).not.toContain(s2.matterId)
   })
+
+  it("truncated follows only rows the caller can see", async () => {
+    const s = await seed()
+    const hiddenMarks = adminDb().batch()
+    const hiddenChanges = adminDb().batch()
+    for (let i = 0; i < 401; i += 1) {
+      const advocateId = `hid-adv-${i}`
+      hiddenMarks.set(adminDb().collection("associate_roster_marks").doc(`${s.firmId}__${s.hiddenId}__${advocateId}`), {
+        firmId: s.firmId,
+        matterId: s.hiddenId,
+        advocateId,
+        initials: "HH",
+        role: "lead",
+        status: "active",
+        classification: "privileged",
+      })
+    }
+    for (let i = 0; i < 201; i += 1) {
+      hiddenChanges.set(adminDb().collection("associate_roster_changes").doc(`hid-chg-${s.firmId}-${i}`), {
+        firmId: s.firmId,
+        matterId: s.hiddenId,
+        advocateId: "hid-adv-0",
+        initials: "HH",
+        role: "lead",
+        kind: "mark",
+        status: "recorded",
+        classification: "privileged",
+      })
+    }
+    await hiddenMarks.commit()
+    await hiddenChanges.commit()
+    for (let start = 0; start < 501; start += 250) {
+      const hiddenAppearances = adminDb().batch()
+      for (let i = start; i < Math.min(start + 250, 501); i += 1) {
+        hiddenAppearances.set(adminDb().collection("court_appearances").doc(`hid-app-${s.firmId}-${i}`), {
+          firmId: s.firmId,
+          matterId: s.hiddenId,
+          court: "City Courts",
+          courtKey: "city-courts",
+          scheduledAt: Timestamp.fromDate(new Date("2026-07-07T04:30:00.000Z")),
+          dayKey: "2026-07-07",
+          briefHolderId: s.partner.uid,
+          classification: "privileged",
+        })
+      }
+      await hiddenAppearances.commit()
+    }
+
+    const hiddenSheet = await call(s.outsider.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", {
+      from: "2026-07-07",
+      to: "2026-07-07",
+    })
+    expect(hiddenSheet.status).toBe(200)
+    expect((hiddenSheet.body as { matterIds: string[] }).matterIds).toEqual([])
+    expect((hiddenSheet.body as { truncated: boolean }).truncated).toBe(false)
+
+    const hiddenHistory = await call(s.outsider.token, s.firmId, "GET", "/api/d6/roster/getRosterHistory", {})
+    expect(hiddenHistory.status).toBe(200)
+    expect((hiddenHistory.body as { items: unknown[] }).items).toEqual([])
+    expect((hiddenHistory.body as { truncated: boolean }).truncated).toBe(false)
+
+    const hiddenExport = await call(s.outsider.token, s.firmId, "POST", "/api/d6/roster/exportRosterSheet", {
+      from: "2026-07-07",
+      to: "2026-07-07",
+      format: "pdf",
+      groupBy: "court",
+    })
+    expect(hiddenExport.status).toBe(200)
+    expect((hiddenExport.body as { matterIds: string[] }).matterIds).toEqual([])
+    expect((hiddenExport.body as { truncated: boolean }).truncated).toBe(false)
+
+    const visibleMarks = adminDb().batch()
+    for (let i = 0; i < 401; i += 1) {
+      const advocateId = `vis-adv-${i}`
+      visibleMarks.set(adminDb().collection("associate_roster_marks").doc(`${s.firmId}__${s.matterId}__${advocateId}`), {
+        firmId: s.firmId,
+        matterId: s.matterId,
+        advocateId,
+        initials: "VV",
+        role: "lead",
+        status: "active",
+        classification: "confidential",
+      })
+    }
+    await visibleMarks.commit()
+    const visibleSheet = await call(s.partner.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", {
+      from: "2026-07-07",
+      to: "2026-07-07",
+    })
+    expect(visibleSheet.status).toBe(200)
+    expect((visibleSheet.body as { truncated: boolean }).truncated).toBe(true)
+
+    const visibleChanges = adminDb().batch()
+    for (let i = 0; i < 201; i += 1) {
+      visibleChanges.set(adminDb().collection("associate_roster_changes").doc(`vis-chg-${s.firmId}-${i}`), {
+        firmId: s.firmId,
+        matterId: s.matterId,
+        advocateId: s.associate.uid,
+        initials: "SS",
+        role: "lead",
+        kind: "mark",
+        status: "recorded",
+        classification: "confidential",
+      })
+    }
+    await visibleChanges.commit()
+    const visibleHistory = await call(s.partner.token, s.firmId, "GET", "/api/d6/roster/getRosterHistory", { matterId: s.matterId })
+    expect(visibleHistory.status).toBe(200)
+    expect((visibleHistory.body as { items: unknown[] }).items).toHaveLength(200)
+    expect((visibleHistory.body as { truncated: boolean }).truncated).toBe(true)
+  })
 })

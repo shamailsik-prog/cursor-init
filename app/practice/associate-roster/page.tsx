@@ -11,6 +11,7 @@ const BASE = "/api/d6/roster"
 
 type Sheet = {
   banner?: string
+  truncated?: boolean
   groups?: Array<{ key: string; label: string; lines: Array<{ dayKey: string; title: string; matterId: string; initials: string[]; court: string }> }>
   unmarked?: Array<{ matterId: string; title: string; initials: string[] }>
   clashes?: Array<{ dayKey: string; initials: string; matterIds: string[] }>
@@ -150,6 +151,7 @@ export default function AssociateRosterPage() {
       </div>
       {call ? <ApiOutcome step="associate-roster" status={call.status} body={call.body} identifier={call.ok ? "roster" : null} /> : null}
       {sheet?.banner ? <p data-testid="roster-banner">{sheet.banner}</p> : null}
+      {sheet?.truncated ? <p data-testid="roster-truncated">More results, narrow the view</p> : null}
       {sheet?.groups ? (
         <div data-testid="roster-sheet">
           {sheet.groups.map((group) => (

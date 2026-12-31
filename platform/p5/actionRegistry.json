@@ -3599,7 +3599,7 @@
     },
     {
       "file": "functions/src/d6/roster/ops.ts",
-      "line": 373,
+      "line": 397,
       "via": "requirePermission",
       "binding": "literal",
       "action": "court.appearance.read",
