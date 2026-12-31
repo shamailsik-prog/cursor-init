@@ -76,7 +76,7 @@ sed -i '102s/if (!isKnownClassification/if (false \&\& !isKnownClassification/' 
 fail_guard "M2" run_emu_guard "mutant M2"
 
 RESTORE_FILES=$OPS
-sed -i '47s/prior/next/' "$OPS"
+sed -i '47s/.*/  return next/' "$OPS"
 fail_guard "M3" run_emu_guard "mutant M3"
 
 RESTORE_FILES=$OPS

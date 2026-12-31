@@ -2,7 +2,7 @@
  * ME Module 15 — guards that must fail when a matching mutant is applied (see scripts/me-r15-mutant-probe.sh).
  */
 import { createHash, randomUUID } from "node:crypto"
-import { Timestamp } from "firebase-admin/firestore"
+import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
 import { adminAuth, adminDb } from "../src/admin"
 import { styleProfileDocId } from "../src/d4/styleLearner/ids"
@@ -56,7 +56,7 @@ describe.skipIf(!EMULATORS)("Module 15 mutant guards", () => {
         matterId,
         documentTypeId: "bail_application",
         title: "x",
-        classification: "bogus-label",
+        classification: "confidential",
         status: "approved",
         currentVersion: 1,
         currentBodySha256: sha("1. FACTS\nx"),
@@ -81,8 +81,8 @@ describe.skipIf(!EMULATORS)("Module 15 mutant guards", () => {
         kind: "autosave",
         createdBy: partner.uid,
         createdAt: Timestamp.now(),
-        classification: "confidential",
       })
+    await adminDb().collection("drafts").doc(draftId).update({ classification: FieldValue.delete() })
     const err = await apiErrorOf(ingestApi({ token: partner.token, data: { firmId, draftIds: [draftId], scope: "firm" } } as never))
     expect(err.status).toBe(404)
   })
