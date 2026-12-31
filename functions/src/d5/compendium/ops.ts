@@ -129,7 +129,16 @@ function noteBody(note: DocumentData): CompendiumNote {
     const rec = row as Record<string, unknown>
     const citation = stringOrNull(rec.citation)
     if (!citation) continue
-    body.removed.push({ citation, reason: stringOrNull(rec.reason) })
+    body.removed.push({
+      citation,
+      reason: stringOrNull(rec.reason),
+      classification: isKnownClassification(rec.classification) ? rec.classification : null,
+      corpusId: stringOrNull(rec.corpusId),
+    })
+  }
+  const limitations = Array.isArray(note.limitations) ? note.limitations : []
+  for (const item of limitations) {
+    if (typeof item === "string" && item.trim() !== "") body.limitations.push(item)
   }
   return body
 }
@@ -268,10 +277,35 @@ async function liveAuthorities(rows: CompendiumAuthority[], caller: Caller): Pro
   return out
 }
 
+async function liveRowLabel(rec: { classification?: unknown; corpusId?: unknown; citation?: unknown }): Promise<Classification | null> {
+  const stored = isKnownClassification(rec.classification) ? rec.classification : null
+  const corpusId = stringOrNull(rec.corpusId)
+  const citation = stringOrNull(rec.citation)
+  let live: Classification | null = null
+  if (corpusId || citation) {
+    const detail = await useCorpus((corpus) => corpus.get(corpusId ? { id: corpusId } : { citation: citation as string }))
+    if (detail !== null && isKnownClassification(detail.classification)) live = detail.classification
+    else if (corpusId) live = unresolvableRowLabel(stored)
+  }
+  if (live && stored) return maxClassification(stored, live)
+  return live ?? stored
+}
+
+async function liveRemovedRows(rows: CompendiumNote["removed"], caller: Caller): Promise<CompendiumNote["removed"]> {
+  const out: CompendiumNote["removed"] = []
+  for (const row of rows) {
+    const label = await liveRowLabel(row)
+    if (label && !withinClearance(label, caller.clearanceLevel)) continue // m20-removed-live
+    out.push(row)
+  }
+  return out
+}
+
 async function presentCompendium(id: string, data: DocumentData, caller: Caller): Promise<CompendiumView> {
   const view = viewFromRow(id, data)
   const authorities = await liveAuthorities(view.authorities, caller)
-  return { ...view, authorities, note: markNoteProse(view.note, resolvedCitations(authorities)) }
+  const removed = await liveRemovedRows(view.note.removed, caller)
+  return { ...view, authorities, note: markNoteProse({ ...view.note, removed }, resolvedCitations(authorities)) }
 }
 
 async function loadCompendium(caller: Caller, id: string): Promise<{ id: string; data: DocumentData }> {
@@ -480,6 +514,11 @@ export const listCompendiumVersionsOp: FirmOperation<{ items: CompendiumVersionV
       if (!isKnownClassification(row.classification) || !withinClearance(row.classification, caller.clearanceLevel)) continue // m20-clearance-list-row
       if (isKnownClassification(row.maxCitationClassification) && !withinClearance(row.maxCitationClassification, caller.clearanceLevel)) continue // m20-clearance-list-row-max
       if (Array.isArray(row.authorities) && row.authorities.length > 0 && !isKnownClassification(row.maxCitationClassification)) continue // m20-list-row-max
+      const versionNote = row.note && typeof row.note === "object" ? (row.note as CompendiumNote) : null
+      if (versionNote) {
+        const kept = await liveRemovedRows(Array.isArray(versionNote.removed) ? versionNote.removed : [], caller)
+        if (kept.length !== (Array.isArray(versionNote.removed) ? versionNote.removed.length : 0)) continue // m20-removed-live
+      }
       items.push({
         version,
         author: typeof row.author === "string" ? row.author : "",

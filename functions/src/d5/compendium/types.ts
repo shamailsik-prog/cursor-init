@@ -43,7 +43,7 @@ export type CompendiumNote = {
   qualifications: string | null
   leadingAuthority: string | null
   statutes: Array<{ reference: string; asAtEdition: string | null; corpusId: string | null; line: string | null }>
-  removed: Array<{ citation: string; reason: string | null }>
+  removed: Array<{ citation: string; reason: string | null; classification: Classification | null; corpusId: string | null }>
   limitations: string[]
 }
 
