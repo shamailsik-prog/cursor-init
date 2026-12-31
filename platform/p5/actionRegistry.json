@@ -3136,6 +3136,50 @@
       "note": null
     },
     {
+      "file": "functions/src/d4/styleLearner/access.ts",
+      "line": 19,
+      "via": "checkPermission",
+      "binding": "literal",
+      "action": "doctype.read",
+      "actions": [
+        "doctype.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/styleLearner/access.ts",
+      "line": 27,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "template.manage",
+      "actions": [
+        "template.manage"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/styleLearner/ops.ts",
+      "line": 102,
+      "via": "loadDraftForCaller",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d4/styleLearner/ops.ts",
+      "line": 235,
+      "via": "loadDraftForCaller",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
+      ],
+      "note": null
+    },
+    {
       "file": "functions/src/d4/templatesEngine/ops.ts",
       "line": 205,
       "via": "requirePermission",

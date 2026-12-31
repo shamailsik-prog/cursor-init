@@ -89,6 +89,7 @@ import {
 } from "../d4/corporateAgreements/ops"
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { generateDraftOp, listSourceMaterialOp } from "../d4/ghostWriter/ops"
+import { getStyleProfileOp, ingestStyleCorpusOp, recordDraftFeedbackOp } from "../d4/styleLearner/ops"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { browseLibraryOp, bookmarkAuthorityOp, getRelatedJudgmentsOp } from "../d5/library/ops"
 import {
@@ -176,6 +177,8 @@ const D4_TEMPLATES = "/api/d4/templates"
 const D4_CONTRACT_REVIEWS = "/api/d4/contract-reviews"
 /** Module 12 Ghost Writer. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_GHOSTWRITER = "/api/d4/ghostwriter"
+/** Module 15 Style Learner. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_STYLE = "/api/d4/style"
 /** L12.1 / L13.3 corporate agreements + brief-to-agreement. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_AGREEMENTS = "/api/d4/agreements"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
@@ -348,6 +351,17 @@ export const ROUTES: readonly Route[] = [
   get(`${D4_CONTRACT_REVIEWS}/listContractReviews`, listContractReviewsOp),
   post(`${D4_GHOSTWRITER}/generateDraft`, generateDraftOp, { redactReplay: true }),
   get(`${D4_GHOSTWRITER}/listSourceMaterial`, listSourceMaterialOp),
+  post(`${D4_STYLE}/ingestStyleCorpus`, ingestStyleCorpusOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  get(`${D4_STYLE}/getStyleProfile`, getStyleProfileOp),
+  post(`${D4_STYLE}/recordDraftFeedback`, recordDraftFeedbackOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   get(`${D4_AGREEMENTS}/listAgreementTypes`, listAgreementTypesOp),
   post(`${D4_AGREEMENTS}/captureBrief`, captureBriefOp),
   get(`${D4_AGREEMENTS}/getBrief`, getBriefOp),
