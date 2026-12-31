@@ -43,6 +43,7 @@ import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import * as notifyOps from "../src/p4/notify/ops"
+import * as trialOps from "../src/d7/trialAnalyzer/ops"
 import { EMULATORS, mintIdToken, mintMfaIdToken, mockRes, uniq } from "./emu"
 
 /**
@@ -100,6 +101,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d5/compendium/ops.ts", compendiumOps],
   ["d6/courtPresence/ops.ts", courtPresenceOps],
   ["p4/notify/ops.ts", notifyOps],
+  ["d7/trialAnalyzer/ops.ts", trialOps],
 ]
 
 const routeName = (r: Route) => r.path.split("/").pop()!

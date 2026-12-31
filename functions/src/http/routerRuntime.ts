@@ -6,6 +6,7 @@ import { handleConsoleCors } from "./cors"
 import { header, type Headers } from "./headers"
 import { CommittedEffectError, EFFECT_COMMITTED_HEADER, HttpError } from "./errors"
 import { withIdempotency, type HttpResult, type IdempotencyMode, type IdempotentOperation } from "./idempotency"
+import { assertTrialReplayLive } from "../d7/trialAnalyzer/ops"
 import { logFailure } from "../log"
 import { RateLimitedError, clientIp, rateLimit, rateLimitAnonymous, type RateKind } from "./rateLimit"
 
@@ -25,6 +26,10 @@ export type Route = {
   revalidateReplay?: boolean
   /** When set, a replay refused for clearance is answered 404 not_found (membership refusals stay 404). */
   replayAccessDeniedAsNotFound?: boolean
+  /** D7 Trial Case Analyzer: re-run live brief checks before a stored replay is served. */
+  replayTrialLive?: boolean
+  /** D7 Trial Case Analyzer: a deleted matter on replay is 404, not 403. */
+  replayMatterDeletedAsNotFound?: boolean
   /**
    * What a same-key request gets once the operation's effect committed without a stored answer (audit F09, spec §2.2):
    * `once` (the default) 409 idempotency_effect_committed; `resume` a takeover that resumes the operation from its
@@ -290,6 +295,11 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
               revalidateReplay: route.revalidateReplay,
               clearanceLevel,
               replayAccessDeniedAsNotFound: route.replayAccessDeniedAsNotFound,
+              replayMatterDeletedAsNotFound: route.replayMatterDeletedAsNotFound,
+              replayLiveCheck:
+                route.replayTrialLive === true && auth.kind === "firm"
+                  ? () => assertTrialReplayLive(auth.session.caller, body)
+                  : undefined,
             },
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))
