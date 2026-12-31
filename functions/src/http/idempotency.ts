@@ -8,6 +8,9 @@ import { adminDb } from "../admin"
 import { FUNCTION_TIMEOUT_SECONDS } from "../functionTimeout"
 import { logFailure } from "../log"
 import { isKnownClassification, rankOf } from "../p5/classification"
+import type { Caller } from "../p5/auth"
+import { checkPermission, membershipIsActive } from "../p5/permission"
+import { isRegisteredAction } from "@/platform/p5/permissionDecision"
 import { EFFECT_COMMITTED_HEADER, effectCommittedOperationId, HttpError } from "./errors"
 
 /**
@@ -164,6 +167,13 @@ export type IdempotencyScope = {
   revalidateReplay?: boolean
   /** The caller's current clearance (used only when `revalidateReplay` is set). */
   clearanceLevel?: Classification
+  /**
+   * The authenticated caller on this request. Replay re-runs the route's permission
+   * check against the current role, clearance and membership.
+   */
+  replayCaller?: Caller
+  /** The route operation's P5 action (`op.action`), used only when `revalidateReplay` is set. */
+  replayAction?: string
   /** When true, replay refusals for clearance return 404 not_found instead of 403 clearance. */
   replayAccessDeniedAsNotFound?: boolean
   /**
@@ -443,6 +453,8 @@ async function replayAccess(
         adminDb().collection("matters").doc(matterId)
       )
       if (!member.exists) return "not_found"
+      // Same product rule as checkPermission: missing `active` is active; any other stored value is not a member.
+      if (!membershipIsActive(member.data())) return "not_found"
       const matter = matterSnap.data()
       if (!matter || matter.firmId !== scope.firmId) return "not_found"
       if (!isKnownClassification(matter.classification) || exceeds(matter.classification)) return "clearance"
@@ -455,6 +467,31 @@ async function replayAccess(
   const stored = replayStoredClassification(body)
   if (stored !== null && exceeds(stored)) return "clearance"
   if (scope.replayAccessHook) return scope.replayAccessHook(tx, scope, response)
+  return "replay"
+}
+
+/**
+ * After the shared membership and matter-label pass, the caller's current role must still
+ * grant the route's action. A deny is `not_found` so the stored body (matterId, classification)
+ * is never returned. Unregistered operation names skip the table (those routes authorise
+ * inside the handler); a missing caller on a revalidated replay fails closed.
+ */
+async function replayRoleStillGrants(
+  scope: IdempotencyScope,
+  response: HttpResult
+): Promise<"replay" | "not_found" | "unavailable"> {
+  const caller = scope.replayCaller
+  const action = scope.replayAction
+  if (!caller || typeof action !== "string" || action === "") return "not_found"
+  if (!isRegisteredAction(action)) return "replay"
+  const matterIds = replayMatterIds(response.body)
+  const targets = matterIds.length > 0 ? matterIds : [undefined]
+  for (const matterId of targets) {
+    const decision = await checkPermission(caller, action, matterId)
+    if (decision.allow) continue
+    if (decision.reason === "audit_unavailable" || decision.reason === "store-unavailable") return "unavailable"
+    return "not_found"
+  }
   return "replay"
 }
 
@@ -637,6 +674,15 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
       : new HttpError(403, "clearance")
   }
   if (claim.kind === "replay") {
+    if (
+      scope.revalidateReplay === true &&
+      claim.response.status >= 200 &&
+      claim.response.status < 300
+    ) {
+      const roleAccess = await replayRoleStillGrants(scope, claim.response)
+      if (roleAccess === "unavailable") throw new HttpError(503, "audit_unavailable")
+      if (roleAccess !== "replay") throw new HttpError(404, "not_found")
+    }
     if (scope.replayLiveCheck) {
       try {
         await scope.replayLiveCheck()

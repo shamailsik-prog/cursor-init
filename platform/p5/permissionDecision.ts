@@ -393,7 +393,7 @@ export function isGenericAction(action: string): action is GenericAction {
 }
 
 /** Every action string that has a row. Anything else is `unknown-action`. */
-function isRegisteredAction(action: string): boolean {
+export function isRegisteredAction(action: string): boolean {
   return (
     isFirmAdminAction(action) ||
     isRetentionAction(action) ||

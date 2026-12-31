@@ -24,6 +24,17 @@ import { isKnownClassification } from "./classification"
 
 export type { PermissionDecision }
 
+/**
+ * Product membership rule, aligned with the later module gates (D7, L11.3, M32):
+ * canonical writers never store `active`, so a missing field means the member is active.
+ * Deny only when `active` is present and is not boolean true (`false`, `"yes"`, `1`, `null`, `"true"`, …).
+ */
+export function membershipIsActive(row: { active?: unknown } | undefined | null): boolean {
+  if (row == null) return false
+  if (!Object.prototype.hasOwnProperty.call(row, "active")) return true
+  return row.active === true
+}
+
 type Evaluation = PermissionDecision & { classification: Classification }
 
 /**
@@ -131,7 +142,9 @@ async function evaluate(
         ? { firmId: caller.firmId, classification: tombSnap.data()?.classification, deleted }
         : null
     if (matter && matter.firmId === caller.firmId && !deleted) {
-      isMember = (await db.collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).exists
+      const memberSnap = await db.collection("matter_members").doc(`${matterId}_${caller.uid}`).get()
+      // Inactive membership is treated as not-member, the same deny a missing row already uses.
+      isMember = memberSnap.exists && membershipIsActive(memberSnap.data())
     }
   }
   const decision = decide(caller, action, matter, isMember, extra)

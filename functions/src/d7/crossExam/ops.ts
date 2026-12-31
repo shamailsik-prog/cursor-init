@@ -114,11 +114,9 @@ function parseWitnesses(value: unknown): WitnessInput[] {
 }
 
 /**
- * Path-local membership gate. Shared checkPermission only tests that the
- * matter_members row exists. Canonical writers never set `active`; a missing
- * field means the member is active (same as knowledge ops and rules
- * get('active', true) != false). Deny only when `active` is present and not
- * boolean true. Do not fold this into p5/permission.ts from this slice.
+ * Path-local membership gate, kept in addition to the shared checkPermission
+ * active rule. Canonical writers never set `active`; a missing field means the
+ * member is active. Deny only when `active` is present and not boolean true.
  */
 async function requireActiveMembership(caller: Caller, matterId: string): Promise<void> {
   const row = (await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).data()

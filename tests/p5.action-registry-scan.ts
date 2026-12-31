@@ -55,11 +55,11 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["committee_brain"],
     note: "resolveCommitteeScope, which uses canAccessMatter's default \"committee_brain\".",
   },
-  "functions/src/p5/permission.ts:96": {
+  "functions/src/p5/permission.ts:107": {
     actions: [],
     note: "Functions requirePermission forwards `action` to checkPermission. Callers are the requirePermission rows.",
   },
-  "functions/src/p5/permission.ts:137": {
+  "functions/src/p5/permission.ts:150": {
     actions: [],
     note: "Functions entry. evaluate() calls the shared decide(). No second table and no fall-through of its own.",
   },
@@ -129,6 +129,18 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
   "services/d2-1/dispatch.ts:73": {
     actions: ["client.read", "draft", "list_matters", "research"],
     note: "permitWhatsApp forwards `action` to checkPermission. The values are WHATSAPP_WEB_ACTION: matters, hearings, intake and help use list_matters; clients and presence use client.read; drafts uses draft (the per-draft call passes the literal \"draft\"); research uses research.",
+  },
+  "functions/src/http/idempotency.ts:490": {
+    actions: [
+      "matter.read",
+      "notify.mark_read",
+      "notify.prefs",
+      "draft.create",
+      "draft.read",
+      "doctype.read",
+      "research",
+    ],
+    note: "Shared replay re-runs checkPermission with the route's op.action. Sources: routes with revalidateReplay (matter index, notify, contract review, style learner, draft critique, research, arguments, knowledge, cross-exam, trial, compendium, internal discovery).",
   },
 }
 
