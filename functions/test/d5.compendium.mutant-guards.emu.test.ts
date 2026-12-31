@@ -15,8 +15,10 @@ import type { CitationDetail, CitationHit, CitationPage, LandmarkPage } from "@/
 
 const PUBLIC_ID = "11111111-1111-4111-8111-111111111111"
 const SECRET_ID = "22222222-2222-4222-8222-222222222222"
+const REMOVED_ID = "44444444-4444-4444-8444-444444444444"
 const CITATION = "2099 SCMR 4401"
 const SECRET_CITATION = "2099 SCMR 4402"
+const REMOVED_CITATION = "2099 SCMR 4404"
 
 function hit(id: string, citation: string, classification: CitationHit["classification"]): CitationHit {
   return {
@@ -81,7 +83,11 @@ const generate = viaApi<{
   classification: string
   authorities: Array<{ citation: string }>
 }>("generateCompendium")
-const getCmp = viaApi<{ classification: string; authorities: Array<{ citation: string }> }>("getCompendium")
+const getCmp = viaApi<{
+  classification: string
+  authorities: Array<{ citation: string }>
+  note: { removed: Array<{ citation: string }> }
+}>("getCompendium")
 const listVersions = viaApi<{ items: Array<{ version: number }> }>("listCompendiumVersions")
 const exportCmp = viaApi<{ filed: boolean; transmitted: boolean; bytesBase64: string }>("exportCompendium")
 
@@ -452,6 +458,90 @@ describe.skipIf(!EMULATORS)("Module 20 mutant guards (emulator)", () => {
       status: 404,
       code: "not_found",
     })
+    await expect(
+      call(listVersions, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("mutant list-row-missing-max guard: listCompendiumVersions omits a version whose authorities exist and max is missing", async () => {
+    const s = await seedCleared()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const id = first.compendiumId
+    await adminDb()
+      .collection("compendium_versions")
+      .doc(compendiumVersionId(id, 2))
+      .set({
+        firmId: s.firmId,
+        compendiumId: id,
+        matterId: s.matterId,
+        noteId: s.noteId,
+        version: 2,
+        author: s.partner.uid,
+        classification: "confidential",
+        authorities: [{ citation: CITATION, classification: "confidential" }],
+        createdAt: Timestamp.now(),
+        changedFields: ["authorities"],
+      })
+    await adminDb().collection("compendiums").doc(id).update({ currentVersion: 2 })
+    const listed = await call(listVersions, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(listed.items.map((row) => row.version)).toEqual([1])
+  })
+
+  it("mutant list-row-class guard: listCompendiumVersions omits a version whose classification exceeds caller clearance", async () => {
+    const s = await seedCleared()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const id = first.compendiumId
+    await adminDb()
+      .collection("compendium_versions")
+      .doc(compendiumVersionId(id, 2))
+      .set({
+        firmId: s.firmId,
+        compendiumId: id,
+        matterId: s.matterId,
+        noteId: s.noteId,
+        version: 2,
+        author: s.partner.uid,
+        classification: "privileged",
+        createdAt: Timestamp.now(),
+        changedFields: ["authorities"],
+      })
+    await adminDb().collection("compendiums").doc(id).update({ currentVersion: 2 })
+    const listed = await call(listVersions, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(listed.items.map((row) => row.version)).toEqual([1])
+  })
+
+  it("mutant removed-live guard: getCompendium omits a removed citation whose live label exceeds caller clearance", async () => {
+    const s = await seedCleared()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const stored = await adminDb().collection("compendiums").doc(first.compendiumId).get()
+    const note = stored.data()?.note as Record<string, unknown>
+    await adminDb()
+      .collection("compendiums")
+      .doc(first.compendiumId)
+      .update({
+        note: {
+          ...note,
+          removed: [{ citation: REMOVED_CITATION, classification: "confidential", corpusId: REMOVED_ID, reason: null }],
+        },
+      })
+    const raised: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        return { source: "public_corpus", items: rows, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === REMOVED_ID || input.citation === REMOVED_CITATION) {
+          return detail(hit(REMOVED_ID, REMOVED_CITATION, "privileged"))
+        }
+        return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(raised)
+    const got = await call(getCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(JSON.stringify(got.note.removed)).not.toContain(REMOVED_CITATION)
   })
 
   it("mutant pin-clearance guard: generateCompendium does not return a pin above caller clearance", async () => {

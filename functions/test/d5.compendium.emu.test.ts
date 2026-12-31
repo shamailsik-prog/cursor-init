@@ -7,11 +7,14 @@ import { viaApi } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
 import type { CitationCorpus, CitationLookup } from "../src/d5/citationCorpus"
 import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
+import { compendiumVersionId } from "../src/d5/compendium/ids"
 import type { CitationDetail, CitationHit, CitationPage, LandmarkPage } from "@/platform/library/citationView"
 const PUBLIC_ID = "11111111-1111-4111-8111-111111111111"
 const SECRET_ID = "22222222-2222-4222-8222-222222222222"
+const REMOVED_ID = "44444444-4444-4444-8444-444444444444"
 const CITATION = "2099 SCMR 4401"
 const SECRET_CITATION = "2099 SCMR 4402"
+const REMOVED_CITATION = "2099 SCMR 4404"
 
 function hit(id: string, citation: string, classification: CitationHit["classification"], overruled = false): CitationHit {
   return {
@@ -74,17 +77,36 @@ const citationCorpus: CitationCorpus = {
   },
 }
 
+type AuthorityRow = {
+  citation: string
+  treatmentFlag: string | null
+  extract: string | null
+  locator: string
+  corpusId: string | null
+}
+type NoteRow = {
+  proposition: string
+  leadingAuthority: string | null
+  settledPosition: string | null
+  area: string | null
+  forum: string | null
+  removed: Array<{ citation: string }>
+  statutes: Array<{ line: string | null }>
+  limitations: string[]
+}
 const generate = viaApi<{
   compendiumId: string
   matterId: string
-  authorities: Array<{ citation: string; treatmentFlag: string | null; extract: string | null }>
+  authorities: AuthorityRow[]
+  note: NoteRow
   classification: string
   filed: boolean
   transmitted: boolean
   version: number
 }>("generateCompendium")
 const getCmp = viaApi<{
-  authorities: Array<{ citation: string }>
+  authorities: AuthorityRow[]
+  note: NoteRow
   classification: string
   filed: boolean
   transmitted: boolean
@@ -294,6 +316,96 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     const got = await call(getCmp, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
     expect(JSON.stringify(got)).toContain("[REQUIRES VERIFICATION]")
     expect(got.note.proposition).toContain("[REQUIRES VERIFICATION]")
+  })
+
+  it("marks settledPosition, statutes.line, limitations, area and forum on generate", async () => {
+    const s = await seed()
+    await adminDb()
+      .collection("research_notes")
+      .doc(s.noteId)
+      .update({
+        settledPosition: "The High Court applied 2099 YLR 3333.",
+        area: "Bail. PLD 2099 Lah 2222.",
+        forum: "Lahore. 2099 SCMR 1212.",
+        limitations: ["Do not treat 2099 PLD 7777 as settled."],
+        statutes: [{ reference: "s. 497 CrPC", line: "As read with 2099 CLC 88." }],
+      })
+    const body = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(body.note.settledPosition).toContain("[REQUIRES VERIFICATION]")
+    expect(body.note.area).toContain("[REQUIRES VERIFICATION]")
+    expect(body.note.forum).toContain("[REQUIRES VERIFICATION]")
+    expect(body.note.limitations.join(" ")).toContain("[REQUIRES VERIFICATION]")
+    expect(body.note.statutes[0]?.line).toContain("[REQUIRES VERIFICATION]")
+    const pdf = await call(exportCmp, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "pdf" })
+    const pdfText = Buffer.from(pdf.bytesBase64, "base64").toString("utf8")
+    expect(pdfText).toContain("[REQUIRES VERIFICATION]")
+    expect(pdfText).toContain("2099 YLR 3333")
+  })
+
+  it("filters a removed citation whose live corpus label exceeds caller clearance on get and export", async () => {
+    const s = await seed()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const stored = await adminDb().collection("compendiums").doc(first.compendiumId).get()
+    const note = stored.data()?.note as Record<string, unknown>
+    const stamped = {
+      ...note,
+      removed: [{ citation: REMOVED_CITATION, classification: "confidential", corpusId: REMOVED_ID, reason: null }],
+    }
+    await adminDb().collection("compendiums").doc(first.compendiumId).update({ note: stamped })
+    await adminDb()
+      .collection("compendium_versions")
+      .doc(compendiumVersionId(first.compendiumId, first.version))
+      .update({ note: stamped })
+    const raised: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        return { source: "public_corpus", items: rows, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === REMOVED_ID || input.citation === REMOVED_CITATION) {
+          return detail(hit(REMOVED_ID, REMOVED_CITATION, "privileged"))
+        }
+        return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(raised)
+    const got = await call(getCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(JSON.stringify(got.note.removed)).not.toContain(REMOVED_CITATION)
+    const pdf = await call(exportCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "pdf" })
+    expect(Buffer.from(pdf.bytesBase64, "base64").toString("utf8")).not.toContain(REMOVED_CITATION)
+    const docx = await call(exportCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "docx" })
+    expect(Buffer.from(docx.bytesBase64, "base64").toString("utf8")).not.toContain(REMOVED_CITATION)
+    const listed = await call(listVersions, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(listed.items.map((row) => row.version)).toEqual([])
+    const partnerGot = await call(getCmp, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(JSON.stringify(partnerGot.note.removed)).toContain(REMOVED_CITATION)
+    const partnerList = await call(listVersions, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(partnerList.items.map((row) => row.version)).toEqual([1])
+  })
+
+  it("omits a version whose authorities exist and maxCitationClassification is missing", async () => {
+    const s = await seed()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    await adminDb()
+      .collection("compendium_versions")
+      .doc(compendiumVersionId(first.compendiumId, 2))
+      .set({
+        firmId: s.firmId,
+        compendiumId: first.compendiumId,
+        matterId: s.matterId,
+        version: 2,
+        author: s.partner.uid,
+        classification: "confidential",
+        authorities: [{ citation: CITATION, classification: "confidential" }],
+        createdAt: Timestamp.now(),
+        changedFields: ["authorities"],
+      })
+    await adminDb().collection("compendiums").doc(first.compendiumId).update({ currentVersion: 2 })
+    const listed = await call(listVersions, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(listed.items.map((row) => row.version)).toEqual([1])
   })
 
   it("get and export return the artefact; PDF and DOCX are real bytes", async () => {

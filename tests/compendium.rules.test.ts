@@ -207,18 +207,8 @@ describe("compendium rules", () => {
           matterId: "matter-1",
           noteId: "note-up",
           classification: "privileged",
-          maxCitationClassification: "privileged",
-          authorities: [
-            {
-              order: 1,
-              citation: "2099 SCMR 4400",
-              locator: "2099 SCMR 4400",
-              corpusId: "11111111-1111-4111-8111-000000000001",
-              classification: "privileged",
-              treatment: "OK",
-              extract: "Synthetic extract.",
-            },
-          ],
+          maxCitationClassification: "confidential",
+          authorities: [],
         }
       )
     })

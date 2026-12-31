@@ -159,8 +159,18 @@ fail_guard "mutant-rules-stored-max" run_rules_guard "stored maxCitationClassifi
 
 RESTORE_FILES=$OPS
 restore "$OPS"
+sed -i 's/if (!isKnownClassification(row.classification) || !withinClearance(row.classification, caller.clearanceLevel)) continue \/\/ m20-clearance-list-row//' "$OPS"
+fail_guard "mutant-list-row-class" run_emu_guard "mutant list-row-class guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
 sed -i 's/if (isKnownClassification(row.maxCitationClassification) && !withinClearance(row.maxCitationClassification, caller.clearanceLevel)) continue \/\/ m20-clearance-list-row-max//' "$OPS"
 fail_guard "mutant-list-row-max" run_emu_guard "mutant list-row-max guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (Array.isArray(row.authorities) && row.authorities.length > 0 && !isKnownClassification(row.maxCitationClassification)) continue \/\/ m20-list-row-max//' "$OPS"
+fail_guard "mutant-list-row-missing-max" run_emu_guard "mutant list-row-missing-max guard"
 
 RESTORE_FILES=$OPS
 restore "$OPS"
@@ -174,8 +184,13 @@ fail_guard "mutant-pin-clearance" run_emu_guard "mutant pin-clearance guard"
 
 RESTORE_FILES=$RULES
 restore "$RULES"
-sed -i 's/ && parentCompendiumReadable(get(\/databases\/$(database)\/documents\/compendiums\/$(resource.data.compendiumId)).data)//' "$RULES"
+sed -i 's/ && cleared(parent.classification)//' "$RULES"
 fail_guard "mutant-parent-cleared" run_rules_guard "denies a version whose parent was upgraded"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (label && !withinClearance(label, caller.clearanceLevel)) continue \/\/ m20-removed-live//' "$OPS"
+fail_guard "mutant-removed-live" run_emu_guard "mutant removed-live guard"
 
 RESTORE_FILES=$RULES
 restore "$RULES"
