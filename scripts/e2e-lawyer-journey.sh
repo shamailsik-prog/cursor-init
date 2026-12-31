@@ -105,4 +105,4 @@ if [[ "$ready" -ne 1 ]]; then
   exit 1
 fi
 
-npx playwright test tests/e2e/lawyer-journey.spec.ts tests/e2e/citation-viewer.spec.ts tests/e2e/statutes-viewer.spec.ts tests/e2e/vault-viewer.spec.ts tests/e2e/ghost-writer.spec.ts tests/e2e/compendium.spec.ts tests/e2e/d5-internal-discovery.spec.ts tests/e2e/knowledge.spec.ts tests/e2e/matter-index.spec.ts tests/e2e/notifications.spec.ts tests/e2e/l111-draft-critique.spec.ts tests/e2e/d7-trial.spec.ts tests/e2e/l113-cross-exam.spec.ts --workers=1
+npx playwright test tests/e2e/lawyer-journey.spec.ts tests/e2e/citation-viewer.spec.ts tests/e2e/statutes-viewer.spec.ts tests/e2e/vault-viewer.spec.ts tests/e2e/ghost-writer.spec.ts tests/e2e/compendium.spec.ts tests/e2e/d5-internal-discovery.spec.ts tests/e2e/knowledge.spec.ts tests/e2e/matter-index.spec.ts tests/e2e/notifications.spec.ts tests/e2e/l111-draft-critique.spec.ts tests/e2e/d7-trial.spec.ts tests/e2e/l113-cross-exam.spec.ts tests/e2e/l112-argument-strategy.spec.ts --workers=1
