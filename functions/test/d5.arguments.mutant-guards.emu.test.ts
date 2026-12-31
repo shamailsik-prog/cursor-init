@@ -2,6 +2,7 @@
  * ME Module 19 — guards that must fail when a matching mutant is applied (see scripts/me-r19-mutant-probe.sh).
  */
 import { randomUUID } from "node:crypto"
+import { FieldValue } from "firebase-admin/firestore"
 import { afterEach, describe, expect, it } from "vitest"
 import { adminAuth, adminDb } from "../src/admin"
 import type { CitationCorpus, CitationLookup } from "../src/d5/citationCorpus"
@@ -42,7 +43,7 @@ function detail(row: CitationHit): CitationDetail {
     citing: [],
     statutes: [],
     aliases: [],
-    treatment: "VERIFIED",
+    treatment: "OK",
     overruledBy: null,
     source: "public_corpus",
     textAvailable: true,
@@ -144,7 +145,7 @@ async function seedPrivilegedNote(firmId: string, partnerUid: string, associateU
         citation: "2099 SCMR 4402",
         locator: "p.99",
         score: 0.9,
-        treatment: "VERIFIED",
+        treatment: "OK",
         treatmentAlert: false,
         classification: "privileged",
       },
@@ -218,6 +219,156 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     const exported = await call(associate.token, firmId, "POST", "/api/d5/arguments/exportArgumentSet", { setId })
     expect(exported.status).toBe(404)
     expect(exported.body).toEqual({ error: { code: "not_found" } })
+  })
+
+  it("mutant R19-N3 guard: updateArgumentPoint replay is redacted without set payload", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-n3")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    const pointId = (got.body as { set: { points: Array<{ pointId: string }> } }).set.points[0]!.pointId
+    const key = randomUUID()
+    const payload = { setId, pointId, action: "accept" as const }
+    const first = await call(partner.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", payload, key)
+    expect(first.status).toBe(200)
+    const replay = await call(partner.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", payload, key)
+    expect(replay.status).toBe(200)
+    expect((replay.body as { redacted?: boolean; reused?: boolean }).redacted).toBe(true)
+    expect((replay.body as { set?: { points?: unknown } }).set).toBeUndefined()
+    expect((replay.body as { matterIds?: unknown }).matterIds).toBeDefined()
+  })
+
+  it("mutant R19-F3 guard: unlabeled privileged set is not readable at confidential clearance", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-f3")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, associate.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    await adminDb().collection("argument_sets").doc(setId).update({
+      maxCitationClassification: FieldValue.delete(),
+      classification: "confidential",
+    })
+    const denied = await call(associate.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    expect(denied.status).toBe(404)
+  })
+
+  it("mutant R19-F4 guard: stale stored confidential cannot surface privileged generated points", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-f4")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-F4" })
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${partner.uid}`)
+      .set({ firmId, matterId, userId: partner.uid, role: "partner" })
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Stale label",
+      matterIds: [matterId],
+      classification: "confidential",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: SECRET_ID,
+          citation: "2099 SCMR 4402",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "confidential",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const noteId = noteRef.id
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    expect((gen.body as { classification: string }).classification).toBe("privileged")
+  })
+
+  it("mutant R19-F5 guard: classification cannot downgrade on regenerate", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-f5")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    await adminDb().collection("research_notes").doc(noteId).update({
+      citationsInForce: [],
+      removed: [],
+      maxCitationClassification: "public",
+      classification: "public",
+    })
+    const regen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId, setId })
+    expect(regen.status).toBe(200)
+    const snap = await adminDb().collection("argument_sets").doc(setId).get()
+    expect(snap.data()?.classification).toBe("privileged")
+  })
+
+  it("mutant R19-F6 guard: export enforces live authority clearance", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-f6")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, associate.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    const exported = await call(associate.token, firmId, "POST", "/api/d5/arguments/exportArgumentSet", { setId })
+    expect(exported.status).toBe(404)
+  })
+
+  it("mutant R19-F7 guard: listArgumentSetVersions enforces per-version clearance", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-f7")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, associate.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    const versions = await call(partner.token, firmId, "GET", "/api/d5/arguments/listArgumentSetVersions", { setId })
+    expect(versions.status).toBe(200)
+    expect((versions.body as { items: unknown[] }).items.length).toBeGreaterThan(0)
+    const denied = await call(associate.token, firmId, "GET", "/api/d5/arguments/listArgumentSetVersions", { setId })
+    expect(denied.status).toBe(404)
+  })
+
+  it("mutant R19-F8 guard: update edit rejects fabricated PLD citation", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-f8")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedPrivilegedNote(firmId, partner.uid, partner.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    const pointId = (got.body as { set: { points: Array<{ pointId: string }> } }).set.points[0]!.pointId
+    const edit = await call(partner.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", {
+      setId,
+      pointId,
+      action: "edit",
+      body: "Per 2099 PLD SC 9999 (totally fabricated authority not on the note)",
+    })
+    expect(edit.status).toBe(400)
   })
 
   it("mutant R19-F2 guard: cross-firm get hides as 404 not_found", async () => {

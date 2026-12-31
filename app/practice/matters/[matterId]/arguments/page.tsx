@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useState } from "react"
 import { useParams, useSearchParams } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { MatterNav } from "@/app/practice/matter-nav"
@@ -35,17 +35,19 @@ export default function MatterArgumentsPage() {
   const matterId = typeof params.matterId === "string" ? params.matterId : ""
   const noteIdFromQuery = search.get("noteId") ?? ""
   const { auth, ready, signedIn } = useLawyerAuth()
-  const [noteId, setNoteId] = useState(noteIdFromQuery)
+  const [noteId, setNoteId] = useState("")
   const [setId, setSetId] = useState("")
   const [set, setSet] = useState<ArgumentSet | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [exportText, setExportText] = useState<string | null>(null)
 
+  const activeNoteId = noteIdFromQuery || noteId
+
   const loadSet = useCallback(
     async (id: string) => {
-      if (!auth || !noteId) return
-      const out = await getFunction(auth, "/api/d5/arguments/getArgumentSet", { setId: id, noteId, matterId })
+      if (!auth || !activeNoteId) return
+      const out = await getFunction(auth, "/api/d5/arguments/getArgumentSet", { setId: id, noteId: activeNoteId, matterId })
       if (!out.ok) {
         setError(`getArgumentSet failed (${out.status})`)
         return
@@ -58,20 +60,16 @@ export default function MatterArgumentsPage() {
       }
       setSet(loaded)
     },
-    [auth, matterId, noteId]
+    [auth, matterId, activeNoteId]
   )
 
-  useEffect(() => {
-    if (noteIdFromQuery) setNoteId(noteIdFromQuery)
-  }, [noteIdFromQuery])
-
   async function run(op: "generateArguments" | "generateCounter" | "generateRebuttal") {
-    if (!auth || !noteId) return
+    if (!auth || !activeNoteId) return
     setBusy(true)
     setError(null)
     try {
       const path = `/api/d5/arguments/${op}` as const
-      const payload: Record<string, string> = { noteId, matterId }
+      const payload: Record<string, string> = { noteId: activeNoteId, matterId }
       if (setId) payload.setId = setId
       const out = await postFunction(auth, path, payload)
       if (!out.ok) {
@@ -138,14 +136,14 @@ export default function MatterArgumentsPage() {
         <input
           className="rounded border px-2 py-1 font-mono text-sm"
           data-testid="arguments-note-id"
-          value={noteId}
+          value={noteIdFromQuery || noteId}
           onChange={(e) => setNoteId(e.target.value.trim())}
         />
       </label>
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
-          disabled={!ready || !signedIn || busy || !noteId}
+          disabled={!ready || !signedIn || busy || !activeNoteId}
           data-testid="arguments-generate-main"
           onClick={() => void run("generateArguments")}
         >
@@ -154,7 +152,7 @@ export default function MatterArgumentsPage() {
         <Button
           type="button"
           variant="outline"
-          disabled={!ready || !signedIn || busy || !noteId}
+          disabled={!ready || !signedIn || busy || !activeNoteId}
           data-testid="arguments-generate-counter"
           onClick={() => void run("generateCounter")}
         >
@@ -163,7 +161,7 @@ export default function MatterArgumentsPage() {
         <Button
           type="button"
           variant="outline"
-          disabled={!ready || !signedIn || busy || !noteId || !setId}
+          disabled={!ready || !signedIn || busy || !activeNoteId || !setId}
           data-testid="arguments-generate-rebuttal"
           onClick={() => void run("generateRebuttal")}
         >

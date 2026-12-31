@@ -7,7 +7,7 @@ import { createRouter, ROUTES } from "../src/http/router"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
 import type { CitationDetail, CitationHit, CitationPage, LandmarkPage } from "@/platform/library/citationView"
 
-import { validateGroundedArgumentPoints } from "@/services/d5-1/argumentDraft"
+import { validateGroundedArgumentPoints, type ArgumentPoint } from "@/services/d5-1/argumentDraft"
 
 const PUBLIC_ID = "11111111-1111-4111-8111-111111111111"
 const SECRET_ID = "22222222-2222-4222-8222-222222222222"
@@ -41,7 +41,7 @@ function detail(row: CitationHit): CitationDetail {
     citing: [],
     statutes: [],
     aliases: [],
-    treatment: "VERIFIED",
+    treatment: "OK",
     overruledBy: null,
     source: "public_corpus",
     textAvailable: true,
@@ -143,7 +143,7 @@ async function seedNote(firmId: string, partnerUid: string, matterId: string) {
         citation: "2099 SCMR 4401",
         locator: "p.12",
         score: 0.9,
-        treatment: "VERIFIED",
+        treatment: "OK",
         treatmentAlert: false,
         classification: "public",
       },
@@ -185,7 +185,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     expect(points[0]!.authorities[0]!.corpusId).toBe(PUBLIC_ID)
     expect(points[0]!.body).toContain("2099 SCMR 4401")
     validateGroundedArgumentPoints(
-      points,
+      points as ArgumentPoint[],
       new Set([PUBLIC_ID]),
       new Set(["2099 SCMR 4401"])
     )
@@ -260,7 +260,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
           citation: "2099 SCMR 4401",
           locator: "p.12",
           score: 0.9,
-          treatment: "VERIFIED",
+          treatment: "OK",
           treatmentAlert: false,
           classification: "public",
         },
@@ -311,18 +311,63 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     expect(stolen.body).toEqual({ error: { code: "not_found" } })
   })
 
-  const idempotentRoutes = [
-    { path: "/api/d5/arguments/generateArguments", body: (noteId: string, matterId: string) => ({ noteId, matterId }) },
-    { path: "/api/d5/arguments/generateCounter", body: (noteId: string, matterId: string) => ({ noteId, matterId }) },
+  type ReplayRoute = {
+    path: string
+    kind: "plain" | "bootstrap-set" | "bootstrap-set-point"
+    build: (ctx: { noteId: string; matterId: string; setId: string; pointId: string }) => Record<string, unknown>
+  }
+
+  const idempotentRoutes: ReplayRoute[] = [
+    {
+      path: "/api/d5/arguments/generateArguments",
+      kind: "plain",
+      build: ({ noteId, matterId }) => ({ noteId, matterId }),
+    },
+    {
+      path: "/api/d5/arguments/generateCounter",
+      kind: "plain",
+      build: ({ noteId, matterId }) => ({ noteId, matterId }),
+    },
     {
       path: "/api/d5/arguments/generateRebuttal",
-      body: (noteId: string, matterId: string, setId: string) => ({ noteId, matterId, setId }),
+      kind: "bootstrap-set",
+      build: ({ noteId, matterId, setId }) => ({ noteId, matterId, setId }),
     },
     {
       path: "/api/d5/arguments/exportArgumentSet",
-      body: (_noteId: string, _matterId: string, setId: string) => ({ setId }),
+      kind: "bootstrap-set",
+      build: ({ setId }) => ({ setId }),
     },
-  ] as const
+    {
+      path: "/api/d5/arguments/updateArgumentPoint",
+      kind: "bootstrap-set-point",
+      build: ({ setId, pointId }) => ({ setId, pointId, action: "accept" }),
+    },
+  ]
+
+  async function replayBootstrap(
+    token: string,
+    firmId: string,
+    route: ReplayRoute,
+    noteId: string,
+    matterId: string
+  ): Promise<{ setId: string; pointId: string }> {
+    let setId = ""
+    let pointId = ""
+    if (route.kind === "bootstrap-set" || route.kind === "bootstrap-set-point") {
+      const bootstrap = await call(token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+      expect(bootstrap.status).toBe(200)
+      setId = (bootstrap.body as { setId: string }).setId
+    }
+    if (route.kind === "bootstrap-set-point") {
+      const got = await call(token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+      expect(got.status).toBe(200)
+      const pts = (got.body as { set: { points: Array<{ pointId: string }> } }).set.points
+      expect(pts.length).toBeGreaterThan(0)
+      pointId = pts[0]!.pointId
+    }
+    return { setId, pointId }
+  }
 
   async function seedPrivilegedNote(firmId: string, partnerUid: string, matterId: string) {
     await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
@@ -348,7 +393,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
           citation: "2099 SCMR 4402",
           locator: "p.12",
           score: 0.9,
-          treatment: "VERIFIED",
+          treatment: "OK",
           treatmentAlert: false,
           classification: "privileged",
         },
@@ -369,19 +414,9 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
     const matterId = uniq("matter")
     const noteId = await seedPrivilegedNote(firmId, partner.uid, matterId)
-    let setId = ""
-    if (route.path.includes("Rebuttal") || route.path.includes("export")) {
-      const bootstrap = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
-        noteId,
-        matterId,
-      })
-      setId = (bootstrap.body as { setId: string }).setId
-    }
+    const { setId, pointId } = await replayBootstrap(partner.token, firmId, route, noteId, matterId)
     const key = randomUUID()
-    const payload =
-      route.path.includes("Rebuttal") || route.path.includes("export")
-        ? route.body(noteId, matterId, setId)
-        : route.body(noteId, matterId)
+    const payload = route.build({ noteId, matterId, setId, pointId })
     const first = await call(partner.token, firmId, "POST", route.path, payload, key)
     expect(first.status).toBe(200)
     await adminDb().collection("users").doc(partner.uid).update({ clearanceLevel: "confidential" })
@@ -395,6 +430,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     expect(replay.body).toEqual({ error: { code: "not_found" } })
     expect((replay.body as { setId?: unknown }).setId).toBeUndefined()
     expect((replay.body as { text?: unknown }).text).toBeUndefined()
+    expect((replay.body as { set?: unknown }).set).toBeUndefined()
   })
 
   it.each(idempotentRoutes)("$path membership revoke replay returns 404 with no content", async (route) => {
@@ -430,7 +466,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
           citation: "2099 SCMR 4401",
           locator: "p.12",
           score: 0.9,
-          treatment: "VERIFIED",
+          treatment: "OK",
           treatmentAlert: false,
           classification: "public",
         },
@@ -443,17 +479,9 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
       updatedAt: new Date(),
     })
     const noteId = noteRef.id
-    let setId = ""
-    const bootstrap = await call(associate.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
-      noteId,
-      matterId,
-    })
-    setId = (bootstrap.body as { setId: string }).setId
+    const { setId, pointId } = await replayBootstrap(associate.token, firmId, route, noteId, matterId)
     const key = randomUUID()
-    const payload =
-      route.path.includes("Rebuttal") || route.path.includes("export")
-        ? route.body(noteId, matterId, setId)
-        : route.body(noteId, matterId)
+    const payload = route.build({ noteId, matterId, setId, pointId })
     const first = await call(associate.token, firmId, "POST", route.path, payload, key)
     expect(first.status).toBe(200)
     await adminDb().collection("matter_members").doc(`${matterId}_${associate.uid}`).delete()
@@ -486,7 +514,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
       citation: "2099 SCMR 4402",
       locator: "p.88",
       score: 0.9,
-      treatment: "VERIFIED",
+      treatment: "OK",
       treatmentAlert: false,
       classification: "privileged",
     }
@@ -527,5 +555,157 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     expect(deniedExport.status).toBe(404)
     expect(deniedExport.body).toEqual({ error: { code: "not_found" } })
     await expect(adminDb().collection("argument_sets").doc(setId).get()).resolves.toBeDefined()
+  })
+
+  it("legacy argument set without maxCitationClassification fails closed for confidential caller", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-legacy")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-LEG" })
+    for (const [uid, role] of [
+      [partner.uid, "partner"],
+      [associate.uid, "associate"],
+    ] as const) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({ firmId, matterId, userId: uid, role })
+    }
+    const noteId = await seedNote(firmId, partner.uid, matterId)
+    const setRef = adminDb().collection("argument_sets").doc()
+    await setRef.set({
+      firmId,
+      noteId,
+      matterIds: [matterId],
+      proposition: "Legacy unlabeled set",
+      classification: "confidential",
+      points: [
+        {
+          pointId: "p1",
+          kind: "main",
+          heading: "Ground 1",
+          body: "Grounded on public cite.",
+          statutoryBasis: null,
+          authorities: [
+            {
+              corpusId: PUBLIC_ID,
+              citation: "2099 SCMR 4401",
+              locator: PUBLIC_ID,
+              treatment: "VERIFIED",
+              treatmentAlert: false,
+            },
+          ],
+          anticipatedJudicialResponse: null,
+          status: "suggested",
+          requiresVerification: false,
+          linkedPointId: null,
+        },
+      ],
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const setId = setRef.id
+    for (const path of [
+      "/api/d5/arguments/getArgumentSet",
+      "/api/d5/arguments/listArgumentSets",
+      "/api/d5/arguments/exportArgumentSet",
+      "/api/d5/arguments/listArgumentSetVersions",
+    ] as const) {
+      if (path.includes("listArgument")) {
+        const out = await call(associate.token, firmId, "GET", path, path.includes("Versions") ? { setId } : { noteId })
+        if (path.includes("Versions")) {
+          expect(out.status).toBe(404)
+        } else {
+          expect(out.status).toBe(200)
+          expect((out.body as { items: unknown[] }).items).toEqual([])
+        }
+      } else if (path.includes("export")) {
+        const out = await call(associate.token, firmId, "POST", path, { setId })
+        expect(out.status).toBe(404)
+      } else {
+        const out = await call(associate.token, firmId, "GET", path, { setId, noteId })
+        expect(out.status).toBe(404)
+      }
+    }
+  })
+
+  it("stale stored confidential citation label cannot downgrade live privileged corpus on generate", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-stale")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-STALE" })
+    for (const [uid, role] of [
+      [partner.uid, "partner"],
+      [associate.uid, "associate"],
+    ] as const) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({ firmId, matterId, userId: uid, role })
+    }
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Stale label bait?",
+      matterIds: [matterId],
+      classification: "confidential",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: SECRET_ID,
+          citation: "2099 SCMR 4402",
+          locator: "p.77",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "confidential",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const noteId = noteRef.id
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    expect(gen.status).toBe(200)
+    expect((gen.body as { classification: string }).classification).toBe("privileged")
+    const setId = (gen.body as { setId: string }).setId
+    const got = await call(associate.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    expect(got.status).toBe(404)
+    expect(got.body).toEqual({ error: { code: "not_found" } })
+    const exported = await call(associate.token, firmId, "POST", "/api/d5/arguments/exportArgumentSet", { setId })
+    expect(exported.status).toBe(404)
+  })
+
+  it("updateArgumentPoint edit rejects fabricated reporter citation in body", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-fake")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedNote(firmId, partner.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    expect(gen.status).toBe(200)
+    const setId = (gen.body as { setId: string }).setId
+    const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    const pointId = (got.body as { set: { points: Array<{ pointId: string }> } }).set.points[0]!.pointId
+    const edit = await call(partner.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", {
+      setId,
+      pointId,
+      action: "edit",
+      body: "Per 2099 PLD SC 9999 (totally fabricated authority not on the note)",
+    })
+    expect(edit.status).toBe(400)
+    expect(edit.body).toEqual({ error: { code: "invalid_request" } })
   })
 })

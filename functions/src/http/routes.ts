@@ -389,7 +389,11 @@ export const ROUTES: readonly Route[] = [
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
   }),
-  post(`${D5_ARGUMENTS}/updateArgumentPoint`, updateArgumentPointOp, { revalidateReplay: true }),
+  post(`${D5_ARGUMENTS}/updateArgumentPoint`, updateArgumentPointOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   get(`${D5_ARGUMENTS}/getArgumentSet`, getArgumentSetOp),
   get(`${D5_ARGUMENTS}/listArgumentSets`, listArgumentSetsOp),
   get(`${D5_ARGUMENTS}/listArgumentSetVersions`, listArgumentSetVersionsOp),

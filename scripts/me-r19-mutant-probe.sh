@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 ROUTES=functions/src/http/routes.ts
 IDEM=functions/src/http/idempotency.ts
 OPS=functions/src/d5/argumentOps.ts
+DRAFT=services/d5-1/argumentDraft.ts
 OUT=/tmp/me-r19-mutant.out
 PROBE_OK=0
 PROBE_TOTAL=0
@@ -18,6 +19,11 @@ run_emu_guard() {
   local pattern="$1"
   npx firebase emulators:exec --only auth,firestore --project demo-sikander \
     "npm --prefix functions test -- test/d5.arguments.mutant-guards.emu.test.ts -t '${pattern}'"
+}
+
+run_unit_guard() {
+  local pattern="$1"
+  npx vitest run tests/d5-1.argument-draft.test.ts -t "${pattern}"
 }
 
 fail_guard() {
@@ -42,8 +48,8 @@ fail_guard() {
     restore "$RESTORE_FILES"
     exit 1
   fi
-  if ! grep -qE 'AssertionError|Tests:[[:space:]]+[0-9]+ failed|FAIL[[:space:]].*mutant' "$OUT"; then
-    echo "FAIL ($label): command failed without assertion failure (exit $code)"
+  if ! grep -q 'AssertionError' "$OUT"; then
+    echo "FAIL ($label): command failed without AssertionError (exit $code)"
     restore "$RESTORE_FILES"
     exit 1
   fi
@@ -52,10 +58,16 @@ fail_guard() {
   restore "$RESTORE_FILES"
 }
 
+if ! git diff --quiet -- "$ROUTES" "$IDEM" "$OPS" "$DRAFT" functions/test/d5.arguments.mutant-guards.emu.test.ts tests/d5-1.argument-draft.test.ts; then
+  echo "FAIL: mutant probe requires clean tree for target files (commit or stash first)"
+  exit 1
+fi
+
 echo "Preflight: Module 19 mutant guards on clean tree..."
 npx firebase emulators:exec --only auth,firestore --project demo-sikander \
   "npm --prefix functions test -- test/d5.arguments.mutant-guards.emu.test.ts -t 'mutant'" \
   || exit 1
+npx vitest run tests/d5-1.argument-draft.test.ts -t 'mutant' || exit 1
 echo "Preflight OK."
 
 # R19-N1 — stored replay must redact (routes redactReplay on generateArguments)
@@ -64,13 +76,19 @@ restore "$ROUTES"
 sed -i '/generateArguments/,+4 s/redactReplay: true/redactReplay: false/' "$ROUTES"
 fail_guard "mutant-R19-N1-generate-redact" run_emu_guard "mutant R19-N1 guard"
 
-# R19-N2 — replay clearance refusal as 404 (replayAccessDeniedAsNotFound on arguments)
+# R19-N2 — replay clearance refusal as 404
 RESTORE_FILES=$IDEM
 restore "$IDEM"
 sed -i 's/scope.replayAccessDeniedAsNotFound === true/false/' "$IDEM"
 fail_guard "mutant-R19-N2-replay-clearance-404" run_emu_guard "mutant R19-N2 guard"
 
-# R19-F1 — get/list/export clearance gate (assertCanSeeSet effectiveSetClassification)
+# R19-N3 — updateArgumentPoint replay redacts
+RESTORE_FILES=$ROUTES
+restore "$ROUTES"
+sed -i '/updateArgumentPoint/,+4 s/redactReplay: true/redactReplay: false/' "$ROUTES"
+fail_guard "mutant-R19-N3-update-redact" run_emu_guard "mutant R19-N3 guard"
+
+# R19-F1 — get/list/export clearance gate
 RESTORE_FILES=$OPS
 restore "$OPS"
 sed -i 's/if (!withinClearance(effectiveSetClassification(data), caller.clearanceLevel)) throw notFound()/if (false) throw notFound() \/\/ mutant-R19-F1/' "$OPS"
@@ -81,5 +99,71 @@ RESTORE_FILES=$OPS
 restore "$OPS"
 sed -i 's/if (data.firmId !== caller.firmId) throw notFound()/if (data.firmId !== caller.firmId) throw new HttpError(403, "forbidden")/' "$OPS"
 fail_guard "mutant-R19-F2-not-found-not-403" run_emu_guard "mutant R19-F2 guard"
+
+# R19-F3 — fail-closed unlabeled sets with points
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (hasGrounded && !isClassification(data.maxCitationClassification)) {/if (false) { \/\/ mutant-R19-F3/' "$OPS"
+fail_guard "mutant-R19-F3-fail-closed-label" run_emu_guard "mutant R19-F3 guard"
+
+# R19-F4 — combined citation label must not trust stale stored only
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/return maxClassification(...parts)/return stored !== null ? stored : FAIL_CLOSED_LABEL \/\/ mutant-R19-F4/' "$OPS"
+fail_guard "mutant-R19-F4-combined-citation-label" run_emu_guard "mutant R19-F4 guard"
+
+# R19-F5 — monotonic classification on regenerate
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/classification: maxClassification(labels.classification, priorLabel),/classification: labels.classification, \/\/ mutant-R19-F5/' "$OPS"
+fail_guard "mutant-R19-F5-monotonic-classification" run_emu_guard "mutant R19-F5 guard"
+
+# R19-F6 — per-authority clearance on export
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/await assertPointsClearance(caller, points)/\/\/ mutant-R19-F6 assertPointsClearance disabled/' "$OPS"
+fail_guard "mutant-R19-F6-export-clearance" run_emu_guard "mutant R19-F6 guard"
+
+# R19-F7 — per-version clearance
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (!withinClearance(effective, caller.clearanceLevel)) throw notFound()/if (false) throw notFound() \/\/ mutant-R19-F7/' "$OPS"
+fail_guard "mutant-R19-F7-version-clearance" run_emu_guard "mutant R19-F7 guard"
+
+# R19-F8 — grounding on edit
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/const nextGrounded = applyGrounding(next, groundingCtx)/const nextGrounded = next \/\/ mutant-R19-F8/' "$OPS"
+fail_guard "mutant-R19-F8-edit-grounding" run_emu_guard "mutant R19-F8 guard"
+
+# D19-1 — unanchored reporter body
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i 's/throw new Error("grounding: unanchored reporter citation in point body")/return points \/\/ mutant-D19-1/' "$DRAFT"
+fail_guard "mutant-D19-1-unanchored-body" run_unit_guard "mutant D19-1 guard"
+
+# D19-2 — fabricated corpus
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i 's/throw new Error(`grounding: fabricated corpus id ${auth.corpusId}`)/continue \/\/ mutant-D19-2/' "$DRAFT"
+fail_guard "mutant-D19-2-fabricated-corpus" run_unit_guard "mutant D19-2 guard"
+
+# D19-3 — export markdown sections
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i 's/lines.push(`## ${kind.replace("_", " ")}`)/\/\/ mutant-D19-3 section header/' "$DRAFT"
+fail_guard "mutant-D19-3-export-sections" run_unit_guard "mutant D19-3 guard"
+
+# D19-4 — enforce grounded passes through
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i 's/enforceGroundedArgumentPoints(points, ctx)/points \/\/ mutant-D19-4/' "$DRAFT"
+fail_guard "mutant-D19-4-assert-grounded" run_unit_guard "mutant D19-4 guard"
+
+# D19-5 — reporter without authorities
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i 's/throw new Error("grounding: body cites reporters without authorities")/return out \/\/ mutant-D19-5/' "$DRAFT"
+fail_guard "mutant-D19-5-reporter-without-auth" run_unit_guard "mutant D19-5 guard"
 
 echo "ME R19 mutant probe: ${PROBE_OK}/${PROBE_TOTAL} assertion kills."

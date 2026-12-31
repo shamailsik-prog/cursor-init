@@ -217,6 +217,20 @@ function redactedStoredBody(body: Record<string, unknown>): Record<string, unkno
     if (nested.classification !== undefined) shallow.classification = nested.classification
     if (Object.keys(shallow).length > 0) out.note = shallow
   }
+  const topHasReplayMeta = body.matterIds !== undefined || body.classification !== undefined
+  const set = body.set
+  if (
+    !topHasReplayMeta &&
+    set !== null &&
+    typeof set === "object" &&
+    !Array.isArray(set)
+  ) {
+    const nested = set as Record<string, unknown>
+    const shallow: Record<string, unknown> = {}
+    if (nested.matterIds !== undefined) shallow.matterIds = nested.matterIds
+    if (nested.classification !== undefined) shallow.classification = nested.classification
+    if (Object.keys(shallow).length > 0) out.set = shallow
+  }
   return out
 }
 
@@ -358,6 +372,16 @@ function replayMatterIds(body: Record<string, unknown>): string[] {
       }
     }
   }
+  const set = body.set
+  if (set !== null && typeof set === "object" && !Array.isArray(set)) {
+    const nested = (set as Record<string, unknown>).matterIds
+    if (Array.isArray(nested)) {
+      for (const raw of nested) {
+        const id = validReplayMatterId(raw)
+        if (id) ids.add(id)
+      }
+    }
+  }
   return [...ids]
 }
 
@@ -367,6 +391,11 @@ function replayStoredClassification(body: Record<string, unknown>): Classificati
   const note = body.note
   if (note !== null && typeof note === "object" && !Array.isArray(note)) {
     const nested = (note as Record<string, unknown>).classification
+    if (isKnownClassification(nested)) return nested
+  }
+  const set = body.set
+  if (set !== null && typeof set === "object" && !Array.isArray(set)) {
+    const nested = (set as Record<string, unknown>).classification
     if (isKnownClassification(nested)) return nested
   }
   return null

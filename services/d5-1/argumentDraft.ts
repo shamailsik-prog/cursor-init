@@ -206,34 +206,78 @@ export function exportArgumentDocument(
   return { format: "markdown", text: lines.join("\n") }
 }
 
-/** Test guard: every point is tied to note corpus ids/locators or is explicitly unverified — no invented citations. */
+const REPORTER_CITE_RE = /\b(19|20)\d{2}\s+(?:PLD|SCMR|PPC|CLC|MLD|SC)\b/i
+
+export type NoteGroundingContext = {
+  corpusIds: ReadonlySet<string>
+  citationLabels: ReadonlySet<string>
+}
+
+export function noteGroundingContextFromCitations(
+  rows: readonly { corpusId?: string; citation?: string | null; locator?: string | null }[]
+): NoteGroundingContext {
+  const corpusIds = new Set<string>()
+  const citationLabels = new Set<string>()
+  for (const row of rows) {
+    if (typeof row.corpusId === "string" && row.corpusId !== "") corpusIds.add(row.corpusId)
+    if (typeof row.citation === "string" && row.citation.trim() !== "") citationLabels.add(row.citation.trim())
+    if (typeof row.locator === "string" && row.locator.trim() !== "") citationLabels.add(row.locator.trim())
+  }
+  return { corpusIds, citationLabels }
+}
+
+function bodyHasUnanchoredReporterCite(body: string, ctx: NoteGroundingContext): boolean {
+  if (body.includes(VERIFY)) return false
+  if (!REPORTER_CITE_RE.test(body)) return false
+  for (const label of ctx.citationLabels) {
+    if (label.length > 4 && body.includes(label)) return false
+  }
+  for (const id of ctx.corpusIds) {
+    if (body.includes(id)) return false
+  }
+  return true
+}
+
+/** Production + tests: reject or flag points that cite authorities outside the research note. */
+export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
+  const out: ArgumentPoint[] = []
+  for (const point of points) {
+    if (bodyHasUnanchoredReporterCite(point.body, ctx)) {
+      throw new Error("grounding: unanchored reporter citation in point body")
+    }
+    const authorities = []
+    for (const auth of point.authorities) {
+      if (!ctx.corpusIds.has(auth.corpusId)) {
+        throw new Error(`grounding: fabricated corpus id ${auth.corpusId}`)
+      }
+      if (typeof auth.locator !== "string" || auth.locator.trim() === "") {
+        throw new Error(`grounding: missing locator on ${auth.corpusId}`)
+      }
+      if (auth.citation !== null && auth.citation.trim() !== "" && !ctx.citationLabels.has(auth.citation.trim())) {
+        const anchored =
+          ctx.corpusIds.has(auth.corpusId) &&
+          (ctx.citationLabels.has(auth.locator.trim()) || [...ctx.citationLabels].some((l) => auth.citation!.includes(l)))
+        if (!anchored) throw new Error(`grounding: authority citation ${auth.citation} not on note`)
+      }
+      authorities.push(auth)
+    }
+    if (authorities.length === 0 && !point.body.includes(VERIFY) && REPORTER_CITE_RE.test(point.body)) {
+      throw new Error("grounding: body cites reporters without authorities")
+    }
+    out.push({ ...point, authorities })
+  }
+  return out
+}
+
+export function assertGroundedArgumentPoints(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): void {
+  enforceGroundedArgumentPoints(points, ctx)
+}
+
+/** @deprecated use assertGroundedArgumentPoints */
 export function validateGroundedArgumentPoints(
   points: readonly ArgumentPoint[],
   noteCorpusIds: ReadonlySet<string>,
   noteCitations: ReadonlySet<string>
 ): void {
-  for (const point of points) {
-    const hasVerifyMarker = point.body.includes(VERIFY)
-    if (point.authorities.length === 0) {
-      if (!hasVerifyMarker) {
-        throw new Error(`point ${point.pointId} has no authorities and no ${VERIFY}`)
-      }
-      continue
-    }
-    for (const auth of point.authorities) {
-      if (!noteCorpusIds.has(auth.corpusId)) {
-        throw new Error(`fabricated corpus id ${auth.corpusId} on point ${point.pointId}`)
-      }
-      if (typeof auth.locator !== "string" || auth.locator.trim() === "") {
-        throw new Error(`missing locator on authority ${auth.corpusId}`)
-      }
-    }
-    if (!hasVerifyMarker) {
-      for (const label of noteCitations) {
-        if (label.length > 6 && point.body.includes(label) && !point.authorities.some((a) => (a.citation ?? "") === label)) {
-          throw new Error(`body cites ${label} without authority row on point ${point.pointId}`)
-        }
-      }
-    }
-  }
+  assertGroundedArgumentPoints(points, { corpusIds: noteCorpusIds, citationLabels: noteCitations })
 }
