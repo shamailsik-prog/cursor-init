@@ -3,6 +3,7 @@ import {
   corpusExtract,
   emptyNote,
   groundAuthority,
+  markNoteProse,
   markUnresolvedProse,
   maxClassification,
   mergeAuthorities,
@@ -80,6 +81,44 @@ describe("Module 20 assembly", () => {
       `Contrast PLD 2099 SC 77 ${REQUIRES_VERIFICATION} which is not in the library.`
     )
     expect(markUnresolvedProse("Bare discussion of section 497.", resolved)).toBe("Bare discussion of section 497.")
+  })
+
+  it.each([
+    ["prefix page does not inherit 4401", "2099 SCMR 4401", "See 2099 SCMR 440 here.", true],
+    ["suffix page does not inherit 4401", "2099 SCMR 4401", "See 2099 SCMR 44010 here.", true],
+    ["court-page does not inherit SC 5", "PLD 2099 SC 5", "See PLD 2099 SC 55 here.", true],
+    ["year-first PLD", "2099 SCMR 4401", "Contrast 2099 PLD 7777 in the note.", true],
+    ["year-first PCrLJ", "2099 SCMR 4401", "See 2099 PCrLJ 12.", true],
+    ["AIR reporter", "2099 SCMR 4401", "See AIR 2099 SC 1.", true],
+    ["fullwidth digits", "2099 SCMR 4401", "See ２０９９ SCMR ４４４４.", true],
+    ["arabic-indic digits", "2099 SCMR 4401", "See ٢٠٩٩ YLR ٣٣٣٣.", true],
+    ["extended arabic-indic digits", "2099 SCMR 4401", "See ۲۰۹۹ YLR ۳۳۳۳.", true],
+    ["resolved year-first is unmarked", "2099 SCMR 4401", "Leading case is 2099 SCMR 4401 on bail.", false],
+    ["resolved reporter-first is unmarked", "PLD 2099 SC 5", "See PLD 2099 SC 5.", false],
+  ])("scanner %s", (_label, resolvedCite, prose, marked) => {
+    const resolved = resolvedCitations([auth({ citation: resolvedCite, corpusId: "11111111-1111-4111-8111-111111111111" })])
+    const out = markUnresolvedProse(prose, resolved) ?? ""
+    if (marked) expect(out).toContain(REQUIRES_VERIFICATION)
+    else expect(out).not.toContain(REQUIRES_VERIFICATION)
+  })
+
+  it("scans settledPosition, area, forum, statutes.line and limitations", () => {
+    const resolved = resolvedCitations([
+      auth({ citation: "2099 SCMR 4401", corpusId: "11111111-1111-4111-8111-111111111111" }),
+    ])
+    const note = emptyNote("Whether bail is grantable under section 497?")
+    note.settledPosition = "The High Court applied 2099 YLR 3333."
+    note.area = "Bail. PLD 2099 Lah 2222."
+    note.forum = "Lahore. 2099 SCMR 1212."
+    note.statutes = [{ reference: "s. 497 CrPC", asAtEdition: null, corpusId: null, line: "As read with 2099 CLC 88." }]
+    note.limitations = ["Do not treat 2099 PLD 7777 as settled."]
+    const marked = markNoteProse(note, resolved)
+    expect(marked.settledPosition).toContain(REQUIRES_VERIFICATION)
+    expect(marked.area).toContain(REQUIRES_VERIFICATION)
+    expect(marked.forum).toContain(REQUIRES_VERIFICATION)
+    expect(marked.statutes[0]?.line).toContain(REQUIRES_VERIFICATION)
+    expect(marked.limitations[0]).toContain(REQUIRES_VERIFICATION)
+    expect(renderCompendiumBody("Research Compendium", marked, [])).toContain(REQUIRES_VERIFICATION)
   })
 
   it("takes extracts from corpus text only and drops empty fragments", () => {

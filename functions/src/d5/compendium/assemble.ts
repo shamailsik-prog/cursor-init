@@ -52,52 +52,105 @@ export function groundAuthority(row: CompendiumAuthority): CompendiumAuthority {
   return { ...row, extract, locator: REQUIRES_VERIFICATION }
 }
 
-const CITATION_LIKE =
-  /\b(?:PLD|PCrLJ|SCMR|CLC|PLC|MLD|YLR|NLR|PTD|PLJ|CLD|PTCL)\s+\d{4}(?:\s+\(?[A-Z][A-Za-z.&]*\)?){0,4}\s+\d+\b|\b\d{4}\s+(?:SCMR|CLC|PLC|MLD|YLR|NLR|PTD|PLJ|CLD|PTCL)\s+\d+\b/gi
+/** Longest reporters first so PCrLJ is not read as a short token. */
+const REPORTER_ALT = "PCrLJ|PTCL|SCMR|PLD|PLC|MLD|YLR|NLR|PTD|PLJ|CLD|CLC|AIR"
+const COURT_RUN = "(?:\\s+\\(?[A-Za-z][A-Za-z.&]*\\)?){0,3}"
+const REPORTER_FIRST = new RegExp(`\\b(${REPORTER_ALT})\\s+(\\d{4})(${COURT_RUN})\\s+(\\d+)\\b`, "gi")
+const YEAR_FIRST = new RegExp(`\\b(\\d{4})\\s+(${REPORTER_ALT})(${COURT_RUN})\\s+(\\d+)\\b`, "gi")
 
-function normCite(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ")
+export function foldCitationText(value: string): string {
+  return value
+    .normalize("NFKC")
+    .replace(/[٠-٩]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 0x30))
+    .replace(/[۰-۹]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0x06f0 + 0x30))
+}
+
+function foldCourt(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+function citeKey(reporter: string, year: string, court: string, page: string): string {
+  return `${reporter.toLowerCase()}|${year}|${foldCourt(court)}|${page}`
+}
+
+type CiteSpan = { start: number; end: number; key: string }
+
+function spansIn(folded: string): CiteSpan[] {
+  const found: CiteSpan[] = []
+  const push = (re: RegExp, yearFirst: boolean) => {
+    re.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = re.exec(folded))) {
+      const raw = match[0]
+      const reporter = yearFirst ? match[2]! : match[1]!
+      const year = yearFirst ? match[1]! : match[2]!
+      const court = match[3] ?? ""
+      const page = match[4]!
+      found.push({ start: match.index, end: match.index + raw.length, key: citeKey(reporter, year, court, page) })
+    }
+  }
+  push(REPORTER_FIRST, false)
+  push(YEAR_FIRST, true)
+  found.sort((a, b) => a.start - b.start || b.end - a.end)
+  const kept: CiteSpan[] = []
+  let cursor = -1
+  for (const span of found) {
+    if (span.start < cursor) continue
+    kept.push(span)
+    cursor = span.end
+  }
+  return kept
 }
 
 export function resolvedCitations(rows: readonly Pick<CompendiumAuthority, "corpusId" | "citation">[]): Set<string> {
   const out = new Set<string>()
   for (const row of rows) {
-    if (isCorpusResolved(row) && row.citation.trim() !== "") out.add(normCite(row.citation))
+    if (!isCorpusResolved(row) || row.citation.trim() === "") continue
+    const spans = spansIn(foldCitationText(row.citation))
+    if (spans.length === 0) out.add(`exact:${foldCitationText(row.citation).trim().toLowerCase()}`)
+    else for (const span of spans) out.add(span.key)
   }
   return out
-}
-
-function citationResolved(raw: string, resolved: Set<string>): boolean {
-  const n = normCite(raw)
-  if (resolved.has(n)) return true
-  for (const item of resolved) {
-    if (n.includes(item) || item.includes(n)) return true
-  }
-  return false
 }
 
 /** Mark citation-like strings in note prose that did not resolve to a corpus id. */
 export function markUnresolvedProse(text: string | null, resolved: Set<string>): string | null {
   if (text == null || text === "") return text
-  return text.replace(CITATION_LIKE, (match, offset: number, full: string) => {
-    const after = full.slice(offset + match.length, offset + match.length + REQUIRES_VERIFICATION.length + 2)
-    if (after.includes(REQUIRES_VERIFICATION) || match.includes(REQUIRES_VERIFICATION)) return match
-    return citationResolved(match, resolved) ? match : `${match} ${REQUIRES_VERIFICATION}`
-  })
+  const folded = foldCitationText(text)
+  const spans = spansIn(folded)
+  if (spans.length === 0) return folded
+  let out = folded
+  for (const span of [...spans].sort((a, b) => b.start - a.start)) {
+    const after = out.slice(span.end, span.end + REQUIRES_VERIFICATION.length + 2)
+    if (after.includes(REQUIRES_VERIFICATION) || resolved.has(span.key)) continue
+    out = `${out.slice(0, span.end)} ${REQUIRES_VERIFICATION}${out.slice(span.end)}`
+  }
+  return out
 }
 
 export function markNoteProse(note: CompendiumNote, resolved: Set<string>): CompendiumNote {
+  const statutes = Array.isArray(note.statutes) ? note.statutes : []
+  const removed = Array.isArray(note.removed) ? note.removed : []
+  const limitations = Array.isArray(note.limitations) ? note.limitations : []
   return {
     ...note,
     proposition: markUnresolvedProse(note.proposition, resolved) ?? "",
+    area: markUnresolvedProse(note.area, resolved),
+    forum: markUnresolvedProse(note.forum, resolved),
     settledPosition: markUnresolvedProse(note.settledPosition, resolved),
     split: markUnresolvedProse(note.split, resolved),
     qualifications: markUnresolvedProse(note.qualifications, resolved),
     leadingAuthority: markUnresolvedProse(note.leadingAuthority, resolved),
-    removed: note.removed.map((row) => ({
+    statutes: statutes.map((row) => ({
+      ...row,
+      reference: markUnresolvedProse(row.reference, resolved) ?? row.reference,
+      line: markUnresolvedProse(row.line, resolved),
+    })),
+    removed: removed.map((row) => ({
       ...row,
       citation: markUnresolvedProse(row.citation, resolved) ?? row.citation,
     })),
+    limitations: limitations.map((line) => markUnresolvedProse(line, resolved) ?? line),
   }
 }
 
