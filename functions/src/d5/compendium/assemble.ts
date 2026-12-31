@@ -18,6 +18,9 @@ export function treatmentFlag(treatment: string | null | undefined): CompendiumA
   return null
 }
 
+export const REQUIRES_VERIFICATION = "[REQUIRES VERIFICATION]"
+const FAIL_CLOSED_UNRESOLVED: Classification = "privileged"
+
 export function maxClassification(...labels: Classification[]): Classification {
   let best: Classification = "public"
   for (const label of labels) {
@@ -30,6 +33,20 @@ export function maxClassification(...labels: Classification[]): Classification {
 export function neverLower(prior: Classification | null, next: Classification): Classification {
   if (prior === null) return next
   return rankOf(prior) >= rankOf(next) ? prior : next
+}
+
+/** Withdrawn or unresolvable authorities count as at least the prior max, floor privileged. */
+export function unresolvableRowLabel(priorMax: Classification | null): Classification {
+  const floor = priorMax ?? FAIL_CLOSED_UNRESOLVED
+  return maxClassification(floor, FAIL_CLOSED_UNRESOLVED)
+}
+
+/** An authority is grounded when it names a corpus id or a locator; otherwise it is marked. */
+export function groundAuthority(row: CompendiumAuthority): CompendiumAuthority {
+  const grounded = (typeof row.corpusId === "string" && row.corpusId.trim() !== "") || (typeof row.locator === "string" && row.locator.trim() !== "")
+  if (grounded) return row
+  const extract = row.extract && row.extract.includes(REQUIRES_VERIFICATION) ? row.extract : `${REQUIRES_VERIFICATION}${row.extract ? ` ${row.extract}` : ""}`
+  return { ...row, extract, locator: row.locator && row.locator.trim() !== "" ? row.locator : REQUIRES_VERIFICATION }
 }
 
 export function corpusExtract(headnotes: string | null, summary: string | null, fullText: string | null): string | null {
@@ -102,7 +119,7 @@ export function renderCompendiumBody(title: string, note: CompendiumNote, author
         `${row.order}. ${row.citation}${flag} — ${row.court ?? "court not in corpus"} (${row.decisionDate ?? "date not in corpus"}); locator ${row.locator}`
       )
       if (row.extract) lines.push(`   Extract: ${row.extract}`)
-      else lines.push("   Extract: not in library — verify manually")
+      else lines.push(`   Extract: not in library — verify manually ${REQUIRES_VERIFICATION}`)
     }
   }
   lines.push("")

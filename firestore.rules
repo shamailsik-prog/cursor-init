@@ -1189,6 +1189,7 @@ service cloud.firestore {
     match /compendiums/{id} {
       allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
         && cleared(resource.data.classification)
+        && cleared(resource.data.get('maxCitationClassification', resource.data.classification))
         && resource.data.matterId is string
         && researchMatterGate(resource.data.matterId);
       allow create, update, delete: if false;
@@ -1196,6 +1197,7 @@ service cloud.firestore {
     match /compendium_versions/{id} {
       allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
         && cleared(resource.data.classification)
+        && cleared(resource.data.get('maxCitationClassification', resource.data.classification))
         && exists(/databases/$(database)/documents/compendiums/$(resource.data.compendiumId))
         && researchMatterGate(get(/databases/$(database)/documents/compendiums/$(resource.data.compendiumId)).data.matterId);
       allow create, update, delete: if false;

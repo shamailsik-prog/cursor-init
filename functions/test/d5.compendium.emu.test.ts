@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
 import { Timestamp } from "firebase-admin/firestore"
-import { adminDb } from "../src/admin"
+import { adminAuth, adminDb } from "../src/admin"
 import { ROUTES, createRouter } from "../src/http/router"
 import { viaApi } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
@@ -89,7 +89,7 @@ const getCmp = viaApi<{
   filed: boolean
   transmitted: boolean
 }>("getCompendium")
-const exportCmp = viaApi<{ filename: string; bytesBase64: string; format: string; filed: boolean }>("exportCompendium")
+const exportCmp = viaApi<{ filename: string; bytesBase64: string; format: string; filed: boolean; transmitted: boolean }>("exportCompendium")
 const listVersions = viaApi<{ items: Array<{ version: number }> }>("listCompendiumVersions")
 
 function call<T>(
@@ -99,6 +99,21 @@ function call<T>(
   headers?: Record<string, string>
 ): Promise<T> {
   return api({ token, data, headers } as never)
+}
+
+async function tokenAfterClearanceDrop(uid: string, email: string, claims: Record<string, unknown>): Promise<string> {
+  await adminDb().collection("users").doc(uid).update({ clearanceLevel: claims.clearanceLevel })
+  await adminAuth().setCustomUserClaims(uid, claims)
+  const res = await fetch(
+    `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password: "emulator-pass-123", returnSecureToken: true }),
+    }
+  )
+  const body = (await res.json()) as { idToken: string }
+  return body.idToken
 }
 
 describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () => {
@@ -179,10 +194,61 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     expect(body.authorities.map((row) => row.citation)).toEqual([CITATION])
     expect(body.authorities[0]?.treatmentFlag).toBe("overruled")
     expect(body.authorities[0]?.extract).toBe("This ratio is no longer good law.")
+    for (const row of body.authorities) {
+      const rec = row as { corpusId?: string | null; locator?: string; extract?: string | null }
+      const grounded = Boolean(rec.corpusId) || Boolean(rec.locator)
+      expect(grounded || (rec.extract ?? "").includes("[REQUIRES VERIFICATION]")).toBe(true)
+    }
     expect(JSON.stringify(body)).not.toContain("PLD 2020 SC 1")
     const stored = await adminDb().collection("compendiums").doc(body.compendiumId).get()
     expect(stored.data()?.classification).toBe("internal")
     expect(stored.data()?.currentVersion).toBe(1)
+  })
+
+  it("grounds every authority and extract to a corpus id or locator, or marks [REQUIRES VERIFICATION]", async () => {
+    const s = await seed()
+    await adminDb()
+      .collection("research_notes")
+      .doc(s.noteId)
+      .update({
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: PUBLIC_ID,
+            citation: CITATION,
+            locator: CITATION,
+            score: 80,
+            treatment: "OVERRULED",
+            treatmentAlert: true,
+            classification: "public",
+          },
+          {
+            citationNo: 3,
+            citation: "ungrounded-synth-2099",
+            locator: "",
+            score: 1,
+            treatment: "OK",
+            treatmentAlert: false,
+            classification: "internal",
+          },
+        ],
+      })
+    const body = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(body.authorities.length).toBeGreaterThanOrEqual(2)
+    for (const row of body.authorities) {
+      const rec = row as { corpusId?: string | null; locator?: string | null; extract?: string | null }
+      const grounded =
+        Boolean(rec.corpusId && rec.corpusId.trim() !== "") || Boolean(rec.locator && rec.locator.trim() !== "")
+      if (!grounded) {
+        expect(rec.extract ?? "").toContain("[REQUIRES VERIFICATION]")
+        expect(rec.locator).toBe("[REQUIRES VERIFICATION]")
+      }
+    }
+    const synth = body.authorities.find((row) => row.citation === "ungrounded-synth-2099")
+    expect(synth).toBeTruthy()
+    expect(synth?.extract ?? "").toContain("[REQUIRES VERIFICATION]")
+    expect(body.filed).toBe(false)
+    expect(body.transmitted).toBe(false)
   })
 
   it("get and export return the artefact; PDF and DOCX are real bytes", async () => {
@@ -195,6 +261,7 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     const pdf = await call(exportCmp, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "pdf" })
     expect(pdf.format).toBe("pdf")
     expect(pdf.filed).toBe(false)
+    expect(pdf.transmitted).toBe(false)
     expect(Buffer.from(pdf.bytesBase64, "base64").subarray(0, 5).toString()).toBe("%PDF-")
     const docx = await call(exportCmp, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "docx" })
     expect(Buffer.from(docx.bytesBase64, "base64").subarray(0, 2).toString()).toBe("PK")
@@ -294,17 +361,126 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     expect(replay.body).toMatchObject({ redacted: true, reused: true, matterId: s.matterId, noteId: s.noteId })
     expect((replay.body as { authorities?: unknown }).authorities).toBeUndefined()
     expect(JSON.stringify(replay.body)).not.toContain(CITATION)
-    await adminDb().collection("users").doc(s.partner.uid).update({ clearanceLevel: "public" })
-    const lowered = await post(s.partner.token)
+    const loweredToken = await tokenAfterClearanceDrop(s.partner.uid, s.partner.email, {
+      firmId: s.firmId,
+      role: "partner",
+      clearanceLevel: "public",
+    })
+    const lowered = await post(loweredToken)
+    // F09 `once` replayAccess: stored classification exceeds caller → 403 clearance (Module 18 N2).
+    // Membership revoke below is 404. Both return no authorities.
     expect(lowered.status).toBe(403)
     expect((lowered.body as { error?: { code?: string } }).error?.code).toBe("clearance")
     expect(JSON.stringify(lowered.body)).not.toContain(CITATION)
+    expect((lowered.body as { authorities?: unknown }).authorities).toBeUndefined()
     await adminDb().collection("users").doc(s.partner.uid).update({ clearanceLevel: "privileged-restricted" })
+    await adminAuth().setCustomUserClaims(s.partner.uid, {
+      firmId: s.firmId,
+      role: "partner",
+      clearanceLevel: "privileged-restricted",
+    })
+    const restoredToken = await tokenAfterClearanceDrop(s.partner.uid, s.partner.email, {
+      firmId: s.firmId,
+      role: "partner",
+      clearanceLevel: "privileged-restricted",
+    })
     await adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`).delete()
-    const removed = await post(s.partner.token)
+    const removed = await post(restoredToken)
     expect(removed.status).toBe(404)
     expect((removed.body as { error?: { code?: string } }).error?.code).toBe("not_found")
     expect(JSON.stringify(removed.body)).not.toContain(CITATION)
+    expect((removed.body as { authorities?: unknown }).authorities).toBeUndefined()
+  })
+
+  it("withdrawing a privileged citation then rebuilding 404s a confidential reader on get, list, export, and Firestore", async () => {
+    let privilegedVisible = true
+    const withdrawnCorpus: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        return { source: "public_corpus", items: rows, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.id === SECRET_ID && !privilegedVisible) return null
+        if (input.citation === SECRET_CITATION && !privilegedVisible) return null
+        return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(withdrawnCorpus)
+    const s = await seed()
+    setCitationCorpusForTests(withdrawnCorpus)
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(first.classification).toBe("internal")
+    await call(getCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    await adminDb()
+      .collection("research_notes")
+      .doc(s.noteId)
+      .update({
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: PUBLIC_ID,
+            citation: CITATION,
+            locator: CITATION,
+            score: 80,
+            treatment: "OVERRULED",
+            treatmentAlert: true,
+            classification: "public",
+          },
+          {
+            citationNo: 2,
+            corpusId: SECRET_ID,
+            citation: SECRET_CITATION,
+            locator: SECRET_CITATION,
+            score: 1,
+            treatment: "OK",
+            treatmentAlert: false,
+          },
+        ],
+      })
+    privilegedVisible = false
+    const rebuilt = await call(
+      generate,
+      s.partner.token,
+      { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId },
+      { "idempotency-key": randomUUID() }
+    )
+    expect(rebuilt.classification).toBe("privileged")
+    expect(rebuilt.version).toBe(2)
+    const payload = { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId }
+    await expect(call(getCmp, s.associate.token, payload)).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(call(listVersions, s.associate.token, payload)).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await expect(call(exportCmp, s.associate.token, { ...payload, format: "pdf" })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    const { readFileSync } = await import("node:fs")
+    const { resolve } = await import("node:path")
+    const { assertFails, initializeTestEnvironment } = await import("@firebase/rules-unit-testing")
+    const { doc, getDoc, setDoc } = await import("firebase/firestore")
+    const rules = readFileSync(resolve(__dirname, "../../firestore.rules"), "utf8")
+    const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080").split(":")
+    const rulesEnv = await initializeTestEnvironment({
+      projectId: "demo-sikander",
+      firestore: { rules, host, port: Number(port) },
+    })
+    await rulesEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "firms", s.firmId), { firmId: s.firmId, mfaEnforcedRoles: [] })
+      await setDoc(doc(db, "users", s.associate.uid), {
+        firmId: s.firmId,
+        role: "associate",
+        clearanceLevel: "confidential",
+        active: true,
+      })
+    })
+    const associateDb = rulesEnv
+      .authenticatedContext(s.associate.uid, { firmId: s.firmId, role: "associate", clearanceLevel: "confidential" })
+      .firestore()
+    await assertFails(getDoc(doc(associateDb, "compendiums", first.compendiumId)))
+    await rulesEnv.cleanup()
   })
 
   it("every Compendium route sends Cache-Control no-store", async () => {

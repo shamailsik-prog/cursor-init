@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest"
 import {
   corpusExtract,
   emptyNote,
+  groundAuthority,
   maxClassification,
   mergeAuthorities,
   neverLower,
   renderCompendiumBody,
+  REQUIRES_VERIFICATION,
   treatmentFlag,
+  unresolvableRowLabel,
 } from "../src/d5/compendium/assemble"
 import { compendiumId, compendiumVersionId } from "../src/d5/compendium/ids"
 import type { CompendiumAuthority } from "../src/d5/compendium/types"
@@ -43,6 +46,22 @@ describe("Module 20 assembly", () => {
     expect(neverLower("internal", "privileged")).toBe("privileged")
     expect(neverLower(null, "confidential")).toBe("confidential")
     expect(maxClassification("public", "internal", "privileged")).toBe("privileged")
+  })
+
+  it("withdrawn or unresolvable authorities fail closed to at least privileged", () => {
+    expect(unresolvableRowLabel(null)).toBe("privileged")
+    expect(unresolvableRowLabel("internal")).toBe("privileged")
+    expect(unresolvableRowLabel("privileged")).toBe("privileged")
+    expect(unresolvableRowLabel("confidential")).toBe("privileged")
+  })
+
+  it("grounds authorities that lack a corpus id and a locator", () => {
+    const marked = groundAuthority(auth({ citation: "ungrounded-synth", locator: "", corpusId: null }))
+    expect(marked.locator).toBe(REQUIRES_VERIFICATION)
+    expect(marked.extract).toContain(REQUIRES_VERIFICATION)
+    const ok = groundAuthority(auth({ citation: "2099 SCMR 4401", locator: "2099 SCMR 4401", corpusId: null }))
+    expect(ok.locator).toBe("2099 SCMR 4401")
+    expect(ok.extract).toBe(null)
   })
 
   it("takes extracts from corpus text only and drops empty fragments", () => {
@@ -99,6 +118,12 @@ describe("Module 20 assembly", () => {
     expect(body).toContain("Bail under section 497 CrPC.")
     expect(body).toContain("This report does not invent one.")
     expect(body).toContain("Not a filing")
+    expect(body).toContain("Download only")
+    expect(body).toContain("not transmitted to any court")
     expect(body).not.toMatch(/PLD 2020 SC 1/)
+    const missingExtract = renderCompendiumBody("Research Compendium", note, [
+      auth({ order: 1, citation: "2099 SCMR 4401", locator: "2099 SCMR 4401", extract: null }),
+    ])
+    expect(missingExtract).toContain(REQUIRES_VERIFICATION)
   })
 })

@@ -371,7 +371,7 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_RESEARCH}/listResearchNoteVersions`, listResearchNoteVersionsOp),
   post(`${D5_RESEARCH}/runResearchNote`, runResearchNoteOp, { idempotency: "rebuild", revalidateReplay: true }),
   // Module 20: citation package from a research note and matter pins. Download only.
-  post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }),
+  post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }), // m20-redact-replay
   get(`${D5_COMPENDIUM}/getCompendium`, getCompendiumOp),
   get(`${D5_COMPENDIUM}/listCompendiumVersions`, listCompendiumVersionsOp),
   get(`${D5_COMPENDIUM}/exportCompendium`, exportCompendiumOp),

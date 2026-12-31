@@ -3,7 +3,7 @@
  */
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { afterAll, beforeAll, describe, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
 import { doc, getDoc, setDoc } from "firebase/firestore"
 
@@ -47,6 +47,47 @@ describe("compendium rules", () => {
         firmId: "firm-a",
         compendiumId: "cmp-internal",
         classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      const mkAuthorities = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          order: i + 1,
+          citation: `2099 SCMR ${4400 + i}`,
+          locator: `2099 SCMR ${4400 + i}`,
+          corpusId: `11111111-1111-4111-8111-${String(i + 1).padStart(12, "0")}`,
+          classification: "confidential",
+          treatment: "OK",
+          extract: "Synthetic extract.",
+        }))
+      await setDoc(doc(db, "compendiums", "cmp-many-12"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-12",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(12),
+      })
+      await setDoc(doc(db, "compendiums", "cmp-many-30"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-30",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(30),
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-many-12_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-many-12",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      await setDoc(doc(db, "compendiums", "cmp-max-priv"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-max",
+        classification: "confidential",
+        maxCitationClassification: "privileged",
+        authorities: mkAuthorities(12),
       })
     })
   })
@@ -75,5 +116,17 @@ describe("compendium rules", () => {
     await assertFails(
       setDoc(doc(partner, "compendiums", "cmp-new"), { firmId: "firm-a", matterId: "matter-1", classification: "confidential" })
     )
+  })
+
+  it("allows a cleared reader to get a 12+ authority row via stored maxCitationClassification", async () => {
+    const partner = db("partner", { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted" })
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    await assertSucceeds(getDoc(doc(partner, "compendiums", "cmp-many-12")))
+    await assertSucceeds(getDoc(doc(associate, "compendiums", "cmp-many-12")))
+    await assertSucceeds(getDoc(doc(partner, "compendiums", "cmp-many-30")))
+    await assertSucceeds(getDoc(doc(associate, "compendiums", "cmp-many-30")))
+    await assertSucceeds(getDoc(doc(partner, "compendium_versions", "cmp-many-12_1")))
+    await expect(getDoc(doc(associate, "compendiums", "cmp-max-priv"))).rejects.toThrow()
+    await assertSucceeds(getDoc(doc(partner, "compendiums", "cmp-max-priv")))
   })
 })

@@ -9,7 +9,7 @@ import { isSafeDocId } from "../../p5/common"
 import { checkPermission } from "../../p5/permission"
 
 export const badQuery = () => new HttpError(400, "invalid_query")
-export const notFound = () => new HttpError(404, "not_found")
+export const notFound = () => new HttpError(404, "not_found") // m20-404
 
 export function parseId(value: unknown): string {
   if (!isSafeDocId(value)) throw badQuery()
