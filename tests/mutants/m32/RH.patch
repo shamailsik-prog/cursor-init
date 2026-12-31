@@ -1,6 +1,6 @@
 --- a/functions/src/http/routerRuntime.ts
 +++ b/functions/src/http/routerRuntime.ts
-@@ -301,10 +301,6 @@
+@@ -302,10 +302,6 @@
                  route.replayTrialLive === true && auth.kind === "firm"
                    ? () => assertTrialReplayLive(auth.session.caller, body)
                    : undefined,
