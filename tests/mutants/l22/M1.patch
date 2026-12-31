@@ -1,6 +1,7 @@
 --- a/functions/src/d6/roster/access.ts
 +++ b/functions/src/d6/roster/access.ts
-@@ -74,7 +74,7 @@
+@@ -79,7 +79,7 @@
+   if (!snap.exists) return false
    const row = snap.data()
    if (!row || row.firmId !== firmId || row.matterId !== matterId || row.userId !== uid) return false
 -  return membershipIsActive(row)

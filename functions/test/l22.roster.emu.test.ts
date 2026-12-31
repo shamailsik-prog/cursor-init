@@ -79,8 +79,9 @@ async function seed() {
   const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
   const clerk = await mintIdToken({ firmId, role: "clerk", clearanceLevel: "internal" })
   const outsider = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
-  for (const member of [partner, associate]) {
-    await adminDb().collection("users").doc(member.uid).update({ initials: member.uid === partner.uid ? "PP" : "SS" })
+  const second = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+  for (const member of [partner, associate, second]) {
+    await adminDb().collection("users").doc(member.uid).update({ initials: member.uid === partner.uid ? "PP" : member.uid === associate.uid ? "SS" : "AK" })
     await adminDb().collection("matter_members").doc(`${matterId}_${member.uid}`).set({
       firmId,
       matterId,
@@ -106,7 +107,7 @@ async function seed() {
     briefHolderInitials: "SS",
     classification: "internal",
   })
-  return { firmId, matterId, hiddenId, partner, associate, clerk, outsider, appearanceId }
+  return { firmId, matterId, hiddenId, partner, associate, second, clerk, outsider, appearanceId }
 }
 
 describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
@@ -213,8 +214,8 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
 
     const associateMark = await call(s.associate.token, s.firmId, "POST", "/api/d6/roster/markAssociate", {
       matterId: s.matterId,
-      advocateId: s.associate.uid,
-      role: "lead",
+      advocateId: s.second.uid,
+      role: "assisting",
     })
     expect(associateMark.status).toBe(404)
     expect(associateMark.body).toEqual({ error: { code: "not_found" } })
@@ -297,6 +298,38 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
     expect(replayDrop.status).toBe(404)
     expect(replayDrop.body).toEqual({ error: { code: "not_found" } })
 
+    const s3 = await seed()
+    await call(s3.partner.token, s3.firmId, "POST", "/api/d6/roster/markAssociate", {
+      matterId: s3.matterId,
+      advocateId: s3.associate.uid,
+      role: "lead",
+    })
+    const key3 = randomUUID()
+    const beforeUpgrade = await call(
+      s3.associate.token,
+      s3.firmId,
+      "POST",
+      "/api/d6/roster/exportRosterSheet",
+      { from: "2026-07-07", to: "2026-07-07", format: "pdf", groupBy: "court" },
+      key3
+    )
+    expect(beforeUpgrade.status).toBe(200)
+    expect((beforeUpgrade.body as { matterIds: string[] }).matterIds).toEqual([s3.matterId])
+    await adminDb().collection("matters").doc(s3.matterId).update({ classification: "privileged" })
+    const replayUpgrade = await call(
+      s3.associate.token,
+      s3.firmId,
+      "POST",
+      "/api/d6/roster/exportRosterSheet",
+      { from: "2026-07-07", to: "2026-07-07", format: "pdf", groupBy: "court" },
+      key3
+    )
+    expect(replayUpgrade.status).toBe(404)
+    expect(replayUpgrade.body).toEqual({ error: { code: "not_found" } })
+    expect(JSON.stringify(replayUpgrade.body)).not.toContain(s3.matterId)
+    expect(JSON.stringify(replayUpgrade.body)).not.toContain("bytesBase64")
+    expect(JSON.stringify(replayUpgrade.body)).not.toContain("privileged")
+
     const unmarked = await call(s.partner.token, s.firmId, "POST", "/api/d6/roster/unmarkAssociate", {
       matterId: s.matterId,
       advocateId: s.partner.uid,
@@ -340,5 +373,39 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
     expect((partnerView.body as { groups: Array<{ lines: Array<{ classification: string }> }> }).groups[0]?.lines[0]?.classification).toBe(
       "privileged"
     )
+
+    const quietId = uniq("l22-quiet")
+    await adminDb().collection("matters").doc(quietId).set({
+      firmId: s.firmId,
+      title: "Quiet matter",
+      classification: "confidential",
+      status: "live",
+    })
+    await adminDb().collection("matter_members").doc(`${quietId}_${s.partner.uid}`).set({
+      firmId: s.firmId,
+      matterId: quietId,
+      userId: s.partner.uid,
+    })
+    await adminDb().collection("matter_members").doc(`${quietId}_${s.associate.uid}`).set({
+      firmId: s.firmId,
+      matterId: quietId,
+      userId: s.associate.uid,
+    })
+    const quietMark = await call(s.partner.token, s.firmId, "POST", "/api/d6/roster/markAssociate", {
+      matterId: quietId,
+      advocateId: s.associate.uid,
+      role: "watching",
+    })
+    expect(quietMark.status).toBe(200)
+    await adminDb().collection("matters").doc(quietId).update({ classification: "privileged" })
+    const quietView = await call(s.partner.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", {
+      from: "2026-07-09",
+      to: "2026-07-09",
+    })
+    expect(quietView.status).toBe(200)
+    const quietLine = (quietView.body as { unmarked: Array<{ matterId: string; classification: string }> }).unmarked.find(
+      (line) => line.matterId === quietId
+    )
+    expect(quietLine?.classification).toBe("privileged")
   })
 })

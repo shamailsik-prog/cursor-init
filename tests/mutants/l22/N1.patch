@@ -1,7 +1,6 @@
 --- a/functions/src/d6/roster/access.ts
 +++ b/functions/src/d6/roster/access.ts
 @@ -60,7 +60,7 @@
-   try {
      await run()
    } catch (err) {
      if (err instanceof HttpError && err.status === 503) throw err
