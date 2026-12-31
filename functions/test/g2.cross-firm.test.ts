@@ -40,6 +40,7 @@ import * as styleLearnerOps from "../src/d4/styleLearner/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
 import * as argumentOps from "../src/d5/argumentOps"
+import * as knowledgeOps from "../src/d5/knowledge/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
@@ -301,6 +302,21 @@ const PROBES: Record<string, Probe> = {
   listArgumentSets: { data: () => ({ noteId: "g2-a-doc", limit: "5" }), target: false },
   listArgumentSetVersions: { data: (a) => ({ setId: a.argumentSetId }), target: true },
   exportArgumentSet: { data: (a) => ({ setId: a.argumentSetId }), target: true },
+  injectSource: {
+    data: (a) => ({
+      kind: "paste",
+      title: "G2 knowledge",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Synthetic firm knowledge about bail hearings.",
+      matterId: a.matterId,
+    }),
+    target: true,
+  },
+  reindexKnowledge: { data: (a) => ({ sourceId: a.matterId }), target: true },
+  listSources: { data: () => ({ limit: "10" }), target: false },
+  getInjectionStatus: { data: (a) => ({ sourceId: a.matterId }), target: true },
+  searchKnowledge: { data: () => ({ q: "bail" }), target: false },
   generateCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
@@ -382,6 +398,7 @@ const HANDLER_MODULES = [
   libraryOps,
   researchOps,
   argumentOps,
+  knowledgeOps,
   compendiumOps,
   courtPresenceOps,
   notifyOps,
@@ -1005,6 +1022,12 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "firm_style_profiles" ? { scope: "firm", status: "draft", partnerUserId: null } : {}),
     ...(name === "firm_style_feedback"
       ? { matterId: MATTER_A, draftId: "g2-a-doc", profileId: `${FIRM_A}_firm`, createdBy: A_PARTNER }
+      : {}),
+    ...(name === "knowledge_sources"
+      ? { scope: "matter", title: "G2 knowledge source", kind: "paste", sourceType: "notes", status: "ready" }
+      : {}),
+    ...(name === "knowledge_chunks"
+      ? { scope: "matter", sourceId: ARG_SET_ID, title: "G2 knowledge source", text: "G2-ALPHA-SECRET", chunkIndex: 0 }
       : {}),
   })
 

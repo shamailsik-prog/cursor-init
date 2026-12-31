@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 356,
+  "inventoryCount": 358,
   "uniqueLiveActionCount": 64,
-  "literalCount": 335,
+  "literalCount": 337,
   "parameterCount": 21,
   "genericActions": [
     "research",
@@ -3275,6 +3275,28 @@
       "action": "research",
       "actions": [
         "research"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/knowledge/ops.ts",
+      "line": 134,
+      "via": "checkPermission",
+      "binding": "literal",
+      "action": "template.manage",
+      "actions": [
+        "template.manage"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/knowledge/ops.ts",
+      "line": 310,
+      "via": "loadDraftForCaller",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
       ],
       "note": null
     },
