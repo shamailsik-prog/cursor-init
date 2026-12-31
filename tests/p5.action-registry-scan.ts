@@ -55,11 +55,11 @@ const RESOLVED: Record<string, { actions: string[]; note: string }> = {
     actions: ["committee_brain"],
     note: "resolveCommitteeScope, which uses canAccessMatter's default \"committee_brain\".",
   },
-  "functions/src/p5/permission.ts:94": {
+  "functions/src/p5/permission.ts:96": {
     actions: [],
     note: "Functions requirePermission forwards `action` to checkPermission. Callers are the requirePermission rows.",
   },
-  "functions/src/p5/permission.ts:135": {
+  "functions/src/p5/permission.ts:137": {
     actions: [],
     note: "Functions entry. evaluate() calls the shared decide(). No second table and no fall-through of its own.",
   },

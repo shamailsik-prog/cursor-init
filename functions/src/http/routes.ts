@@ -41,6 +41,7 @@ import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
 import { unmergeEntityOp } from "../d1/entity/unmerge"
 import { cancelJobOp, getJobOp, listJobsOp, retryFailedJobOp } from "../p2/ops"
 import { acknowledgeAlertOp, listAlertsOp, operatorAlertActionOp, resolveAlertOp } from "../alerts/ops"
+import { getNotificationsOp, markReadOp, setChannelPrefsOp } from "../p4/notify/ops"
 import { committeeBrainOp, getAiUsageOp, setAiKillSwitchOp, setBudgetAlertsOp, setPlatformAiKillSwitchOp } from "../p1/ops"
 import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDraftVersionOp, saveDraftVersionOp } from "../d4/drafts"
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
@@ -189,6 +190,8 @@ const D4_STYLE = "/api/d4/style"
 const D4_AGREEMENTS = "/api/d4/agreements"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
 const PLATFORM_RETENTION = "/api/platform/retention"
+/** P4 Notification Centre (in-app). Outside /api/platform/alerts so the pinned alert route count stays put. */
+const PLATFORM_NOTIFY = "/api/platform/notify"
 /** Module 41 / L2.1 court presence and time-log. Outside /api/d1 so the pinned d1 route count stays put. */
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
@@ -311,6 +314,10 @@ export const ROUTES: readonly Route[] = [
   post(`${PLATFORM_ALERTS}/acknowledgeAlert`, acknowledgeAlertOp),
   post(`${PLATFORM_ALERTS}/resolveAlert`, resolveAlertOp),
   post(`${PLATFORM_ALERTS}/operatorAlertAction`, operatorAlertActionOp),
+  // P4: in-app notification centre. WhatsApp, SMS and email stay disabled.
+  get(`${PLATFORM_NOTIFY}/getNotifications`, getNotificationsOp),
+  post(`${PLATFORM_NOTIFY}/markRead`, markReadOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
+  post(`${PLATFORM_NOTIFY}/setChannelPrefs`, setChannelPrefsOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
   // Audit F09: a same-key retry after the provider call resumes publication from the operation's receipt.
   post(`${PLATFORM_BRAIN}/committeeBrain`, committeeBrainOp, { idempotency: "resume" }),
   get(`${PLATFORM_BRAIN}/getAiUsage`, getAiUsageOp),
