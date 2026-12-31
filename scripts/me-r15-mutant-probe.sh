@@ -74,7 +74,7 @@ npx firebase emulators:exec --only auth,firestore --project demo-sikander \
 echo "SKIP M2 probe: draft.classification gate is also enforced in loadDraftForCaller; M2 guard covered by mutant M2 emu test."
 
 RESTORE_FILES=$OPS
-sed -i '47s/.*/  return next/' "$OPS"
+sed -i '45s/.*/  return next/' "$OPS"
 fail_guard "M3" run_emu_guard "mutant M3"
 
 RESTORE_FILES=$OPS
