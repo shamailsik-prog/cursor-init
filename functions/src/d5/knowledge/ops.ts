@@ -350,7 +350,9 @@ export const injectSourceOp: FirmOperation<{
     const sourceType = parseSourceType(data.sourceType)
     const title = parseTitle(data.title)
     const supplied = parseLabel(data.classification)
-    let { scope, matterId } = resolveScopeAndMatter(data)
+    const resolved = resolveScopeAndMatter(data)
+    let scope = resolved.scope
+    const matterId = resolved.matterId
     const moduleName = typeof data.moduleName === "string" && data.moduleName.trim() !== "" ? data.moduleName.trim().slice(0, 120) : null
     const draftIdRaw = data.draftId
     await requireResearch(caller, matterId ?? undefined)
