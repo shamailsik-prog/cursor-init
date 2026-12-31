@@ -296,6 +296,8 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
               mode: route.idempotency ?? "once",
               revalidateReplay: route.revalidateReplay,
               clearanceLevel,
+              replayCaller: auth.kind === "firm" ? auth.session.caller : undefined,
+              replayAction: route.handler.action,
               replayAccessDeniedAsNotFound: route.replayAccessDeniedAsNotFound,
               replayMatterDeletedAsNotFound: route.replayMatterDeletedAsNotFound,
               replayLiveCheck:

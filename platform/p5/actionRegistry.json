@@ -1,9 +1,9 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 364,
+  "inventoryCount": 365,
   "uniqueLiveActionCount": 64,
   "literalCount": 343,
-  "parameterCount": 21,
+  "parameterCount": 22,
   "genericActions": [
     "research",
     "draft",
@@ -3609,6 +3609,23 @@
       "note": null
     },
     {
+      "file": "functions/src/http/idempotency.ts",
+      "line": 490,
+      "via": "checkPermission",
+      "binding": "parameter",
+      "action": null,
+      "actions": [
+        "matter.read",
+        "notify.mark_read",
+        "notify.prefs",
+        "draft.create",
+        "draft.read",
+        "doctype.read",
+        "research"
+      ],
+      "note": "Shared replay re-runs checkPermission with the route's op.action. Sources: routes with revalidateReplay (matter index, notify, contract review, style learner, draft critique, research, arguments, knowledge, cross-exam, trial, compendium, internal discovery)."
+    },
+    {
       "file": "functions/src/p1/ops.ts",
       "line": 224,
       "via": "requirePermission",
@@ -3835,7 +3852,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 96,
+      "line": 107,
       "via": "checkPermission",
       "binding": "parameter",
       "action": null,
@@ -3844,7 +3861,7 @@
     },
     {
       "file": "functions/src/p5/permission.ts",
-      "line": 137,
+      "line": 150,
       "via": "decide",
       "binding": "parameter",
       "action": null,
