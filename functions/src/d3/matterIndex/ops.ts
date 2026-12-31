@@ -116,15 +116,50 @@ async function documentTitle(documentId: string, firmId: string, clearance: Clas
   return documentId
 }
 
-async function estimateDocumentPages(caller: Caller, documentId: string, contentHash: string, docLabel: Classification): Promise<number> {
+type OcrEstimate = {
+  pages: number
+  classification: Classification | null
+}
+
+async function readOcrEstimate(caller: Caller, documentId: string, contentHash: string): Promise<OcrEstimate> {
   const snap = await adminDb().collection("ocr_texts").doc(ocrTextId(caller.firmId, documentId, contentHash)).get()
   const row = snap.data()
-  if (!row || row.firmId !== caller.firmId || row.documentId !== documentId) return 1
-  if (!isKnownClassification(row.classification)) return 1
-  if (rankOf(caller.clearanceLevel) < rankOf(row.classification) || rankOf(caller.clearanceLevel) < rankOf(docLabel)) return 1
+  if (!row || row.firmId !== caller.firmId || row.documentId !== documentId) return { pages: 1, classification: null }
+  if (!isKnownClassification(row.classification)) throw notFound()
+  if (rankOf(caller.clearanceLevel) < rankOf(row.classification)) throw notFound()
   const text = typeof row.text === "string" ? row.text : ""
-  if (text.trim() === "") return 1
-  return estimatePagesFromText(documentId, text)
+  if (text.trim() === "") return { pages: 1, classification: row.classification }
+  return { pages: estimatePagesFromText(documentId, text), classification: row.classification }
+}
+
+async function listDraftCandidate(
+  caller: Caller,
+  matterId: string,
+  draftId: string,
+  data: FirebaseFirestore.DocumentData
+): Promise<Record<string, unknown> | null> {
+  if (data.firmId !== caller.firmId || data.matterId !== matterId) return null
+  if (!isKnownClassification(data.classification)) return null
+  const version = typeof data.currentVersion === "number" && Number.isInteger(data.currentVersion) ? data.currentVersion : 0
+  if (version < 1) return null
+  const ver = (await adminDb().collection("draft_versions").doc(`${draftId}_${version}`).get()).data()
+  if (!ver || ver.firmId !== caller.firmId || ver.draftId !== draftId) return null
+  if (!isKnownClassification(ver.classification)) return null
+  const classification = maxLabel(data.classification, ver.classification)
+  if (rankOf(caller.clearanceLevel) < rankOf(classification)) return null
+  const title =
+    typeof ver.title === "string" && ver.title.trim() !== ""
+      ? ver.title
+      : typeof data.title === "string"
+        ? data.title
+        : draftId
+  return {
+    kind: "draft",
+    id: draftId,
+    title,
+    classification,
+    vaultHref: `/practice/matters/${matterId}/drafts/${encodeURIComponent(draftId)}`,
+  }
 }
 
 async function resolveItem(caller: Caller, matterId: string, selection: Selection): Promise<PaginateItem> {
@@ -132,9 +167,11 @@ async function resolveItem(caller: Caller, matterId: string, selection: Selectio
     const doc = await loadOcrDocument(caller, selection.id)
     if (doc.matterId !== matterId) throw notFound()
     const title = await documentTitle(doc.id, caller.firmId, caller.clearanceLevel, doc.classification)
-    const estimatedPages = await estimateDocumentPages(caller, doc.id, doc.contentHash, doc.classification)
+    const ocr = await readOcrEstimate(caller, doc.id, doc.contentHash)
+    const classification = ocr.classification ? maxLabel(doc.classification, ocr.classification) : doc.classification
+    if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
     const confirmed = selection.confirmed && selection.pageCount !== null
-    const pageCount = confirmed ? selection.pageCount! : selection.pageCount ?? estimatedPages
+    const pageCount = confirmed ? selection.pageCount! : selection.pageCount ?? ocr.pages
     return {
       kind: "document",
       id: doc.id,
@@ -142,7 +179,7 @@ async function resolveItem(caller: Caller, matterId: string, selection: Selectio
       pageCount,
       estimated: !confirmed,
       confirmed,
-      classification: doc.classification,
+      classification,
       vaultHref: `/practice/matters/${matterId}/vault?documentId=${encodeURIComponent(doc.id)}`,
     }
   }
@@ -184,27 +221,29 @@ async function listCandidates(caller: Caller, matterId: string): Promise<Array<R
     if (data.firmId !== caller.firmId || isRetiredDocumentRow(data)) continue
     if (!isKnownClassification(data.classification)) continue
     if (rankOf(caller.clearanceLevel) < rankOf(data.classification)) continue
-    const title = await documentTitle(row.id, caller.firmId, caller.clearanceLevel, data.classification)
+    const contentHash = typeof data.contentHash === "string" ? data.contentHash : ""
+    let classification = data.classification
+    if (/^[0-9a-f]{64}$/.test(contentHash)) {
+      const ocrSnap = await adminDb().collection("ocr_texts").doc(ocrTextId(caller.firmId, row.id, contentHash)).get()
+      const ocr = ocrSnap.data()
+      if (ocr && ocr.firmId === caller.firmId && ocr.documentId === row.id) {
+        if (!isKnownClassification(ocr.classification)) continue
+        classification = maxLabel(classification, ocr.classification)
+      }
+    }
+    if (rankOf(caller.clearanceLevel) < rankOf(classification)) continue
+    const title = await documentTitle(row.id, caller.firmId, caller.clearanceLevel, classification)
     items.push({
       kind: "document",
       id: row.id,
       title,
-      classification: data.classification,
+      classification,
       vaultHref: `/practice/matters/${matterId}/vault?documentId=${encodeURIComponent(row.id)}`,
     })
   }
   for (const row of drafts.docs) {
-    const data = row.data()
-    if (data.firmId !== caller.firmId || data.matterId !== matterId) continue
-    if (!isKnownClassification(data.classification)) continue
-    if (rankOf(caller.clearanceLevel) < rankOf(data.classification)) continue
-    items.push({
-      kind: "draft",
-      id: row.id,
-      title: typeof data.title === "string" ? data.title : row.id,
-      classification: data.classification,
-      vaultHref: `/practice/matters/${matterId}/drafts/${encodeURIComponent(row.id)}`,
-    })
+    const candidate = await listDraftCandidate(caller, matterId, row.id, row.data())
+    if (candidate) items.push(candidate)
   }
   return items
 }
@@ -218,6 +257,7 @@ async function buildIndex(caller: Caller, data: Data, auditClassification: { cla
   const selections = parseItems(data.items)
   const candidates = await listCandidates(caller, matterId)
   if (selections === null || selections.length === 0) {
+    if (asFinal) throw incomplete()
     auditClassification.classification = matterLabel
     return {
       matterId,
@@ -318,7 +358,10 @@ export const exportIndexOp: FirmOperation<Record<string, unknown>> = {
       matterId,
       classification: built.classification,
       status: built.status,
-      filename: `matter-index-${matterId}.${exported.extension}`,
+      filename:
+        built.status === "working"
+          ? `matter-index-${matterId}-working.${exported.extension}`
+          : `matter-index-${matterId}.${exported.extension}`,
       mediaType: exported.mediaType,
       bytesBase64: exported.bytes.toString("base64"),
       format,

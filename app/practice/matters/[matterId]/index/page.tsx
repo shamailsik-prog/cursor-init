@@ -71,28 +71,25 @@ export default function MatterIndexPage() {
     [matterId, oddAnnexureStart, asFinal, selections]
   )
 
-  async function loadCandidates() {
-    if (!signedIn) return
-    setBusy(true)
-    const next = await postFunction(auth, "/api/d3/matter-index/buildMatterIndex", { matterId })
-    setCall(next)
-    if (next.ok && next.body && typeof next.body === "object") {
-      const body = next.body as { candidates?: Candidate[] }
-      const candidates = Array.isArray(body.candidates) ? body.candidates : []
-      setSelections((prev) => {
-        if (prev.length > 0) return prev
-        return candidates.map((row) => ({ ...row, pageCount: "", confirmed: false }))
-      })
-    }
-    setBusy(false)
-  }
-
   useEffect(() => {
     if (!signedIn || !matterId) return
-    void loadCandidates()
-    // Load once the lawyer session is ready.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signedIn, matterId])
+    let cancelled = false
+    void postFunction(auth, "/api/d3/matter-index/buildMatterIndex", { matterId }).then((next) => {
+      if (cancelled) return
+      setCall(next)
+      if (next.ok && next.body && typeof next.body === "object") {
+        const body = next.body as { candidates?: Candidate[] }
+        const candidates = Array.isArray(body.candidates) ? body.candidates : []
+        setSelections((prev) => {
+          if (prev.length > 0) return prev
+          return candidates.map((row) => ({ ...row, pageCount: "", confirmed: false }))
+        })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [signedIn, matterId, auth])
 
   function move(index: number, delta: number) {
     setSelections((prev) => {

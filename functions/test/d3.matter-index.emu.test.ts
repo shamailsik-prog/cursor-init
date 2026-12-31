@@ -285,7 +285,7 @@ describe.skipIf(!EMULATORS)("Module 17 matter index (emulator)", () => {
     expect(pdf.filed).toBe(false)
     expect(pdf.transmitted).toBe(false)
     expect(pdf.mediaType).toBe("application/pdf")
-    expect(pdf.filename).toBe(`matter-index-${s.matterId}.pdf`)
+    expect(pdf.filename).toBe(`matter-index-${s.matterId}-working.pdf`)
     expect(Buffer.from(String(pdf.bytesBase64), "base64").subarray(0, 5).toString("utf8")).toBe("%PDF-")
     const docx = await exportIdx({
       token: s.partner.token,
@@ -375,5 +375,201 @@ describe.skipIf(!EMULATORS)("Module 17 matter index (emulator)", () => {
     expect(revoked.status).toBe(404)
     expect((revoked.body as { error?: { code?: string } }).error?.code).toBe("not_found")
     expect(JSON.stringify(revoked.body)).not.toContain("Annexure A")
+  })
+
+  it("M03/M04: confirmed without a pageCount stays estimated and cannot be labelled final", async () => {
+    const s = await seed()
+    const built = await build({
+      token: s.partner.token,
+      data: {
+        firmId: s.firmId,
+        matterId: s.matterId,
+        items: [{ kind: "document", id: s.documentId, confirmed: true }],
+      },
+    })
+    expect(built.status).toBe("working")
+    expect(built.incomplete).toBe(true)
+    const row = (built.rows as Array<Record<string, unknown>>)[0]
+    expect(row?.confirmed).toBe(false)
+    expect(row?.estimated).toBe(true)
+    await expect(
+      build({
+        token: s.partner.token,
+        data: {
+          firmId: s.firmId,
+          matterId: s.matterId,
+          asFinal: true,
+          items: [{ kind: "document", id: s.documentId, confirmed: true }],
+        },
+      })
+    ).rejects.toMatchObject({ status: 400, code: "index_not_final" })
+  })
+
+  it("M05: intern is role_not_permitted", async () => {
+    const s = await seed()
+    const intern = await mintIdToken({ firmId: s.firmId, role: "intern", clearanceLevel: "privileged-restricted" })
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${intern.uid}`).set({
+      firmId: s.firmId,
+      matterId: s.matterId,
+      userId: intern.uid,
+      role: "intern",
+      active: true,
+    })
+    await expect(build({ token: intern.token, data: { firmId: s.firmId, matterId: s.matterId } })).rejects.toMatchObject({
+      status: 403,
+      code: "role_not_permitted",
+    })
+  })
+
+  it("M07/M08/M09: draft cross-matter and clearance return 404 and stay out of the list", async () => {
+    const s = await seed({ draftClassification: "privileged", matterClassification: "confidential" })
+    await expect(
+      build({
+        token: s.associate.token,
+        data: { firmId: s.firmId, matterId: s.matterId, items: [{ kind: "draft", id: s.draftId, pageCount: 1, confirmed: true }] },
+      })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+
+    const associateView = await build({ token: s.associate.token, data: { firmId: s.firmId, matterId: s.matterId } })
+    const associateIds = (associateView.candidates as Array<{ id: string }>).map((row) => row.id)
+    expect(associateIds).not.toContain(s.draftId)
+    expect(JSON.stringify(associateView)).not.toContain("Petition draft")
+
+    const otherDraft = uniq("idx-xdraft")
+    await adminDb().collection("drafts").doc(otherDraft).set({
+      firmId: s.firmId,
+      matterId: s.otherMatterId,
+      title: "Other matter draft",
+      classification: "internal",
+      currentVersion: 1,
+      updatedAt: Timestamp.now(),
+    })
+    await adminDb()
+      .collection("draft_versions")
+      .doc(`${otherDraft}_1`)
+      .set({
+        firmId: s.firmId,
+        matterId: s.otherMatterId,
+        draftId: otherDraft,
+        version: 1,
+        title: "Other matter draft",
+        body: "Cross-matter body.",
+        classification: "internal",
+      })
+    await adminDb().collection("matter_members").doc(`${s.otherMatterId}_${s.partner.uid}`).set({
+      firmId: s.firmId,
+      matterId: s.otherMatterId,
+      userId: s.partner.uid,
+      active: true,
+    })
+    await expect(
+      build({
+        token: s.partner.token,
+        data: { firmId: s.firmId, matterId: s.matterId, items: [{ kind: "draft", id: otherDraft, pageCount: 1, confirmed: true }] },
+      })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("M11: a draft labelled internal whose current version is privileged is omitted from an associate list", async () => {
+    const s = await seed({
+      docClassification: "internal",
+      matterClassification: "confidential",
+      draftClassification: "internal",
+    })
+    await adminDb().collection("draft_versions").doc(`${s.draftId}_1`).update({
+      classification: "privileged",
+      title: "Privileged version title",
+    })
+    const associateView = await build({ token: s.associate.token, data: { firmId: s.firmId, matterId: s.matterId } })
+    const associateIds = (associateView.candidates as Array<{ id: string; title?: string }>).map((row) => row.id)
+    expect(associateIds).toEqual([s.documentId])
+    expect(associateIds).not.toContain(s.draftId)
+    expect(JSON.stringify(associateView.candidates)).not.toContain("Privileged version title")
+    expect(JSON.stringify(associateView.candidates)).not.toContain("Petition draft")
+    await expect(
+      build({
+        token: s.associate.token,
+        data: { firmId: s.firmId, matterId: s.matterId, items: [{ kind: "draft", id: s.draftId, pageCount: 1, confirmed: true }] },
+      })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("M13: index classification is the max of the matter and included items", async () => {
+    const s = await seed({ matterClassification: "internal", docClassification: "internal", draftClassification: "confidential" })
+    const built = await build({
+      token: s.partner.token,
+      data: {
+        firmId: s.firmId,
+        matterId: s.matterId,
+        items: [
+          { kind: "document", id: s.documentId, pageCount: 1, confirmed: true },
+          { kind: "draft", id: s.draftId, pageCount: 1, confirmed: true },
+        ],
+      },
+    })
+    expect(built.classification).toBe("confidential")
+    await adminDb()
+      .collection("ocr_texts")
+      .doc(ocrTextId(s.firmId, s.documentId, HASH))
+      .update({ classification: "privileged" })
+    const raised = await build({
+      token: s.partner.token,
+      data: {
+        firmId: s.firmId,
+        matterId: s.matterId,
+        items: [{ kind: "document", id: s.documentId, pageCount: 1, confirmed: true }],
+      },
+    })
+    expect(raised.classification).toBe("privileged")
+    await expect(
+      build({
+        token: s.associate.token,
+        data: {
+          firmId: s.firmId,
+          matterId: s.matterId,
+          items: [{ kind: "document", id: s.documentId, pageCount: 1, confirmed: true }],
+        },
+      })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("M15: retired documents are omitted from the candidate list", async () => {
+    const s = await seed()
+    const retiredId = uniq("idx-retired")
+    await adminDb().collection("documents").doc(retiredId).set({
+      id: retiredId,
+      firmId: s.firmId,
+      matterId: s.matterId,
+      contentHash: HASH,
+      classification: "internal",
+      mimeType: "application/pdf",
+      deleted: true,
+    })
+    const view = await build({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId } })
+    const ids = (view.candidates as Array<{ id: string }>).map((row) => row.id)
+    expect(ids).toContain(s.documentId)
+    expect(ids).not.toContain(retiredId)
+  })
+
+  it("asFinal with empty items returns 400 and a final export keeps the unscoped filename", async () => {
+    const s = await seed()
+    await expect(
+      build({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId, asFinal: true } })
+    ).rejects.toMatchObject({ status: 400, code: "index_not_final" })
+    await expect(
+      build({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId, asFinal: true, items: [] } })
+    ).rejects.toMatchObject({ status: 400, code: "index_not_final" })
+    const finalPdf = await exportIdx({
+      token: s.partner.token,
+      data: {
+        firmId: s.firmId,
+        matterId: s.matterId,
+        format: "pdf",
+        asFinal: true,
+        items: [{ kind: "document", id: s.documentId, pageCount: 1, confirmed: true }],
+      },
+    })
+    expect(finalPdf.status).toBe("final")
+    expect(finalPdf.filename).toBe(`matter-index-${s.matterId}.pdf`)
   })
 })
