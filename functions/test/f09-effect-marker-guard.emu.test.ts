@@ -16,6 +16,7 @@ import * as d1MatterMembers from "../src/d1/matter/members"
 import * as d3VaultExport from "../src/d3/vault/generateExport"
 import * as d3VaultViewer from "../src/d3/vault/viewer"
 import * as d3OcrOps from "../src/d3/ocr/ops"
+import * as d3MatterIndexOps from "../src/d3/matterIndex/ops"
 import * as d4ContractMaker from "../src/d4/contractMaker/ops"
 import * as d4ContractReview from "../src/d4/contractReview/ops"
 import * as d4CorporateAgreements from "../src/d4/corporateAgreements/ops"
@@ -70,6 +71,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d3/vault/generateExport.ts", d3VaultExport],
   ["d3/vault/viewer.ts", d3VaultViewer],
   ["d3/ocr/ops.ts", d3OcrOps],
+  ["d3/matterIndex/ops.ts", d3MatterIndexOps],
   ["d4/contractMaker/ops.ts", d4ContractMaker],
   ["d4/contractReview/ops.ts", d4ContractReview],
   ["d4/corporateAgreements/ops.ts", d4CorporateAgreements],
@@ -440,6 +442,9 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
       .sort()
     expect(rebuild).toEqual(
       [
+        "POST /api/d3/matter-index/buildMatterIndex",
+        "POST /api/d3/matter-index/exportIndex",
+        "POST /api/d3/matter-index/refreshIndex",
         "POST /api/d3/vault/generateExport",
         "POST /api/d5/research/runResearchNote",
         "POST /api/d5/research/saveResearchSession",
