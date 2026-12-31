@@ -10,6 +10,8 @@ export const KNOWLEDGE_TERMS = "knowledge_terms"
 
 export const SOURCE_KINDS = ["paste", "docx", "draft"] as const
 export type SourceKind = (typeof SOURCE_KINDS)[number]
+/** Stored kinds that skip the live-draft fold. Absent, empty, or unknown fails closed. */
+export const NON_DRAFT_SOURCE_KINDS = ["paste", "docx"] as const
 
 export const SOURCE_TYPES = ["drafting_dna", "treatise", "notes", "precedent", "draft"] as const
 export type SourceType = (typeof SOURCE_TYPES)[number]

@@ -666,6 +666,50 @@ describe.skipIf(!EMULATORS)("Module 16 knowledge injection (emulator)", () => {
     })
   })
 
+  it("fails closed when source kind is absent, empty, or unknown (LOW-R4-1)", async () => {
+    const s = await seed()
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Kind DNA",
+      sourceType: "notes",
+      classification: "internal",
+      text: "Synthetic unknownkindcorpus about affidavits.",
+    })
+    for (const kind of [FieldValue.delete(), "", "url"]) {
+      await adminDb().collection("knowledge_sources").doc(injected.sourceId).update({ kind })
+      const listed = await call(list, s.partner.token, { firmId: s.firmId, limit: "40" })
+      expect(listed.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+      const found = await call(search, s.partner.token, { firmId: s.firmId, q: "unknownkindcorpus" })
+      expect(found.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+      await expect(call(status, s.partner.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+        status: 404,
+        code: "not_found",
+      })
+    }
+  })
+
+  it("folds the live matter label into getInjectionStatus", async () => {
+    const s = await seed()
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Matter fold DNA",
+      sourceType: "notes",
+      classification: "confidential",
+      matterId: s.matterId,
+      scope: "matter",
+      text: "Synthetic matterfoldstatuscorpus about affidavits.",
+    })
+    await adminDb().collection("matters").doc(s.matterId).update({ classification: "privileged" })
+    const partnerStatus = await call(status, s.partner.token, { firmId: s.firmId, sourceId: injected.sourceId })
+    expect(partnerStatus.classification).toBe("privileged")
+    await expect(call(status, s.associate.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
   it("denies a firm-scope source whose matterId field is absent (LOW-1)", async () => {
     const s = await seed()
     const injected = await call(inject, s.partner.token, {

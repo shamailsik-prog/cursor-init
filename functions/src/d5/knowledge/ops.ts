@@ -34,6 +34,7 @@ import {
   MAX_QUERY_TERMS,
   MAX_SEARCH_HITS,
   MAX_SOURCE_CHARS,
+  NON_DRAFT_SOURCE_KINDS,
   SOURCE_KINDS,
   SOURCE_TYPES,
   type InjectionStatus,
@@ -181,7 +182,11 @@ async function liveDraftLabel(
   return live
 }
 
-/** Stored label, raised by the live draft when kind is draft. Missing or unlabelled draft fails closed. */
+function isNonDraftKind(value: unknown): boolean {
+  return typeof value === "string" && (NON_DRAFT_SOURCE_KINDS as readonly string[]).includes(value)
+}
+
+/** Stored label, raised by the live draft when kind is draft. Missing, empty, or unknown kind fails closed. */
 async function foldLiveDraft(
   firmId: string,
   row: DocumentData,
@@ -189,7 +194,8 @@ async function foldLiveDraft(
 ): Promise<Classification | null> {
   const stored = labelled(row.classification)
   if (stored === null) return null
-  if (row.kind !== "draft") return stored
+  if (isNonDraftKind(row.kind)) return stored
+  if (row.kind !== "draft") return null
   const draftId = typeof row.draftId === "string" ? row.draftId : ""
   if (!draftId) return null
   const live = await liveDraftLabel(firmId, draftId, cache)

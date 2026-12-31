@@ -3280,7 +3280,7 @@
     },
     {
       "file": "functions/src/d5/knowledge/ops.ts",
-      "line": 133,
+      "line": 134,
       "via": "checkPermission",
       "binding": "literal",
       "action": "template.manage",
@@ -3291,7 +3291,7 @@
     },
     {
       "file": "functions/src/d5/knowledge/ops.ts",
-      "line": 304,
+      "line": 310,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
