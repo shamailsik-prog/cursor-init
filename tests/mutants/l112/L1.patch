@@ -1,0 +1,14 @@
+diff --git a/functions/src/d5/argumentStrategy/access.ts b/functions/src/d5/argumentStrategy/access.ts
+index c7487b6b..b0c4d246 100644
+--- a/functions/src/d5/argumentStrategy/access.ts
++++ b/functions/src/d5/argumentStrategy/access.ts
+@@ -179,8 +179,7 @@ export async function loadStrategySet(caller: Caller, matterId: string, setId: s
+   if (versionLabel === null || versionCit === null) throw notFound()
+   const linked = await liveLinkedMatterLabels(caller, matterIds)
+   const points = parseStoredPoints(vRow.points ?? row.points)
+-  const citations = await liveCitationLabels(caller, points)
+-  const classification = maxClassification(stored, maxCit, versionLabel, versionCit, ...linked, ...citations)
++  const classification = maxClassification(stored, maxCit, versionLabel, versionCit, ...linked)
+   if (!withinClearance(classification, caller.clearanceLevel)) throw notFound()
+   return {
+     setId,

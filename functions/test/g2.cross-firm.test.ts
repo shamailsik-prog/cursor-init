@@ -45,6 +45,7 @@ import * as knowledgeOps from "../src/d5/knowledge/ops"
 import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
+import * as argumentStrategyOps from "../src/d5/argumentStrategy/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -333,6 +334,9 @@ const PROBES: Record<string, Probe> = {
     data: (a) => ({ artifactType: "argument_set", artifactId: a.argumentSetId, targetMatterId: a.matterId }),
     target: true,
   },
+  listStrategyInputs: { data: (a) => ({ matterId: a.matterId }), target: true },
+  buildStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId }), target: true },
+  exportStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId, format: "pdf" }), target: true },
   listTrialSources: { data: (a) => ({ matterId: a.matterId }), target: true },
   ingestTrialFile: { data: (a) => ({ matterId: a.matterId, items: [{ kind: "document", id: a.matterId }] }), target: true },
   getTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
@@ -465,6 +469,7 @@ const HANDLER_MODULES = [
   crossExamOps,
   compendiumOps,
   internalDiscoveryOps,
+  argumentStrategyOps,
   courtPresenceOps,
   notifyOps,
   dashboardOps,
