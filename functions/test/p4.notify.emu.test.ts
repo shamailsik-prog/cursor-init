@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { Timestamp } from "firebase-admin/firestore"
-import { adminDb } from "../src/admin"
+import { adminAuth, adminDb } from "../src/admin"
 import { ROUTES, createRouter } from "../src/http/router"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
 import { notificationDocId } from "../src/p4/notify/derive"
@@ -186,10 +186,10 @@ describe.skipIf(!EMULATORS)("P4 notification centre routes (emulator)", () => {
       notificationId: hearingNotice,
     })
     expect(marked.status).toBe(200)
-    expect((marked.body as { notification: { notificationId: string; read: boolean; title: string } }).notification).toMatchObject({
-      notificationId: hearingNotice,
-      read: true,
-      title: "Hearing scheduled",
+    expect(marked.body).toMatchObject({
+      matterId: s.matterId,
+      classification: "confidential",
+      notification: { notificationId: hearingNotice, read: true, title: "Hearing scheduled" },
     })
 
     const after = await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
@@ -235,7 +235,7 @@ describe.skipIf(!EMULATORS)("P4 notification centre routes (emulator)", () => {
     }
   })
 
-  it("F09: markRead same-key replay returns no notice content after membership removal", async () => {
+  it("F09: markRead same-key replay returns no notice content after clearance drop or membership removal", async () => {
     const s = await seed()
     await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
     const hearingNotice = notificationDocId(s.firmId, s.holder.uid, "hearing", s.hearingId)
@@ -251,11 +251,54 @@ describe.skipIf(!EMULATORS)("P4 notification centre routes (emulator)", () => {
     expect(first.status).toBe(200)
     expect(JSON.stringify(first.body)).toContain("Hearing scheduled")
 
+    await adminDb().collection("users").doc(s.holder.uid).update({ clearanceLevel: "public" })
+    await adminAuth().setCustomUserClaims(s.holder.uid, {
+      firmId: s.firmId,
+      role: "associate",
+      clearanceLevel: "public",
+    })
+    const loweredRes = await fetch(
+      `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: s.holder.email, password: "emulator-pass-123", returnSecureToken: true }),
+      }
+    )
+    const loweredToken = ((await loweredRes.json()) as { idToken: string }).idToken
+    const lowered = await callRoute(
+      "POST",
+      "/api/platform/notify/markRead",
+      loweredToken,
+      s.firmId,
+      { notificationId: hearingNotice },
+      key
+    )
+    expect(lowered.status).toBe(404)
+    expect(JSON.stringify(lowered.body)).not.toContain("Hearing scheduled")
+    expect(lowered.body).toEqual({ error: { code: "not_found" } })
+
+    await adminDb().collection("users").doc(s.holder.uid).update({ clearanceLevel: "confidential" })
+    await adminAuth().setCustomUserClaims(s.holder.uid, {
+      firmId: s.firmId,
+      role: "associate",
+      clearanceLevel: "confidential",
+    })
+    const restoredRes = await fetch(
+      `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: s.holder.email, password: "emulator-pass-123", returnSecureToken: true }),
+      }
+    )
+    const restoredToken = ((await restoredRes.json()) as { idToken: string }).idToken
+
     await adminDb().collection("matter_members").doc(`${s.matterId}_${s.holder.uid}`).delete()
     const replay = await callRoute(
       "POST",
       "/api/platform/notify/markRead",
-      s.holder.token,
+      restoredToken,
       s.firmId,
       { notificationId: hearingNotice },
       key

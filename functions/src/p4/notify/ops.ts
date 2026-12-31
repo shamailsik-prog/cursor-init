@@ -7,6 +7,7 @@
  */
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore"
 import type { Classification } from "@/platform/p1/types"
+import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
@@ -234,6 +235,7 @@ export const markReadOp: FirmOperation = {
     const notificationId = data.notificationId
     if (typeof notificationId !== "string" || notificationId === "") throw badBody()
     const current = await loadOwnNotice(caller, notificationId)
+    if (typeof current.row.matterId === "string") recordOperationMatter(current.row.matterId)
     audit.target = `${P4_NOTIFICATIONS_COLLECTION}/${current.id}`
     const ref = adminDb().collection(P4_NOTIFICATIONS_COLLECTION).doc(current.id)
     await adminDb().runTransaction(async (tx) => {
@@ -257,7 +259,12 @@ export const markReadOp: FirmOperation = {
     })
     audit.committed()
     const after = (await ref.get()).data() ?? current.row
-    return { notification: viewOf(current.id, { ...after, read: true }, false) }
+    const notification = viewOf(current.id, { ...after, read: true }, false)
+    return {
+      matterId: notification.matterId,
+      classification: notification.classification,
+      notification,
+    }
   },
 }
 
