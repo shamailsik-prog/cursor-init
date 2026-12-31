@@ -72,35 +72,35 @@ npx firebase emulators:exec --only auth,firestore --project demo-sikander \
   "npx vitest run tests/style-learner.rules.test.ts -t 'mutant M14'" || exit 1
 
 RESTORE_FILES=$OPS
-sed -i 's/if (!isKnownClassification(draft.classification)) throw notFound()/if (false \&\& !isKnownClassification(draft.classification)) throw notFound()/' "$OPS"
+sed -i '102s/if (!isKnownClassification/if (false \&\& !isKnownClassification/' "$OPS"
 fail_guard "M2" run_emu_guard "mutant M2"
 
 RESTORE_FILES=$OPS
-sed -i 's/return rankOf(prior) >= rankOf(next) ? prior : next/return next/' "$OPS"
+sed -i '47s/prior/next/' "$OPS"
 fail_guard "M3" run_emu_guard "mutant M3"
 
 RESTORE_FILES=$OPS
-sed -i 's/if (prior \&\& !withinClearance(prior.classification, caller.clearanceLevel)) throw notFound()/if (false) throw notFound()/' "$OPS"
+sed -i '151s/if (prior \&\& !withinClearance/if (false \&\& prior \&\& !withinClearance/' "$OPS"
 fail_guard "M4" run_emu_guard "mutant M4"
 
 RESTORE_FILES=$ACCESS
-sed -i 's/if (!row || row.firmId !== caller.firmId) throw notFound()/if (!row) throw notFound()/' "$ACCESS"
+sed -i '55s/row.firmId !== caller.firmId/false \&\& row.firmId !== caller.firmId/' "$ACCESS"
 fail_guard "M6" run_emu_guard "mutant M6"
 
 RESTORE_FILES=$OPS
-sed -i 's/await requireIngestAuthority(caller, scope, partnerUserId)/void caller; void scope; void partnerUserId; \/\/ requireIngestAuthority disabled/' "$OPS"
+sed -i '130s/await requireIngestAuthority/\/\/ await requireIngestAuthority/' "$OPS"
 fail_guard "M7" run_emu_guard "mutant M7"
 
 RESTORE_FILES=$OPS
-sed -i 's/if (!withinClearance(profileRow.classification, caller.clearanceLevel)) throw notFound()/if (false) throw notFound()/' "$OPS"
+sed -i '252s/if (!withinClearance/if (false \&\& !withinClearance/' "$OPS"
 fail_guard "M8" run_emu_guard "mutant M8"
 
 RESTORE_FILES=$OPS
-sed -i 's/const classification = maxClassification(profileRow.classification, draft.classification)/const classification = profileRow.classification/' "$OPS"
+sed -i '255s/maxClassification(profileRow.classification, draft.classification)/profileRow.classification/' "$OPS"
 fail_guard "M9" run_emu_guard "mutant M9"
 
 RESTORE_FILES=$OPS
-sed -i 's/const classification = neverLower(priorClass, label)/const classification = label/' "$OPS"
+sed -i '150s/neverLower(priorClass, label)/label/' "$OPS"
 fail_guard "M10" run_emu_guard "mutant M10"
 
 RESTORE_FILES=$RULES
