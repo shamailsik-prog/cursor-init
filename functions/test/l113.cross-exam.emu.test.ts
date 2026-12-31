@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { FieldValue, Timestamp } from "firebase-admin/firestore"
+import { Timestamp } from "firebase-admin/firestore"
+import { canonicalMatterMemberDocument } from "@/platform/d1/matterDocument"
 import { adminAuth, adminDb } from "../src/admin"
 import { ocrTextId } from "../src/p1/ocrCall"
 import { ROUTES, createRouter } from "../src/http/router"
@@ -14,6 +15,7 @@ function asCall<T>(run: (call: never) => Promise<T>) {
 
 const list = asCall(viaApi<Record<string, unknown>>("listCrossExamSources"))
 const generate = asCall(viaApi<Record<string, unknown>>("generateCrossQuestions"))
+const reorder = asCall(viaApi<Record<string, unknown>>("reorderCrossQuestions"))
 const exportQ = asCall(viaApi<Record<string, unknown>>("exportCrossQuestions"))
 
 const HASH = "ab".repeat(32)
@@ -424,16 +426,37 @@ describe.skipIf(!EMULATORS)("L11.3 cross-exam (emulator)", () => {
     await expect(generate({ token: intern.token, data: payload(s) })).rejects.toMatchObject({ status: 403, code: "role_not_permitted" })
   })
 
-  it("returns 404 when membership is inactive, missing active, or not boolean true", async () => {
+  it("serves list, generate, reorder and export when the canonical membership row has no active field", async () => {
+    const s = await seed()
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${s.matterId}_${s.partner.uid}`)
+      .set({
+        ...canonicalMatterMemberDocument({
+          firmId: s.firmId,
+          matterId: s.matterId,
+          userId: s.partner.uid,
+          addedBy: s.partner.uid,
+          classification: "internal",
+        }),
+        role: "partner",
+        createdAt: Timestamp.now(),
+      })
+    const listed = await list({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId } })
+    expect(listed.matterId).toBe(s.matterId)
+    const built = await generate({ token: s.partner.token, data: payload(s) })
+    expect(built.stored).toBe(false)
+    expect((built.questions as unknown[]).length).toBeGreaterThan(0)
+    const reordered = await reorder({ token: s.partner.token, data: payload(s) })
+    expect(reordered.matterId).toBe(s.matterId)
+    const exported = await exportQ({ token: s.partner.token, data: { ...payload(s), format: "pdf" } })
+    expect(exported.format).toBe("pdf")
+  })
+
+  it("returns 404 when membership active is false or a non-boolean value", async () => {
     const s = await seed()
     const memberRef = adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`)
     await memberRef.update({ active: false })
-    await expect(list({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId } })).rejects.toMatchObject({
-      status: 404,
-      code: "not_found",
-    })
-    await expect(generate({ token: s.partner.token, data: payload(s) })).rejects.toMatchObject({ status: 404, code: "not_found" })
-    await memberRef.update({ active: FieldValue.delete() })
     await expect(list({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId } })).rejects.toMatchObject({
       status: 404,
       code: "not_found",
@@ -445,6 +468,20 @@ describe.skipIf(!EMULATORS)("L11.3 cross-exam (emulator)", () => {
       code: "not_found",
     })
     await expect(generate({ token: s.partner.token, data: payload(s) })).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("returns 400 when partyNames is present and invalid", async () => {
+    const s = await seed()
+    await expect(generate({ token: s.partner.token, data: { ...payload(s), partyNames: "Ali" } })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_body",
+    })
+    await expect(generate({ token: s.partner.token, data: { ...payload(s), partyNames: [""] } })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_body",
+    })
+    const built = await generate({ token: s.partner.token, data: { ...payload(s), partyNames: ["Synthetic party"] } })
+    expect(built.stored).toBe(false)
   })
 
   it("generate makes no P1 call and writes none of ai_usage_logs, p1_decisions, or events", async () => {

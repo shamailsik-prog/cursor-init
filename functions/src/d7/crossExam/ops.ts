@@ -32,6 +32,15 @@ export function parseExportFormat(value: unknown): ExportFormat {
   throw badBody()
 }
 
+/** partyNames is unused on this slice. Omit it, or send a valid string array; anything else is 400. */
+function rejectInvalidPartyNames(value: unknown): void {
+  if (value === undefined) return
+  if (!Array.isArray(value) || value.length > 20) throw badBody()
+  for (const row of value) {
+    if (typeof row !== "string" || row.trim() === "") throw badBody()
+  }
+}
+
 function parseFactsInIssue(value: unknown): string[] {
   if (value === undefined) return []
   if (!Array.isArray(value) || value.length > MAX_FACTS) throw badBody()
@@ -106,13 +115,15 @@ function parseWitnesses(value: unknown): WitnessInput[] {
 
 /**
  * Path-local membership gate. Shared checkPermission only tests that the
- * matter_members row exists; inactive or non-boolean active must 404 here.
- * Do not fold this into p5/permission.ts from this slice.
+ * matter_members row exists. Canonical writers never set `active`; a missing
+ * field means the member is active (same as knowledge ops and rules
+ * get('active', true) != false). Deny only when `active` is present and not
+ * boolean true. Do not fold this into p5/permission.ts from this slice.
  */
 async function requireActiveMembership(caller: Caller, matterId: string): Promise<void> {
   const row = (await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).data()
   if (!row || row.firmId !== caller.firmId || row.matterId !== matterId) throw notFound()
-  if (row.active !== true) throw notFound()
+  if (Object.prototype.hasOwnProperty.call(row, "active") && row.active !== true) throw notFound()
 }
 
 async function buildResult(caller: Caller, data: Data, audit: { classification: Classification }): Promise<CrossExamResult> {
@@ -122,6 +133,7 @@ async function buildResult(caller: Caller, data: Data, audit: { classification: 
   await requireActiveMembership(caller, matterId)
   const witnesses = parseWitnesses(data.witnesses)
   const factsInIssue = parseFactsInIssue(data.factsInIssue)
+  rejectInvalidPartyNames(data.partyNames)
   const order = parseIdList(data.order, MAX_ORDER)
   const dismissed = parseIdList(data.dismissed, MAX_ORDER)
 
