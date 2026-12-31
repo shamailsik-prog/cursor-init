@@ -57,3 +57,18 @@ export async function loadProfileRow(caller: Caller, profileId: string) {
   if (!withinClearance(row.classification, caller.clearanceLevel)) throw notFound()
   return { ref: snap.ref, row }
 }
+
+export function profileScopeOf(row: { scope?: unknown; partnerUserId?: unknown }): StyleProfileScope {
+  return row.scope === "partner" ? "partner" : "firm"
+}
+
+/** Firm-scope edits require template.manage; partner-scope edits only by the profile owner. */
+export async function requireProfileEditor(caller: Caller, row: { scope?: unknown; partnerUserId?: unknown }): Promise<void> {
+  const scope = profileScopeOf(row)
+  if (scope === "firm") {
+    await requireTemplateManage(caller)
+    return
+  }
+  const owner = typeof row.partnerUserId === "string" ? row.partnerUserId : ""
+  if (owner !== caller.uid) throw notFound()
+}

@@ -144,7 +144,7 @@ describe.skipIf(!EMULATORS)("Module 15 style learner", () => {
     expect(out.profileId).toBe(profileId)
     expect(out.classification).toBe("confidential")
     expect(out.sourceDraftCount).toBe(1)
-    expect(out.features.headingOrder).toContain("FACTS")
+    expect(out.features.headingOrder).toContain("facts")
     expect(out.features.lengths.paragraphCount).toBeGreaterThan(0)
   })
 
@@ -160,7 +160,7 @@ describe.skipIf(!EMULATORS)("Module 15 style learner", () => {
   it("recordDraftFeedback lets a partner approve the profile", async () => {
     const f = await newFirm()
     const draftId = await seedApprovedDraft(f, "1. INTRO\nBody.\n\nRespectfully submitted.")
-    const ingested = await ingestApi({ token: f.associate.token, data: { firmId: f.firmId, draftIds: [draftId], scope: "firm" } } as never)
+    const ingested = await ingestApi({ token: f.partner.token, data: { firmId: f.firmId, draftIds: [draftId], scope: "firm" } } as never)
     const result = await feedbackApi({
       token: f.partner.token,
       data: {
@@ -169,7 +169,7 @@ describe.skipIf(!EMULATORS)("Module 15 style learner", () => {
         profileId: ingested.profileId,
         rating: 5,
         approveProfile: true,
-        preferClosing: "Respectfully submitted.",
+        preferClosingSlot: "respectful_submitted",
       },
     } as never)
     expect(result.profile.status).toBe("approved")
@@ -224,19 +224,19 @@ describe.skipIf(!EMULATORS)("Module 15 style learner", () => {
     const f = await newFirm()
     const body = "1. FACTS\nBody line."
     const draftId = await seedApprovedDraft(f, body)
-    const ingested = await ingestApi({ token: f.associate.token, data: { firmId: f.firmId, draftIds: [draftId], scope: "firm" } } as never)
+    const ingested = await ingestApi({ token: f.partner.token, data: { firmId: f.firmId, draftIds: [draftId], scope: "firm" } } as never)
     const key = randomUUID()
     const payload = {
       firmId: f.firmId,
       draftId,
       profileId: ingested.profileId,
       rating: 4,
-      note: "Synthetic feedback",
+      preferClosingSlot: "neutral",
     }
-    const first = await call(f.associate.token, f.firmId, "POST", "/api/d4/style/recordDraftFeedback", payload, key)
+    const first = await call(f.partner.token, f.firmId, "POST", "/api/d4/style/recordDraftFeedback", payload, key)
     expect(first.status).toBe(200)
-    await adminDb().collection("matter_members").doc(`${f.matterId}_${f.associate.uid}`).delete()
-    const replay = await call(f.associate.token, f.firmId, "POST", "/api/d4/style/recordDraftFeedback", payload, key)
+    await adminDb().collection("matter_members").doc(`${f.matterId}_${f.partner.uid}`).delete()
+    const replay = await call(f.partner.token, f.firmId, "POST", "/api/d4/style/recordDraftFeedback", payload, key)
     expect(replay.status).toBe(404)
     expect(replay.body).toEqual({ error: { code: "not_found" } })
     expect((replay.body as { profile?: unknown }).profile).toBeUndefined()

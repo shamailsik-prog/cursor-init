@@ -4,7 +4,6 @@
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore"
 import type { Classification } from "@/platform/p1/types"
 import { adminDb } from "../../admin"
-import { HttpError } from "../../http/errors"
 import { loadDraftForCaller, versionId } from "../drafts"
 import type { Caller } from "../../p5/auth"
 import { isKnownClassification, rankOf } from "../../p5/classification"
@@ -17,26 +16,21 @@ import {
   parseScope,
   profileRef,
   requireDoctypeRead,
+  requireProfileEditor,
   requireTemplateManage,
   withinClearance,
 } from "./access"
 import { extractStyleFeatures, mergeStyleFeatures } from "./extract"
 import { styleProfileDocId } from "./ids"
 import { refineProfileFeatures } from "./refine"
-import type {
-  DraftStyleFeedbackView,
-  StyleFeatureBundle,
-  StyleProfileScope,
-  StyleProfileStatus,
-  StyleProfileView,
-} from "./types"
+import type { DraftStyleFeedbackView, StyleFeatureBundle, StyleProfileStatus, StyleProfileView } from "./types"
+import { parseClosingSlot, parseOpeningSlot } from "./vocabulary"
 
 const PROFILES = () => adminDb().collection("firm_style_profiles")
 const FEEDBACK = () => adminDb().collection("firm_style_feedback")
 
 const MAX_DRAFTS = 20
-const MAX_TAGS = 10
-const MAX_NOTE = 2_000
+const FREE_TEXT_KEYS = ["note", "tags", "preferOpening", "preferClosing"] as const
 
 function maxClassification(...labels: Classification[]): Classification {
   let best: Classification = "public"
@@ -89,21 +83,11 @@ function parseRating(value: unknown): number | null {
   return n
 }
 
-function parseTags(value: unknown): string[] {
-  if (value === undefined) return []
-  if (!Array.isArray(value) || value.length > MAX_TAGS) throw badRequest("invalid_tags")
-  const out: string[] = []
-  for (const tag of value) {
-    if (typeof tag !== "string" || tag.trim() === "" || tag.length > 80) throw badRequest("invalid_tags")
-    out.push(tag.trim())
+function rejectFreeTextFields(data: Data): void {
+  for (const key of FREE_TEXT_KEYS) {
+    const value = data[key]
+    if (value !== undefined && value !== null && value !== "") throw badRequest("free_text_not_allowed")
   }
-  return out
-}
-
-function parseNote(value: unknown): string | null {
-  if (value === undefined || value === null || value === "") return null
-  if (typeof value !== "string" || value.length > MAX_NOTE) throw badRequest("invalid_note")
-  return value
 }
 
 function parseBool(value: unknown): boolean {
@@ -121,6 +105,18 @@ async function approvedDraftBody(caller: Caller, draftId: string): Promise<{ cla
   return { classification: draft.classification, features: extractStyleFeatures(ver.body) }
 }
 
+async function requireIngestAuthority(caller: Caller, scope: "firm" | "partner", partnerUserId: string | null): Promise<void> {
+  if (scope === "firm") {
+    await requireTemplateManage(caller)
+    return
+  }
+  if (partnerUserId !== caller.uid) throw notFound()
+}
+
+function resetApprovalFields(): { status: StyleProfileStatus; approvedBy: null; approvedAt: null } {
+  return { status: "draft", approvedBy: null, approvedAt: null }
+}
+
 export const ingestStyleCorpusOp: FirmOperation<StyleProfileView> = {
   auth: "firm",
   kind: "general",
@@ -131,6 +127,7 @@ export const ingestStyleCorpusOp: FirmOperation<StyleProfileView> = {
     await requireDoctypeRead(caller)
     const scope = parseScope(data.scope ?? "firm")
     const partnerUserId = parsePartnerUserId(scope, data.partnerUserId ?? (scope === "partner" ? caller.uid : null), caller)
+    await requireIngestAuthority(caller, scope, partnerUserId)
     const draftIds = parseDraftIds(data.draftIds)
     const profileId = styleProfileDocId(caller.firmId, scope, partnerUserId)
     audit.target = `firm_style_profiles/${profileId}`
@@ -156,19 +153,17 @@ export const ingestStyleCorpusOp: FirmOperation<StyleProfileView> = {
       await audit.stage(tx, "allow", "ok")
 
       const version = (typeof prior?.version === "number" ? prior.version : 0) + 1
-      const status: StyleProfileStatus = prior?.status === "approved" ? "approved" : "draft"
+      const approvalReset = resetApprovalFields()
       const row = {
         firmId: caller.firmId,
         scope,
         partnerUserId,
         classification,
-        status,
+        ...approvalReset,
         version,
         sourceDraftCount: draftIds.length,
         features,
         partnerRating: typeof prior?.partnerRating === "number" ? prior.partnerRating : null,
-        approvedBy: typeof prior?.approvedBy === "string" ? prior.approvedBy : null,
-        approvedAt: prior?.approvedAt ?? null,
         createdAt: prior?.createdAt ?? FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
         ingestedBy: caller.uid,
@@ -208,8 +203,8 @@ function feedbackView(id: string, row: DocumentData): DraftStyleFeedbackView {
     matterId: row.matterId,
     profileId: row.profileId,
     rating: typeof row.rating === "number" ? row.rating : null,
-    tags: Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [],
-    note: typeof row.note === "string" ? row.note : null,
+    preferOpeningSlot: row.preferOpeningSlot ?? null,
+    preferClosingSlot: row.preferClosingSlot ?? null,
     classification: row.classification,
     createdBy: row.createdBy,
     createdAt: iso(row.createdAt),
@@ -223,6 +218,7 @@ export const recordDraftFeedbackOp: FirmOperation<{ feedback: DraftStyleFeedback
   target: "firm_style_feedback",
   run: async ({ caller }, data: Data, audit) => {
     audit.firmId = caller.firmId
+    rejectFreeTextFields(data)
     const draftId = typeof data.draftId === "string" && isSafeDocId(data.draftId) ? data.draftId : null
     if (!draftId) throw badRequest("invalid_draft_id")
     const profileId =
@@ -236,12 +232,17 @@ export const recordDraftFeedbackOp: FirmOperation<{ feedback: DraftStyleFeedback
     if (approveProfile) await requireTemplateManage(caller)
 
     const rating = parseRating(data.rating)
-    const tags = parseTags(data.tags)
-    const note = parseNote(data.note)
-    const preferOpening = typeof data.preferOpening === "string" ? data.preferOpening.slice(0, 160) : null
-    const preferClosing = typeof data.preferClosing === "string" ? data.preferClosing.slice(0, 160) : null
+    const preferOpeningSlot = parseOpeningSlot(data.preferOpeningSlot)
+    if (data.preferOpeningSlot !== undefined && data.preferOpeningSlot !== null && data.preferOpeningSlot !== "" && !preferOpeningSlot) {
+      throw badRequest("invalid_opening_slot")
+    }
+    const preferClosingSlot = parseClosingSlot(data.preferClosingSlot)
+    if (data.preferClosingSlot !== undefined && data.preferClosingSlot !== null && data.preferClosingSlot !== "" && !preferClosingSlot) {
+      throw badRequest("invalid_closing_slot")
+    }
 
-    audit.target = `firm_style_feedback/${draftId}`
+    const feedbackId = `${profileId}_${draftId}_${caller.uid}`
+    audit.target = `firm_style_feedback/${feedbackId}`
 
     const out = await adminDb().runTransaction(async (tx) => {
       const profileSnap = await tx.get(PROFILES().doc(profileId))
@@ -249,12 +250,12 @@ export const recordDraftFeedbackOp: FirmOperation<{ feedback: DraftStyleFeedback
       if (!profileRow || profileRow.firmId !== caller.firmId) throw notFound()
       if (!isKnownClassification(profileRow.classification)) throw notFound()
       if (!withinClearance(profileRow.classification, caller.clearanceLevel)) throw notFound()
+      await requireProfileEditor(caller, profileRow)
 
       const classification = maxClassification(profileRow.classification, draft.classification)
       audit.classification = classification
       await audit.stage(tx, "allow", "ok")
 
-      const feedbackId = `${profileId}_${draftId}_${caller.uid}`
       const feedbackRef = FEEDBACK().doc(feedbackId)
       const feedbackDoc = {
         firmId: caller.firmId,
@@ -262,10 +263,8 @@ export const recordDraftFeedbackOp: FirmOperation<{ feedback: DraftStyleFeedback
         matterId,
         profileId,
         rating,
-        tags,
-        note,
-        preferOpening,
-        preferClosing,
+        preferOpeningSlot,
+        preferClosingSlot,
         classification,
         createdBy: caller.uid,
         createdAt: FieldValue.serverTimestamp(),
@@ -273,22 +272,21 @@ export const recordDraftFeedbackOp: FirmOperation<{ feedback: DraftStyleFeedback
       }
       tx.set(feedbackRef, feedbackDoc, { merge: true })
 
-      let features = profileRow.features as StyleFeatureBundle
-      const refined = refineProfileFeatures(features, { preferOpening, preferClosing, rating })
-      const refinedShape = preferOpening !== null || preferClosing !== null
-      features = refined
-      const nextVersion =
-        (typeof profileRow.version === "number" ? profileRow.version : 1) + (refinedShape ? 1 : 0)
-      const nextStatus: StyleProfileStatus = approveProfile ? "approved" : profileRow.status === "approved" ? "approved" : "draft"
+      const priorFeatures = profileRow.features as StyleFeatureBundle
+      const features = refineProfileFeatures(priorFeatures, { preferOpeningSlot, preferClosingSlot, rating })
+      const nextVersion = (typeof profileRow.version === "number" ? profileRow.version : 1) + 1
+      const approvalReset = approveProfile
+        ? { status: "approved" as StyleProfileStatus, approvedBy: caller.uid, approvedAt: FieldValue.serverTimestamp() }
+        : resetApprovalFields()
       const nextRow = {
         ...profileRow,
         classification: neverLower(profileRow.classification, classification),
         features,
-        version: approveProfile ? profileRow.version : nextVersion,
-        status: nextStatus,
+        version: nextVersion,
+        status: approvalReset.status,
         partnerRating: rating ?? profileRow.partnerRating ?? null,
-        approvedBy: approveProfile ? caller.uid : profileRow.approvedBy ?? null,
-        approvedAt: approveProfile ? FieldValue.serverTimestamp() : profileRow.approvedAt ?? null,
+        approvedBy: approvalReset.approvedBy,
+        approvedAt: approvalReset.approvedAt,
         updatedAt: FieldValue.serverTimestamp(),
       }
       tx.set(profileSnap.ref, nextRow, { merge: true })

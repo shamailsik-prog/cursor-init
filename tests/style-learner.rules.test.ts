@@ -24,6 +24,7 @@ describe("style learner rules", () => {
       await setDoc(doc(db, "firms", "firm-a"), { firmId: "firm-a", mfaEnforcedRoles: [] })
       await setDoc(doc(db, "users", "partner"), { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted", active: true })
       await setDoc(doc(db, "users", "associate"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
+      await setDoc(doc(db, "users", "intern"), { firmId: "firm-a", role: "intern", clearanceLevel: "internal", active: true })
       await setDoc(doc(db, "matters", "matter-1"), { firmId: "firm-a", classification: "confidential", title: "M1" })
       await setDoc(doc(db, "matter_members", "matter-1_partner"), { firmId: "firm-a", matterId: "matter-1", userId: "partner" })
       await setDoc(doc(db, "matter_members", "matter-1_associate"), { firmId: "firm-a", matterId: "matter-1", userId: "associate" })
@@ -38,6 +39,21 @@ describe("style learner rules", () => {
         scope: "firm",
         classification: "privileged",
         status: "draft",
+      })
+      await setDoc(doc(db, "firm_style_profiles", "firm-a_partner_partner"), {
+        firmId: "firm-a",
+        scope: "partner",
+        partnerUserId: "partner",
+        classification: "confidential",
+        status: "draft",
+      })
+      await setDoc(doc(db, "matters", "matter-2"), { firmId: "firm-a", classification: "confidential", title: "M2" })
+      await setDoc(doc(db, "firm_style_feedback", "fb-nonmember"), {
+        firmId: "firm-a",
+        matterId: "matter-2",
+        draftId: "draft-2",
+        profileId: "firm-a_firm",
+        classification: "confidential",
       })
       await setDoc(doc(db, "firm_style_feedback", "fb-1"), {
         firmId: "firm-a",
@@ -72,5 +88,20 @@ describe("style learner rules", () => {
   it("feedback read requires matter membership", async () => {
     const db = env.authenticatedContext("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
     await assertSucceeds(getDoc(doc(db, "firm_style_feedback", "fb-1")))
+  })
+
+  it("mutant M14 guard: feedback read denies non-members", async () => {
+    const db = env.authenticatedContext("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(db, "firm_style_feedback", "fb-nonmember")))
+  })
+
+  it("denies interns from reading style profiles", async () => {
+    const db = env.authenticatedContext("intern", { firmId: "firm-a", role: "intern", clearanceLevel: "internal" }).firestore()
+    await assertFails(getDoc(doc(db, "firm_style_profiles", "firm-a_firm")))
+  })
+
+  it("partner-scope profile read is limited to the owner", async () => {
+    const db = env.authenticatedContext("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(db, "firm_style_profiles", "firm-a_partner_partner")))
   })
 })

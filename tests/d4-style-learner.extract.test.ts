@@ -15,15 +15,17 @@ Prayer is granted.
 Respectfully submitted.`
 
 describe("style learner extract", () => {
-  it("extracts heading order, lengths, numbering and open/close shapes", () => {
+  it("extracts closed heading slots, lengths, numbering enums and open/close slots only", () => {
     const features = extractStyleFeatures(SAMPLE)
-    expect(features.headingOrder).toContain("FACTS")
-    expect(features.headingOrder).toContain("GROUNDS")
+    expect(features.headingOrder).toContain("facts")
+    expect(features.headingOrder).toContain("grounds")
+    expect(features.headingOrder.some((h) => h.includes("MUHAMMAD"))).toBe(false)
+    expect(JSON.stringify(features)).not.toContain("IN THE HIGH COURT")
     expect(features.lengths.paragraphCount).toBeGreaterThan(2)
     expect(features.lengths.sentenceCount).toBeGreaterThan(3)
-    expect(features.numbering.styles).toEqual(expect.arrayContaining(["1.", "(a)"]))
-    expect(features.openClose.openings[0]).toContain("[TERM]")
-    expect(features.sampleExcerpt).toContain("IN THE")
+    expect(features.numbering.styles).toEqual(expect.arrayContaining(["decimal_section", "paren_lower_alpha"]))
+    expect(features.openClose.openingSlots.length).toBeGreaterThan(0)
+    expect(features.openClose.closingSlots).toEqual(expect.arrayContaining(["respectful_submitted"]))
   })
 
   it("merges bundles without storing bodies", () => {
@@ -32,5 +34,6 @@ describe("style learner extract", () => {
     const merged = mergeStyleFeatures([a, b])
     expect(merged.headingOrder.length).toBeGreaterThan(0)
     expect(merged.lengths.paragraphCount).toBe(a.lengths.paragraphCount + b.lengths.paragraphCount)
+    expect(JSON.stringify(merged)).not.toMatch(/Short\.|Longer second/)
   })
 })

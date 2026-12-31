@@ -1,4 +1,5 @@
 import type { Classification } from "@/platform/p1/types"
+import type { ClosingSlot, NumberingStyle, OpeningSlot } from "./vocabulary"
 
 /** Aggregate style metrics only — no party names, facts or draft bodies. */
 export type StyleLengthStats = {
@@ -11,25 +12,21 @@ export type StyleLengthStats = {
 }
 
 export type StyleNumberingPattern = {
-  /** Ordered labels observed, e.g. "1.", "1.1", "(a)", "I." */
-  styles: string[]
-  /** How often each style appeared across source drafts. */
-  counts: Record<string, number>
+  styles: NumberingStyle[]
+  counts: Partial<Record<NumberingStyle, number>>
 }
 
 export type StyleOpenClosePattern = {
-  /** Normalised opening line shapes (placeholders for names/facts). */
-  openings: string[]
-  closings: string[]
+  openingSlots: OpeningSlot[]
+  closingSlots: ClosingSlot[]
 }
 
 export type StyleFeatureBundle = {
+  /** Closed heading slot ids only (known slots or `h_<hash>`). */
   headingOrder: string[]
   lengths: StyleLengthStats
   numbering: StyleNumberingPattern
   openClose: StyleOpenClosePattern
-  /** Masked excerpt from one corpus line for UI preview only. */
-  sampleExcerpt: string | null
 }
 
 export type StyleProfileStatus = "draft" | "approved"
@@ -59,8 +56,8 @@ export type DraftStyleFeedbackView = {
   matterId: string
   profileId: string
   rating: number | null
-  tags: string[]
-  note: string | null
+  preferOpeningSlot: OpeningSlot | null
+  preferClosingSlot: ClosingSlot | null
   classification: Classification
   createdBy: string
   createdAt: string | null

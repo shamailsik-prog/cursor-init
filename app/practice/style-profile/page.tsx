@@ -18,8 +18,7 @@ type Profile = {
     headingOrder: string[]
     lengths: { avgParagraphWords: number; avgSentenceWords: number; paragraphCount: number }
     numbering: { styles: string[] }
-    openClose: { openings: string[]; closings: string[] }
-    sampleExcerpt: string | null
+    openClose: { openingSlots: string[]; closingSlots: string[] }
   }
 }
 
@@ -35,7 +34,7 @@ export default function StyleProfilePage() {
   const [draftIdsRaw, setDraftIdsRaw] = useState("")
   const [scope, setScope] = useState<"firm" | "partner">("firm")
   const [rating, setRating] = useState("5")
-  const [feedbackNote, setFeedbackNote] = useState("")
+  const [closingSlot, setClosingSlot] = useState("respectful_submitted")
   const [busy, setBusy] = useState(false)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [ingestCall, setIngestCall] = useState<LawyerCall | null>(null)
@@ -89,7 +88,7 @@ export default function StyleProfilePage() {
         draftId: draftIds[0],
         profileId: profile.profileId,
         rating: Number(rating),
-        note: feedbackNote.trim() || undefined,
+        preferClosingSlot: closingSlot,
         approveProfile: approve,
       })
       setFeedbackCall(next)
@@ -108,7 +107,7 @@ export default function StyleProfilePage() {
         Style profile
       </h1>
       <p className="text-sm text-muted-foreground">
-        Build a deterministic firm voice profile from approved drafts only. Features are aggregate metrics — never client facts.
+        Build a deterministic firm voice profile from approved drafts only. Stored features are aggregate enums and counts — never client facts.
       </p>
       {ready && !signedIn ? <p className="text-sm">Sign in to manage the style profile.</p> : null}
 
@@ -146,13 +145,8 @@ export default function StyleProfilePage() {
           </p>
           <p>Sources: {shown.sourceDraftCount} approved draft(s)</p>
           {shown.partnerRating != null ? <p>Partner rating: {shown.partnerRating}/5</p> : null}
-          {shown.features.sampleExcerpt ? (
-            <p className="text-muted-foreground">
-              Sample excerpt: <em>{shown.features.sampleExcerpt}</em>
-            </p>
-          ) : null}
           <div>
-            <strong>Heading order</strong>
+            <strong>Heading slots</strong>
             <ul className="list-disc pl-5" data-testid="style-headings">
               {shown.features.headingOrder.map((h) => (
                 <li key={h}>{h}</li>
@@ -164,6 +158,9 @@ export default function StyleProfilePage() {
             {shown.features.lengths.avgSentenceWords} words/sentence
           </p>
           <p data-testid="style-numbering">Numbering: {shown.features.numbering.styles.join(", ") || "—"}</p>
+          <p data-testid="style-open-close">
+            Open/close slots: {shown.features.openClose.openingSlots.join(", ") || "—"} · {shown.features.openClose.closingSlots.join(", ") || "—"}
+          </p>
         </div>
       ) : null}
 
@@ -171,7 +168,17 @@ export default function StyleProfilePage() {
         <section className="flex flex-col gap-2 rounded border p-3">
           <h2 className="font-medium">Partner feedback</h2>
           <Input data-testid="style-rating" value={rating} onChange={(e) => setRating(e.target.value)} placeholder="Rating 1-5" />
-          <Input data-testid="style-feedback-note" value={feedbackNote} onChange={(e) => setFeedbackNote(e.target.value)} placeholder="Note (optional)" />
+          <select
+            className="rounded border px-2 py-1 text-sm"
+            data-testid="style-closing-slot"
+            value={closingSlot}
+            onChange={(e) => setClosingSlot(e.target.value)}
+          >
+            <option value="respectful_submitted">respectful_submitted</option>
+            <option value="prayer">prayer</option>
+            <option value="verification">verification</option>
+            <option value="neutral">neutral</option>
+          </select>
           <ServerFeedbackButtons busy={busy} signedIn={signedIn} onFeedback={onFeedback} />
         </section>
       ) : null}

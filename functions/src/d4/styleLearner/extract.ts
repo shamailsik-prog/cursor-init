@@ -1,8 +1,21 @@
 /**
- * Deterministic style features from draft body text. Aggregate metrics only — bodies are not stored on profiles.
+ * Deterministic aggregate style features from draft body text. Bodies are not stored; no free text on output.
  */
-import { maskOutboundPII } from "@/platform/p1/maskOutboundPII"
-import type { StyleFeatureBundle, StyleLengthStats, StyleNumberingPattern, StyleOpenClosePattern } from "./types"
+import type {
+  StyleFeatureBundle,
+  StyleLengthStats,
+  StyleNumberingPattern,
+  StyleOpenClosePattern,
+} from "./types"
+import {
+  classifyClosingLine,
+  classifyNumberingToken,
+  classifyOpeningLine,
+  headingSlotId,
+  type ClosingSlot,
+  type NumberingStyle,
+  type OpeningSlot,
+} from "./vocabulary"
 
 const HEADING_RE =
   /^(?:#{1,6}\s+)?(?:[0-9]+(?:\.[0-9]+)*\.?\s+|[IVXLC]+\.\s+)?([A-Z][A-Z0-9\s'’.,\-/]{2,80})$/
@@ -22,14 +35,6 @@ function median(values: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!
 }
 
-function normaliseShape(line: string): string {
-  let out = line.trim().replace(/\s+/g, " ")
-  out = out.replace(/\d+/g, "#")
-  out = out.replace(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b/g, "[PARTY]")
-  out = out.replace(/\b[A-Z]{2,}\b/g, "[TERM]")
-  return out.slice(0, 160)
-}
-
 function extractHeadingOrder(body: string): string[] {
   const seen = new Set<string>()
   const order: string[] = []
@@ -39,10 +44,10 @@ function extractHeadingOrder(body: string): string[] {
     const m = HEADING_RE.exec(trimmed)
     if (!m) continue
     const label = m[1]!.replace(/\s+/g, " ").trim()
-    const key = label.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    order.push(label)
+    const slot = headingSlotId(label)
+    if (seen.has(slot)) continue
+    seen.add(slot)
+    order.push(slot)
     if (order.length >= 40) break
   }
   return order
@@ -66,36 +71,36 @@ function extractLengths(body: string): StyleLengthStats {
 }
 
 function extractNumbering(body: string): StyleNumberingPattern {
-  const counts: Record<string, number> = {}
+  const counts: Partial<Record<NumberingStyle, number>> = {}
   for (const match of body.matchAll(NUMBERING_RE)) {
     const raw = (match[1] ?? "").trim()
     if (raw === "") continue
-    counts[raw] = (counts[raw] ?? 0) + 1
+    const style = classifyNumberingToken(raw)
+    counts[style] = (counts[style] ?? 0) + 1
   }
-  const styles = Object.keys(counts).sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0)).slice(0, 24)
-  return { styles, counts }
+  const styles = (Object.keys(counts) as NumberingStyle[]).sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0))
+  return { styles, counts: counts as Record<NumberingStyle, number> }
+}
+
+function uniqueSlots<T extends string>(items: T[], limit: number): T[] {
+  const out: T[] = []
+  for (const item of items) {
+    if (!out.includes(item)) out.push(item)
+    if (out.length >= limit) break
+  }
+  return out
 }
 
 function extractOpenClose(body: string): StyleOpenClosePattern {
   const lines = body.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "")
-  const openings: string[] = []
-  const closings: string[] = []
-  if (lines.length > 0) {
-    const open = normaliseShape(lines[0]!)
-    if (open !== "") openings.push(open)
+  const openings: OpeningSlot[] = []
+  const closings: ClosingSlot[] = []
+  if (lines.length > 0) openings.push(classifyOpeningLine(lines[0]!))
+  for (const line of lines.slice(-4)) closings.push(classifyClosingLine(line))
+  return {
+    openingSlots: uniqueSlots(openings, 6),
+    closingSlots: uniqueSlots(closings, 6),
   }
-  for (const line of lines.slice(-4)) {
-    const shape = normaliseShape(line)
-    if (shape !== "" && !closings.includes(shape)) closings.push(shape)
-  }
-  return { openings: openings.slice(0, 6), closings: closings.slice(0, 6) }
-}
-
-function maskedSample(body: string): string | null {
-  const firstPara = body.split(/\n\s*\n/).map((p) => p.trim()).find((p) => p !== "") ?? ""
-  if (firstPara === "") return null
-  const masked = maskOutboundPII(firstPara).masked
-  return masked.length > 400 ? `${masked.slice(0, 397)}…` : masked
 }
 
 export function extractStyleFeatures(body: string): StyleFeatureBundle {
@@ -104,22 +109,18 @@ export function extractStyleFeatures(body: string): StyleFeatureBundle {
     lengths: extractLengths(body),
     numbering: extractNumbering(body),
     openClose: extractOpenClose(body),
-    sampleExcerpt: maskedSample(body),
   }
 }
 
 function mergeHeadingOrders(parts: string[][]): string[] {
-  const freq = new Map<string, { label: string; score: number }>()
+  const freq = new Map<string, number>()
   for (const list of parts) {
     for (let i = 0; i < list.length; i++) {
-      const label = list[i]!
-      const key = label.toLowerCase()
-      const row = freq.get(key)
-      if (row) row.score += list.length - i
-      else freq.set(key, { label, score: list.length - i })
+      const slot = list[i]!
+      freq.set(slot, (freq.get(slot) ?? 0) + list.length - i)
     }
   }
-  return [...freq.values()].sort((a, b) => b.score - a.score).map((r) => r.label).slice(0, 40)
+  return [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([slot]) => slot).slice(0, 40)
 }
 
 function mergeLengths(parts: StyleLengthStats[]): StyleLengthStats {
@@ -148,22 +149,28 @@ function mergeLengths(parts: StyleLengthStats[]): StyleLengthStats {
 }
 
 function mergeNumbering(parts: StyleNumberingPattern[]): StyleNumberingPattern {
-  const counts: Record<string, number> = {}
+  const counts: Partial<Record<NumberingStyle, number>> = {}
   for (const row of parts) {
-    for (const [k, v] of Object.entries(row.counts)) counts[k] = (counts[k] ?? 0) + v
+    for (const [k, v] of Object.entries(row.counts)) {
+      const style = k as NumberingStyle
+      counts[style] = (counts[style] ?? 0) + (v ?? 0)
+    }
   }
-  const styles = Object.keys(counts).sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0)).slice(0, 24)
-  return { styles, counts }
+  const styles = (Object.keys(counts) as NumberingStyle[]).sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0))
+  return { styles, counts: counts as Record<NumberingStyle, number> }
 }
 
 function mergeOpenClose(parts: StyleOpenClosePattern[]): StyleOpenClosePattern {
-  const openings: string[] = []
-  const closings: string[] = []
+  const openings: OpeningSlot[] = []
+  const closings: ClosingSlot[] = []
   for (const row of parts) {
-    for (const o of row.openings) if (!openings.includes(o)) openings.push(o)
-    for (const c of row.closings) if (!closings.includes(c)) closings.push(c)
+    for (const o of row.openingSlots) if (!openings.includes(o)) openings.push(o)
+    for (const c of row.closingSlots) if (!closings.includes(c)) closings.push(c)
   }
-  return { openings: openings.slice(0, 12), closings: closings.slice(0, 12) }
+  return {
+    openingSlots: openings.slice(0, 12),
+    closingSlots: closings.slice(0, 12),
+  }
 }
 
 export function mergeStyleFeatures(bundles: StyleFeatureBundle[]): StyleFeatureBundle {
@@ -172,16 +179,13 @@ export function mergeStyleFeatures(bundles: StyleFeatureBundle[]): StyleFeatureB
       headingOrder: [],
       lengths: extractLengths(""),
       numbering: { styles: [], counts: {} },
-      openClose: { openings: [], closings: [] },
-      sampleExcerpt: null,
+      openClose: { openingSlots: [], closingSlots: [] },
     }
   }
-  const sample = bundles.find((b) => b.sampleExcerpt)?.sampleExcerpt ?? null
   return {
     headingOrder: mergeHeadingOrders(bundles.map((b) => b.headingOrder)),
     lengths: mergeLengths(bundles.map((b) => b.lengths)),
     numbering: mergeNumbering(bundles.map((b) => b.numbering)),
     openClose: mergeOpenClose(bundles.map((b) => b.openClose)),
-    sampleExcerpt: sample,
   }
 }
