@@ -3588,7 +3588,7 @@
     },
     {
       "file": "functions/src/p4/notify/ops.ts",
-      "line": 187,
+      "line": 231,
       "via": "requirePermission",
       "binding": "literal",
       "action": "notify.read",
@@ -3599,7 +3599,7 @@
     },
     {
       "file": "functions/src/p4/notify/ops.ts",
-      "line": 234,
+      "line": 357,
       "via": "requirePermission",
       "binding": "literal",
       "action": "notify.mark_read",
@@ -3610,7 +3610,7 @@
     },
     {
       "file": "functions/src/p4/notify/ops.ts",
-      "line": 279,
+      "line": 403,
       "via": "requirePermission",
       "binding": "literal",
       "action": "notify.prefs",

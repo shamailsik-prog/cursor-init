@@ -5,8 +5,9 @@
  * court check-out events and deadline follow-ups. Producer modules are not hooked.
  * WhatsApp, SMS and email stay disabled.
  */
-import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore"
+import { FieldValue, Timestamp, type DocumentData, type Transaction } from "firebase-admin/firestore"
 import type { Classification } from "@/platform/p1/types"
+import { COURT_APPEARANCES_COLLECTION, COURT_PRESENCE_EVENTS_COLLECTION } from "@/lib/court-presence/collections"
 import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
 import { adminDb } from "../../admin"
@@ -18,7 +19,16 @@ import { isSafeDocId } from "../../p5/common"
 import { requirePermission } from "../../p5/permission"
 import { requireInAppOnly } from "./channels"
 import { P4_CHANNEL_PREFS_COLLECTION, P4_NOTIFICATIONS_COLLECTION } from "./collections"
-import { deriveNotices, type DerivedNotice, type NotifyPriority } from "./derive"
+import {
+  deriveNotices,
+  maxClass,
+  membershipActive,
+  visibleCheckout,
+  visibleMatter,
+  type DerivedNotice,
+  type NotifyKind,
+  type NotifyPriority,
+} from "./derive"
 import { inQuietHours, NOTIFY_TIMEZONE, parseHhMm, type QuietHours } from "./quietHours"
 
 const badQuery = () => new HttpError(400, "invalid_query")
@@ -26,6 +36,7 @@ const badBody = () => new HttpError(400, "invalid_body")
 const notFound = () => new HttpError(404, "not_found")
 
 const PRIORITIES = new Set(["high", "normal", "low"])
+const DRAFT_EVENTS = new Set(["draft.autosaved", "draft.gated", "draft.approved"])
 
 export type NoticeView = {
   notificationId: string
@@ -89,6 +100,13 @@ function parseQuietStored(raw: unknown): QuietHours | null {
   return { start, end }
 }
 
+function matterIdsOf(row: DocumentData): string[] {
+  if (Array.isArray(row.matterIds)) {
+    return row.matterIds.filter((id: unknown): id is string => typeof id === "string" && id !== "")
+  }
+  return typeof row.matterId === "string" && row.matterId !== "" ? [row.matterId] : []
+}
+
 async function matterStillVisible(caller: Caller, matterId: string | null, classification: unknown): Promise<boolean> {
   if (!isKnownClassification(classification)) return false
   if (rankOf(classification) > rankOf(caller.clearanceLevel)) return false
@@ -98,18 +116,38 @@ async function matterStillVisible(caller: Caller, matterId: string | null, class
     adminDb().collection(MATTER_TOMBSTONES).doc(matterId).get(),
     adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get(),
   ])
-  if (isTombstoneFor(tombSnap.data(), caller.firmId, matterId)) return false
+  if (isTombstoneFor(tombSnap.data(), caller.firmId, matterId) || tombSnap.exists) return false
   const matter = matterSnap.data()
   if (!matter || matter.firmId !== caller.firmId) return false
   if (!isKnownClassification(matter.classification)) return false
   if (rankOf(matter.classification) > rankOf(caller.clearanceLevel)) return false
-  if (!memberSnap.exists) return false
+  if (!memberSnap.exists || !membershipActive(memberSnap.data())) return false
   return true
+}
+
+async function noticeStillVisible(caller: Caller, row: DocumentData): Promise<boolean> {
+  const ids = matterIdsOf(row)
+  if (ids.length === 0) return matterStillVisible(caller, null, row.classification)
+  for (const matterId of ids) {
+    if (!(await matterStillVisible(caller, matterId, row.classification))) return false
+  }
+  return true
+}
+
+async function derivedStillAuthorised(caller: Caller, notice: DerivedNotice): Promise<boolean> {
+  if (!isKnownClassification(notice.classification)) return false
+  if (rankOf(notice.classification) > rankOf(caller.clearanceLevel)) return false
+  if (notice.kind === "court_checkout") {
+    return (await visibleCheckout(caller, notice.matterIds, notice.classification)) !== null
+  }
+  if (notice.matterId === null) return true
+  return (await visibleMatter(caller, notice.matterId, notice.classification)) !== null
 }
 
 async function persistDerived(caller: Caller, derived: DerivedNotice[]): Promise<void> {
   const col = adminDb().collection(P4_NOTIFICATIONS_COLLECTION)
   for (const notice of derived) {
+    if (!(await derivedStillAuthorised(caller, notice))) continue
     const ref = col.doc(notice.notificationId)
     await adminDb().runTransaction(async (tx) => {
       const snap = await tx.get(ref)
@@ -122,6 +160,7 @@ async function persistDerived(caller: Caller, derived: DerivedNotice[]): Promise
           priority: notice.priority,
           title: notice.title,
           matterId: notice.matterId,
+          matterIds: notice.matterIds,
           sourceId: notice.sourceId,
           classification: notice.classification,
           read: false,
@@ -138,6 +177,7 @@ async function persistDerived(caller: Caller, derived: DerivedNotice[]): Promise
       tx.update(ref, {
         priority: notice.priority,
         title: notice.title,
+        matterIds: notice.matterIds,
         classification: nextClass,
         occurredAt: Timestamp.fromMillis(notice.occurredAtMs),
       })
@@ -163,14 +203,18 @@ function viewOf(id: string, row: DocumentData, quiet: boolean): NoticeView {
 }
 
 async function visibleStored(caller: Caller, derivedIds: Set<string>): Promise<Array<{ id: string; row: DocumentData }>> {
-  const snap = await adminDb().collection(P4_NOTIFICATIONS_COLLECTION).where("userId", "==", caller.uid).limit(400).get()
+  const snap = await adminDb()
+    .collection(P4_NOTIFICATIONS_COLLECTION)
+    .where("userId", "==", caller.uid)
+    .orderBy("occurredAt", "desc")
+    .limit(400)
+    .get()
   const out: Array<{ id: string; row: DocumentData }> = []
   for (const doc of snap.docs) {
     if (!derivedIds.has(doc.id)) continue
     const row = doc.data()
     if (row.firmId !== caller.firmId) continue
-    const matterId = typeof row.matterId === "string" ? row.matterId : null
-    if (!(await matterStillVisible(caller, matterId, row.classification))) continue
+    if (!(await noticeStillVisible(caller, row))) continue
     out.push({ id: doc.id, row })
   }
   return out
@@ -218,9 +262,88 @@ async function loadOwnNotice(caller: Caller, notificationId: string): Promise<{ 
   const snap = await adminDb().collection(P4_NOTIFICATIONS_COLLECTION).doc(notificationId).get()
   const row = snap.data()
   if (!row || row.firmId !== caller.firmId || row.userId !== caller.uid) throw notFound()
-  const matterId = typeof row.matterId === "string" ? row.matterId : null
-  if (!(await matterStillVisible(caller, matterId, row.classification))) throw notFound()
+  if (!(await noticeStillVisible(caller, row))) throw notFound()
   return { id: snap.id, row }
+}
+
+type LiveSource = {
+  classification: Classification
+  matterIds: string[]
+  title: string
+}
+
+async function readLiveSource(tx: Transaction, caller: Caller, row: DocumentData): Promise<LiveSource | null> {
+  const kind = row.kind as NotifyKind
+  const sourceId = typeof row.sourceId === "string" ? row.sourceId : ""
+  if (!sourceId) return null
+  const db = adminDb()
+  if (kind === "hearing") {
+    const src = (await tx.get(db.collection(COURT_APPEARANCES_COLLECTION).doc(sourceId))).data()
+    if (!src || src.firmId !== caller.firmId || src.briefHolderId !== caller.uid) return null
+    const matterId = typeof src.matterId === "string" ? src.matterId : ""
+    if (!matterId || !isKnownClassification(src.classification)) return null
+    return { classification: src.classification, matterIds: [matterId], title: "Hearing scheduled" }
+  }
+  if (kind === "court_checkout") {
+    const src = (await tx.get(db.collection(COURT_PRESENCE_EVENTS_COLLECTION).doc(sourceId))).data()
+    if (!src || src.firmId !== caller.firmId || src.type !== "court.checkout" || src.advocateId !== caller.uid) return null
+    if (!isKnownClassification(src.classification)) return null
+    const matterIds = Array.isArray(src.casesAttended)
+      ? src.casesAttended.filter((id: unknown): id is string => typeof id === "string" && id !== "")
+      : []
+    return { classification: src.classification, matterIds, title: "Court check-out recorded" }
+  }
+  if (kind === "draft") {
+    const src = (await tx.get(db.collection("events").doc(sourceId))).data()
+    if (!src || src.firmId !== caller.firmId || typeof src.name !== "string" || !DRAFT_EVENTS.has(src.name)) return null
+    const payload = src.payload
+    if (payload === null || typeof payload !== "object") return null
+    const matterId = (payload as { matterId?: unknown }).matterId
+    if (typeof matterId !== "string" || matterId === "" || !isKnownClassification(src.classification)) return null
+    const title = src.name === "draft.approved" ? "Draft approved" : src.name === "draft.gated" ? "Draft gated" : "Draft updated"
+    return { classification: src.classification, matterIds: [matterId], title }
+  }
+  if (kind === "deadline") {
+    const src = (await tx.get(db.collection("follow_ups").doc(sourceId))).data()
+    if (!src || src.firmId !== caller.firmId) return null
+    const matterId = typeof src.matterId === "string" ? src.matterId : ""
+    if (!matterId || !isKnownClassification(src.classification)) return null
+    return { classification: src.classification, matterIds: [matterId], title: "Deadline approaching" }
+  }
+  return null
+}
+
+async function liveClearance(
+  tx: Transaction,
+  caller: Caller,
+  live: LiveSource
+): Promise<{ classification: Classification; visible: boolean }> {
+  let classification = live.classification
+  if (live.matterIds.length === 0) {
+    const visible = rankOf(classification) <= rankOf(caller.clearanceLevel)
+    return { classification, visible }
+  }
+  for (const matterId of live.matterIds) {
+    const db = adminDb()
+    const [matterSnap, tombSnap, memberSnap] = await Promise.all([
+      tx.get(db.collection("matters").doc(matterId)),
+      tx.get(db.collection(MATTER_TOMBSTONES).doc(matterId)),
+      tx.get(db.collection("matter_members").doc(`${matterId}_${caller.uid}`)),
+    ])
+    if (isTombstoneFor(tombSnap.data(), caller.firmId, matterId) || tombSnap.exists) {
+      return { classification, visible: false }
+    }
+    const matter = matterSnap.data()
+    if (!matter || matter.firmId !== caller.firmId || !isKnownClassification(matter.classification)) {
+      return { classification, visible: false }
+    }
+    if (!memberSnap.exists || !membershipActive(memberSnap.data())) {
+      return { classification, visible: false }
+    }
+    classification = maxClass(classification, matter.classification)
+    classification = maxClass(classification, live.classification)
+  }
+  return { classification, visible: rankOf(classification) <= rankOf(caller.clearanceLevel) }
 }
 
 export const markReadOp: FirmOperation = {
@@ -238,25 +361,26 @@ export const markReadOp: FirmOperation = {
     if (typeof current.row.matterId === "string") recordOperationMatter(current.row.matterId)
     audit.target = `${P4_NOTIFICATIONS_COLLECTION}/${current.id}`
     const ref = adminDb().collection(P4_NOTIFICATIONS_COLLECTION).doc(current.id)
+    let denied = false
     await adminDb().runTransaction(async (tx) => {
+      denied = false
       const fresh = (await tx.get(ref)).data()
       if (!fresh || fresh.firmId !== caller.firmId || fresh.userId !== caller.uid) throw notFound()
-      const matterId = typeof fresh.matterId === "string" ? fresh.matterId : null
-      if (matterId) {
-        const member = await tx.get(adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`))
-        if (!member.exists) throw notFound()
-        const matter = (await tx.get(adminDb().collection("matters").doc(matterId))).data()
-        if (!matter || matter.firmId !== caller.firmId) throw notFound()
-        if (!isKnownClassification(matter.classification) || rankOf(matter.classification) > rankOf(caller.clearanceLevel)) {
-          throw notFound()
-        }
-      }
-      if (!isKnownClassification(fresh.classification) || rankOf(fresh.classification) > rankOf(caller.clearanceLevel)) {
-        throw notFound()
+      const live = await readLiveSource(tx, caller, fresh)
+      if (!live) throw notFound()
+      const checked = await liveClearance(tx, caller, live)
+      const stored = isKnownClassification(fresh.classification) ? fresh.classification : "privileged-restricted"
+      const nextClass = rankOf(stored) >= rankOf(checked.classification) ? stored : checked.classification
+      if (nextClass !== stored) tx.update(ref, { classification: nextClass })
+      if (!checked.visible || rankOf(nextClass) > rankOf(caller.clearanceLevel)) {
+        denied = true
+        await audit.stage(tx, "deny", "not_found")
+        return
       }
       await audit.stage(tx, "allow", "ok")
-      tx.update(ref, { read: true, readAt: FieldValue.serverTimestamp() })
+      tx.update(ref, { read: true, readAt: FieldValue.serverTimestamp(), classification: nextClass })
     })
+    if (denied) throw notFound()
     audit.committed()
     const after = (await ref.get()).data() ?? current.row
     const notification = viewOf(current.id, { ...after, read: true }, false)

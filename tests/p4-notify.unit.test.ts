@@ -5,26 +5,41 @@ import { inQuietHours, pktMinutes } from "../functions/src/p4/notify/quietHours"
 import { decide } from "../platform/p5/permissionDecision"
 import { HttpError } from "../functions/src/http/errors"
 
+function refused(data: Record<string, unknown>, code: string) {
+  try {
+    requireInAppOnly(data)
+    throw new Error(`expected ${JSON.stringify(data)} to be refused`)
+  } catch (err) {
+    expect(err).toBeInstanceOf(HttpError)
+    expect((err as HttpError).status).toBe(400)
+    expect((err as HttpError).code).toBe(code)
+  }
+}
+
 describe("P4 notification centre unit", () => {
   it("rejects WhatsApp, SMS and email with 400 channel_disabled", () => {
     for (const channel of ["whatsapp", "sms", "email", "WhatsApp"]) {
-      try {
-        requireInAppOnly({ channel })
-        throw new Error(`expected ${channel} to be refused`)
-      } catch (err) {
-        expect(err).toBeInstanceOf(HttpError)
-        expect((err as HttpError).status).toBe(400)
-        expect((err as HttpError).code).toBe("channel_disabled")
-      }
+      refused({ channel }, "channel_disabled")
     }
-    try {
-      requireInAppOnly({ channels: { in_app: true, whatsapp: true } })
-      throw new Error("expected channels.whatsapp to be refused")
-    } catch (err) {
-      expect((err as HttpError).status).toBe(400)
-      expect((err as HttpError).code).toBe("channel_disabled")
-    }
+    refused({ channels: { in_app: true, whatsapp: true } }, "channel_disabled")
     expect(requireInAppOnly({ channels: { in_app: true } })).toEqual({ in_app: true })
+    expect(requireInAppOnly({ channel: "in_app" })).toEqual({ in_app: true })
+  })
+
+  it("M02: top-level whatsapp, sms and email give 400 channel_disabled", () => {
+    refused({ whatsapp: true }, "channel_disabled")
+    refused({ sms: true }, "channel_disabled")
+    refused({ email: "alerts@example.test" }, "channel_disabled")
+  })
+
+  it("rejects push, webhook, delivery, empty channel and a non-string channel", () => {
+    refused({ push: true }, "channel_disabled")
+    refused({ webhook: "https://example.test/hook" }, "channel_disabled")
+    refused({ delivery: "sms" }, "channel_disabled")
+    refused({ channel: "" }, "channel_disabled")
+    refused({ channel: ["sms"] }, "channel_disabled")
+    refused({ channel: "in_app_and_sms" }, "channel_disabled")
+    refused({ pager: true }, "invalid_body")
   })
 
   it("evaluates quiet hours in Asia/Karachi, including an overnight window", () => {

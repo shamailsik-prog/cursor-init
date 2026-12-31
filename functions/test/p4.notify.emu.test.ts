@@ -4,7 +4,7 @@ import { Timestamp } from "firebase-admin/firestore"
 import { adminAuth, adminDb } from "../src/admin"
 import { ROUTES, createRouter } from "../src/http/router"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
-import { notificationDocId } from "../src/p4/notify/derive"
+import { deriveNotices, notificationDocId } from "../src/p4/notify/derive"
 
 type CallResult = { status: number; body: unknown; headers: Record<string, string> }
 
@@ -306,5 +306,184 @@ describe.skipIf(!EMULATORS)("P4 notification centre routes (emulator)", () => {
     expect(replay.status).toBe(404)
     expect(JSON.stringify(replay.body)).not.toContain("Hearing scheduled")
     expect(replay.body).toEqual({ error: { code: "not_found" } })
+  })
+
+  it("M02: top-level whatsapp, sms and email give 400", async () => {
+    const s = await seed()
+    for (const body of [{ whatsapp: true }, { sms: true }, { email: true }]) {
+      const refused = await callRoute("POST", "/api/platform/notify/setChannelPrefs", s.holder.token, s.firmId, body)
+      expect(refused.status).toBe(400)
+      expect(refused.body).toEqual({ error: { code: "channel_disabled" } })
+    }
+  })
+
+  it("M10: a same-matter peer cannot mark the holder's notice read", async () => {
+    const s = await seed()
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.outsider.uid}`).set({
+      firmId: s.firmId,
+      matterId: s.matterId,
+      userId: s.outsider.uid,
+    })
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const hearingNotice = notificationDocId(s.firmId, s.holder.uid, "hearing", s.hearingId)
+    const peer = await callRoute("POST", "/api/platform/notify/markRead", s.outsider.token, s.firmId, {
+      notificationId: hearingNotice,
+    })
+    expect(peer.status).toBe(404)
+    expect(peer.body).toEqual({ error: { code: "not_found" } })
+    expect(JSON.stringify(peer.body)).not.toContain("Hearing scheduled")
+    const stored = await adminDb().collection("p4_notifications").doc(hearingNotice).get()
+    expect(stored.data()?.read).toBe(false)
+    expect(stored.data()?.userId).toBe(s.holder.uid)
+  })
+
+  it("re-derives markRead from the live hearing and returns 404 after a source upgrade", async () => {
+    const s = await seed()
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const hearingNotice = notificationDocId(s.firmId, s.holder.uid, "hearing", s.hearingId)
+    await adminDb().collection("court_appearances").doc(s.hearingId).update({ classification: "privileged" })
+    const marked = await callRoute("POST", "/api/platform/notify/markRead", s.holder.token, s.firmId, {
+      notificationId: hearingNotice,
+    })
+    expect(marked.status).toBe(404)
+    expect(marked.body).toEqual({ error: { code: "not_found" } })
+    expect(JSON.stringify(marked.body)).not.toContain("Hearing scheduled")
+    expect(JSON.stringify(marked.body)).not.toContain(s.hearingId)
+    const stored = await adminDb().collection("p4_notifications").doc(hearingNotice).get()
+    expect(stored.data()?.classification).toBe("privileged")
+    expect(stored.data()?.read).toBe(false)
+    const listed = await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const titles = ((listed.body as { notifications: Array<{ title: string }> }).notifications).map((n) => n.title)
+    expect(titles).not.toContain("Hearing scheduled")
+  })
+
+  it("M05: a tombstoned matter hides the notice and markRead returns 404", async () => {
+    const s = await seed()
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    await adminDb().collection("matter_tombstones").doc(s.matterId).set({
+      firmId: s.firmId,
+      matterId: s.matterId,
+      classification: "confidential",
+    })
+    const listed = await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    expect(listed.status).toBe(200)
+    expect((listed.body as { notifications: unknown[] }).notifications).toEqual([])
+    const hearingNotice = notificationDocId(s.firmId, s.holder.uid, "hearing", s.hearingId)
+    const marked = await callRoute("POST", "/api/platform/notify/markRead", s.holder.token, s.firmId, {
+      notificationId: hearingNotice,
+    })
+    expect(marked.status).toBe(404)
+    expect(marked.body).toEqual({ error: { code: "not_found" } })
+    const stored = await adminDb().collection("p4_notifications").doc(hearingNotice).get()
+    expect(stored.data()?.read).toBe(false)
+  })
+
+  it("M04: a matter whose firmId does not match is not derived or stored", async () => {
+    const s = await seed()
+    const foreignMatter = uniq("p4-foreign")
+    await adminDb().collection("matters").doc(foreignMatter).set({
+      firmId: uniq("other-firm"),
+      title: "Foreign firm matter",
+      classification: "internal",
+      status: "open",
+    })
+    await adminDb().collection("matter_members").doc(`${foreignMatter}_${s.holder.uid}`).set({
+      firmId: s.firmId,
+      matterId: foreignMatter,
+      userId: s.holder.uid,
+    })
+    const foreignHearing = uniq("foreign-hearing")
+    await adminDb().collection("court_appearances").doc(foreignHearing).set({
+      firmId: s.firmId,
+      matterId: foreignMatter,
+      briefHolderId: s.holder.uid,
+      scheduledAt: Timestamp.fromMillis(Date.now() + 4 * 60 * 60 * 1000),
+      classification: "internal",
+    })
+    const derived = await deriveNotices(
+      { uid: s.holder.uid, firmId: s.firmId, role: "associate", clearanceLevel: "confidential" },
+      Date.now()
+    )
+    expect(derived.some((n) => n.sourceId === foreignHearing)).toBe(false)
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const noticeId = notificationDocId(s.firmId, s.holder.uid, "hearing", foreignHearing)
+    expect((await adminDb().collection("p4_notifications").doc(noticeId).get()).exists).toBe(false)
+  })
+
+  it("M06: a missing source classification fails closed and stores no row", async () => {
+    const s = await seed()
+    const bareHearing = uniq("bare-hearing")
+    await adminDb().collection("court_appearances").doc(bareHearing).set({
+      firmId: s.firmId,
+      matterId: s.matterId,
+      briefHolderId: s.holder.uid,
+      scheduledAt: Timestamp.fromMillis(Date.now() + 5 * 60 * 60 * 1000),
+    })
+    const derived = await deriveNotices(
+      { uid: s.holder.uid, firmId: s.firmId, role: "associate", clearanceLevel: "confidential" },
+      Date.now()
+    )
+    expect(derived.some((n) => n.sourceId === bareHearing)).toBe(false)
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const noticeId = notificationDocId(s.firmId, s.holder.uid, "hearing", bareHearing)
+    expect((await adminDb().collection("p4_notifications").doc(noticeId).get()).exists).toBe(false)
+  })
+
+  it("M07 and M09: unauthorised notices are not stored", async () => {
+    const s = await seed()
+    const hiddenId = notificationDocId(s.firmId, s.holder.uid, "hearing", s.hiddenHearing)
+    const derived = await deriveNotices(
+      { uid: s.holder.uid, firmId: s.firmId, role: "associate", clearanceLevel: "confidential" },
+      Date.now()
+    )
+    expect(derived.some((n) => n.sourceId === s.hiddenHearing)).toBe(false)
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    expect((await adminDb().collection("p4_notifications").doc(hiddenId).get()).exists).toBe(false)
+
+    const internDerived = await deriveNotices(
+      { uid: s.intern.uid, firmId: s.firmId, role: "intern", clearanceLevel: "internal" },
+      Date.now()
+    )
+    expect(internDerived).toEqual([])
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.intern.token, s.firmId, {})
+    const internRows = await adminDb().collection("p4_notifications").where("userId", "==", s.intern.uid).get()
+    expect(internRows.size).toBe(0)
+  })
+
+  it("M11: a later lower source label does not lower the stored classification", async () => {
+    const s = await seed()
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const hearingNotice = notificationDocId(s.firmId, s.holder.uid, "hearing", s.hearingId)
+    const before = await adminDb().collection("p4_notifications").doc(hearingNotice).get()
+    expect(before.data()?.classification).toBe("confidential")
+    await adminDb().collection("court_appearances").doc(s.hearingId).update({ classification: "internal" })
+    await adminDb().collection("matters").doc(s.matterId).update({ classification: "internal" })
+    await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const after = await adminDb().collection("p4_notifications").doc(hearingNotice).get()
+    expect(after.data()?.classification).toBe("confidential")
+  })
+
+  it("hides a checkout when any attended matter fails membership or clearance", async () => {
+    const s = await seed()
+    await adminDb().collection("court_presence_events").doc(s.checkoutId).update({
+      casesAttended: [s.matterId, s.privMatter],
+    })
+    const listed = await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    const kinds = ((listed.body as { notifications: Array<{ kind: string }> }).notifications).map((n) => n.kind)
+    expect(kinds).not.toContain("court_checkout")
+    const checkoutNotice = notificationDocId(s.firmId, s.holder.uid, "court_checkout", s.checkoutId)
+    expect((await adminDb().collection("p4_notifications").doc(checkoutNotice).get()).exists).toBe(false)
+  })
+
+  it("treats membership active:false as a non-member", async () => {
+    const s = await seed()
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.holder.uid}`).update({ active: false })
+    const derived = await deriveNotices(
+      { uid: s.holder.uid, firmId: s.firmId, role: "associate", clearanceLevel: "confidential" },
+      Date.now()
+    )
+    expect(derived).toEqual([])
+    const listed = await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
+    expect((listed.body as { notifications: unknown[] }).notifications).toEqual([])
   })
 })
