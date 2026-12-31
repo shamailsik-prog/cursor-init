@@ -31,17 +31,16 @@ function asProfile(body: unknown): Profile | null {
 }
 
 export default function StyleProfilePage() {
-  const auth = useLawyerAuth()
-  const signedIn = Boolean(auth.token)
+  const { auth, ready, signedIn } = useLawyerAuth()
   const [draftIdsRaw, setDraftIdsRaw] = useState("")
   const [scope, setScope] = useState<"firm" | "partner">("firm")
   const [rating, setRating] = useState("5")
   const [feedbackNote, setFeedbackNote] = useState("")
   const [busy, setBusy] = useState(false)
   const [profile, setProfile] = useState<Profile | null>(null)
-  const [ingestCall, setIngestCall] = useState<LawyerCall>({ status: null, body: null })
-  const [getCall, setGetCall] = useState<LawyerCall>({ status: null, body: null })
-  const [feedbackCall, setFeedbackCall] = useState<LawyerCall>({ status: null, body: null })
+  const [ingestCall, setIngestCall] = useState<LawyerCall | null>(null)
+  const [getCall, setGetCall] = useState<LawyerCall | null>(null)
+  const [feedbackCall, setFeedbackCall] = useState<LawyerCall | null>(null)
 
   const draftIds = draftIdsRaw
     .split(/[\s,]+/)
@@ -111,7 +110,7 @@ export default function StyleProfilePage() {
       <p className="text-sm text-muted-foreground">
         Build a deterministic firm voice profile from approved drafts only. Features are aggregate metrics — never client facts.
       </p>
-      {!signedIn ? <p className="text-sm">Sign in to manage the style profile.</p> : null}
+      {ready && !signedIn ? <p className="text-sm">Sign in to manage the style profile.</p> : null}
 
       <form className="flex flex-col gap-3" onSubmit={(e) => void onIngest(e)}>
         <label className="flex flex-col gap-1 text-sm">
@@ -177,9 +176,13 @@ export default function StyleProfilePage() {
         </section>
       ) : null}
 
-      <ApiOutcome step="ingestStyleCorpus" status={ingestCall.status} body={ingestCall.body} identifier={shown?.profileId ?? null} />
-      <ApiOutcome step="getStyleProfile" status={getCall.status} body={getCall.body} identifier={shown?.profileId ?? null} />
-      <ApiOutcome step="recordDraftFeedback" status={feedbackCall.status} body={feedbackCall.body} identifier={shown?.profileId ?? null} />
+      {ingestCall ? (
+        <ApiOutcome step="ingestStyleCorpus" status={ingestCall.status} body={ingestCall.body} identifier={shown?.profileId ?? null} />
+      ) : null}
+      {getCall ? <ApiOutcome step="getStyleProfile" status={getCall.status} body={getCall.body} identifier={shown?.profileId ?? null} /> : null}
+      {feedbackCall ? (
+        <ApiOutcome step="recordDraftFeedback" status={feedbackCall.status} body={feedbackCall.body} identifier={shown?.profileId ?? null} />
+      ) : null}
     </main>
   )
 }

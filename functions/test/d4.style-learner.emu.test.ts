@@ -13,6 +13,7 @@ type Profile = {
   status: string
   version: number
   sourceDraftCount: number
+  partnerRating: number | null
   features: { headingOrder: string[]; lengths: { paragraphCount: number } }
 }
 
@@ -44,8 +45,9 @@ async function call(
       body: method === "POST" ? data : undefined,
       query: method === "GET" ? data : undefined,
       rawBody: Buffer.from(JSON.stringify(data)),
+      ip: "127.0.0.1",
     } as never,
-    res
+    res as never
   )
   return { status: out.status, body: out.body }
 }
