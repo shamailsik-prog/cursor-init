@@ -6,7 +6,6 @@
 import { randomUUID } from "node:crypto"
 import { FieldValue, Timestamp, type DocumentData } from "firebase-admin/firestore"
 import type { Classification } from "@/platform/p1/types"
-import { docxPlainText } from "@/platform/d3/docxText"
 import { getDocumentType, listDocumentTypes } from "@/platform/d4/doctypes"
 import { adminDb } from "../../admin"
 import { parsePage } from "../../d1/pagination"
@@ -33,6 +32,7 @@ import {
   requireDraftRead,
   withinClearance,
 } from "./access"
+import { docxCritiqueText } from "./docxSource"
 import { runDeterministicCritique } from "./engine"
 import { draftCritiqueId } from "./ids"
 import {
@@ -93,9 +93,10 @@ function readDocx(data: Data): string {
     throw badQuery()
   }
   if (bytes.length === 0) throw badQuery()
-  const text = docxPlainText(bytes)
-  if (text === null || text.trim() === "") throw badQuery()
-  return capText(text)
+  const extracted = docxCritiqueText(bytes)
+  if (extracted === null || extracted.text.trim() === "") throw badQuery()
+  if (extracted.truncated) throw new HttpError(400, "docx_too_long")
+  return extracted.text
 }
 
 async function foldLive(
@@ -215,11 +216,11 @@ export const listCritiqueInputsOp: FirmOperation<{
         currentVersion: typeof row.currentVersion === "number" ? row.currentVersion : 1,
       })
     }
-    const critiqueSnap = await critiques().where("firmId", "==", caller.firmId).limit(80).get()
+    const critiqueSnap = await critiques().where("matterId", "==", matterId).limit(80).get()
     const critiqueRows = []
     for (const doc of critiqueSnap.docs) {
       const row = doc.data()
-      if (row.matterId !== matterId) continue
+      if (row.firmId !== caller.firmId || row.matterId !== matterId) continue
       const live = await foldLive(caller, row)
       if (!live) continue
       critiqueRows.push({
@@ -346,23 +347,31 @@ export const resolveCritiqueSuggestionOp: FirmOperation<CritiqueView> = {
       const storedVersion = typeof loaded.row.draftVersion === "number" ? loaded.row.draftVersion : null
       if (storedVersion === null || liveVersion !== storedVersion) throw new HttpError(409, "draft_version_changed")
     }
-    const suggestions = asSuggestions(loaded.row.suggestions)
-    const index = suggestions.findIndex((row) => row.suggestionId === data.suggestionId)
-    if (index < 0) throw notFound()
-    const current = suggestions[index]!
-    if (current.status !== "open") throw new HttpError(409, "suggestion_already_resolved")
-    const nextStatus: SuggestionStatus = decision === "accept" ? "accepted" : "dismissed"
-    const nextSuggestions = suggestions.map((row, i) => (i === index ? { ...row, status: nextStatus } : row))
-    let appliedBody = typeof loaded.row.appliedBody === "string" ? loaded.row.appliedBody : String(loaded.row.sourceText ?? "")
-    if (decision === "accept") {
-      appliedBody = `${appliedBody.trimEnd()}\n\n${current.text}\n`
-    }
-    const prior = labelled(loaded.row.classification)
-    const storedLabel = neverLower(prior, loaded.label)
     const ref = critiques().doc(critiqueId)
+    let storedLabel = loaded.label
     await adminDb().runTransaction(async (tx) => {
       const fresh = (await tx.get(ref)).data()
       if (!fresh || fresh.firmId !== caller.firmId) throw notFound()
+      const live = await foldLive(caller, fresh)
+      if (!live) throw notFound()
+      if (fresh.kind === "draft") {
+        const draftId = typeof fresh.draftId === "string" ? fresh.draftId : ""
+        const liveVersion = await readDraftVersion(caller, draftId)
+        const storedVersion = typeof fresh.draftVersion === "number" ? fresh.draftVersion : null
+        if (storedVersion === null || liveVersion !== storedVersion) throw new HttpError(409, "draft_version_changed")
+      }
+      const suggestions = asSuggestions(fresh.suggestions)
+      const index = suggestions.findIndex((row) => row.suggestionId === data.suggestionId)
+      if (index < 0) throw notFound()
+      const current = suggestions[index]!
+      if (current.status !== "open") throw new HttpError(409, "suggestion_already_resolved")
+      const nextStatus: SuggestionStatus = decision === "accept" ? "accepted" : "dismissed"
+      const nextSuggestions = suggestions.map((row, i) => (i === index ? { ...row, status: nextStatus } : row))
+      let appliedBody = typeof fresh.appliedBody === "string" ? fresh.appliedBody : String(fresh.sourceText ?? "")
+      if (decision === "accept") {
+        appliedBody = `${appliedBody.trimEnd()}\n\n${current.text}\n`
+      }
+      storedLabel = neverLower(labelled(fresh.classification), live.label)
       await audit.stage(tx, "allow", "ok")
       tx.update(ref, {
         suggestions: nextSuggestions,

@@ -2,11 +2,45 @@
  * L11.1 draft critique routes. Synthetic data only. No provider keys.
  */
 import { createHash, randomUUID } from "node:crypto"
+import { crc32 } from "node:zlib"
 import { Timestamp } from "firebase-admin/firestore"
 import { describe, expect, it } from "vitest"
 import { adminAuth, adminDb } from "../src/admin"
 import { createRouter, ROUTES } from "../src/http/router"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
+
+function storedDocx(text: string): Buffer {
+  const xml = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`,
+    "utf8"
+  )
+  const name = Buffer.from("word/document.xml", "utf8")
+  const crc = crc32(xml) >>> 0
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0)
+  local.writeUInt16LE(20, 4)
+  local.writeUInt32LE(crc, 14)
+  local.writeUInt32LE(xml.length, 18)
+  local.writeUInt32LE(xml.length, 22)
+  local.writeUInt16LE(name.length, 26)
+  const central = Buffer.alloc(46)
+  central.writeUInt32LE(0x02014b50, 0)
+  central.writeUInt16LE(20, 4)
+  central.writeUInt16LE(20, 6)
+  central.writeUInt32LE(crc, 16)
+  central.writeUInt32LE(xml.length, 20)
+  central.writeUInt32LE(xml.length, 24)
+  central.writeUInt16LE(name.length, 28)
+  const localPart = Buffer.concat([local, name, xml])
+  const centralPart = Buffer.concat([central, name])
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(1, 8)
+  eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(centralPart.length, 12)
+  eocd.writeUInt32LE(localPart.length, 16)
+  return Buffer.concat([localPart, centralPart, eocd])
+}
 
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
 
@@ -345,5 +379,101 @@ describe.skipIf(!EMULATORS)("L11.1 draft critique routes", () => {
     })
     expect(unknown.status).toBe(400)
     expect((unknown.body as { error?: { code?: string } }).error?.code).toBe("unknown_document_type")
+  })
+
+  it("lists a matter critique even when other matters fill the firm query window", async () => {
+    const s = await seed()
+    const otherMatter = uniq("l111-other-matter")
+    const batch = adminDb().batch()
+    for (let i = 0; i < 81; i += 1) {
+      const id = `aaa-other-${String(i).padStart(3, "0")}`
+      batch.set(adminDb().collection("draft_critiques").doc(id), {
+        firmId: s.firmId,
+        matterId: otherMatter,
+        kind: "paste",
+        classification: "confidential",
+        documentTypeId: "constitutional_petition_199",
+        readiness: { verdict: "not_ready" },
+      })
+    }
+    const keepId = "zzz-keep-critique"
+    batch.set(adminDb().collection("draft_critiques").doc(keepId), {
+      firmId: s.firmId,
+      matterId: s.matterId,
+      kind: "paste",
+      classification: "confidential",
+      documentTypeId: "constitutional_petition_199",
+      readiness: { verdict: "needs_work" },
+    })
+    await batch.commit()
+    const listed = await call(s.partner.token, s.firmId, "GET", "/api/d4/draft-critique/listCritiqueInputs", {
+      matterId: s.matterId,
+      limit: "20",
+    })
+    expect(listed.status).toBe(200)
+    const critiques = (listed.body as { critiques: Array<{ critiqueId: string; readiness: string }> }).critiques
+    expect(critiques.some((row) => row.critiqueId === keepId && row.readiness === "needs_work")).toBe(true)
+  })
+
+  it("keeps both concurrent suggestion accepts on the downloadable copy", async () => {
+    const s = await seed()
+    const reviewed = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "paste",
+      documentTypeId: "constitutional_petition_199",
+      matterId: s.matterId,
+      classification: "confidential",
+      text: "That the applicant was arrested on 01.02.2024 under Annexure A.",
+    })
+    expect(reviewed.status).toBe(200)
+    const critique = reviewed.body as { critiqueId: string; suggestions: Array<{ suggestionId: string; text: string }> }
+    expect(critique.suggestions.length).toBeGreaterThan(1)
+    const first = critique.suggestions[0]!
+    const second = critique.suggestions[1]!
+    const [a, b] = await Promise.all([
+      call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/resolveCritiqueSuggestion", {
+        critiqueId: critique.critiqueId,
+        suggestionId: first.suggestionId,
+        decision: "accept",
+      }),
+      call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/resolveCritiqueSuggestion", {
+        critiqueId: critique.critiqueId,
+        suggestionId: second.suggestionId,
+        decision: "accept",
+      }),
+    ])
+    expect(a.status).toBe(200)
+    expect(b.status).toBe(200)
+    const got = await call(s.partner.token, s.firmId, "GET", "/api/d4/draft-critique/getDraftCritique", {
+      critiqueId: critique.critiqueId,
+    })
+    expect(got.status).toBe(200)
+    const view = got.body as { appliedBody: string; suggestions: Array<{ suggestionId: string; status: string }> }
+    expect(view.suggestions.find((row) => row.suggestionId === first.suggestionId)?.status).toBe("accepted")
+    expect(view.suggestions.find((row) => row.suggestionId === second.suggestionId)?.status).toBe("accepted")
+    expect(view.appliedBody).toContain(first.text)
+    expect(view.appliedBody).toContain(second.text)
+  })
+
+  it("critiques DOCX text past the vault preview and rejects an over-long package", async () => {
+    const s = await seed()
+    const tail = "TAIL-PRAYER-CLAUSE"
+    const reviewed = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "docx",
+      documentTypeId: "constitutional_petition_199",
+      matterId: s.matterId,
+      classification: "confidential",
+      docxBase64: storedDocx(`${"C".repeat(20_040)} ${tail}`).toString("base64"),
+    })
+    expect(reviewed.status).toBe(200)
+    expect((reviewed.body as { sourceText: string }).sourceText).toContain(tail)
+    const over = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "docx",
+      documentTypeId: "constitutional_petition_199",
+      matterId: s.matterId,
+      classification: "confidential",
+      docxBase64: storedDocx("D".repeat(80_020)).toString("base64"),
+    })
+    expect(over.status).toBe(400)
+    expect((over.body as { error?: { code?: string } }).error?.code).toBe("docx_too_long")
   })
 })

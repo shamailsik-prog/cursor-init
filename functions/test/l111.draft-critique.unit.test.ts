@@ -1,7 +1,46 @@
+import { crc32 } from "node:zlib"
 import { describe, expect, it } from "vitest"
+import { docxPlainText } from "@/platform/d3/docxText"
+import { docxCritiqueText } from "../src/d4/draftCritique/docxSource"
 import { markUnverified, runDeterministicCritique } from "../src/d4/draftCritique/engine"
 import { draftCritiqueId } from "../src/d4/draftCritique/ids"
-import { ADVISORY_BANNER, REQUIRES_VERIFICATION, SUPPORTED_REASON } from "../src/d4/draftCritique/types"
+import { ADVISORY_BANNER, MAX_SOURCE_CHARS, REQUIRES_VERIFICATION, SUPPORTED_REASON } from "../src/d4/draftCritique/types"
+
+function storedDocx(paragraphs: string[]): Buffer {
+  const body = paragraphs
+    .map((text) => `<w:p><w:r><w:t>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</w:t></w:r></w:p>`)
+    .join("")
+  const xml = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`,
+    "utf8"
+  )
+  const name = Buffer.from("word/document.xml", "utf8")
+  const crc = crc32(xml) >>> 0
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0)
+  local.writeUInt16LE(20, 4)
+  local.writeUInt32LE(crc, 14)
+  local.writeUInt32LE(xml.length, 18)
+  local.writeUInt32LE(xml.length, 22)
+  local.writeUInt16LE(name.length, 26)
+  const central = Buffer.alloc(46)
+  central.writeUInt32LE(0x02014b50, 0)
+  central.writeUInt16LE(20, 4)
+  central.writeUInt16LE(20, 6)
+  central.writeUInt32LE(crc, 16)
+  central.writeUInt32LE(xml.length, 20)
+  central.writeUInt32LE(xml.length, 24)
+  central.writeUInt16LE(name.length, 28)
+  const localPart = Buffer.concat([local, name, xml])
+  const centralPart = Buffer.concat([central, name])
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(1, 8)
+  eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(centralPart.length, 12)
+  eocd.writeUInt32LE(localPart.length, 16)
+  return Buffer.concat([localPart, centralPart, eocd])
+}
 
 describe("L11.1 draft critique engine", () => {
   it("names missing sections and ties contentions to quoted passages", () => {
@@ -48,5 +87,18 @@ describe("L11.1 draft critique engine", () => {
     const id = draftCritiqueId("firm-a", "nonce-1")
     expect(id).toMatch(/^[a-f0-9]{32}$/)
     expect(id.includes("/")).toBe(false)
+  })
+
+  it("keeps DOCX text past the vault preview and marks an over-long source truncated", () => {
+    const tail = "TAIL-SECTION-PRAYER"
+    const long = `${"A".repeat(20_040)}\n${tail}`
+    const bytes = storedDocx([long])
+    const preview = docxPlainText(bytes)
+    expect(preview?.includes(tail)).toBe(false)
+    const extracted = docxCritiqueText(bytes)
+    expect(extracted?.truncated).toBe(false)
+    expect(extracted?.text.includes(tail)).toBe(true)
+    const over = storedDocx([`${"B".repeat(MAX_SOURCE_CHARS + 20)}`])
+    expect(docxCritiqueText(over)?.truncated).toBe(true)
   })
 })
