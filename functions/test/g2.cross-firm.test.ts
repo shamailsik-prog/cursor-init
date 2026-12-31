@@ -52,6 +52,7 @@ import * as libraryOps from "../src/d5/library/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import * as notifyOps from "../src/p4/notify/ops"
+import * as dashboardOps from "../src/p4/dashboard/ops"
 import * as trialOps from "../src/d7/trialAnalyzer/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
@@ -466,6 +467,7 @@ const HANDLER_MODULES = [
   internalDiscoveryOps,
   courtPresenceOps,
   notifyOps,
+  dashboardOps,
   trialOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {

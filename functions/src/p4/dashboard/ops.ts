@@ -7,7 +7,7 @@ import { pktDayKey, pktDayStartMs } from "@/lib/court-presence/time"
 import type { FirmOperation } from "../../p5/common"
 import { requireDashboard } from "./access"
 import { assembleDashboard, quickActions } from "./assemble"
-import { loadRoster, loadToday, loadTomorrow } from "./appearances"
+import { loadRoster, loadTomorrow } from "./appearances"
 import { loadLearning } from "./learning"
 import { loadOutstanding } from "./outstanding"
 import {
