@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
 import { Timestamp } from "firebase-admin/firestore"
-import { adminAuth, adminDb } from "../src/admin"
+import { adminDb } from "../src/admin"
 import { createRouter, ROUTES } from "../src/http/router"
 import { viaApi } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"

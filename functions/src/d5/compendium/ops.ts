@@ -13,7 +13,7 @@ import type { Caller } from "../../p5/auth"
 import type { Data, FirmOperation } from "../../p5/common"
 import { isKnownClassification } from "../../p5/classification"
 import { activeCitationCorpus, type CitationCorpus } from "../citationCorpus"
-import { loadMatterLabel, notFound, parseId, requireResearch, withinClearance } from "./access"
+import { loadMatterLabel, notFound, parseId, withinClearance } from "./access"
 import {
   corpusExtract,
   emptyNote,
