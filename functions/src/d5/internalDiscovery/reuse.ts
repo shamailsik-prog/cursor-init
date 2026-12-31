@@ -1,3 +1,4 @@
+import { adminDb } from "../../admin"
 import { maskOutboundPII } from "@/platform/p1/maskOutboundPII"
 import type { Classification } from "@/platform/p1/types"
 import { exportBytes } from "../../d4/contractMaker/exportBinary"
@@ -76,7 +77,10 @@ export async function reuseArtifactHandler(session: Session, data: Data, audit: 
     lawyerReviewBanner: REVIEW_BANNER,
     format: download ? "txt_download" : "text",
   }
-  await audit.allow()
+  await adminDb().runTransaction(async (tx) => {
+    await audit.stage(tx, "allow", "ok")
+  })
+  audit.committed()
   if (download) {
     const title = `internal-precedent-${artifactId}`
     const { bytes, extension } = exportBytes("pdf", title, `${REVIEW_BANNER}\n\n${masked}`)

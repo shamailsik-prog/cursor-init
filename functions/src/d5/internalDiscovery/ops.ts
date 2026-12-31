@@ -43,5 +43,5 @@ export const reuseArtifactOp: FirmOperation<ReuseResult> = {
   kind: "general",
   action: "research",
   target: "internal_discovery",
-  run: reuseArtifactHandler,
+  run: async (session, data, audit) => reuseArtifactHandler(session, data, audit),
 }

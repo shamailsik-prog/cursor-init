@@ -318,6 +318,12 @@ const PROBES: Record<string, Probe> = {
   listSources: { data: () => ({ limit: "10" }), target: false },
   getInjectionStatus: { data: (a) => ({ sourceId: a.matterId }), target: true },
   searchKnowledge: { data: () => ({ q: "bail" }), target: false },
+  searchInternal: { data: (a) => ({ q: "bail", targetMatterId: a.matterId }), target: true },
+  getSimilarMatters: { data: (a) => ({ q: "bail", targetMatterId: a.matterId }), target: true },
+  reuseArtifact: {
+    data: (a) => ({ artifactType: "argument_set", artifactId: a.argumentSetId, targetMatterId: a.matterId }),
+    target: true,
+  },
   generateCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
