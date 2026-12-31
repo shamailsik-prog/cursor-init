@@ -41,7 +41,7 @@ const D5_ARGUMENT_ROUTES = [
   "GET /api/d5/arguments/getArgumentSet general",
   "GET /api/d5/arguments/listArgumentSets general",
   "GET /api/d5/arguments/listArgumentSetVersions general",
-  "GET /api/d5/arguments/exportArgumentSet general",
+  "POST /api/d5/arguments/exportArgumentSet general",
 ]
 
 describe("D5 library boot", () => {

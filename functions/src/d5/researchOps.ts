@@ -182,7 +182,7 @@ function citationCorpusIds(note: DocumentData): string[] {
 }
 
 /** Non-decreasing note label: current note, stored citation labels, live corpus labels, and matters. */
-async function noteMonotonicClassification(
+export async function researchNoteMonotonicClassification(
   note: DocumentData,
   matterIds: readonly string[],
   extraCorpusIds: readonly string[] = []
@@ -966,7 +966,7 @@ export const runResearchNoteOp: FirmOperation<{ note: ResearchNoteView; added: n
     const added = merged.length - before.length
     const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
     const newIds = merged.filter((row) => !before.some((b) => b.corpusId === row.corpusId)).map((c) => c.corpusId)
-    const nextClassification = await noteMonotonicClassification(note, matterIds, newIds)
+    const nextClassification = await researchNoteMonotonicClassification(note, matterIds, newIds)
     const priorCitationMax = storedMaxCitationClassification(note)
     const nextMaxCitation = monotonicMaxCitation(
       priorCitationMax,

@@ -164,6 +164,8 @@ export type IdempotencyScope = {
   revalidateReplay?: boolean
   /** The caller's current clearance (used only when `revalidateReplay` is set). */
   clearanceLevel?: Classification
+  /** When true, replay refusals for clearance return 404 not_found instead of 403 clearance. */
+  replayAccessDeniedAsNotFound?: boolean
 }
 
 /**
@@ -576,7 +578,11 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
   if (claim.kind === "matter_deleted") throw new HttpError(403, "matter_deleted")
   if (claim.kind === "replay_unavailable") throw new HttpError(409, "idempotency_replay_unavailable")
   if (claim.kind === "not_found") throw new HttpError(404, "not_found")
-  if (claim.kind === "clearance") throw new HttpError(403, "clearance")
+  if (claim.kind === "clearance") {
+    throw scope.replayAccessDeniedAsNotFound === true
+      ? new HttpError(404, "not_found")
+      : new HttpError(403, "clearance")
+  }
   if (claim.kind === "replay") {
     const body = { ...claim.response.body, reused: true }
     // Stored results keep no headers (storedForm). A committed-write refusal

@@ -190,7 +190,7 @@ const D5_ARGUMENTS = "/api/d5/arguments"
 const post = (
   path: string,
   handler: Operation,
-  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay"> = {}
+  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay" | "replayAccessDeniedAsNotFound"> = {}
 ): Route => ({
   method: "POST",
   path,
@@ -375,25 +375,29 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_RESEARCH}/listResearchNoteVersions`, listResearchNoteVersionsOp),
   post(`${D5_RESEARCH}/runResearchNote`, runResearchNoteOp, { idempotency: "rebuild", revalidateReplay: true }),
   post(`${D5_ARGUMENTS}/generateArguments`, generateArgumentsOp, {
-    idempotency: "rebuild",
     redactReplay: true,
     revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
   }),
   post(`${D5_ARGUMENTS}/generateCounter`, generateCounterOp, {
-    idempotency: "rebuild",
     redactReplay: true,
     revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
   }),
   post(`${D5_ARGUMENTS}/generateRebuttal`, generateRebuttalOp, {
-    idempotency: "rebuild",
     redactReplay: true,
     revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
   }),
   post(`${D5_ARGUMENTS}/updateArgumentPoint`, updateArgumentPointOp, { revalidateReplay: true }),
   get(`${D5_ARGUMENTS}/getArgumentSet`, getArgumentSetOp),
   get(`${D5_ARGUMENTS}/listArgumentSets`, listArgumentSetsOp),
   get(`${D5_ARGUMENTS}/listArgumentSetVersions`, listArgumentSetVersionsOp),
-  get(`${D5_ARGUMENTS}/exportArgumentSet`, exportArgumentSetOp),
+  post(`${D5_ARGUMENTS}/exportArgumentSet`, exportArgumentSetOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   post(`${D6_COURT_PRESENCE}/upsertCourtGeofence`, upsertCourtGeofenceOp),
   get(`${D6_COURT_PRESENCE}/listCourtGeofences`, listCourtGeofencesOp),
   post(`${D6_COURT_PRESENCE}/assignAppearance`, assignAppearanceOp),

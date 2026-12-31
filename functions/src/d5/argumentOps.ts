@@ -27,7 +27,7 @@ import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { isClassification } from "@/platform/p1/types"
 import { isSafeDocId, type Data, type FirmOperation } from "../p5/common"
 import { activeCitationCorpus } from "./citationCorpus"
-import { matterClassification } from "./researchOps"
+import { matterClassification, researchNoteMonotonicClassification } from "./researchOps"
 
 const RESEARCH_NOTES = "research_notes"
 const SETS = "argument_sets"
@@ -79,17 +79,25 @@ function maxClassification(...labels: Classification[]): Classification {
   return best
 }
 
-async function noteClassificationForCaller(caller: Caller, note: DocumentData, matterId: string | null): Promise<Classification> {
+async function argumentSetLabel(
+  note: DocumentData,
+  matterIds: readonly string[],
+  prior: DocumentData | null
+): Promise<{ classification: Classification; maxCitationClassification: Classification }> {
+  const noteMono = await researchNoteMonotonicClassification(note, matterIds)
+  const parts: Classification[] = [noteMono]
+  if (prior !== null) {
+    if (isKnownClassification(prior.classification)) parts.push(prior.classification)
+    if (isClassification(prior.maxCitationClassification)) parts.push(prior.maxCitationClassification)
+  }
+  const label = maxClassification(...parts)
+  return { classification: label, maxCitationClassification: label }
+}
+
+function effectiveSetClassification(data: DocumentData): Classification {
   const parts: Classification[] = []
-  if (isClassification(note.classification)) parts.push(note.classification)
-  if (isClassification(note.maxCitationClassification)) parts.push(note.maxCitationClassification)
-  const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
-  for (const id of matterIds) {
-    parts.push(await matterClassification(caller, id))
-  }
-  if (matterId !== null && !matterIds.includes(matterId)) {
-    parts.push(await matterClassification(caller, matterId))
-  }
+  if (isKnownClassification(data.classification)) parts.push(data.classification)
+  if (isClassification(data.maxCitationClassification)) parts.push(data.maxCitationClassification)
   return parts.length === 0 ? "confidential" : maxClassification(...parts)
 }
 
@@ -211,7 +219,7 @@ function setView(id: string, data: DocumentData) {
 
 async function assertCanSeeSet(caller: Caller, data: DocumentData): Promise<void> {
   if (data.firmId !== caller.firmId) throw notFound()
-  if (!withinClearance(data.classification as Classification, caller.clearanceLevel)) throw notFound()
+  if (!withinClearance(effectiveSetClassification(data), caller.clearanceLevel)) throw notFound()
   if (caller.role === "partner") return
   const matterIds = Array.isArray(data.matterIds) ? data.matterIds.filter((m): m is string => typeof m === "string") : []
   if (matterIds.length === 0 && data.createdBy === caller.uid) return
@@ -226,7 +234,7 @@ async function writeVersion(
   setId: string,
   version: number,
   caller: Caller,
-  classification: Classification,
+  labels: { classification: Classification; maxCitationClassification: Classification },
   changedFields: string[],
   snapshot: { proposition: string; points: ArgumentPoint[] }
 ): Promise<void> {
@@ -236,8 +244,8 @@ async function writeVersion(
     version,
     author: caller.uid,
     changedFields,
-    classification,
-    maxCitationClassification: classification,
+    classification: labels.classification,
+    maxCitationClassification: labels.maxCitationClassification,
     proposition: snapshot.proposition,
     points: snapshot.points,
     createdAt: FieldValue.serverTimestamp(),
@@ -281,40 +289,56 @@ async function createOrUpdateSet(
     setId: string | null
     merge: (existing: ArgumentPoint[], proposition: string, citations: NoteCitationRow[]) => ArgumentPoint[]
   }
-): Promise<{ setId: string; points: ArgumentPoint[]; classification: Classification; generationMode: "deterministic" | "provider" }> {
+): Promise<{
+  setId: string
+  points: ArgumentPoint[]
+  matterId: string | null
+  matterIds: string[]
+  classification: Classification
+  generationMode: "deterministic" | "provider"
+}> {
   const note = await loadNote(caller, opts.noteId)
   const proposition = typeof note.proposition === "string" ? note.proposition : ""
   const citations = await citationsForCaller(caller, note)
-  const classification = await noteClassificationForCaller(caller, note, opts.matterId)
-  audit.classification = classification
+  const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
+  if (opts.matterId !== null && !matterIds.includes(opts.matterId)) matterIds.push(opts.matterId)
   if (opts.matterId !== null) {
     await matterClassification(caller, opts.matterId)
     recordOperationMatter(opts.matterId)
   }
-  const generationMode = await deterministicOrProviderSynopsis(caller, opts.matterId, classification, proposition, citations)
-  const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
-  if (opts.matterId !== null && !matterIds.includes(opts.matterId)) matterIds.push(opts.matterId)
-
   const ref = opts.setId ? adminDb().collection(SETS).doc(opts.setId) : adminDb().collection(SETS).doc()
   audit.target = `${SETS}/${ref.id}`
 
   let points: ArgumentPoint[] = []
   let version = 1
+  let labels: { classification: Classification; maxCitationClassification: Classification } = {
+    classification: "confidential",
+    maxCitationClassification: "confidential",
+  }
+  let generationMode: "deterministic" | "provider" = "deterministic"
   await adminDb().runTransaction(async (tx) => {
     const existing = await tx.get(ref)
     if (existing.exists) {
       const prior = existing.data()!
       if (prior.firmId !== caller.firmId || prior.noteId !== opts.noteId) throw notFound()
       await assertCanSeeSet(caller, prior)
-      const priorClass = isKnownClassification(prior.classification) ? prior.classification : classification
-      const nextClass = maxClassification(priorClass, classification)
+      labels = await argumentSetLabel(note, matterIds, prior)
+      audit.classification = labels.classification
+      generationMode = await deterministicOrProviderSynopsis(
+        caller,
+        opts.matterId,
+        labels.classification,
+        proposition,
+        citations
+      )
       version = (typeof prior.currentVersion === "number" ? prior.currentVersion : 1) + 1
       const merged = opts.merge(parsePoints(prior.points), proposition, citations)
       points = merged
       tx.set(
         ref,
         {
-          classification: nextClass,
+          classification: labels.classification,
+          maxCitationClassification: labels.maxCitationClassification,
           points: merged,
           generationMode,
           currentVersion: version,
@@ -322,17 +346,26 @@ async function createOrUpdateSet(
         },
         { merge: true }
       )
-      await writeVersion(tx, ref.id, version, caller, nextClass, ["points"], { proposition, points: merged })
+      await writeVersion(tx, ref.id, version, caller, labels, ["points"], { proposition, points: merged })
       await audit.stage(tx, "allow", "ok")
     } else {
+      labels = await argumentSetLabel(note, matterIds, null)
+      audit.classification = labels.classification
+      generationMode = await deterministicOrProviderSynopsis(
+        caller,
+        opts.matterId,
+        labels.classification,
+        proposition,
+        citations
+      )
       points = opts.merge([], proposition, citations)
       const row = {
         firmId: caller.firmId,
         noteId: opts.noteId,
         matterIds,
         proposition,
-        classification,
-        maxCitationClassification: classification,
+        classification: labels.classification,
+        maxCitationClassification: labels.maxCitationClassification,
         generationMode,
         points,
         currentVersion: 1,
@@ -341,12 +374,19 @@ async function createOrUpdateSet(
         updatedAt: FieldValue.serverTimestamp(),
       }
       tx.create(ref, row)
-      await writeVersion(tx, ref.id, 1, caller, classification, ["points"], { proposition, points })
+      await writeVersion(tx, ref.id, 1, caller, labels, ["points"], { proposition, points })
       await audit.stage(tx, "allow", "ok")
     }
   })
   audit.committed()
-  return { setId: ref.id, points, classification, generationMode }
+  return {
+    setId: ref.id,
+    points,
+    matterId: opts.matterId,
+    matterIds,
+    classification: labels.classification,
+    generationMode,
+  }
 }
 
 export const generateArgumentsOp: FirmOperation<{ setId: string; classification: Classification; generationMode: string; pointCount: number }> = {
@@ -373,6 +413,8 @@ export const generateArgumentsOp: FirmOperation<{ setId: string; classification:
     })
     return {
       setId: result.setId,
+      matterId: result.matterId,
+      matterIds: result.matterIds,
       classification: result.classification,
       generationMode: result.generationMode,
       pointCount: result.points.length,
@@ -407,7 +449,13 @@ export const generateCounterOp: FirmOperation<{ setId: string; classification: C
         return mergePoints(mergePoints(mains, existing.filter((p) => p.kind !== "main")), mergePoints(counters, cross))
       },
     })
-    return { setId: result.setId, classification: result.classification, pointCount: result.points.length }
+    return {
+      setId: result.setId,
+      matterId: result.matterId,
+      matterIds: result.matterIds,
+      classification: result.classification,
+      pointCount: result.points.length,
+    }
   },
 }
 
@@ -432,7 +480,13 @@ export const generateRebuttalOp: FirmOperation<{ setId: string; classification: 
         return mergePoints(existing, rebuttals)
       },
     })
-    return { setId: result.setId, classification: result.classification, pointCount: result.points.length }
+    return {
+      setId: result.setId,
+      matterId: result.matterId,
+      matterIds: result.matterIds,
+      classification: result.classification,
+      pointCount: result.points.length,
+    }
   },
 }
 
@@ -515,10 +569,12 @@ export const exportArgumentSetOp: FirmOperation<{ format: string; text: string }
     const row = snap.data()
     if (!row) throw notFound()
     await assertCanSeeSet(caller, row)
-    audit.classification = row.classification as Classification
+    const label = effectiveSetClassification(row)
+    audit.classification = label
+    const matterIds = Array.isArray(row.matterIds) ? row.matterIds.filter((m): m is string => typeof m === "string") : []
     const exported = exportArgumentDocument(typeof row.proposition === "string" ? row.proposition : "", parsePoints(row.points))
     await audit.allow()
-    return exported
+    return { ...exported, setId, matterIds, classification: label }
   },
 }
 
@@ -540,8 +596,12 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     const row = snap.data()
     if (!row) throw notFound()
     await assertCanSeeSet(caller, row)
-    const classification = row.classification as Classification
-    audit.classification = classification
+    const label = effectiveSetClassification(row)
+    audit.classification = label
+    const labels = {
+      classification: isKnownClassification(row.classification) ? row.classification : label,
+      maxCitationClassification: isClassification(row.maxCitationClassification) ? row.maxCitationClassification : label,
+    }
     audit.target = `${SETS}/${setId}`
     const points = parsePoints(row.points)
     const idx = points.findIndex((p) => p.pointId === pointId)
@@ -558,7 +618,7 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     next[idx] = target
     const version = (typeof row.currentVersion === "number" ? row.currentVersion : 1) + 1
     await adminDb().runTransaction(async (tx) => {
-      await writeVersion(tx, setId, version, caller, classification, ["points"], {
+      await writeVersion(tx, setId, version, caller, labels, ["points"], {
         proposition: typeof row.proposition === "string" ? row.proposition : "",
         points: next,
       })

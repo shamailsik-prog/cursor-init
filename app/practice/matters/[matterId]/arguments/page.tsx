@@ -115,7 +115,7 @@ export default function MatterArgumentsPage() {
 
   async function exportSet() {
     if (!auth || !setId) return
-    const out = await getFunction(auth, "/api/d5/arguments/exportArgumentSet", { setId })
+    const out = await postFunction(auth, "/api/d5/arguments/exportArgumentSet", { setId })
     if (!out.ok) {
       setError(`export failed (${out.status})`)
       return

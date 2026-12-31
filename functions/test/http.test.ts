@@ -243,7 +243,7 @@ describe("route table", () => {
         "GET /api/d5/arguments/getArgumentSet general",
         "GET /api/d5/arguments/listArgumentSets general",
         "GET /api/d5/arguments/listArgumentSetVersions general",
-        "GET /api/d5/arguments/exportArgumentSet general",
+        "POST /api/d5/arguments/exportArgumentSet general",
         "GET /api/d1/matters general",
         "POST /api/d1/matters general",
         "GET /api/d1/documents general",

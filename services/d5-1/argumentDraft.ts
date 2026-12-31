@@ -205,3 +205,35 @@ export function exportArgumentDocument(
   }
   return { format: "markdown", text: lines.join("\n") }
 }
+
+/** Test guard: every point is tied to note corpus ids/locators or is explicitly unverified — no invented citations. */
+export function validateGroundedArgumentPoints(
+  points: readonly ArgumentPoint[],
+  noteCorpusIds: ReadonlySet<string>,
+  noteCitations: ReadonlySet<string>
+): void {
+  for (const point of points) {
+    const hasVerifyMarker = point.body.includes(VERIFY)
+    if (point.authorities.length === 0) {
+      if (!hasVerifyMarker) {
+        throw new Error(`point ${point.pointId} has no authorities and no ${VERIFY}`)
+      }
+      continue
+    }
+    for (const auth of point.authorities) {
+      if (!noteCorpusIds.has(auth.corpusId)) {
+        throw new Error(`fabricated corpus id ${auth.corpusId} on point ${point.pointId}`)
+      }
+      if (typeof auth.locator !== "string" || auth.locator.trim() === "") {
+        throw new Error(`missing locator on authority ${auth.corpusId}`)
+      }
+    }
+    if (!hasVerifyMarker) {
+      for (const label of noteCitations) {
+        if (label.length > 6 && point.body.includes(label) && !point.authorities.some((a) => (a.citation ?? "") === label)) {
+          throw new Error(`body cites ${label} without authority row on point ${point.pointId}`)
+        }
+      }
+    }
+  }
+}
