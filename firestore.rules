@@ -1237,6 +1237,30 @@ service cloud.firestore {
         && argumentSetDocReadable(get(/databases/$(database)/documents/argument_sets/$(resource.data.setId)).data);
       allow create, update, delete: if false;
     }
+    // Module 16: knowledge sources and chunks are server-written. Missing classification denies.
+    // Matter-bound rows need membership of that matter; firm-wide rows (matterId null) need clearance only.
+    function knowledgeLabelCleared(doc) {
+      let label = doc.get('classification', '');
+      return label is string && label.size() > 0 && cleared(label);
+    }
+    function knowledgeMatterGate(matterId) {
+      return matterId == null || (matterId is string && researchMatterGate(matterId));
+    }
+    match /knowledge_sources/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && knowledgeLabelCleared(resource.data)
+        && knowledgeMatterGate(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
+    match /knowledge_chunks/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && knowledgeLabelCleared(resource.data)
+        && knowledgeMatterGate(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
+    match /knowledge_terms/{id} {
+      allow read, write: if false;
+    }
     match /citation_pins/{id} {
       allow get, list: if sameFirm()
         && role() in ['partner', 'associate', 'clerk']

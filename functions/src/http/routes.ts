@@ -127,6 +127,13 @@ import {
   listCompendiumVersionsOp,
 } from "../d5/compendium/ops"
 import {
+  getInjectionStatusOp,
+  injectSourceOp,
+  listSourcesOp,
+  reindexKnowledgeOp,
+  searchKnowledgeOp,
+} from "../d5/knowledge/ops"
+import {
   assignAppearanceOp,
   checkInOp,
   checkOutOp,
@@ -193,6 +200,8 @@ const D5_RESEARCH = "/api/d5/research"
 const D5_ARGUMENTS = "/api/d5/arguments"
 /** Module 20 Compendium & Note (D5-1 exportNote). Outside /api/d5/library so the pinned library route count stays put. */
 const D5_COMPENDIUM = "/api/d5/compendium"
+/** Module 16 Knowledge Injection (Drafting DNA). Outside /api/d5/library so the pinned library route count stays put. */
+const D5_KNOWLEDGE = "/api/d5/knowledge"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
@@ -410,6 +419,21 @@ export const ROUTES: readonly Route[] = [
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
   }),
+  // Module 16: partner-supplied Drafting DNA, treatises, notes, precedents. Keyword index only.
+  post(`${D5_KNOWLEDGE}/injectSource`, injectSourceOp, {
+    maxBodyBytes: maxUploadRequestBytes,
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D5_KNOWLEDGE}/reindexKnowledge`, reindexKnowledgeOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  get(`${D5_KNOWLEDGE}/listSources`, listSourcesOp),
+  get(`${D5_KNOWLEDGE}/getInjectionStatus`, getInjectionStatusOp),
+  get(`${D5_KNOWLEDGE}/searchKnowledge`, searchKnowledgeOp),
   // Module 20: citation package from a research note and matter pins. Download only.
   post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }), // m20-redact-replay
   get(`${D5_COMPENDIUM}/getCompendium`, getCompendiumOp),
