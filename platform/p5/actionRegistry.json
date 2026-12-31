@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 349,
+  "inventoryCount": 350,
   "uniqueLiveActionCount": 61,
-  "literalCount": 328,
+  "literalCount": 329,
   "parameterCount": 21,
   "genericActions": [
     "research",
@@ -3228,6 +3228,17 @@
       "action": "research",
       "actions": [
         "research"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/knowledge/ops.ts",
+      "line": 156,
+      "via": "loadDraftForCaller",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
       ],
       "note": null
     },

@@ -14,6 +14,11 @@ const { postFunction, getFunction } = vi.hoisted(() => ({
   getFunction: vi.fn(),
 }))
 
+vi.mock("next/link", () => ({
+  default: ({ href, children }: { href: string; children: import("react").ReactNode }) =>
+    createElement("a", { href }, children),
+}))
+
 vi.mock("@/app/practice/use-lawyer-auth", () => ({
   useLawyerAuth: () => ({
     auth: { idToken: "synthetic-token", firmId: "firm-a", uid: "uid-knowledge" },
@@ -40,6 +45,7 @@ function installDom(): HTMLElement {
   const { window } = dom
   const globals: Record<string, unknown> = {
     window,
+    self: window,
     document: window.document,
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,

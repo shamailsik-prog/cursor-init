@@ -9,8 +9,8 @@ import { doc, getDoc, setDoc } from "firebase/firestore"
 
 const RULES = readFileSync(resolve(__dirname, "../firestore.rules"), "utf8")
 
-function claims(uid: string, firmId: string, role: string, clearanceLevel: string) {
-  return { uid, firmId, role, clearanceLevel }
+function claims(firmId: string, role: string, clearanceLevel: string) {
+  return { firmId, role, clearanceLevel }
 }
 
 describe("knowledge rules", () => {
@@ -94,38 +94,38 @@ describe("knowledge rules", () => {
   })
 
   it("partner reads firm-wide internal source and is denied the unlabelled row", async () => {
-    const db = env.authenticatedContext("partner", claims("partner", "firm-a", "partner", "privileged-restricted")).firestore()
+    const db = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
     await assertSucceeds(getDoc(doc(db, "knowledge_sources", "src-firm")))
     await assertFails(getDoc(doc(db, "knowledge_sources", "src-unlabelled")))
   })
 
   it("associate cannot read privileged source or chunk", async () => {
-    const db = env.authenticatedContext("associate", claims("associate", "firm-a", "associate", "confidential")).firestore()
+    const db = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
     await assertFails(getDoc(doc(db, "knowledge_sources", "src-priv")))
     await assertFails(getDoc(doc(db, "knowledge_chunks", "src-priv_0000")))
     await assertSucceeds(getDoc(doc(db, "knowledge_chunks", "src-matter_0000")))
   })
 
   it("non-member cannot read a matter-bound source", async () => {
-    const db = env.authenticatedContext("peer", claims("peer", "firm-a", "partner", "privileged-restricted")).firestore()
+    const db = env.authenticatedContext("peer", claims("firm-a", "partner", "privileged-restricted")).firestore()
     await assertFails(getDoc(doc(db, "knowledge_sources", "src-matter")))
     await assertFails(getDoc(doc(db, "knowledge_chunks", "src-matter_0000")))
   })
 
   it("cross-firm partner cannot read firm A knowledge", async () => {
-    const db = env.authenticatedContext("other", claims("other", "firm-b", "partner", "privileged-restricted")).firestore()
+    const db = env.authenticatedContext("other", claims("firm-b", "partner", "privileged-restricted")).firestore()
     await assertFails(getDoc(doc(db, "knowledge_sources", "src-firm")))
     await assertFails(getDoc(doc(db, "knowledge_chunks", "src-firm_0000")))
   })
 
   it("intern cannot SDK-read knowledge even at internal clearance", async () => {
-    const db = env.authenticatedContext("intern", claims("intern", "firm-a", "intern", "internal")).firestore()
+    const db = env.authenticatedContext("intern", claims("firm-a", "intern", "internal")).firestore()
     await assertFails(getDoc(doc(db, "knowledge_sources", "src-firm")))
     await assertFails(getDoc(doc(db, "knowledge_chunks", "src-firm_0000")))
   })
 
   it("term index is server-only and client writes are denied", async () => {
-    const db = env.authenticatedContext("partner", claims("partner", "firm-a", "partner", "privileged-restricted")).firestore()
+    const db = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
     await assertFails(getDoc(doc(db, "knowledge_terms", "term-bail")))
     await assertFails(setDoc(doc(db, "knowledge_sources", "src-new"), { firmId: "firm-a", classification: "internal" }))
     await assertFails(setDoc(doc(db, "knowledge_chunks", "src-new_0000"), { firmId: "firm-a", classification: "internal" }))
