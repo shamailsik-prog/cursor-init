@@ -13,7 +13,6 @@ import { isKnownClassification, rankOf } from "../../p5/classification"
 import {
   activeMember,
   asScope,
-  effectiveJudgmentLabel,
   liveMatterLabel,
   notFound,
   parseId,

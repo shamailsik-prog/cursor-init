@@ -26,7 +26,6 @@ import {
   asScope,
   badQuery,
   effectiveJudgmentLabel,
-  labelled,
   liveMatterLabel,
   maxClassification,
   notFound,

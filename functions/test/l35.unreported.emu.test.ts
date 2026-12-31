@@ -396,6 +396,8 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
       classification: "internal",
       text,
     })
+    expect(first.duplicate).toBe(false)
+    expect(first.judgmentId).toMatch(/^urj_/)
     await expect(
       call(upload, s.partner.token, {
         firmId: s.firmId,
