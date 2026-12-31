@@ -112,6 +112,7 @@ function effectiveDocClassification(data: DocumentData): Classification {
   const parts: Classification[] = []
   if (isKnownClassification(data.classification)) parts.push(data.classification)
   if (isClassification(data.maxCitationClassification)) parts.push(data.maxCitationClassification)
+  // me-mutant:R19-F3
   if (hasGrounded && !isClassification(data.maxCitationClassification)) {
     return FAIL_CLOSED_LABEL
   }
@@ -181,6 +182,7 @@ async function combinedCitationLabel(corpusId: string, row: object): Promise<Cla
   if (stored !== null) parts.push(stored)
   if (live !== null) parts.push(live)
   if (parts.length === 0) return FAIL_CLOSED_LABEL
+  // me-mutant:R19-F4
   return maxClassification(...parts)
 }
 
@@ -701,6 +703,7 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     const nextGrounded = applyGrounding(next, groundingCtx)
     let labels = await argumentSetLabel(note, matterIds, row)
     labels = {
+      // me-mutant:R19-F5
       classification: maxClassification(labels.classification, priorLabel),
       maxCitationClassification: maxClassification(labels.maxCitationClassification, priorLabel),
     }

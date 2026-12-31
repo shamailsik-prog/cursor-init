@@ -283,12 +283,41 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const matterId = uniq("matter")
     const noteId = await seedPrivilegedNote(firmId, partner.uid, associate.uid, matterId)
-    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
-    const setId = (gen.body as { setId: string }).setId
-    await adminDb().collection("argument_sets").doc(setId).update({
-      maxCitationClassification: FieldValue.delete(),
+    const setRef = adminDb().collection("argument_sets").doc()
+    await setRef.set({
+      firmId,
+      noteId,
+      matterIds: [matterId],
+      proposition: "Missing maxCitation label",
       classification: "confidential",
+      points: [
+        {
+          pointId: "p-public",
+          kind: "main",
+          heading: "Ground",
+          body: "Public ground only.",
+          statutoryBasis: null,
+          authorities: [
+            {
+              corpusId: PUBLIC_ID,
+              citation: "2099 SCMR 4401",
+              locator: PUBLIC_ID,
+              treatment: "VERIFIED",
+              treatmentAlert: false,
+            },
+          ],
+          anticipatedJudicialResponse: null,
+          status: "suggested",
+          requiresVerification: false,
+          linkedPointId: null,
+        },
+      ],
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     })
+    const setId = setRef.id
     const denied = await call(associate.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
     expect(denied.status).toBe(404)
   })

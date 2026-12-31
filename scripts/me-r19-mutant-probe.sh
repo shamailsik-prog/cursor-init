@@ -103,19 +103,19 @@ fail_guard "mutant-R19-F2-not-found-not-403" run_emu_guard "mutant R19-F2 guard"
 # R19-F3 — fail-closed unlabeled sets with points
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i 's/if (hasGrounded && !isClassification(data.maxCitationClassification)) {/if (false) { \/\/ mutant-R19-F3/' "$OPS"
+sed -i '/me-mutant:R19-F3/,+2 s/return FAIL_CLOSED_LABEL/return "confidential" \/\/ mutant-R19-F3/' "$OPS"
 fail_guard "mutant-R19-F3-fail-closed-label" run_emu_guard "mutant R19-F3 guard"
 
 # R19-F4 — combined citation label must not trust stale stored only
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i 's/return maxClassification(...parts)/return stored !== null ? stored : FAIL_CLOSED_LABEL \/\/ mutant-R19-F4/' "$OPS"
+sed -i '/me-mutant:R19-F4/,+1 s/return maxClassification(...parts)/return stored !== null ? stored : FAIL_CLOSED_LABEL \/\/ mutant-R19-F4/' "$OPS"
 fail_guard "mutant-R19-F4-combined-citation-label" run_emu_guard "mutant R19-F4 guard"
 
 # R19-F5 — monotonic classification on regenerate
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i 's/classification: maxClassification(labels.classification, priorLabel),/classification: labels.classification, \/\/ mutant-R19-F5/' "$OPS"
+sed -i '/me-mutant:R19-F5/,+1 s/classification: maxClassification(labels.classification, priorLabel),/classification: labels.classification, \/\/ mutant-R19-F5/' "$OPS"
 fail_guard "mutant-R19-F5-monotonic-classification" run_emu_guard "mutant R19-F5 guard"
 
 # R19-F6 — per-authority clearance on export
