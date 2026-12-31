@@ -4,7 +4,7 @@
  * Prose grounding delegates to the Module 20 / #351 D4 scanner (`extractCitations` → NFKC, digit fold, exact keys).
  */
 import { randomUUID } from "node:crypto"
-import { extractCitations, isUnrecognisedRef, normaliseCitation } from "@/services/d4-2/citations"
+import { UNRECOGNISED_PREFIX, extractCitations, isUnrecognisedRef, normaliseCitation } from "@/services/d4-2/citations"
 import type { CitationVerdict } from "@/services/d4-2/citationVerdict"
 
 export type ArgumentPointKind = "main" | "counter" | "rebuttal" | "cross_exam"
@@ -86,7 +86,6 @@ export function buildMainPoints(proposition: string, citations: readonly NoteCit
       linkedPointId: null,
     })
   }
-  // me-mutant:R19-M26
   if (points.length === 0) {
     points.push({
       pointId: randomUUID(),
@@ -244,13 +243,84 @@ export function noteGroundingContextFromCitations(
   return { corpusIds, citationAnchors, locatorLabels, proposition: opts.proposition }
 }
 
-function fieldSkipsCitationScan(text: string | null | undefined): boolean {
-  return typeof text === "string" && text.includes(VERIFY)
+function dedupeCitationTokens(tokens: readonly string[]): string[] {
+  const recognised = tokens.filter((t) => !isUnrecognisedRef(t))
+  const recognisedNorm = new Set(
+    recognised.map((t) => normaliseCitation(t) ?? t)
+  )
+  return tokens.filter((t) => {
+    if (!isUnrecognisedRef(t)) return true
+    const inner = t.slice(UNRECOGNISED_PREFIX.length).trim()
+    for (const hit of recognised) {
+      if (inner === hit || inner.includes(hit) || hit.includes(inner)) return false
+    }
+    const innerNorm = normaliseCitation(inner)
+    if (innerNorm !== null && recognisedNorm.has(innerNorm)) return false
+    return true
+  })
 }
 
 function citationTokensInText(text: string): string[] {
   if (text.trim() === "") return []
-  return extractCitations(text)
+  return dedupeCitationTokens(extractCitations(text))
+}
+
+function fieldHasUnanchoredCitation(text: string | null | undefined, ctx: NoteGroundingContext): boolean {
+  if (typeof text !== "string" || text.trim() === "") return false
+  for (const token of citationTokensInText(text)) {
+    if (isUnrecognisedRef(token) || !ctx.citationAnchors.has(token)) return true
+  }
+  return false
+}
+
+function markFieldFabricated(text: string): string {
+  if (text.trim() === "") return text
+  if (text.includes(VERIFY)) return text
+  return `${VERIFY} ${text}`
+}
+
+/** Read path: flag legacy fabricated prose and authorities without rejecting the whole set. */
+export function softenPointsForRead(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
+  return points.map((point) => {
+    const heading = fieldHasUnanchoredCitation(point.heading, ctx) ? markFieldFabricated(point.heading) : point.heading
+    const body = fieldHasUnanchoredCitation(point.body, ctx) ? markFieldFabricated(point.body) : point.body
+    const statutoryBasis =
+      point.statutoryBasis !== null && fieldHasUnanchoredCitation(point.statutoryBasis, ctx)
+        ? markFieldFabricated(point.statutoryBasis)
+        : point.statutoryBasis
+    const anticipatedJudicialResponse =
+      point.anticipatedJudicialResponse !== null && fieldHasUnanchoredCitation(point.anticipatedJudicialResponse, ctx)
+        ? markFieldFabricated(point.anticipatedJudicialResponse)
+        : point.anticipatedJudicialResponse
+    const authorities = point.authorities.map((auth) => {
+      const locator = typeof auth.locator === "string" ? auth.locator.trim() : ""
+      const citationNorm =
+        auth.citation !== null && auth.citation.trim() !== "" ? normaliseCitation(auth.citation.trim()) : null
+      const fabricated =
+        !ctx.corpusIds.has(auth.corpusId) ||
+        locator === "" ||
+        (!ctx.locatorLabels.has(locator) && locator !== auth.corpusId) ||
+        (citationNorm !== null && !ctx.citationAnchors.has(citationNorm))
+      const treatment = fabricated && auth.treatment === "VERIFIED" ? "UNVERIFIED" : auth.treatment
+      return { ...auth, treatment }
+    })
+    const requiresVerification =
+      point.requiresVerification ||
+      heading.includes(VERIFY) ||
+      body.includes(VERIFY) ||
+      (statutoryBasis?.includes(VERIFY) ?? false) ||
+      (anticipatedJudicialResponse?.includes(VERIFY) ?? false) ||
+      authorities.some((a) => a.treatment === "UNVERIFIED")
+    return {
+      ...point,
+      heading,
+      body,
+      statutoryBasis,
+      anticipatedJudicialResponse,
+      authorities,
+      requiresVerification,
+    }
+  })
 }
 
 function scanPointCitationTokens(
@@ -262,7 +332,6 @@ function scanPointCitationTokens(
   if (opts.includeProposition !== false && ctx.proposition) fields.push(ctx.proposition)
   const tokens: string[] = []
   for (const field of fields) {
-    if (fieldSkipsCitationScan(field)) continue
     tokens.push(...citationTokensInText(field ?? ""))
   }
   return [...new Set(tokens)]
@@ -272,7 +341,6 @@ function scanPointBodyCitationTokens(point: ArgumentPoint): string[] {
   const fields = [point.body, point.heading, point.statutoryBasis, point.anticipatedJudicialResponse]
   const tokens: string[] = []
   for (const field of fields) {
-    if (fieldSkipsCitationScan(field)) continue
     tokens.push(...citationTokensInText(field ?? ""))
   }
   return [...new Set(tokens)]
@@ -300,12 +368,7 @@ function assertAnchoredCitationsHaveAuthorities(
   if (authoritiesLen > 0) return
   const anchoredInProse = tokens.filter((t) => !isUnrecognisedRef(t) && ctx.citationAnchors.has(t))
   if (anchoredInProse.length === 0) return
-  const skip =
-    fieldSkipsCitationScan(point.body) &&
-    fieldSkipsCitationScan(point.heading) &&
-    fieldSkipsCitationScan(point.statutoryBasis) &&
-    fieldSkipsCitationScan(point.anticipatedJudicialResponse)
-  if (!skip) throw new Error("grounding: body cites reporters without authorities")
+  throw new Error("grounding: body cites reporters without authorities")
 }
 
 /** Production + tests: reject or flag points that cite authorities outside the research note. */
@@ -319,6 +382,7 @@ export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], 
       if (!ctx.corpusIds.has(auth.corpusId)) {
         throw new Error(`grounding: fabricated corpus id ${auth.corpusId}`)
       }
+      // me-mutant:R19-M26
       if (typeof auth.locator !== "string" || auth.locator.trim() === "") {
         throw new Error(`grounding: missing locator on ${auth.corpusId}`)
       }

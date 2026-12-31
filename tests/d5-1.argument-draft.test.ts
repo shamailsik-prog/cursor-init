@@ -6,6 +6,7 @@ import {
   exportArgumentDocument,
   mergePoints,
   noteGroundingContextFromCitations,
+  softenPointsForRead,
   validateGroundedArgumentPoints,
   type ArgumentPoint,
 } from "@/services/d5-1/argumentDraft"
@@ -193,11 +194,36 @@ describe("argumentDraft", () => {
     expect(exported.text).toContain("Ground 1")
   })
 
-  it("mutant R19-M26 guard: empty citations still yields a verification placeholder main point", () => {
-    const points = buildMainPoints("Empty?", [])
-    expect(points).toHaveLength(1)
-    expect(points[0]!.requiresVerification).toBe(true)
-    expect(points[0]!.body).toContain("[REQUIRES VERIFICATION]")
+  it("mutant R19-M26 guard: missing locator on authority throws", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Per 2099 SCMR 1 the court held.",
+      statutoryBasis: null,
+      authorities: [
+        {
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 1",
+          locator: "   ",
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+        },
+      ],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
+    let message = ""
+    try {
+      enforceGroundedArgumentPoints([point], ctx)
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err)
+    }
+    expect(message).toMatch(/missing locator/)
   })
 
   it("mutant R19-M27 guard: mergePoints does not duplicate point ids", () => {
@@ -260,6 +286,81 @@ describe("argumentDraft", () => {
       linkedPointId: null,
     }
     expect(() => enforceGroundedArgumentPoints([point], ctx)).not.toThrow()
+  })
+
+  it("grounding: VERIFY marker in one sentence does not skip a later reporter token", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Per 2099 PLD 7777 [REQUIRES VERIFICATION]. Also per 2099 SCMR 9996 the court held.",
+      statutoryBasis: null,
+      authorities: [],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
+  })
+
+  it("grounding: proposition citation does not duplicate as UNRECOGNISED", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }], {
+      proposition: "Bail per 2099 SCMR 4401",
+    })
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Ground only.",
+      statutoryBasis: null,
+      authorities: [
+        {
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+        },
+      ],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).not.toThrow()
+  })
+
+  it("read path: soften marks fabricated authority as UNVERIFIED", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
+    const points = softenPointsForRead(
+      [
+        {
+          pointId: "p1",
+          kind: "main",
+          heading: "Per 2099 PLD 9999 ghost cite",
+          body: "Body.",
+          statutoryBasis: null,
+          authorities: [
+            {
+              corpusId: PUBLIC_ID,
+              citation: "2099 PLD 9999",
+              locator: "p.9",
+              treatment: "VERIFIED",
+              treatmentAlert: false,
+            },
+          ],
+          anticipatedJudicialResponse: null,
+          status: "suggested",
+          requiresVerification: false,
+          linkedPointId: null,
+        },
+      ],
+      ctx
+    )
+    expect(points[0]!.heading).toContain("[REQUIRES VERIFICATION]")
+    expect(points[0]!.authorities[0]!.treatment).toBe("UNVERIFIED")
   })
 
   it("grounding: scans heading and statutoryBasis for reporter tokens", () => {

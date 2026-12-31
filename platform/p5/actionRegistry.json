@@ -3200,7 +3200,7 @@
     },
     {
       "file": "functions/src/d5/argumentOps.ts",
-      "line": 52,
+      "line": 53,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",

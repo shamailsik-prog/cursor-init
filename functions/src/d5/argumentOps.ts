@@ -14,6 +14,7 @@ import {
   exportArgumentDocument,
   mergePoints,
   noteGroundingContextFromCitations,
+  softenPointsForRead,
   type ArgumentPoint,
   type NoteCitationRow,
   type NoteGroundingContext,
@@ -105,23 +106,16 @@ async function argumentSetLabel(
   return { classification: label, maxCitationClassification: label }
 }
 
-function argumentSetHasGroundedPoints(data: DocumentData): boolean {
-  return parsePoints(data.points).some((p) => p.authorities.length > 0)
+function assertArgumentSetStoredLabels(row: DocumentData): void {
+  // me-mutant:R19-M40
+  if (!isKnownClassification(row.classification)) throw notFound()
+  if (!isClassification(row.maxCitationClassification)) throw notFound()
 }
 
 function effectiveDocClassification(data: DocumentData): Classification {
-  const hasGrounded = argumentSetHasGroundedPoints(data)
-  const parts: Classification[] = []
-  if (isKnownClassification(data.classification)) parts.push(data.classification)
-  if (isClassification(data.maxCitationClassification)) parts.push(data.maxCitationClassification)
-  // me-mutant:R19-F3
-  if (hasGrounded && !isClassification(data.maxCitationClassification)) {
-    return FAIL_CLOSED_LABEL
-  }
-  if (parts.length === 0) {
-    return FAIL_CLOSED_LABEL
-  }
-  return maxClassification(...parts)
+  if (!isKnownClassification(data.classification)) return FAIL_CLOSED_LABEL
+  if (!isClassification(data.maxCitationClassification)) return FAIL_CLOSED_LABEL
+  return maxClassification(data.classification, data.maxCitationClassification)
 }
 
 function effectiveSetClassification(data: DocumentData): Classification {
@@ -138,6 +132,7 @@ function noteEffectiveClassification(note: DocumentData): Classification {
 
 function canSeeNote(caller: Caller, note: DocumentData): boolean {
   if (note.firmId !== caller.firmId) return false
+  // me-mutant:R19-M13
   if (!withinClearance(noteEffectiveClassification(note), caller.clearanceLevel)) return false
   if (caller.role === "partner") return true
   const matterIds: unknown = note.matterIds
@@ -226,8 +221,11 @@ function recordMatters(matterIds: readonly string[]): void {
   for (const matterId of matterIds.slice(0, 3)) recordOperationMatter(matterId)
 }
 
-function capMatterIds(matterIds: readonly string[]): string[] {
-  return matterIds.slice(0, 3)
+function matterIdsFromNote(note: DocumentData, extraMatterId: string | null): string[] {
+  let matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
+  if (extraMatterId !== null && !matterIds.includes(extraMatterId)) matterIds = [...matterIds, extraMatterId]
+  if (matterIds.length > 3) throw bad()
+  return matterIds
 }
 
 async function citationsForCaller(caller: Caller, note: DocumentData): Promise<NoteCitationRow[]> {
@@ -287,7 +285,7 @@ function parsePoints(raw: unknown): ArgumentPoint[] {
   return out
 }
 
-function setView(id: string, data: DocumentData) {
+function setView(id: string, data: DocumentData, points?: ArgumentPoint[]) {
   return {
     setId: id,
     noteId: typeof data.noteId === "string" ? data.noteId : "",
@@ -296,7 +294,7 @@ function setView(id: string, data: DocumentData) {
     classification: effectiveSetClassification(data),
     generationMode: data.generationMode === "provider" ? "provider" : "deterministic",
     currentVersion: typeof data.currentVersion === "number" ? data.currentVersion : 1,
-    points: parsePoints(data.points),
+    points: points ?? parsePoints(data.points),
     createdBy: typeof data.createdBy === "string" ? data.createdBy : "",
     updatedAt: iso(data.updatedAt),
     createdAt: iso(data.createdAt),
@@ -306,6 +304,7 @@ function setView(id: string, data: DocumentData) {
 async function assertCanSeeSet(caller: Caller, data: DocumentData): Promise<void> {
   // me-mutant:R19-M18
   if (data.firmId !== caller.firmId) throw notFound()
+  assertArgumentSetStoredLabels(data)
   // me-mutant:R19-F1
   if (!withinClearance(effectiveSetClassification(data), caller.clearanceLevel)) throw notFound()
   if (caller.role === "partner") return
@@ -394,12 +393,7 @@ async function createOrUpdateSet(
   const note = await loadNote(caller, opts.noteId)
   const proposition = typeof note.proposition === "string" ? note.proposition : ""
   const citations = await citationsForCaller(caller, note)
-  let matterIds = capMatterIds(
-    Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
-  )
-  if (opts.matterId !== null && !matterIds.includes(opts.matterId)) {
-    matterIds = capMatterIds([...matterIds, opts.matterId])
-  }
+  const matterIds = matterIdsFromNote(note, opts.matterId)
   recordMatters(matterIds)
   if (opts.matterId !== null) await matterClassification(caller, opts.matterId)
   const groundingCtx = noteGroundingFromNote(note)
@@ -603,11 +597,14 @@ export const getArgumentSetOp: FirmOperation<{ set: ReturnType<typeof setView> }
       await matterClassification(caller, mid)
     }
     const noteId = parseNoteId(data.noteId ?? row.noteId)
+    // me-mutant:R19-M15
     if (row.noteId !== noteId) throw notFound()
-    const points = parsePoints(row.points)
+    const note = await loadNote(caller, noteId)
+    const ctx = noteGroundingFromNote(note)
+    const points = softenPointsForRead(parsePoints(row.points), ctx)
     await assertPointsClearance(caller, points)
     await audit.allow()
-    return { set: setView(setId, row) }
+    return { set: setView(setId, row, points) }
   },
 }
 
@@ -636,8 +633,13 @@ export const listArgumentSetsOp: FirmOperation<{ items: ReturnType<typeof setVie
       if (noteFilter !== null && row.noteId !== noteFilter) continue
       try {
         await assertCanSeeSet(caller, row)
-        await assertPointsClearance(caller, parsePoints(row.points))
-        items.push(setView(doc.id, row))
+        const noteId = typeof row.noteId === "string" ? row.noteId : ""
+        if (noteId === "" || !isSafeDocId(noteId)) throw notFound()
+        const note = await loadNote(caller, noteId)
+        const ctx = noteGroundingFromNote(note)
+        const points = softenPointsForRead(parsePoints(row.points), ctx)
+        await assertPointsClearance(caller, points)
+        items.push(setView(doc.id, row, points))
       } catch {
         // hidden sets are omitted, not leaked
       }
@@ -724,6 +726,8 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     }
     next[idx] = target
     const nextGrounded = applyGrounding(next, groundingCtx)
+    // me-mutant:R19-M36
+    await assertPointsClearance(caller, nextGrounded)
     let labels = await argumentSetLabel(note, matterIds, row)
     labels = {
       classification: maxClassification(labels.classification, priorLabel),
@@ -751,11 +755,12 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     })
     audit.committed()
     const saved = (await ref.get()).data()!
-    await assertPointsClearance(caller, nextGrounded)
+    const ctxRead = noteGroundingFromNote(note)
+    const displayPoints = softenPointsForRead(parsePoints(saved.points), ctxRead)
     return {
       matterIds,
       classification: labels.classification,
-      set: setView(setId, saved),
+      set: setView(setId, saved, displayPoints),
     }
   },
 }
@@ -778,6 +783,7 @@ export const listArgumentSetVersionsOp: FirmOperation<{ items: Array<Record<stri
     const items = []
     for (const doc of snap.docs) {
       const v = doc.data()
+      assertArgumentSetStoredLabels(v)
       const effective = effectiveDocClassification(v)
       // me-mutant:R19-F7
       if (!withinClearance(effective, caller.clearanceLevel)) throw notFound()

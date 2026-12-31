@@ -222,11 +222,11 @@ restore "$DRAFT"
 sed -i '/me-mutant:R19-M25/,+1 s/p.status !== "rejected"/true \/\/ mutant-M25/' "$DRAFT"
 fail_guard "mutant-R19-M25-export-rejected" run_unit_guard "mutant R19-M25 guard"
 
-# M26 — skip empty-citation placeholder main
+# M26 — missing locator tolerated
 RESTORE_FILES=$DRAFT
 restore "$DRAFT"
-sed -i '/me-mutant:R19-M26/,+1 s/if (points.length === 0)/if (false \&\& points.length === 0)/' "$DRAFT"
-fail_guard "mutant-R19-M26-empty-main" run_unit_guard "mutant R19-M26 guard"
+sed -i '/me-mutant:R19-M26/,+3 s/throw new Error(`grounding: missing locator on ${auth.corpusId}`)/continue \/\/ mutant-M26/' "$DRAFT"
+fail_guard "mutant-R19-M26-missing-locator" run_unit_guard "mutant R19-M26 guard"
 
 # M27 — mergePoints allows duplicate ids
 RESTORE_FILES=$DRAFT
@@ -263,6 +263,30 @@ RESTORE_FILES=$OPS
 restore "$OPS"
 sed -i '/me-mutant:R19-M30/,+1 s/if (!parentSnap.exists || !row)/if (false \&\& (!parentSnap.exists || !row))/' "$OPS"
 fail_guard "mutant-R19-M30-version-parent" run_emu_guard "mutant R19-M30 guard"
+
+# M36 — update points clearance after commit
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M36/,+1 s/await assertPointsClearance(caller, nextGrounded)/\/\/ mutant-M36/' "$OPS"
+fail_guard "mutant-R19-M36-update-clearance-order" run_emu_guard "mutant R19-M36 guard"
+
+# M40 — fourth matter silently capped
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M40/,+1 s/if (matterIds.length > 3) throw bad()/if (false \&\& matterIds.length > 3) throw bad()/' "$OPS"
+fail_guard "mutant-R19-M40-matter-cap" run_emu_guard "mutant R19-M40 guard"
+
+# M13 — canSeeNote clearance bypass
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M13/,+1 s/if (!withinClearance(noteEffectiveClassification(note), caller.clearanceLevel)) return false/if (false \&\& !withinClearance(noteEffectiveClassification(note), caller.clearanceLevel)) return false/' "$OPS"
+fail_guard "mutant-R19-M13-can-see-note-clearance" run_emu_guard "mutant R19-M13 guard"
+
+# M15 — noteId mismatch ignored on get
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M15/,+1 s/if (row.noteId !== noteId) throw notFound()/if (false \&\& row.noteId !== noteId) throw notFound()/' "$OPS"
+fail_guard "mutant-R19-M15-note-id-mismatch" run_emu_guard "mutant R19-M15 guard"
 
 # M34 — get skips points re-check
 RESTORE_FILES=$OPS
