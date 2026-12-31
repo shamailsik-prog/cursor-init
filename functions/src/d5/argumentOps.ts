@@ -107,7 +107,7 @@ async function argumentSetLabel(
 }
 
 function assertArgumentSetStoredLabels(row: DocumentData): void {
-  // me-mutant:R19-M40
+  // me-mutant:R19-M44
   if (!isKnownClassification(row.classification)) throw notFound()
   if (!isClassification(row.maxCitationClassification)) throw notFound()
 }
@@ -146,7 +146,7 @@ async function visibleNote(caller: Caller, note: DocumentData): Promise<boolean>
   if (caller.role === "partner") return true
   const matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((id): id is string => typeof id === "string") : []
   if (matterIds.length === 0) return note.createdBy === caller.uid
-  // me-mutant:R19-M12
+  // me-mutant:R19-M12V
   for (const matterId of matterIds) {
     if ((await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).exists) return true
   }
@@ -224,6 +224,7 @@ function recordMatters(matterIds: readonly string[]): void {
 function matterIdsFromNote(note: DocumentData, extraMatterId: string | null): string[] {
   let matterIds = Array.isArray(note.matterIds) ? note.matterIds.filter((m): m is string => typeof m === "string") : []
   if (extraMatterId !== null && !matterIds.includes(extraMatterId)) matterIds = [...matterIds, extraMatterId]
+  // me-mutant:R19-M40
   if (matterIds.length > 3) throw bad()
   return matterIds
 }
@@ -306,11 +307,12 @@ async function assertCanSeeSet(caller: Caller, data: DocumentData): Promise<void
   if (data.firmId !== caller.firmId) throw notFound()
   assertArgumentSetStoredLabels(data)
   // me-mutant:R19-F1
+  // me-mutant:R19-M11
   if (!withinClearance(effectiveSetClassification(data), caller.clearanceLevel)) throw notFound()
   if (caller.role === "partner") return
   const matterIds = Array.isArray(data.matterIds) ? data.matterIds.filter((m): m is string => typeof m === "string") : []
   if (matterIds.length === 0 && data.createdBy === caller.uid) return
-  // me-mutant:R19-M13
+  // me-mutant:R19-M12
   for (const matterId of matterIds) {
     if ((await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).exists) return
   }
@@ -601,6 +603,7 @@ export const getArgumentSetOp: FirmOperation<{ set: ReturnType<typeof setView> }
     if (row.noteId !== noteId) throw notFound()
     const note = await loadNote(caller, noteId)
     const ctx = noteGroundingFromNote(note)
+    // me-mutant:R19-M41
     const points = softenPointsForRead(parsePoints(row.points), ctx)
     await assertPointsClearance(caller, points)
     await audit.allow()

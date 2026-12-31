@@ -925,8 +925,17 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
   let env: RulesTestEnvironment
 
   // FA-D4-001: a draft_template_analytics get needs the firm-qualified id template:{firmId}:{templateId}.
+  const ARG_SET_ID = "g2-a-doc"
   const docIdFor = (name: string) =>
-    name === "firms" ? FIRM_A : name === "matters" ? MATTER_A : name === "draft_template_analytics" ? `template:${FIRM_A}:g2_template` : "g2-a-doc"
+    name === "firms"
+      ? FIRM_A
+      : name === "matters"
+        ? MATTER_A
+        : name === "draft_template_analytics"
+          ? `template:${FIRM_A}:g2_template`
+          : name === "argument_set_versions"
+            ? `${ARG_SET_ID}_1`
+            : ARG_SET_ID
   const seedFor = (name: string) => ({
     firmId: FIRM_A,
     classification: "public",
@@ -943,8 +952,31 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
       : {}),
     ...(name === "draft_template_analytics" ? { templateId: "g2_template" } : {}),
     ...(name === "research_notes" ? { matterIds: [MATTER_A], createdBy: A_PARTNER } : {}),
-    ...(name === "argument_sets" || name === "argument_set_versions"
-      ? { matterIds: [MATTER_A], createdBy: A_PARTNER, noteId: "g2-a-doc", maxCitationClassification: "public", points: [] }
+    ...(name === "argument_sets"
+      ? {
+          matterIds: [MATTER_A],
+          createdBy: A_PARTNER,
+          noteId: ARG_SET_ID,
+          proposition: "G2 argument probe",
+          classification: "public",
+          maxCitationClassification: "public",
+          points: [],
+          currentVersion: 1,
+        }
+      : {}),
+    ...(name === "argument_set_versions"
+      ? {
+          setId: ARG_SET_ID,
+          version: 1,
+          matterIds: [MATTER_A],
+          createdBy: A_PARTNER,
+          author: A_PARTNER,
+          changedFields: ["points"],
+          proposition: "G2 argument probe",
+          classification: "public",
+          maxCitationClassification: "public",
+          points: [],
+        }
       : {}),
     ...(name === "research_note_versions" ? { noteId: "g2-a-doc" } : {}),
     ...(name === "research_sessions" || name === "research_subscriptions" ? { createdBy: A_PARTNER } : {}),

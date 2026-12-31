@@ -332,6 +332,65 @@ describe("argumentDraft", () => {
     expect(() => enforceGroundedArgumentPoints([point], ctx)).not.toThrow()
   })
 
+  it("grounding: duplicate recognised cite plus trailing PLD token is rejected (exact dedupe only)", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2024 SCMR 100", locator: "para 1" }])
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "See 2024 SCMR 100 and 2024 SCMR 100 2099 PLD.",
+      statutoryBasis: null,
+      authorities: [
+        {
+          corpusId: PUBLIC_ID,
+          citation: "2024 SCMR 100",
+          locator: "para 1",
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+        },
+      ],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
+  })
+
+  it("read path: non-normalisable authority citation is UNVERIFIED with requiresVerification", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
+    const samples = ["2099 PLD 7777", "2099 PLD SC 9999", "Totally fabricated authority"] as const
+    for (const citation of samples) {
+      const points = softenPointsForRead(
+        [
+          {
+            pointId: "p1",
+            kind: "main",
+            heading: "H",
+            body: "Body.",
+            statutoryBasis: null,
+            authorities: [
+              {
+                corpusId: PUBLIC_ID,
+                citation,
+                locator: "p.1",
+                treatment: "VERIFIED",
+                treatmentAlert: false,
+              },
+            ],
+            anticipatedJudicialResponse: null,
+            status: "suggested",
+            requiresVerification: false,
+            linkedPointId: null,
+          },
+        ],
+        ctx
+      )
+      expect(points[0]!.authorities[0]!.treatment, citation).toBe("UNVERIFIED")
+      expect(points[0]!.requiresVerification, citation).toBe(true)
+    }
+  })
+
   it("read path: soften marks fabricated authority as UNVERIFIED", () => {
     const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
     const points = softenPointsForRead(

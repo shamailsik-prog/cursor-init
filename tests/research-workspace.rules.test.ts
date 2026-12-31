@@ -329,6 +329,25 @@ describe("argument set rules (Module 19)", () => {
     await assertFails(getDoc(doc(member, "argument_sets", "set-nolabel")))
   })
 
+  it("mutant R19-M30 guard: version read denied when parent argument_set is missing", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "argument_set_versions", "orphan_1"), {
+        firmId: "firm-a",
+        setId: "missing-set-parent",
+        version: 1,
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        author: "member",
+        changedFields: ["points"],
+        proposition: "Bail",
+        points: [],
+      })
+    })
+    const member = env.authenticatedContext("member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(member, "argument_set_versions", "orphan_1")))
+  })
+
   it("mutant argument-max guard: confidential reader denied when maxCitationClassification is privileged", async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore()

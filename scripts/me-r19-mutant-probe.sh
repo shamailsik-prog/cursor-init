@@ -7,6 +7,7 @@ ROUTES=functions/src/http/routes.ts
 IDEM=functions/src/http/idempotency.ts
 OPS=functions/src/d5/argumentOps.ts
 DRAFT=services/d5-1/argumentDraft.ts
+RULES=firestore.rules
 OUT=/tmp/me-r19-mutant.out
 PROBE_OK=0
 PROBE_TOTAL=0
@@ -24,6 +25,11 @@ run_emu_guard() {
 run_unit_guard() {
   local pattern="$1"
   npx vitest run tests/d5-1.argument-draft.test.ts -t "${pattern}"
+}
+
+run_rules_guard() {
+  local pattern="$1"
+  npx vitest run tests/research-workspace.rules.test.ts -t "${pattern}"
 }
 
 fail_guard() {
@@ -191,24 +197,29 @@ restore "$OPS"
 sed -i '/me-mutant:R19-M09/,+3 s/if (decision.allow) return/if (false \&\& decision.allow) return/' "$OPS"
 fail_guard "mutant-R19-M09-require-research" run_emu_guard "mutant R19-M09 guard"
 
-# M12 — visibleNote matter membership bypass
+# M11 — assertCanSeeSet clearance bypass
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M12/,+4 s/return false/return true \/\/ mutant-M12/' "$OPS"
-fail_guard "mutant-R19-M12-visible-note" run_emu_guard "mutant R19-M12 guard"
+sed -i '/me-mutant:R19-M11/,+1 s/if (!withinClearance/if (false \&\& !withinClearance/' "$OPS"
+fail_guard "mutant-R19-M11-assert-see-set-clearance" run_emu_guard "mutant R19-M11 guard"
 
-# M13 — assertCanSeeSet matter membership bypass
+# M12 — assertCanSeeSet matter membership bypass
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M13/,+4 s/throw notFound()/return \/\/ mutant-M13/' "$OPS"
-fail_guard "mutant-R19-M13-assert-see-set" run_emu_guard "mutant R19-M13 guard"
+sed -i '/me-mutant:R19-M12/,+4 s/throw notFound()/return \/\/ mutant-M12/' "$OPS"
+fail_guard "mutant-R19-M12-assert-see-set-member" run_emu_guard "mutant R19-M12 guard"
 
-# M14 — visibleNote proceeds when canSeeNote alone would (no-op if visibleNote still gates)
+# M12V — visibleNote matter membership bypass
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M12/,+4 s/return false/return true \/\/ mutant-M12/' "$OPS"
+sed -i '/me-mutant:R19-M12V/,+4 s/return false/return true \/\/ mutant-M12V/' "$OPS"
+fail_guard "mutant-R19-M12V-visible-note" run_emu_guard "mutant R19-M12V guard"
+
+# M14 — canSeeNote clearance gate (visibleNote uses canSeeNote)
+RESTORE_FILES=$OPS
+restore "$OPS"
 sed -i '/me-mutant:R19-M14/,+1 s/return true/return false \/\/ mutant-M14-canSee/' "$OPS"
-fail_guard "mutant-R19-M14-can-see-note" run_emu_guard "mutant R19-M12 guard"
+fail_guard "mutant-R19-M14-can-see-note" run_emu_guard "mutant R19-M13 guard"
 
 # M20 — classification label drops prior on regenerate (F5)
 RESTORE_FILES=$OPS
@@ -258,11 +269,17 @@ restore "$OPS"
 sed -i '/me-mutant:R19-M23/,+1 s/classification: labels.classification/classification: "public" \/\/ mutant-M23/' "$OPS"
 fail_guard "mutant-R19-M23-write-version" run_emu_guard "mutant R19-M23 guard"
 
-# M30 — versions without parent check
+# M30 — backend versions without parent check
 RESTORE_FILES=$OPS
 restore "$OPS"
 sed -i '/me-mutant:R19-M30/,+1 s/if (!parentSnap.exists || !row)/if (false \&\& (!parentSnap.exists || !row))/' "$OPS"
-fail_guard "mutant-R19-M30-version-parent" run_emu_guard "mutant R19-M30 guard"
+fail_guard "mutant-R19-M30-version-parent-backend" run_emu_guard "mutant R19-M30 guard"
+
+# M30 rules — firestore parent argument_sets exists check
+RESTORE_FILES=$RULES
+restore "$RULES"
+sed -i 's/&& exists(\/databases\/$(database)\/documents\/argument_sets\/$(resource.data.setId))/ \&\& true \/\/ mutant-M30-rules/' "$RULES"
+fail_guard "mutant-R19-M30-rules-version-parent" run_rules_guard "mutant R19-M30 guard"
 
 # M36 — update points clearance after commit
 RESTORE_FILES=$OPS
@@ -275,6 +292,24 @@ RESTORE_FILES=$OPS
 restore "$OPS"
 sed -i '/me-mutant:R19-M40/,+1 s/if (matterIds.length > 3) throw bad()/if (false \&\& matterIds.length > 3) throw bad()/' "$OPS"
 fail_guard "mutant-R19-M40-matter-cap" run_emu_guard "mutant R19-M40 guard"
+
+# M41 — get skips softenPointsForRead
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i '/me-mutant:R19-M41/,+1 s/softenPointsForRead(parsePoints/parsePoints/' "$OPS"
+fail_guard "mutant-R19-M41-soften-on-read" run_emu_guard "mutant R19-M41 guard"
+
+# M42 — soften leaves VERIFIED on bad citations
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:R19-M42/,+12 s/const treatment = fabricated ? "UNVERIFIED" : auth.treatment/const treatment = auth.treatment \/\/ mutant-M42/' "$DRAFT"
+fail_guard "mutant-R19-M42-soften-authority" run_emu_guard "mutant R19-M42 guard"
+
+# M44 — stored labels check skipped
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/assertArgumentSetStoredLabels(data)/void data \/\/ mutant-M44/' "$OPS"
+fail_guard "mutant-R19-M44-stored-labels" run_emu_guard "mutant R19-M44 guard"
 
 # M13 — canSeeNote clearance bypass
 RESTORE_FILES=$OPS

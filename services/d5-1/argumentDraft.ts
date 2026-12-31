@@ -113,7 +113,7 @@ export function buildCounterPoints(proposition: string, mains: readonly Argument
       pointId: randomUUID(),
       kind: "counter",
       heading: `Counter ${n}`,
-      body: `${VERIFY} Opposing counsel's likely response to «${main.heading}» on «${proposition}» — to be verified against the record and the same authority bundle; no new citations added.`,
+      body: `${VERIFY} Opposing counsel's likely response to «${main.heading}» — to be verified against the record and the same authority bundle; no new citations added.`,
       statutoryBasis: null,
       authorities: main.authorities,
       anticipatedJudicialResponse: `${VERIFY} Court may test whether the counter defeats the ground anchored on ${
@@ -244,20 +244,26 @@ export function noteGroundingContextFromCitations(
 }
 
 function dedupeCitationTokens(tokens: readonly string[]): string[] {
-  const recognised = tokens.filter((t) => !isUnrecognisedRef(t))
-  const recognisedNorm = new Set(
-    recognised.map((t) => normaliseCitation(t) ?? t)
-  )
-  return tokens.filter((t) => {
-    if (!isUnrecognisedRef(t)) return true
-    const inner = t.slice(UNRECOGNISED_PREFIX.length).trim()
-    for (const hit of recognised) {
-      if (inner === hit || inner.includes(hit) || hit.includes(inner)) return false
+  const recognisedExact = new Set<string>()
+  for (const t of tokens) {
+    if (isUnrecognisedRef(t)) continue
+    recognisedExact.add(t)
+    const norm = normaliseCitation(t)
+    if (norm !== null) recognisedExact.add(norm)
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const t of tokens) {
+    if (isUnrecognisedRef(t)) {
+      const inner = t.slice(UNRECOGNISED_PREFIX.length).trim()
+      const innerNorm = normaliseCitation(inner)
+      if (recognisedExact.has(inner) || (innerNorm !== null && recognisedExact.has(innerNorm))) continue
     }
-    const innerNorm = normaliseCitation(inner)
-    if (innerNorm !== null && recognisedNorm.has(innerNorm)) return false
-    return true
-  })
+    if (seen.has(t)) continue
+    seen.add(t)
+    out.push(t)
+  }
+  return out
 }
 
 function citationTokensInText(text: string): string[] {
@@ -280,6 +286,7 @@ function markFieldFabricated(text: string): string {
 }
 
 /** Read path: flag legacy fabricated prose and authorities without rejecting the whole set. */
+// me-mutant:R19-M41
 export function softenPointsForRead(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
   return points.map((point) => {
     const heading = fieldHasUnanchoredCitation(point.heading, ctx) ? markFieldFabricated(point.heading) : point.heading
@@ -293,15 +300,17 @@ export function softenPointsForRead(points: readonly ArgumentPoint[], ctx: NoteG
         ? markFieldFabricated(point.anticipatedJudicialResponse)
         : point.anticipatedJudicialResponse
     const authorities = point.authorities.map((auth) => {
+      // me-mutant:R19-M42
       const locator = typeof auth.locator === "string" ? auth.locator.trim() : ""
-      const citationNorm =
-        auth.citation !== null && auth.citation.trim() !== "" ? normaliseCitation(auth.citation.trim()) : null
+      const citationRaw = auth.citation !== null && auth.citation.trim() !== "" ? auth.citation.trim() : null
+      const citationNorm = citationRaw !== null ? normaliseCitation(citationRaw) : null
       const fabricated =
         !ctx.corpusIds.has(auth.corpusId) ||
         locator === "" ||
+        (citationRaw !== null && citationNorm === null) ||
         (!ctx.locatorLabels.has(locator) && locator !== auth.corpusId) ||
         (citationNorm !== null && !ctx.citationAnchors.has(citationNorm))
-      const treatment = fabricated && auth.treatment === "VERIFIED" ? "UNVERIFIED" : auth.treatment
+      const treatment = fabricated ? "UNVERIFIED" : auth.treatment
       return { ...auth, treatment }
     })
     const requiresVerification =
@@ -375,7 +384,7 @@ function assertAnchoredCitationsHaveAuthorities(
 export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
   const out: ArgumentPoint[] = []
   for (const point of points) {
-    const tokens = scanPointCitationTokens(point, ctx, { includeProposition: true })
+    const tokens = scanPointCitationTokens(point, ctx, { includeProposition: point.kind === "main" })
     assertProseCitationsAnchored(tokens, ctx)
     const authorities = []
     for (const auth of point.authorities) {
