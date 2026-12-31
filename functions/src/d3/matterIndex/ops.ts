@@ -174,6 +174,8 @@ async function listCandidates(caller: Caller, matterId: string): Promise<Array<R
     .collection("drafts")
     .where("firmId", "==", caller.firmId)
     .where("matterId", "==", matterId)
+    .orderBy("updatedAt", "desc")
+    .orderBy(FieldPath.documentId(), "desc")
     .limit(LIST_CAP)
     .get()
   const items: Array<Record<string, unknown>> = []
