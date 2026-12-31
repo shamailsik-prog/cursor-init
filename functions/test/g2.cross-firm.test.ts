@@ -980,7 +980,9 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
           ? `template:${FIRM_A}:g2_template`
           : name === "argument_set_versions"
             ? `${ARG_SET_ID}_1`
-            : ARG_SET_ID
+            : name === "trial_briefs"
+              ? MATTER_A
+              : ARG_SET_ID
   const seedFor = (name: string) => ({
     firmId: FIRM_A,
     classification: "public",
@@ -1036,6 +1038,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "knowledge_chunks"
       ? { scope: "matter", sourceId: ARG_SET_ID, title: "G2 knowledge source", text: "G2-ALPHA-SECRET", chunkIndex: 0 }
       : {}),
+    ...(name === "trial_briefs" ? { status: "fresh", groundedOnly: true } : {}),
   })
 
   beforeAll(async () => {
