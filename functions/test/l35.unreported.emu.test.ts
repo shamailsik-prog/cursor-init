@@ -37,6 +37,8 @@ const search = viaApi<{
   unreported: Array<{ judgmentId: string; source: string; classification: string; excerpt: string }>
   reported: Array<{ source: string; id: string }>
   reportedUnavailable: string | null
+  truncated: boolean
+  nextCursor: string | null
 }>("searchWithSourceFilter")
 const exportCite = viaApi<{
   format: string
@@ -451,7 +453,7 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     expect(replay.status).toBe(200)
     expect((replay.body as { redacted?: boolean; reused?: boolean }).redacted).toBe(true)
     expect((replay.body as { reused?: boolean }).reused).toBe(true)
-    expect((replay.body as { judgmentId?: unknown }).judgmentId).toBeUndefined()
+    expect((replay.body as { judgmentId?: unknown }).judgmentId).toBe((first.body as { judgmentId?: unknown }).judgmentId)
     const lowered = await tokenAfterClearanceDrop(s.associate.uid, s.associate.email, {
       firmId: s.firmId,
       role: "associate",
@@ -492,6 +494,301 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
       status: 404,
       code: "not_found",
     })
+  })
+
+  it("upload and export replay 404 after a live judgment-label raise, with no matterId or classification", async () => {
+    const s = await seed()
+    const payload = {
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Replay raise",
+      classification: "internal",
+      text: `${JUDGMENT} replayraise unique ${randomUUID()}`,
+    }
+    const uploadKey = randomUUID()
+    const first = await routerCall(s.associate.token, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, uploadKey)
+    expect(first.status).toBe(200)
+    const judgmentId = (first.body as { judgmentId: string }).judgmentId
+    expect(judgmentId).toMatch(/^urj_/)
+    const exportKey = randomUUID()
+    const exported = await routerCall(
+      s.associate.token,
+      s.firmId,
+      "POST",
+      "/api/d5/unreported/exportUnreportedCitation",
+      { judgmentId, format: "pdf" },
+      exportKey
+    )
+    expect(exported.status).toBe(200)
+    await adminDb().collection("unreported_judgments").doc(judgmentId).update({ classification: "privileged" })
+    await expect(call(getOne, s.associate.token, { firmId: s.firmId, judgmentId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    const uploadReplay = await routerCall(
+      s.associate.token,
+      s.firmId,
+      "POST",
+      "/api/d5/unreported/uploadUnreported",
+      payload,
+      uploadKey
+    )
+    expect(uploadReplay.status).toBe(404)
+    expect((uploadReplay.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(uploadReplay.body)).not.toContain(s.matterId)
+    expect(JSON.stringify(uploadReplay.body)).not.toContain("privileged")
+    expect(JSON.stringify(uploadReplay.body)).not.toContain("confidential")
+    expect((uploadReplay.body as { matterId?: unknown }).matterId).toBeUndefined()
+    expect((uploadReplay.body as { classification?: unknown }).classification).toBeUndefined()
+    const exportReplay = await routerCall(
+      s.associate.token,
+      s.firmId,
+      "POST",
+      "/api/d5/unreported/exportUnreportedCitation",
+      { judgmentId, format: "pdf" },
+      exportKey
+    )
+    expect(exportReplay.status).toBe(404)
+    expect((exportReplay.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(exportReplay.body)).not.toContain(s.matterId)
+    expect(JSON.stringify(exportReplay.body)).not.toContain("privileged")
+    expect((exportReplay.body as { matterId?: unknown }).matterId).toBeUndefined()
+    expect((exportReplay.body as { classification?: unknown }).classification).toBeUndefined()
+  })
+
+  it("upload and export replay 404 after the judgment is deleted, with no matterId or classification", async () => {
+    const s = await seed()
+    const payload = {
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Replay delete",
+      classification: "internal",
+      text: `${JUDGMENT} replaydelete unique ${randomUUID()}`,
+    }
+    const uploadKey = randomUUID()
+    const first = await routerCall(s.associate.token, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, uploadKey)
+    expect(first.status).toBe(200)
+    const judgmentId = (first.body as { judgmentId: string }).judgmentId
+    const exportKey = randomUUID()
+    const exported = await routerCall(
+      s.associate.token,
+      s.firmId,
+      "POST",
+      "/api/d5/unreported/exportUnreportedCitation",
+      { judgmentId, format: "pdf" },
+      exportKey
+    )
+    expect(exported.status).toBe(200)
+    await adminDb().collection("unreported_judgments").doc(judgmentId).delete()
+    await expect(call(getOne, s.associate.token, { firmId: s.firmId, judgmentId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    const uploadReplay = await routerCall(
+      s.associate.token,
+      s.firmId,
+      "POST",
+      "/api/d5/unreported/uploadUnreported",
+      payload,
+      uploadKey
+    )
+    expect(uploadReplay.status).toBe(404)
+    expect((uploadReplay.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(uploadReplay.body)).not.toContain(s.matterId)
+    expect((uploadReplay.body as { matterId?: unknown }).matterId).toBeUndefined()
+    expect((uploadReplay.body as { classification?: unknown }).classification).toBeUndefined()
+    const exportReplay = await routerCall(
+      s.associate.token,
+      s.firmId,
+      "POST",
+      "/api/d5/unreported/exportUnreportedCitation",
+      { judgmentId, format: "pdf" },
+      exportKey
+    )
+    expect(exportReplay.status).toBe(404)
+    expect((exportReplay.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(exportReplay.body)).not.toContain(s.matterId)
+    expect((exportReplay.body as { matterId?: unknown }).matterId).toBeUndefined()
+    expect((exportReplay.body as { classification?: unknown }).classification).toBeUndefined()
+  })
+
+  it("upload replay 404 when membership is present but active is not true", async () => {
+    const s = await seed()
+    const payload = {
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Replay inactive",
+      classification: "internal",
+      text: `${JUDGMENT} replayinactive unique ${randomUUID()}`,
+    }
+    const key = randomUUID()
+    const first = await routerCall(s.associate.token, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, key)
+    expect(first.status).toBe(200)
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.associate.uid}`).update({ active: false })
+    const replay = await routerCall(s.associate.token, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, key)
+    expect(replay.status).toBe(404)
+    expect((replay.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(replay.body)).not.toContain(s.matterId)
+    expect((replay.body as { matterId?: unknown }).matterId).toBeUndefined()
+    expect((replay.body as { classification?: unknown }).classification).toBeUndefined()
+  })
+
+  it("unknown kind is 400 invalid_query and does not default to paste", async () => {
+    const s = await seed()
+    await expect(
+      call(upload, s.partner.token, {
+        firmId: s.firmId,
+        kind: "html",
+        scope: "firm",
+        matterId: null,
+        title: "Unknown kind",
+        classification: "internal",
+        text: `${JUDGMENT} unknownkind unique ${randomUUID()}`,
+      })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_query" })
+    await expect(
+      call(extract, s.partner.token, { firmId: s.firmId, kind: "url", text: JUDGMENT })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_query" })
+  })
+
+  it("get of a row whose source is reported is 404 not_found", async () => {
+    const s = await seed()
+    const judgmentId = `urj_reported_${randomUUID().replace(/-/g, "").slice(0, 16)}`
+    await adminDb()
+      .collection("unreported_judgments")
+      .doc(judgmentId)
+      .set({
+        firmId: s.firmId,
+        source: "reported",
+        kind: "paste",
+        scope: "firm",
+        matterId: null,
+        classification: "internal",
+        title: "Reported source",
+        parties: [],
+        court: null,
+        decisionDate: null,
+        caseNumber: null,
+        coram: null,
+        plainText: `${JUDGMENT} reportedsource unique`,
+        textHash: "x",
+        keywords: ["reportedsource"],
+        createdBy: s.partner.uid,
+        updatedBy: s.partner.uid,
+      })
+    await expect(call(getOne, s.partner.token, { firmId: s.firmId, judgmentId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("search omits a firm-wide privileged row from a limited-clearance partner", async () => {
+    const s = await seed()
+    const needle = `firmpriv${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    const uploaded = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "firm",
+      matterId: null,
+      title: "Firm privileged search",
+      classification: "privileged",
+      text: `${JUDGMENT} ${needle}`,
+    })
+    const found = await call(search, s.limitedPartner.token, {
+      firmId: s.firmId,
+      q: needle,
+      filter: "unreported",
+      limit: "20",
+    })
+    expect(found.unreported.every((row) => row.judgmentId !== uploaded.judgmentId)).toBe(true)
+    expect(found.unreported.every((row) => row.classification !== "privileged")).toBe(true)
+    const asPartner = await call(search, s.partner.token, {
+      firmId: s.firmId,
+      q: needle,
+      filter: "unreported",
+      limit: "20",
+    })
+    expect(asPartner.unreported.some((row) => row.judgmentId === uploaded.judgmentId)).toBe(true)
+  })
+
+  it("folds the live matter label on get for a caller who can still read", async () => {
+    const s = await seed()
+    const uploaded = await call(upload, s.associate.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Fold display",
+      classification: "internal",
+      text: `${JUDGMENT} folddisplay unique ${randomUUID()}`,
+    })
+    expect(uploaded.classification).toBe("confidential")
+    await adminDb().collection("matters").doc(s.matterId).update({ classification: "privileged" })
+    const asPartner = await call(getOne, s.partner.token, { firmId: s.firmId, judgmentId: uploaded.judgmentId })
+    expect(asPartner.classification).toBe("privileged")
+    const found = await call(search, s.partner.token, {
+      firmId: s.firmId,
+      q: "folddisplay",
+      filter: "unreported",
+      limit: "20",
+    })
+    const hit = found.unreported.find((row) => row.judgmentId === uploaded.judgmentId)
+    expect(hit?.classification).toBe("privileged")
+  })
+
+  it("search finds a readable match beyond 80 earlier document ids", { timeout: 60_000 }, async () => {
+    const s = await seed()
+    const needle = `scanneedle${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    const uploaded = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "firm",
+      matterId: null,
+      title: "Beyond scan cap",
+      classification: "internal",
+      text: `${JUDGMENT} ${needle}`,
+    })
+    const batchSize = 20
+    for (let start = 0; start < 90; start += batchSize) {
+      const batch = adminDb().batch()
+      for (let i = start; i < start + batchSize && i < 90; i += 1) {
+        const id = `0filler_${String(i).padStart(3, "0")}_${s.firmId.slice(0, 8)}`
+        batch.set(adminDb().collection("unreported_judgments").doc(id), {
+          firmId: s.firmId,
+          source: "unreported",
+          kind: "paste",
+          scope: "firm",
+          matterId: null,
+          classification: "internal",
+          title: `Filler ${i}`,
+          parties: [],
+          court: null,
+          decisionDate: null,
+          caseNumber: null,
+          coram: null,
+          plainText: `synthetic filler judgment ${i} without the needle`,
+          textHash: `filler-${i}`,
+          keywords: ["synthetic", "filler", "judgment"],
+          createdBy: s.partner.uid,
+          updatedBy: s.partner.uid,
+        })
+      }
+      await batch.commit()
+    }
+    const found = await call(search, s.partner.token, {
+      firmId: s.firmId,
+      q: needle,
+      filter: "unreported",
+      limit: "20",
+    })
+    expect(found.unreported.some((row) => row.judgmentId === uploaded.judgmentId)).toBe(true)
+    expect(found.truncated === true || found.truncated === false).toBe(true)
+    if (found.truncated) {
+      expect(found.nextCursor).toBeTruthy()
+    }
   })
 
   it("sets Cache-Control no-store on every unreported route", async () => {

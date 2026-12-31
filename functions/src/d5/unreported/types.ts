@@ -110,4 +110,5 @@ export type SearchWithSourceFilterView = {
   reported: ReportedHit[]
   reportedUnavailable: string | null
   nextCursor: string | null
+  truncated: boolean
 }

@@ -79,11 +79,35 @@ describe("L3.5 unreported_judgments rules", () => {
         matterId: "matter-1",
         userId: "associate",
       })
+      await setDoc(doc(db, "users", "yesactive"), {
+        firmId: "firm-a",
+        role: "associate",
+        clearanceLevel: "confidential",
+        active: true,
+      })
+      await setDoc(doc(db, "users", "nullactive"), {
+        firmId: "firm-a",
+        role: "associate",
+        clearanceLevel: "confidential",
+        active: true,
+      })
       await setDoc(doc(db, "matter_members", "matter-1_inactive"), {
         firmId: "firm-a",
         matterId: "matter-1",
         userId: "inactive",
         active: false,
+      })
+      await setDoc(doc(db, "matter_members", "matter-1_yesactive"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        userId: "yesactive",
+        active: "yes",
+      })
+      await setDoc(doc(db, "matter_members", "matter-1_nullactive"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        userId: "nullactive",
+        active: null,
       })
       await setDoc(doc(db, "unreported_judgments", "ur-firm"), row())
       await setDoc(doc(db, "unreported_judgments", "ur-priv"), row({ classification: "privileged" }))
@@ -101,6 +125,10 @@ describe("L3.5 unreported_judgments rules", () => {
         doc(db, "unreported_judgments", "ur-matter-upgraded"),
         row({ scope: "matter", matterId: "matter-priv", classification: "internal" })
       )
+      await setDoc(
+        doc(db, "unreported_judgments", "ur-stored-priv"),
+        row({ scope: "matter", matterId: "matter-1", classification: "privileged" })
+      )
     })
   })
 
@@ -113,9 +141,15 @@ describe("L3.5 unreported_judgments rules", () => {
     await assertSucceeds(getDoc(doc(db, "unreported_judgments", "ur-firm")))
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-unlabelled")))
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-noscope")))
-    await expect(getDoc(doc(db, "unreported_judgments", "ur-nokind"))).rejects.toThrow()
-    await assertFails(getDoc(doc(db, "unreported_judgments", "ur-badkind")))
-    await assertFails(getDoc(doc(db, "unreported_judgments", "ur-nosource")))
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-nokind"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-badkind"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-nosource"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
   })
 
   it("associate cannot get a privileged firm-wide row", async () => {
@@ -139,12 +173,36 @@ describe("L3.5 unreported_judgments rules", () => {
 
   it("treats active:false membership as non-member", async () => {
     const db = env.authenticatedContext("inactive", claims("firm-a", "associate", "confidential")).firestore()
-    await assertFails(getDoc(doc(db, "unreported_judgments", "ur-matter")))
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
+  })
+
+  it("treats membership active 'yes' or null as not active", async () => {
+    const yes = env.authenticatedContext("yesactive", claims("firm-a", "associate", "confidential")).firestore()
+    await expect(getDoc(doc(yes, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
+    const nulled = env.authenticatedContext("nullactive", claims("firm-a", "associate", "confidential")).firestore()
+    await expect(getDoc(doc(nulled, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
   })
 
   it("folds the live matter label: associate is denied after the matter is privileged", async () => {
     const db = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
-    await assertFails(getDoc(doc(db, "unreported_judgments", "ur-matter-upgraded")))
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-matter-upgraded"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
+  })
+
+  it("denies a stored privileged label on a confidential matter", async () => {
+    const db = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-stored-priv"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
+    const partner = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
+    await assertSucceeds(getDoc(doc(partner, "unreported_judgments", "ur-stored-priv")))
   })
 
   it("denies a broad unconstrained list", async () => {

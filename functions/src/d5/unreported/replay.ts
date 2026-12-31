@@ -40,6 +40,13 @@ function asData(body: unknown): Record<string, unknown> {
   return body as Record<string, unknown>
 }
 
+function replayJudgmentId(data: Record<string, unknown>, response?: HttpResult): string | null {
+  const fromBody = typeof data.judgmentId === "string" ? data.judgmentId : null
+  const fromStored =
+    response && typeof response.body.judgmentId === "string" ? response.body.judgmentId : null
+  return fromBody ?? fromStored
+}
+
 export async function revalidateUnreportedReplay(scope: IdempotencyScope, response?: HttpResult): Promise<void> {
   const caller = await callerForReplay(scope)
   if (caller === null) throw notFound()
@@ -60,33 +67,14 @@ export async function revalidateUnreportedReplay(scope: IdempotencyScope, respon
     return
   }
   if (scope.route.endsWith("/uploadUnreported") || scope.route.endsWith("/exportUnreportedCitation")) {
-    const fromBody = typeof data.judgmentId === "string" ? data.judgmentId : null
-    const fromStored =
-      response && typeof response.body.judgmentId === "string" ? response.body.judgmentId : null
-    const judgmentId = fromBody ?? fromStored
-    if (judgmentId) {
-      await requireUnreportedRead(caller)
-      await loadJudgmentForCaller(caller, parseId(judgmentId))
-      return
+    const judgmentId = replayJudgmentId(data, response)
+    if (!judgmentId) throw notFound()
+    await requireUnreportedRead(caller)
+    const loaded = await loadJudgmentForCaller(caller, parseId(judgmentId))
+    if (typeof loaded.row.matterId === "string" && !(await activeMember(caller, loaded.row.matterId))) {
+      throw notFound()
     }
-    if (scope.route.endsWith("/uploadUnreported")) {
-      const scopeVal = asScope(data.scope)
-      if (scopeVal === null) throw notFound()
-      const matterId =
-        scopeVal === "firm"
-          ? null
-          : typeof data.matterId === "string"
-            ? parseId(data.matterId)
-            : null
-      await requireUnreportedWrite(caller, scopeVal, matterId)
-      if (matterId) {
-        if (!(await activeMember(caller, matterId))) throw notFound()
-        const matter = await liveMatterLabel(caller, matterId)
-        if (matter === null || !withinClearance(matter, caller.clearanceLevel)) throw notFound()
-      }
-      return
-    }
-    throw notFound()
+    return
   }
   throw notFound()
 }

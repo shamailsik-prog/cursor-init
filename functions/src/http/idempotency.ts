@@ -220,6 +220,7 @@ const REPLAY_META_KEYS = [
   "noteId",
   "sessionId",
   "subscriptionId",
+  "judgmentId",
 ] as const
 
 function redactedStoredBody(body: Record<string, unknown>): Record<string, unknown> {
