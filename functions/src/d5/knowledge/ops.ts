@@ -267,26 +267,28 @@ export const injectSourceOp: FirmOperation<{
     audit.target = `${KNOWLEDGE_SOURCES}`
     const sourceId = knowledgeSourceId(caller.firmId, randomUUID())
     audit.target = `${KNOWLEDGE_SOURCES}/${sourceId}`
-    await audit.allow()
     const ref = adminDb().collection(KNOWLEDGE_SOURCES).doc(sourceId)
-    await ref.set({
-      firmId: caller.firmId,
-      title,
-      kind,
-      sourceType,
-      classification: computed,
-      matterId: boundMatter,
-      draftId,
-      moduleName,
-      plainText,
-      chunkIds: [],
-      chunkCount: 0,
-      status: "indexing",
-      error: null,
-      createdBy: caller.uid,
-      updatedBy: caller.uid,
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+    await adminDb().runTransaction(async (tx) => {
+      await audit.stage(tx, "allow", "ok")
+      tx.set(ref, {
+        firmId: caller.firmId,
+        title,
+        kind,
+        sourceType,
+        classification: computed,
+        matterId: boundMatter,
+        draftId,
+        moduleName,
+        plainText,
+        chunkIds: [],
+        chunkCount: 0,
+        status: "indexing",
+        error: null,
+        createdBy: caller.uid,
+        updatedBy: caller.uid,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      })
     })
     const indexed = await indexSource({
       firmId: caller.firmId,
@@ -299,9 +301,11 @@ export const injectSourceOp: FirmOperation<{
       priorChunkIds: [],
       priorClass: computed,
     })
-    await ref.update({
-      ...sourcePatch(indexed.chunkIds, "ready", null, indexed.classification),
-      updatedBy: caller.uid,
+    await adminDb().runTransaction(async (tx) => {
+      tx.update(ref, {
+        ...sourcePatch(indexed.chunkIds, "ready", null, indexed.classification),
+        updatedBy: caller.uid,
+      })
     })
     return {
       sourceId,
@@ -354,12 +358,15 @@ export const reindexKnowledgeOp: FirmOperation<{
     }
     const floor = neverLower(priorClass, chunkFloor ?? priorClass)
     audit.classification = floor
-    await audit.allow()
-    await adminDb().collection(KNOWLEDGE_SOURCES).doc(sourceId).update({
-      status: "indexing",
-      error: null,
-      updatedBy: caller.uid,
-      updatedAt: FieldValue.serverTimestamp(),
+    const ref = adminDb().collection(KNOWLEDGE_SOURCES).doc(sourceId)
+    await adminDb().runTransaction(async (tx) => {
+      await audit.stage(tx, "allow", "ok")
+      tx.update(ref, {
+        status: "indexing",
+        error: null,
+        updatedBy: caller.uid,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
     })
     const indexed = await indexSource({
       firmId: caller.firmId,
@@ -372,9 +379,11 @@ export const reindexKnowledgeOp: FirmOperation<{
       priorChunkIds: priorChunks,
       priorClass: floor,
     })
-    await adminDb().collection(KNOWLEDGE_SOURCES).doc(sourceId).update({
-      ...sourcePatch(indexed.chunkIds, "ready", null, indexed.classification),
-      updatedBy: caller.uid,
+    await adminDb().runTransaction(async (tx) => {
+      tx.update(ref, {
+        ...sourcePatch(indexed.chunkIds, "ready", null, indexed.classification),
+        updatedBy: caller.uid,
+      })
     })
     return {
       sourceId,
