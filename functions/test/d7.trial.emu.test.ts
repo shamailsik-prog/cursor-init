@@ -25,7 +25,7 @@ const ingest = viaApi<{
   overview: { assessmentAndNextSteps: string; caseOverview: string }
 }>("ingestTrialFile")
 const getBrief = viaApi<{ status: string; classification: string; chronology: Array<{ date: string }> }>("getTrialBrief")
-const refresh = viaApi<{ status: string; chronology: Array<{ date: string; event: string }> }>("refreshTrialBrief")
+const refresh = viaApi<{ status: string; classification: string; chronology: Array<{ date: string; event: string }> }>("refreshTrialBrief")
 const exportBrief = viaApi<{ filename: string; bytesBase64: string; transmitted: boolean; filed: boolean }>("exportTrialBrief")
 
 function call<T>(api: (c: never) => Promise<T>, token: string, data: Record<string, unknown>): Promise<T> {
