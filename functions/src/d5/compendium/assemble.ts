@@ -1,0 +1,140 @@
+/**
+ * Deterministic assembly of a Module 20 citation package.
+ * No P1 call on this path: Module 18 already ran research; extracts come from the corpus.
+ */
+import type { Classification } from "@/platform/p1/types"
+import { rankOf } from "../../p5/classification"
+import type { CompendiumAuthority, CompendiumNote } from "./types"
+
+const OVERRULED = new Set(["OVERRULED", "overruled"])
+const DOUBTED = new Set(["DOUBTED", "doubted"])
+const UNVERIFIED = new Set(["UNVERIFIED", "PENDING", "unverified"])
+
+export function treatmentFlag(treatment: string | null | undefined): CompendiumAuthority["treatmentFlag"] {
+  const raw = (treatment ?? "").trim()
+  if (OVERRULED.has(raw) || raw.toLowerCase() === "overruled") return "overruled"
+  if (DOUBTED.has(raw) || /doubt/i.test(raw)) return "doubted"
+  if (UNVERIFIED.has(raw)) return "unverified"
+  return null
+}
+
+export function maxClassification(...labels: Classification[]): Classification {
+  let best: Classification = "public"
+  for (const label of labels) {
+    if (rankOf(label) > rankOf(best)) best = label
+  }
+  return best
+}
+
+/** Never lower a stored label on rebuild, re-run, save or version (L17.3 #20). */
+export function neverLower(prior: Classification | null, next: Classification): Classification {
+  if (prior === null) return next
+  return rankOf(prior) >= rankOf(next) ? prior : next
+}
+
+export function corpusExtract(headnotes: string | null, summary: string | null, fullText: string | null): string | null {
+  for (const text of [headnotes, summary]) {
+    if (typeof text === "string" && text.trim() !== "") {
+      const line = text.trim().split(/\n/)[0]?.trim() ?? ""
+      if (line.length > 0) return line.slice(0, 480)
+    }
+  }
+  if (typeof fullText === "string" && fullText.trim() !== "") {
+    const line = fullText.trim().split(/\n/)[0]?.trim() ?? ""
+    if (line.length > 0) return line.slice(0, 480)
+  }
+  return null
+}
+
+export function orderAuthorities(rows: CompendiumAuthority[]): CompendiumAuthority[] {
+  return rows.map((row, i) => ({ ...row, order: i + 1 }))
+}
+
+/** Deduplicate by corpus id, then by normalised citation. Note citations keep order; pins append. */
+export function mergeAuthorities(noteRows: CompendiumAuthority[], pinRows: CompendiumAuthority[]): CompendiumAuthority[] {
+  const seenCorpus = new Set<string>()
+  const seenCitation = new Set<string>()
+  const out: CompendiumAuthority[] = []
+  for (const row of [...noteRows, ...pinRows]) {
+    const citationKey = row.citation.trim().toLowerCase()
+    if (row.corpusId && seenCorpus.has(row.corpusId)) continue
+    if (citationKey && seenCitation.has(citationKey)) continue
+    if (row.corpusId) seenCorpus.add(row.corpusId)
+    if (citationKey) seenCitation.add(citationKey)
+    out.push(row)
+  }
+  return orderAuthorities(out)
+}
+
+export function emptyNote(proposition: string): CompendiumNote {
+  return {
+    proposition,
+    area: null,
+    forum: null,
+    asAtDate: null,
+    settledPosition: null,
+    split: null,
+    qualifications: null,
+    leadingAuthority: null,
+    statutes: [],
+    removed: [],
+    limitations: [],
+  }
+}
+
+export function renderCompendiumBody(title: string, note: CompendiumNote, authorities: CompendiumAuthority[]): string {
+  const lines: string[] = [title, ""]
+  lines.push("1. Proposition", note.proposition || "[REQUIRES VERIFICATION] No proposition stored on the research note.", "")
+  lines.push("2. Position")
+  lines.push(note.settledPosition || "No stored position on the research note. This report does not invent one.", "")
+  if (note.split) {
+    lines.push("3. Where courts differ", note.split, "")
+  }
+  lines.push("4. Leading authority")
+  lines.push(note.leadingAuthority || authorities[0]?.citation || "None numbered.", "")
+  lines.push("5. Authorities relied on")
+  if (authorities.length === 0) {
+    lines.push("No corpus-backed authorities on this note or matter pins.")
+  } else {
+    for (const row of authorities) {
+      const flag = row.treatmentFlag ? ` [${row.treatmentFlag.toUpperCase()}]` : ""
+      lines.push(
+        `${row.order}. ${row.citation}${flag} — ${row.court ?? "court not in corpus"} (${row.decisionDate ?? "date not in corpus"}); locator ${row.locator}`
+      )
+      if (row.extract) lines.push(`   Extract: ${row.extract}`)
+      else lines.push("   Extract: not in library — verify manually")
+    }
+  }
+  lines.push("")
+  lines.push("6. Statutory provisions")
+  if (note.statutes.length === 0) lines.push("None stored on the research note.")
+  else {
+    for (const s of note.statutes) {
+      lines.push(`- ${s.reference}${s.asAtEdition ? ` (edition ${s.asAtEdition})` : ""}${s.line ? `: ${s.line}` : ""}`)
+    }
+  }
+  lines.push("")
+  lines.push("7. Removed authorities")
+  if (note.removed.length === 0) lines.push("None.")
+  else {
+    for (const r of note.removed) {
+      lines.push(`- ${r.citation}${r.reason ? ` (${r.reason})` : ""}`)
+    }
+  }
+  lines.push("")
+  lines.push("8. Qualifications")
+  lines.push(note.qualifications || "None stored.")
+  lines.push("")
+  lines.push("9. Limitations")
+  const limits = [...note.limitations]
+  if (authorities.some((a) => a.treatmentFlag === "overruled" || a.treatmentFlag === "doubted")) {
+    limits.push("One or more authorities are flagged overruled or doubted. They stay listed; they are not recommended as binding.")
+  }
+  if (limits.length === 0) lines.push("None stored.")
+  else for (const item of limits) lines.push(`- ${item}`)
+  lines.push("")
+  lines.push("10. Footer")
+  lines.push(`Forum ${note.forum ?? "unspecified"}; area ${note.area ?? "unspecified"}; as-at ${note.asAtDate ?? "unspecified"}.`)
+  lines.push("Download only. Not a filing and not transmitted to any court.")
+  return lines.join("\n")
+}
