@@ -162,10 +162,6 @@ async function buildAndStore(
   const readable = live.loaded.flatMap((row) => (row.readable ? [row.readable] : []))
   const unread = live.loaded.flatMap((row) => (row.unread ? [row.unread] : []))
   const built = buildBriefFromSources(readable, unread)
-  const prior = (await briefRef(matterId).get()).data()
-  const classification = neverLower(prior?.classification, live.classification)
-  if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
-  audit.classification = classification
   const transcriptions: Record<string, string> = {}
   for (const selection of selections) {
     if (selection.transcription) transcriptions[`${selection.kind}:${selection.id}`] = selection.transcription
@@ -177,7 +173,7 @@ async function buildAndStore(
   } = {
     firmId: caller.firmId,
     matterId,
-    classification,
+    classification: live.classification,
     status: "fresh",
     groundedOnly: true,
     sources: live.loaded.map((row) => ({
@@ -196,11 +192,17 @@ async function buildAndStore(
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: caller.uid,
   }
+  let classification = live.classification
   await adminDb().runTransaction(async (tx) => {
+    const prior = (await tx.get(briefRef(matterId))).data()
+    if (prior && !isKnownClassification(prior.classification)) throw notFound()
+    classification = neverLower(prior?.classification, live.classification)
+    if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
+    audit.classification = classification
     await audit.stage(tx, "allow", "ok")
-    tx.set(briefRef(matterId), record)
+    tx.set(briefRef(matterId), { ...record, classification })
   })
-  return presentBrief(matterId, record, classification, "fresh")
+  return presentBrief(matterId, { ...record, classification }, classification, "fresh")
 }
 
 async function readLiveBrief(caller: Caller, matterId: string): Promise<Record<string, unknown>> {
