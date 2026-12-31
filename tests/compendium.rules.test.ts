@@ -155,6 +155,38 @@ describe("compendium rules", () => {
         classification: "confidential",
         maxCitationClassification: "confidential",
       })
+      await setDoc(doc(db, "compendiums", "cmp-max-only"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-max-only",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(1),
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-max-only_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-max-only",
+        matterId: "matter-1",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(1),
+      })
+      await setDoc(doc(db, "compendiums", "cmp-missing-max-only"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-missing-max",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(1),
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-missing-max-only_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-missing-max-only",
+        matterId: "matter-1",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(1),
+      })
     })
   })
 
@@ -194,6 +226,57 @@ describe("compendium rules", () => {
     await assertSucceeds(getDoc(doc(partner, "compendium_versions", "cmp-many-12_1")))
     await expect(getDoc(doc(associate, "compendiums", "cmp-max-priv"))).rejects.toThrow()
     await assertSucceeds(getDoc(doc(partner, "compendiums", "cmp-max-priv")))
+  })
+
+  it("denies a version whose parent max was upgraded above the caller's clearance", async () => {
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    await assertSucceeds(getDoc(doc(associate, "compendium_versions", "cmp-max-only_1")))
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "compendiums", "cmp-max-only"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-max-only",
+        classification: "confidential",
+        maxCitationClassification: "privileged",
+        authorities: [
+          {
+            order: 1,
+            citation: "2099 SCMR 4400",
+            locator: "2099 SCMR 4400",
+            corpusId: "11111111-1111-4111-8111-000000000001",
+            classification: "confidential",
+            treatment: "OK",
+            extract: "Synthetic extract.",
+          },
+        ],
+      })
+    })
+    await expect(getDoc(doc(associate, "compendium_versions", "cmp-max-only_1"))).rejects.toThrow()
+  })
+
+  it("denies a version whose parent max was stripped while authorities exist", async () => {
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    await assertSucceeds(getDoc(doc(associate, "compendium_versions", "cmp-missing-max-only_1")))
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "compendiums", "cmp-missing-max-only"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-missing-max",
+        classification: "confidential",
+        authorities: [
+          {
+            order: 1,
+            citation: "2099 SCMR 4400",
+            locator: "2099 SCMR 4400",
+            corpusId: "11111111-1111-4111-8111-000000000001",
+            classification: "confidential",
+            treatment: "OK",
+            extract: "Synthetic extract.",
+          },
+        ],
+      })
+    })
+    await expect(getDoc(doc(associate, "compendium_versions", "cmp-missing-max-only_1"))).rejects.toThrow()
   })
 
   it("denies a version whose parent was upgraded above the caller's clearance", async () => {

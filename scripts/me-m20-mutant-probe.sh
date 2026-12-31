@@ -112,6 +112,12 @@ preflight_emulators "rules 12+ authorities (tests/compendium.rules.test.ts)" \
 preflight_emulators "rules parent-upgraded version (tests/compendium.rules.test.ts)" \
   "npx vitest run tests/compendium.rules.test.ts -t 'denies a version whose parent was upgraded'" \
   || exit 1
+preflight_emulators "rules parent-max-only version (tests/compendium.rules.test.ts)" \
+  "npx vitest run tests/compendium.rules.test.ts -t 'denies a version whose parent max was upgraded'" \
+  || exit 1
+preflight_emulators "rules parent-missing-max version (tests/compendium.rules.test.ts)" \
+  "npx vitest run tests/compendium.rules.test.ts -t 'denies a version whose parent max was stripped'" \
+  || exit 1
 preflight_emulators "rules missing parent version (tests/compendium.rules.test.ts)" \
   "npx vitest run tests/compendium.rules.test.ts -t 'denies a version whose parent is missing'" \
   || exit 1
@@ -197,5 +203,35 @@ restore "$RULES"
 sed -i 's/ && exists(\/databases\/$(database)\/documents\/compendiums\/$(resource.data.compendiumId))//' "$RULES"
 sed -i 's/ && parentCompendiumReadable(get(\/databases\/$(database)\/documents\/compendiums\/$(resource.data.compendiumId)).data)//' "$RULES"
 fail_guard "mutant-parent-missing" run_rules_guard "denies a version whose parent is missing"
+
+RESTORE_FILES=$RULES
+restore "$RULES"
+sed -i 's/ && compendiumCitationMaxCleared(parent)//' "$RULES"
+fail_guard "mutant-parent-max" run_rules_guard "denies a version whose parent max was upgraded"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/const citation = citationBare(stringOrNull(rec.citation)) \/\/ m20-strip-marker/const citation = stringOrNull(rec.citation)/' "$OPS"
+fail_guard "mutant-x7-strip-marker" run_emu_guard "mutant x7 strip-marker guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/else live = unresolvableRowLabel(stored) \/\/ m20-removed-unresolved/else if (corpusId) live = unresolvableRowLabel(stored)/' "$OPS"
+fail_guard "mutant-x8-removed-unresolved" run_emu_guard "mutant x8 removed-unresolved guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (live) return live \/\/ m20-removed-bare//' "$OPS"
+fail_guard "mutant-x9-removed-bare" run_emu_guard "mutant x9 removed-bare guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/await liveAuthorities(parentAuth, caller) \/\/ m20-list-live-auth//' "$OPS"
+fail_guard "mutant-y11-list-live-auth" run_emu_guard "mutant y11 list-live-auth guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/const view = await presentCompendium(id, loaded.data, caller) \/\/ m20-export-present/const view = viewFromRow(id, loaded.data)/' "$OPS"
+fail_guard "mutant-y14-export-present" run_emu_guard "mutant y14 export-present guard"
 
 echo "All ${PROBE_OK}/${PROBE_TOTAL} ME mutant probes killed via AssertionError."

@@ -90,6 +90,11 @@ describe("Module 20 assembly", () => {
     ["year-first PLD", "2099 SCMR 4401", "Contrast 2099 PLD 7777 in the note.", true],
     ["year-first PCrLJ", "2099 SCMR 4401", "See 2099 PCrLJ 12.", true],
     ["AIR reporter", "2099 SCMR 4401", "See AIR 2099 SC 1.", true],
+    ["KLR reporter", "2099 SCMR 4401", "See 2099 KLR 23.", true],
+    ["parenthetical court matches SC", "PLD 2099 SC 5", "See PLD 2099 (SC) 5.", false],
+    ["Lahore with trailing period", "PLD 2099 Lah 2222", "See PLD 2099 Lah. 2222.", false],
+    ["spaced PLD letters", "PLD 2099 SC 5", "See P L D 2099 SC 5.", false],
+    ["comma after PLD", "PLD 2099 SC 5", "See PLD, 2099 SC 5.", false],
     ["fullwidth digits", "2099 SCMR 4401", "See ２０９９ SCMR ４４４４.", true],
     ["arabic-indic digits", "2099 SCMR 4401", "See ٢٠٩٩ YLR ٣٣٣٣.", true],
     ["extended arabic-indic digits", "2099 SCMR 4401", "See ۲۰۹۹ YLR ۳۳۳۳.", true],
@@ -110,13 +115,21 @@ describe("Module 20 assembly", () => {
     note.settledPosition = "The High Court applied 2099 YLR 3333."
     note.area = "Bail. PLD 2099 Lah 2222."
     note.forum = "Lahore. 2099 SCMR 1212."
-    note.statutes = [{ reference: "s. 497 CrPC", asAtEdition: null, corpusId: null, line: "As read with 2099 CLC 88." }]
+    note.statutes = [
+      {
+        reference: "s. 497 CrPC",
+        asAtEdition: "Edition citing 2099 CLC 88.",
+        corpusId: null,
+        line: "As read with 2099 CLC 88.",
+      },
+    ]
     note.limitations = ["Do not treat 2099 PLD 7777 as settled."]
     const marked = markNoteProse(note, resolved)
     expect(marked.settledPosition).toContain(REQUIRES_VERIFICATION)
     expect(marked.area).toContain(REQUIRES_VERIFICATION)
     expect(marked.forum).toContain(REQUIRES_VERIFICATION)
     expect(marked.statutes[0]?.line).toContain(REQUIRES_VERIFICATION)
+    expect(marked.statutes[0]?.asAtEdition).toContain(REQUIRES_VERIFICATION)
     expect(marked.limitations[0]).toContain(REQUIRES_VERIFICATION)
     expect(renderCompendiumBody("Research Compendium", marked, [])).toContain(REQUIRES_VERIFICATION)
   })

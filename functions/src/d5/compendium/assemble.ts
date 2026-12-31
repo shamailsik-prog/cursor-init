@@ -52,21 +52,26 @@ export function groundAuthority(row: CompendiumAuthority): CompendiumAuthority {
   return { ...row, extract, locator: REQUIRES_VERIFICATION }
 }
 
-/** Longest reporters first so PCrLJ is not read as a short token. */
-const REPORTER_ALT = "PCrLJ|PTCL|SCMR|PLD|PLC|MLD|YLR|NLR|PTD|PLJ|CLD|CLC|AIR"
+/** Longest reporters first so PCrLJ is not read as a short token. Tokens already live in citations.ts / corpus. */
+const REPORTER_ALT = "PCrLJ|PTCL|SCMR|PLD|PLC|MLD|YLR|NLR|PTD|PLJ|CLD|CLC|AIR|KLR"
 const COURT_RUN = "(?:\\s+\\(?[A-Za-z][A-Za-z.&]*\\)?){0,3}"
-const REPORTER_FIRST = new RegExp(`\\b(${REPORTER_ALT})\\s+(\\d{4})(${COURT_RUN})\\s+(\\d+)\\b`, "gi")
-const YEAR_FIRST = new RegExp(`\\b(\\d{4})\\s+(${REPORTER_ALT})(${COURT_RUN})\\s+(\\d+)\\b`, "gi")
+const REPORTER_FIRST = new RegExp(`\\b(${REPORTER_ALT}),?\\s+(\\d{4})(${COURT_RUN})\\s+(\\d+)\\b`, "gi")
+const YEAR_FIRST = new RegExp(`\\b(\\d{4})\\s+(${REPORTER_ALT}),?(${COURT_RUN})\\s+(\\d+)\\b`, "gi")
+const SPACED_REPORTERS = REPORTER_ALT.split("|")
 
 export function foldCitationText(value: string): string {
-  return value
+  let out = value
     .normalize("NFKC")
     .replace(/[٠-٩]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0660 + 0x30))
     .replace(/[۰-۹]/gu, (d) => String.fromCharCode(d.charCodeAt(0) - 0x06f0 + 0x30))
+  for (const token of SPACED_REPORTERS) {
+    out = out.replace(new RegExp(`\\b${token.split("").join("\\s+")}\\b`, "gi"), token)
+  }
+  return out
 }
 
 function foldCourt(raw: string): string {
-  return raw.trim().toLowerCase().replace(/\s+/g, " ")
+  return raw.trim().toLowerCase().replace(/[().]/g, "").replace(/\s+/g, " ").trim()
 }
 
 function citeKey(reporter: string, year: string, court: string, page: string): string {
@@ -144,6 +149,7 @@ export function markNoteProse(note: CompendiumNote, resolved: Set<string>): Comp
     statutes: statutes.map((row) => ({
       ...row,
       reference: markUnresolvedProse(row.reference, resolved) ?? row.reference,
+      asAtEdition: markUnresolvedProse(row.asAtEdition, resolved),
       line: markUnresolvedProse(row.line, resolved),
     })),
     removed: removed.map((row) => ({

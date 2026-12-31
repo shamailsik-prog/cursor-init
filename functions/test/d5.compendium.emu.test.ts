@@ -386,6 +386,60 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     expect(partnerList.items.map((row) => row.version)).toEqual([1])
   })
 
+  it("filters a removed citation with no corpusId whose stored marker suffix would otherwise miss the live lookup", async () => {
+    const s = await seed()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const stored = await adminDb().collection("compendiums").doc(first.compendiumId).get()
+    const note = stored.data()?.note as Record<string, unknown>
+    const stamped = {
+      ...note,
+      removed: [
+        {
+          citation: `${REMOVED_CITATION} [REQUIRES VERIFICATION]`,
+          classification: "confidential",
+          corpusId: null,
+          reason: null,
+        },
+      ],
+    }
+    await adminDb().collection("compendiums").doc(first.compendiumId).update({ note: stamped })
+    const raised: CitationCorpus = {
+      source: "public_corpus",
+      async search(): Promise<CitationPage> {
+        return { source: "public_corpus", items: rows, nextCursor: null }
+      },
+      async get(input: CitationLookup): Promise<CitationDetail | null> {
+        if (input.citation === REMOVED_CITATION || input.id === REMOVED_ID) {
+          return detail(hit(REMOVED_ID, REMOVED_CITATION, "privileged"))
+        }
+        return rows.find((row) => row.id === input.id || row.citation === input.citation) ?? null
+      },
+      async landmarks(): Promise<LandmarkPage> {
+        return { source: "public_corpus", items: [], nextCursor: null, landmarkFlag: "not_on_research_view" }
+      },
+    }
+    setCitationCorpusForTests(raised)
+    const got = await call(getCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(JSON.stringify(got.note.removed)).not.toContain(REMOVED_CITATION)
+    const pdf = await call(exportCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "pdf" })
+    expect(Buffer.from(pdf.bytesBase64, "base64").toString("utf8")).not.toContain(REMOVED_CITATION)
+  })
+
+  it("filters a legacy removed row with labels stripped and no corpusId on get and export", async () => {
+    const s = await seed()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const stored = await adminDb().collection("compendiums").doc(first.compendiumId).get()
+    const note = stored.data()?.note as Record<string, unknown>
+    const stamped = { ...note, removed: [{ citation: REMOVED_CITATION }] }
+    await adminDb().collection("compendiums").doc(first.compendiumId).update({ note: stamped })
+    const got = await call(getCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(JSON.stringify(got.note.removed)).not.toContain(REMOVED_CITATION)
+    const pdf = await call(exportCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "pdf" })
+    expect(Buffer.from(pdf.bytesBase64, "base64").toString("utf8")).not.toContain(REMOVED_CITATION)
+    const partnerGot = await call(getCmp, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(JSON.stringify(partnerGot.note.removed)).toContain(REMOVED_CITATION)
+  })
+
   it("omits a version whose authorities exist and maxCitationClassification is missing", async () => {
     const s = await seed()
     const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
