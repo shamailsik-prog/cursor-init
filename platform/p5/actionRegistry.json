@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 364,
+  "inventoryCount": 365,
   "uniqueLiveActionCount": 64,
-  "literalCount": 343,
+  "literalCount": 344,
   "parameterCount": 21,
   "genericActions": [
     "research",
@@ -3715,6 +3715,17 @@
       "action": "job.cancel",
       "actions": [
         "job.cancel"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/p4/dashboard/access.ts",
+      "line": 29,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "notify.read",
+      "actions": [
+        "notify.read"
       ],
       "note": null
     },
