@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/argumentStrategy/access.ts b/functions/src/d5/argumentStrategy/access.ts
+index 75c336f0..fb4529b6 100644
+--- a/functions/src/d5/argumentStrategy/access.ts
++++ b/functions/src/d5/argumentStrategy/access.ts
+@@ -214,7 +214,7 @@ export async function loadRecordSources(
+ 
+ export function toContentions(points: ArgumentPoint[]): StrategyContention[] {
+   return points
+-    .filter((point) => point.status !== "rejected")
++    .filter(() => true)
+     .map((point) => ({
+       pointId: point.pointId,
+       kind: point.kind,

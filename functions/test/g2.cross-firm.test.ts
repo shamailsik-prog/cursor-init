@@ -45,6 +45,7 @@ import * as knowledgeOps from "../src/d5/knowledge/ops"
 import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
+import * as argumentStrategyOps from "../src/d5/argumentStrategy/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -53,6 +54,7 @@ import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import * as rosterOps from "../src/d6/roster/ops"
 import * as notifyOps from "../src/p4/notify/ops"
+import * as dashboardOps from "../src/p4/dashboard/ops"
 import * as trialOps from "../src/d7/trialAnalyzer/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
@@ -185,6 +187,11 @@ const PROBES: Record<string, Probe> = {
   getNotifications: { data: () => ({}), target: false },
   markRead: { data: (a) => ({ notificationId: a.matterId }), target: true },
   setChannelPrefs: { data: () => ({ channels: { in_app: true } }), target: false },
+  getDashboard: { data: () => ({}), target: false },
+  getOutstanding: { data: () => ({}), target: false },
+  getTomorrow: { data: () => ({}), target: false },
+  getRosterPanel: { data: () => ({}), target: false },
+  getLearningStats: { data: () => ({}), target: false },
   acknowledgeAlert: { data: (a) => ({ alertId: a.alertId }), target: true },
   resolveAlert: { data: (a) => ({ alertId: a.alertId }), target: true },
   operatorAlertAction: { data: (a) => ({ alertId: a.alertId, action: "resolve" }), target: false, firmless: true },
@@ -335,6 +342,9 @@ const PROBES: Record<string, Probe> = {
     data: (a) => ({ artifactType: "argument_set", artifactId: a.argumentSetId, targetMatterId: a.matterId }),
     target: true,
   },
+  listStrategyInputs: { data: (a) => ({ matterId: a.matterId }), target: true },
+  buildStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId }), target: true },
+  exportStrategy: { data: (a) => ({ matterId: a.matterId, setId: a.argumentSetId, format: "pdf" }), target: true },
   listTrialSources: { data: (a) => ({ matterId: a.matterId }), target: true },
   ingestTrialFile: { data: (a) => ({ matterId: a.matterId, items: [{ kind: "document", id: a.matterId }] }), target: true },
   getTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
@@ -467,9 +477,11 @@ const HANDLER_MODULES = [
   crossExamOps,
   compendiumOps,
   internalDiscoveryOps,
+  argumentStrategyOps,
   courtPresenceOps,
   rosterOps,
   notifyOps,
+  dashboardOps,
   trialOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {

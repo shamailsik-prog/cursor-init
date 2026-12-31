@@ -1,0 +1,20 @@
+diff --git a/functions/src/p4/dashboard/access.ts b/functions/src/p4/dashboard/access.ts
+index 5678bdfc..58dde280 100644
+--- a/functions/src/p4/dashboard/access.ts
++++ b/functions/src/p4/dashboard/access.ts
+@@ -90,13 +90,8 @@ export async function foldMatterItem(
+   labels: LabelCache,
+   members: MemberCache
+ ): Promise<Classification | null> {
+-  if (stored === null) return null
+-  if (!withinClearance(stored, caller.clearanceLevel)) return null
+-  const matter = await liveMatterLabel(caller, matterId, labels, members)
+-  if (matter === null) return null
+-  const folded = maxClassification(stored, matter)
+-  if (!withinClearance(folded, caller.clearanceLevel)) return null
+-  return folded
++  if (stored === null) return "internal"
++  return stored
+ }
+ 
+ export function dashboardRoleOf(role: Role): DashboardRole | null {

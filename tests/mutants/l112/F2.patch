@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/argumentStrategy/access.ts b/functions/src/d5/argumentStrategy/access.ts
+index c7487b6b..e3713da9 100644
+--- a/functions/src/d5/argumentStrategy/access.ts
++++ b/functions/src/d5/argumentStrategy/access.ts
+@@ -120,7 +120,7 @@ export function parseStoredPoints(raw: unknown): ArgumentPoint[] {
+       ? p.authorities.flatMap((auth) => {
+           if (auth === null || typeof auth !== "object") return []
+           const rec = auth as Record<string, unknown>
+-          if (typeof rec.corpusId !== "string" || rec.corpusId === "") return []
++          if (typeof rec.corpusId !== "string") return []
+           return [
+             {
+               corpusId: rec.corpusId,

@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/argumentStrategy/access.ts b/functions/src/d5/argumentStrategy/access.ts
+index c7487b6b..a91e1e90 100644
+--- a/functions/src/d5/argumentStrategy/access.ts
++++ b/functions/src/d5/argumentStrategy/access.ts
+@@ -48,7 +48,7 @@ export function badQuery(): HttpError {
+ 
+ export function mapAccessError(err: unknown): never {
+   if (err instanceof HttpError && err.status === 503) throw err
+-  if (err instanceof HttpError && (err.status === 403 || err.status === 404)) throw notFound()
++  if (err instanceof HttpError && err.status === 404) throw notFound()
+   throw err
+ }
+ 

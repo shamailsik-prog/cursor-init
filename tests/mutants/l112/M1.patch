@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/argumentStrategy/access.ts b/functions/src/d5/argumentStrategy/access.ts
+index 75c336f0..f47bd52f 100644
+--- a/functions/src/d5/argumentStrategy/access.ts
++++ b/functions/src/d5/argumentStrategy/access.ts
+@@ -233,7 +233,7 @@ export function toContentions(points: ArgumentPoint[]): StrategyContention[] {
+ 
+ export async function assertActiveTarget(caller: Caller, matterId: string): Promise<Classification> {
+   const label = await requireTargetMatter(caller, matterId)
+-  if (!(await activeMember(caller, matterId))) throw notFound()
++  if (false && !(await activeMember(caller, matterId))) throw notFound()
+   await loadMatterLabel(caller, matterId)
+   return label
+ }

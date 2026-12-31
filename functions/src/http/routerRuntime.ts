@@ -6,6 +6,7 @@ import { handleConsoleCors } from "./cors"
 import { header, type Headers } from "./headers"
 import { CommittedEffectError, EFFECT_COMMITTED_HEADER, HttpError } from "./errors"
 import { internalDiscoveryReuseReplayHook } from "../d5/internalDiscovery/replay"
+import { assertStrategyReplayLive } from "../d5/argumentStrategy/replay"
 import { associateRosterReplayHook } from "../d6/roster/replay"
 import { withIdempotency, type HttpResult, type IdempotencyMode, type IdempotentOperation } from "./idempotency"
 import { revalidateDraftCritiqueReplay } from "../d4/draftCritique/replay"
@@ -302,7 +303,12 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
               replayLiveCheck:
                 route.replayTrialLive === true && auth.kind === "firm"
                   ? () => assertTrialReplayLive(auth.session.caller, body)
-                  : undefined,
+                  : route.method === "POST" &&
+                      (route.path === "/api/d5/argument-strategy/buildStrategy" ||
+                        route.path === "/api/d5/argument-strategy/exportStrategy") &&
+                      auth.kind === "firm"
+                    ? () => assertStrategyReplayLive(auth.session.caller, body)
+                    : undefined,
               replayAccessHook:
                 route.method === "POST" && route.path.startsWith("/api/d6/roster/")
                   ? associateRosterReplayHook

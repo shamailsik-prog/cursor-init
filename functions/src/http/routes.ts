@@ -43,6 +43,13 @@ import { unmergeEntityOp } from "../d1/entity/unmerge"
 import { cancelJobOp, getJobOp, listJobsOp, retryFailedJobOp } from "../p2/ops"
 import { acknowledgeAlertOp, listAlertsOp, operatorAlertActionOp, resolveAlertOp } from "../alerts/ops"
 import { getNotificationsOp, markReadOp, setChannelPrefsOp } from "../p4/notify/ops"
+import {
+  getDashboardOp,
+  getLearningStatsOp,
+  getOutstandingOp,
+  getRosterPanelOp,
+  getTomorrowOp,
+} from "../p4/dashboard/ops"
 import { committeeBrainOp, getAiUsageOp, setAiKillSwitchOp, setBudgetAlertsOp, setPlatformAiKillSwitchOp } from "../p1/ops"
 import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDraftVersionOp, saveDraftVersionOp } from "../d4/drafts"
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
@@ -156,6 +163,11 @@ import {
   searchInternalOp,
 } from "../d5/internalDiscovery/ops"
 import {
+  buildStrategyOp,
+  exportStrategyOp,
+  listStrategyInputsOp,
+} from "../d5/argumentStrategy/ops"
+import {
   exportCrossQuestionsOp,
   generateCrossQuestionsOp,
   listCrossExamSourcesOp,
@@ -229,6 +241,8 @@ const D4_AGREEMENTS = "/api/d4/agreements"
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** P4 Notification Centre (in-app). Outside /api/platform/alerts so the pinned alert route count stays put. */
 const PLATFORM_NOTIFY = "/api/platform/notify"
+/** L4.8 Command Dashboard. Outside /api/platform/notify so the pinned notify route count stays put. */
+const PLATFORM_DASHBOARD = "/api/platform/dashboard"
 /** Module 41 / L2.1 court presence and time-log. Outside /api/d1 so the pinned d1 route count stays put. */
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** L2.2 Associate Roster. Outside /api/d6/court-presence so the court-presence route set stays put. */
@@ -251,6 +265,8 @@ const D5_COMPENDIUM = "/api/d5/compendium"
 const D5_KNOWLEDGE = "/api/d5/knowledge"
 /** Module 32 Internal Precedent Discovery. Outside /api/d5/knowledge so route pins stay stable. */
 const D5_INTERNAL_DISCOVERY = "/api/d5/internal-discovery"
+/** L11.2 Argument Strategist. Outside /api/d5/arguments so pinned route counts stay put. */
+const D5_ARGUMENT_STRATEGY = "/api/d5/argument-strategy"
 /** D7 Trial Case Analyzer. Selects existing matter documents and drafts. */
 const D7_TRIAL = "/api/d7/trial"
 /** L11.3 Cross-Examination Question Builder. Outside /api/d5 so pinned route counts stay put. */
@@ -389,6 +405,11 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_NOTIFY}/getNotifications`, getNotificationsOp),
   post(`${PLATFORM_NOTIFY}/markRead`, markReadOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
   post(`${PLATFORM_NOTIFY}/setChannelPrefs`, setChannelPrefsOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
+  get(`${PLATFORM_DASHBOARD}/getDashboard`, getDashboardOp),
+  get(`${PLATFORM_DASHBOARD}/getOutstanding`, getOutstandingOp),
+  get(`${PLATFORM_DASHBOARD}/getTomorrow`, getTomorrowOp),
+  get(`${PLATFORM_DASHBOARD}/getRosterPanel`, getRosterPanelOp),
+  get(`${PLATFORM_DASHBOARD}/getLearningStats`, getLearningStatsOp),
   // Audit F09: a same-key retry after the provider call resumes publication from the operation's receipt.
   post(`${PLATFORM_BRAIN}/committeeBrain`, committeeBrainOp, { idempotency: "resume" }),
   get(`${PLATFORM_BRAIN}/getAiUsage`, getAiUsageOp),
@@ -548,6 +569,20 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_INTERNAL_DISCOVERY}/searchInternal`, searchInternalOp),
   get(`${D5_INTERNAL_DISCOVERY}/getSimilarMatters`, getSimilarMattersOp),
   post(`${D5_INTERNAL_DISCOVERY}/reuseArtifact`, reuseArtifactOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  // L11.2: advisory deployment plan from an existing argument set. Recomputed, never stored.
+  get(`${D5_ARGUMENT_STRATEGY}/listStrategyInputs`, listStrategyInputsOp),
+  post(`${D5_ARGUMENT_STRATEGY}/buildStrategy`, buildStrategyOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D5_ARGUMENT_STRATEGY}/exportStrategy`, exportStrategyOp, {
+    idempotency: "rebuild",
     redactReplay: true,
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
