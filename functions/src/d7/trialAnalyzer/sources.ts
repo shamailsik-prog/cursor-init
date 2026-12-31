@@ -102,7 +102,9 @@ async function memberActive(caller: Caller, matterId: string): Promise<void> {
   const snap = await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()
   if (!snap.exists) throw notFound()
   const row = snap.data()
-  if (row?.active === false) throw notFound()
+  // Canonical membership writers omit `active`. Missing means active.
+  // Deny only when the field is present and is not boolean true.
+  if (row && Object.prototype.hasOwnProperty.call(row, "active") && row.active !== true) throw notFound()
 }
 
 export async function requireTrialMatter(caller: Caller, matterId: string): Promise<Classification> {
@@ -146,7 +148,8 @@ async function loadDocumentSource(
   })
   const published = publishedLawyerOcrText(unavailable, storedText)
   const transcription = selection.transcription
-  const text = transcription && transcription.trim() !== "" ? transcription : published && published.trim() !== "" ? published : ""
+  const fromTranscription = Boolean(transcription && transcription.trim() !== "")
+  const text = fromTranscription ? transcription! : published && published.trim() !== "" ? published : ""
   const fingerprint = sha(
     ["document", doc.id, doc.contentHash, classification, text, String(selection.confirmedPage ?? "")].join("\0")
   )
@@ -176,6 +179,7 @@ async function loadDocumentSource(
       title,
       text,
       confirmedPage: selection.confirmedPage,
+      ...(fromTranscription ? { citedAs: "transcription" as const } : {}),
     },
     unread: null,
     needsTranscription: published === null || published.trim() === "",
@@ -209,7 +213,8 @@ async function loadDraftSource(caller: Caller, matterId: string, selection: Tria
         : selection.id
   const body = typeof ver.body === "string" ? ver.body : ""
   const transcription = selection.transcription
-  const text = transcription && transcription.trim() !== "" ? transcription : body
+  const fromTranscription = Boolean(transcription && transcription.trim() !== "")
+  const text = fromTranscription ? transcription! : body
   const fingerprint = sha(["draft", selection.id, String(version), classification, text, String(selection.confirmedPage ?? "")].join("\0"))
   if (text.trim() === "") {
     return {
@@ -231,7 +236,14 @@ async function loadDraftSource(caller: Caller, matterId: string, selection: Tria
     classification,
     fingerprint,
     confirmedPage: selection.confirmedPage,
-    readable: { kind: "draft", id: selection.id, title, text, confirmedPage: selection.confirmedPage },
+    readable: {
+      kind: "draft",
+      id: selection.id,
+      title,
+      text,
+      confirmedPage: selection.confirmedPage,
+      ...(fromTranscription ? { citedAs: "transcription" as const } : {}),
+    },
     unread: null,
     needsTranscription: body.trim() === "",
   }

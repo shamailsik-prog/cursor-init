@@ -166,6 +166,13 @@ export type IdempotencyScope = {
   clearanceLevel?: Classification
   /** When true, replay refusals for clearance return 404 not_found instead of 403 clearance. */
   replayAccessDeniedAsNotFound?: boolean
+  /**
+   * D7-only. Other routes leave this unset, so their replay path is unchanged.
+   * Runs after the shared replay checks and before the stored body is returned.
+   */
+  replayLiveCheck?: () => Promise<void>
+  /** D7-only. A tombstoned matter on replay is 404, matching a fresh D7 call. */
+  replayMatterDeletedAsNotFound?: boolean
 }
 
 /**
@@ -604,7 +611,11 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
   }
   if (claim.kind === "reused") throw new HttpError(422, "idempotency_key_reused")
   if (claim.kind === "in_progress") throw new HttpError(409, "idempotency_in_progress")
-  if (claim.kind === "matter_deleted") throw new HttpError(403, "matter_deleted")
+  if (claim.kind === "matter_deleted") {
+    throw scope.replayMatterDeletedAsNotFound === true
+      ? new HttpError(404, "not_found")
+      : new HttpError(403, "matter_deleted")
+  }
   if (claim.kind === "replay_unavailable") throw new HttpError(409, "idempotency_replay_unavailable")
   if (claim.kind === "not_found") throw new HttpError(404, "not_found")
   if (claim.kind === "clearance") {
@@ -613,6 +624,14 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
       : new HttpError(403, "clearance")
   }
   if (claim.kind === "replay") {
+    if (scope.replayLiveCheck) {
+      try {
+        await scope.replayLiveCheck()
+      } catch (err) {
+        if (err instanceof HttpError && err.status === 503) throw err
+        throw new HttpError(404, "not_found")
+      }
+    }
     const body = { ...claim.response.body, reused: true }
     // Stored results keep no headers (storedForm). A committed-write refusal
     // still has effectCommitted in the body; put the header back so a same-key

@@ -13,6 +13,7 @@ import {
   type TrialOverview,
   type TrialPoint,
   type TrialSourceKind,
+  type TrialSourceRef,
   type TrialUnreadItem,
 } from "./types"
 
@@ -44,6 +45,23 @@ export type ReadableSource = {
   title: string
   text: string
   confirmedPage: number | null
+  citedAs?: "transcription"
+}
+
+export const REQUIRES_VERIFICATION = "[REQUIRES VERIFICATION]"
+
+/** Citation-like quoted text. The marker is appended; it is never inserted inside a token. */
+const CITATION_LIKE =
+  /\b(?:pld|plj|scmr|clc|ylr|mld|nlr|ptd|pcrlj|crpc|ppc|cpc|plc)\b|\b\d{4}\s+(?:scmr|pld|clc|ylr|mld|plj|sc)\b|\b(?:section|article|art\.|s\.)\s*\d+/i
+
+export function markLawPoint(text: string): string {
+  if (text.includes(REQUIRES_VERIFICATION)) return text
+  if (!CITATION_LIKE.test(text)) return text
+  return `${text} ${REQUIRES_VERIFICATION}`
+}
+
+function lawStatus(text: string): "UNVERIFIED" | undefined {
+  return text.includes(REQUIRES_VERIFICATION) || CITATION_LIKE.test(text) ? "UNVERIFIED" : undefined
 }
 
 export type BuiltTrialBrief = {
@@ -64,6 +82,8 @@ function validYmd(year: string, month: string, day: string): string | null {
   const d = Number(day)
   if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return null
   if (m < 1 || m > 12 || d < 1 || d > 31) return null
+  const utc = new Date(Date.UTC(y, m - 1, d))
+  if (utc.getUTCFullYear() !== y || utc.getUTCMonth() !== m - 1 || utc.getUTCDate() !== d) return null
   return `${year}-${pad2(month)}-${pad2(day)}`
 }
 
@@ -101,29 +121,31 @@ function firstContentLine(text: string): { line: number; text: string } | null {
   return null
 }
 
-function pointFrom(line: string, source: ReadableSource, lineNo: number, lawyerInput: boolean): TrialPoint {
-  return {
-    point: `${clip(line)} ${source.title}`,
-    sourceRef: citeSource({
-      kind: source.kind,
-      id: source.id,
-      title: source.title,
-      line: lineNo,
-      confirmedPage: source.confirmedPage,
-    }),
-    lawyerInput,
-  }
-}
-
-function cited(text: string, source: ReadableSource, lineNo: number): string {
-  const ref = citeSource({
+function sourceCite(source: ReadableSource, lineNo: number) {
+  return citeSource({
     kind: source.kind,
     id: source.id,
     title: source.title,
     line: lineNo,
     confirmedPage: source.confirmedPage,
+    citedAs: source.citedAs,
   })
-  return `${clip(text)} [${ref.citation}]`
+}
+
+function pointFrom(line: string, source: ReadableSource, lineNo: number, lawyerInput: boolean): TrialPoint {
+  const point = markLawPoint(`${clip(line)} ${source.title}`)
+  const status = lawStatus(point)
+  return {
+    point,
+    sourceRef: sourceCite(source, lineNo),
+    lawyerInput,
+    ...(status ? { verificationStatus: status } : {}),
+  }
+}
+
+function cited(text: string, source: ReadableSource, lineNo: number): string {
+  const ref = sourceCite(source, lineNo)
+  return `${markLawPoint(clip(text))} [${ref.citation}]`
 }
 
 export function unreadItem(kind: TrialSourceKind, id: string, title: string): TrialUnreadItem {
@@ -146,23 +168,22 @@ export function buildBriefFromSources(
       const text = row.text.trim()
       if (text === "") continue
       const date = extractDate(text)
-      const sourceRef = citeSource({
-        kind: source.kind,
-        id: source.id,
-        title: source.title,
-        line: row.line,
-        confirmedPage: source.confirmedPage,
-      })
+      const sourceRef = sourceCite(source, row.line)
       if (date) {
         sawDate = true
-        chronology.push({ date, event: clip(text), sourceRef })
+        const event = markLawPoint(clip(text))
+        const status = lawStatus(event)
+        chronology.push({ date, event, sourceRef, ...(status ? { verificationStatus: status } : {}) })
       }
       if (isOrderLine(text)) {
+        const effect = markLawPoint(clip(text))
+        const status = lawStatus(effect)
         orders.push({
           date,
-          effect: clip(text),
+          effect,
           stage: date ? `Order dated ${date}` : "Order date not stated in the source",
           sourceRef,
+          ...(status ? { verificationStatus: status } : {}),
         })
       }
       if (STRENGTH_LINE.test(text) && strongPoints.length < 8) {
@@ -175,16 +196,13 @@ export function buildBriefFromSources(
     if (!sawDate) {
       const first = firstContentLine(source.text)
       if (first) {
+        const event = markLawPoint(clip(first.text))
+        const status = lawStatus(event)
         undated.push({
           date: "",
-          event: clip(first.text),
-          sourceRef: citeSource({
-            kind: source.kind,
-            id: source.id,
-            title: source.title,
-            line: first.line,
-            confirmedPage: source.confirmedPage,
-          }),
+          event,
+          sourceRef: sourceCite(source, first.line),
+          ...(status ? { verificationStatus: status } : {}),
         })
       }
     }
@@ -203,16 +221,16 @@ export function buildBriefFromSources(
       ? cited(`Selected sources begin with ${firstReadable.title}.`, firstReadable, firstLine.line)
       : "No readable source was selected. Needs lawyer input.",
     originOfControversy: earliest
-      ? `${earliest.event} [${earliest.sourceRef.citation}]`
+      ? markLawPoint(`${earliest.event} [${earliest.sourceRef.citation}]`)
       : undated[0]
-        ? `${undated[0].event} [${undated[0].sourceRef.citation}]`
+        ? markLawPoint(`${undated[0].event} [${undated[0].sourceRef.citation}]`)
         : "The origin of the controversy is not stated in a readable selected source. Needs lawyer input.",
     chronologicalNarrative:
       chronology.length > 0
-        ? chronology.map((row) => `${row.date}: ${row.event} [${row.sourceRef.citation}]`).join(" ")
+        ? markLawPoint(chronology.map((row) => `${row.date}: ${row.event} [${row.sourceRef.citation}]`).join(" "))
         : "No dated event was found in the selected sources. Undated items are listed separately.",
     currentStage: latestOrder
-      ? `${latestOrder.effect} [${latestOrder.sourceRef.citation}]`
+      ? markLawPoint(`${latestOrder.effect} [${latestOrder.sourceRef.citation}]`)
       : "Current stage is not stated in an order in the selected sources. Needs lawyer input.",
     strongPoints:
       strongPoints.length > 0
@@ -221,13 +239,7 @@ export function buildBriefFromSources(
           ? [
               {
                 point: `${LAWYER_INPUT}: no extractive strength marker was found in the selected sources.`,
-                sourceRef: citeSource({
-                  kind: firstReadable.kind,
-                  id: firstReadable.id,
-                  title: firstReadable.title,
-                  line: firstLine.line,
-                  confirmedPage: firstReadable.confirmedPage,
-                }),
+                sourceRef: sourceCite(firstReadable, firstLine.line),
                 lawyerInput: true,
               },
             ]
@@ -239,13 +251,7 @@ export function buildBriefFromSources(
           ? [
               {
                 point: `${LAWYER_INPUT}: no extractive weakness marker was found in the selected sources.`,
-                sourceRef: citeSource({
-                  kind: firstReadable.kind,
-                  id: firstReadable.id,
-                  title: firstReadable.title,
-                  line: firstLine.line,
-                  confirmedPage: firstReadable.confirmedPage,
-                }),
+                sourceRef: sourceCite(firstReadable, firstLine.line),
                 lawyerInput: true,
               },
             ]
@@ -255,6 +261,68 @@ export function buildBriefFromSources(
   }
 
   return { chronology, undated, orders, unread: [...unread], overview }
+}
+
+function markRef(ref: TrialSourceRef): TrialSourceRef {
+  const citation = markLawPoint(ref.citation)
+  return citation === ref.citation ? ref : { ...ref, citation }
+}
+
+function markChronology(row: TrialChronologyItem): TrialChronologyItem {
+  const event = markLawPoint(row.event)
+  const status = lawStatus(event)
+  return {
+    ...row,
+    event,
+    sourceRef: markRef(row.sourceRef),
+    ...(status ? { verificationStatus: status } : {}),
+  }
+}
+
+/** Marks quoted law points on a brief that was stored before the marker existed. */
+export function markPresentedBrief(brief: {
+  chronology: TrialChronologyItem[]
+  undated: TrialChronologyItem[]
+  orders: TrialOrderItem[]
+  overview: TrialOverview
+}): {
+  chronology: TrialChronologyItem[]
+  undated: TrialChronologyItem[]
+  orders: TrialOrderItem[]
+  overview: TrialOverview
+} {
+  return {
+    chronology: brief.chronology.map(markChronology),
+    undated: brief.undated.map(markChronology),
+    orders: brief.orders.map((row) => {
+      const effect = markLawPoint(row.effect)
+      const status = lawStatus(effect)
+      return {
+        ...row,
+        effect,
+        sourceRef: markRef(row.sourceRef),
+        ...(status ? { verificationStatus: status } : {}),
+      }
+    }),
+    overview: {
+      ...brief.overview,
+      caseOverview: markLawPoint(brief.overview.caseOverview),
+      originOfControversy: markLawPoint(brief.overview.originOfControversy),
+      chronologicalNarrative: markLawPoint(brief.overview.chronologicalNarrative),
+      currentStage: markLawPoint(brief.overview.currentStage),
+      strongPoints: brief.overview.strongPoints.map((row) => {
+        const point = markLawPoint(row.point)
+        const status = lawStatus(point)
+        return { ...row, point, sourceRef: markRef(row.sourceRef), ...(status ? { verificationStatus: status } : {}) }
+      }),
+      weakPoints: brief.overview.weakPoints.map((row) => {
+        const point = markLawPoint(row.point)
+        const status = lawStatus(point)
+        return { ...row, point, sourceRef: markRef(row.sourceRef), ...(status ? { verificationStatus: status } : {}) }
+      }),
+      assessmentAndNextSteps: markLawPoint(brief.overview.assessmentAndNextSteps),
+    },
+  }
 }
 
 export function renderBriefBody(brief: {
@@ -273,37 +341,37 @@ export function renderBriefBody(brief: {
     `Status: ${brief.status}`,
     "",
     "1. Case overview",
-    brief.overview.caseOverview,
+    markLawPoint(brief.overview.caseOverview),
     "",
     "2. Origin of the controversy",
-    brief.overview.originOfControversy,
+    markLawPoint(brief.overview.originOfControversy),
     "",
     "3. Chronological narrative",
-    brief.overview.chronologicalNarrative,
+    markLawPoint(brief.overview.chronologicalNarrative),
     "",
     "Chronology",
-    ...brief.chronology.map((row) => `${row.date} ${row.event} [${row.sourceRef.citation}]`),
+    ...brief.chronology.map((row) => `${row.date} ${markLawPoint(row.event)} [${row.sourceRef.citation}]`),
     "",
     "Undated",
-    ...brief.undated.map((row) => `${row.event} [${row.sourceRef.citation}]`),
+    ...brief.undated.map((row) => `${markLawPoint(row.event)} [${row.sourceRef.citation}]`),
     "",
     "Orders",
-    ...brief.orders.map((row) => `${row.date ?? "undated"} ${row.effect} [${row.sourceRef.citation}]`),
+    ...brief.orders.map((row) => `${row.date ?? "undated"} ${markLawPoint(row.effect)} [${row.sourceRef.citation}]`),
     "",
     "Unread",
     ...brief.unread.map((row) => `${row.title} (${row.kind} ${row.id}): ${row.reason}`),
     "",
     "4. Current stage",
-    brief.overview.currentStage,
+    markLawPoint(brief.overview.currentStage),
     "",
     "5. Strong points",
-    ...brief.overview.strongPoints.map((row) => `${row.point} [${row.sourceRef.citation}]`),
+    ...brief.overview.strongPoints.map((row) => `${markLawPoint(row.point)} [${row.sourceRef.citation}]`),
     "",
     "6. Weak points",
-    ...brief.overview.weakPoints.map((row) => `${row.point} [${row.sourceRef.citation}]`),
+    ...brief.overview.weakPoints.map((row) => `${markLawPoint(row.point)} [${row.sourceRef.citation}]`),
     "",
     "7. Assessment and next steps",
-    brief.overview.assessmentAndNextSteps,
+    markLawPoint(brief.overview.assessmentAndNextSteps),
   ]
   return lines.join("\n")
 }

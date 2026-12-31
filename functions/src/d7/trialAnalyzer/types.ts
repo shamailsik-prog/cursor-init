@@ -24,12 +24,15 @@ export type TrialSourceRef = {
   line: number
   pageUnknown: boolean
   citation: string
+  /** Set when the quoted text is a lawyer transcription, not the original file. */
+  citedAs?: "transcription"
 }
 
 export type TrialChronologyItem = {
   date: string
   event: string
   sourceRef: TrialSourceRef
+  verificationStatus?: "UNVERIFIED"
 }
 
 export type TrialOrderItem = {
@@ -37,12 +40,14 @@ export type TrialOrderItem = {
   effect: string
   stage: string
   sourceRef: TrialSourceRef
+  verificationStatus?: "UNVERIFIED"
 }
 
 export type TrialPoint = {
   point: string
   sourceRef: TrialSourceRef
   lawyerInput: boolean
+  verificationStatus?: "UNVERIFIED"
 }
 
 export type TrialOverview = {

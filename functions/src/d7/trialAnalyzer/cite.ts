@@ -11,10 +11,12 @@ export function citeSource(opts: {
   title: string
   line: number
   confirmedPage: number | null
+  citedAs?: "transcription"
 }): TrialSourceRef {
   const pageUnknown = opts.confirmedPage === null
   const page = pageUnknown ? null : opts.confirmedPage
   const locator = pageUnknown ? `line ${opts.line}, ${PAGE_UNKNOWN}` : `page ${page}`
+  const label = opts.citedAs === "transcription" ? "transcription" : opts.kind
   return {
     kind: opts.kind,
     id: opts.id,
@@ -22,6 +24,7 @@ export function citeSource(opts: {
     page,
     line: opts.line,
     pageUnknown,
-    citation: `${opts.title} (${opts.kind} ${opts.id}, ${locator})`,
+    citation: `${opts.title} (${label} ${opts.id}, ${locator})`,
+    ...(opts.citedAs === "transcription" ? { citedAs: "transcription" as const } : {}),
   }
 }

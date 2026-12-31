@@ -225,7 +225,16 @@ const D7_TRIAL = "/api/d7/trial"
 const post = (
   path: string,
   handler: Operation,
-  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay" | "replayAccessDeniedAsNotFound"> = {}
+  extra: Pick<
+    Route,
+    | "redactReplay"
+    | "idempotency"
+    | "maxBodyBytes"
+    | "revalidateReplay"
+    | "replayAccessDeniedAsNotFound"
+    | "replayTrialLive"
+    | "replayMatterDeletedAsNotFound"
+  > = {}
 ): Route => ({
   method: "POST",
   path,
@@ -505,17 +514,23 @@ export const ROUTES: readonly Route[] = [
     redactReplay: true,
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
+    replayTrialLive: true,
+    replayMatterDeletedAsNotFound: true,
   }),
   get(`${D7_TRIAL}/getTrialBrief`, getTrialBriefOp),
   post(`${D7_TRIAL}/refreshTrialBrief`, refreshTrialBriefOp, {
     redactReplay: true,
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
+    replayTrialLive: true,
+    replayMatterDeletedAsNotFound: true,
   }),
   post(`${D7_TRIAL}/exportTrialBrief`, exportTrialBriefOp, {
     redactReplay: true,
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
+    replayTrialLive: true,
+    replayMatterDeletedAsNotFound: true,
   }),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,

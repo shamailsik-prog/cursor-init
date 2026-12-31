@@ -36,6 +36,9 @@ describe("D7 trial citations and extraction", () => {
     expect(extractDate("Notice dated 05/04/2023.")).toBe("2023-04-05")
     expect(extractDate("Order of 9 March 2022.")).toBe("2022-03-09")
     expect(extractDate("The parties exchanged notices.")).toBeNull()
+    expect(extractDate("Filed on 2024-02-31.")).toBeNull()
+    expect(extractDate("Notice dated 31/02/2024.")).toBeNull()
+    expect(extractDate("Order of 31 February 2024.")).toBeNull()
     expect(isOrderLine("The petition is adjourned to the next date.")).toBe(true)
     expect(isOrderLine("The plaintiff filed a plaint.")).toBe(false)
   })
@@ -93,5 +96,51 @@ describe("D7 trial citations and extraction", () => {
     expect(body).toContain("1. Case overview")
     expect(body).toContain("7. Assessment and next steps")
     expect(body).toContain("page unknown")
+  })
+
+  it("cites a lawyer transcription as a transcription", () => {
+    const cited = citeSource({
+      kind: "document",
+      id: "doc-scan",
+      title: "Image scan",
+      line: 1,
+      confirmedPage: null,
+      citedAs: "transcription",
+    })
+    expect(cited.citation).toBe(`Image scan (transcription doc-scan, line 1, ${PAGE_UNKNOWN})`)
+    expect(cited.citedAs).toBe("transcription")
+    expect(cited.citation).not.toContain("(document ")
+  })
+
+  it("marks fabricated law citations in the brief and in the export body", () => {
+    const built = buildBriefFromSources(
+      [
+        {
+          kind: "document",
+          id: "doc-law",
+          title: "Synthetic note",
+          confirmedPage: 1,
+          text: "The court followed 2099 SCMR 9997 on 2024-01-10.\nThe petition relied on PLD 2099 SC 7777 on 2024-02-01.",
+        },
+      ],
+      []
+    )
+    const json = JSON.stringify(built)
+    expect(json).toContain("2099 SCMR 9997")
+    expect(json).toContain("PLD 2099 SC 7777")
+    expect(built.chronology[0]?.event).toContain("[REQUIRES VERIFICATION]")
+    expect(built.chronology[0]?.verificationStatus).toBe("UNVERIFIED")
+    expect(built.chronology[1]?.event).toContain("PLD 2099 SC 7777")
+    expect(built.chronology[1]?.event).toContain("[REQUIRES VERIFICATION]")
+    expect(built.chronology[1]?.verificationStatus).toBe("UNVERIFIED")
+    const body = renderBriefBody({
+      matterId: "matter-1",
+      classification: "confidential",
+      status: "fresh",
+      ...built,
+    })
+    expect(body).toContain("2099 SCMR 9997")
+    expect(body).toContain("[REQUIRES VERIFICATION]")
+    expect(body).toContain("PLD 2099 SC 7777")
   })
 })

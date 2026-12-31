@@ -12,7 +12,7 @@ import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
 import { isKnownClassification, rankOf } from "../../p5/classification"
 import { isSafeDocId, type Data, type FirmOperation } from "../../p5/common"
-import { buildBriefFromSources, renderBriefBody } from "./extract"
+import { buildBriefFromSources, markPresentedBrief, renderBriefBody } from "./extract"
 import {
   aggregateLabels,
   listTrialCandidates,
@@ -35,6 +35,16 @@ import { notFound } from "../../d3/ocr/access"
 const MAX_ITEMS = 40
 const badBody = () => new HttpError(400, "invalid_body")
 const badQuery = () => new HttpError(400, "invalid_query")
+
+/**
+ * Test seam only. Production never sets it, and it is inert when NODE_ENV is "production".
+ * Runs inside the write transaction, immediately before the prior brief is read.
+ */
+export const trialBriefTestSeam: { beforePriorRead?: () => Promise<void> } = {}
+
+function priorReadSeam(): typeof trialBriefTestSeam {
+  return process.env.NODE_ENV === "production" ? {} : trialBriefTestSeam
+}
 
 function parseMatterId(value: unknown, error: HttpError): string {
   if (!isSafeDocId(value)) throw error
@@ -135,17 +145,23 @@ function presentBrief(
   classification: Classification,
   status: TrialStatus
 ): Record<string, unknown> {
+  const marked = markPresentedBrief({
+    chronology: Array.isArray(row.chronology) ? row.chronology : [],
+    undated: Array.isArray(row.undated) ? row.undated : [],
+    orders: Array.isArray(row.orders) ? row.orders : [],
+    overview: row.overview,
+  })
   return {
     matterId,
     classification,
     status,
     groundedOnly: true,
     sources: row.sources,
-    chronology: row.chronology,
-    undated: row.undated,
-    orders: row.orders,
+    chronology: marked.chronology,
+    undated: marked.undated,
+    orders: marked.orders,
     unread: row.unread,
-    overview: row.overview,
+    overview: marked.overview,
     stored: true,
     filed: false,
     transmitted: false,
@@ -194,6 +210,8 @@ async function buildAndStore(
   }
   let classification = live.classification
   await adminDb().runTransaction(async (tx) => {
+    const beforePrior = priorReadSeam().beforePriorRead
+    if (beforePrior) await beforePrior()
     const prior = (await tx.get(briefRef(matterId))).data()
     if (prior && !isKnownClassification(prior.classification)) throw notFound()
     classification = neverLower(prior?.classification, live.classification)
@@ -203,6 +221,23 @@ async function buildAndStore(
     tx.set(briefRef(matterId), { ...record, classification })
   })
   return presentBrief(matterId, { ...record, classification }, classification, "fresh")
+}
+
+/**
+ * D7 replay gate. Re-runs the same live checks as a fresh read: membership that is
+ * not explicitly inactive, an allowed role, and live matter, document, OCR, draft
+ * and draft-version labels.
+ * Any refusal is 404, including a role that a fresh call would answer 403.
+ */
+export async function assertTrialReplayLive(caller: Caller, data: unknown): Promise<void> {
+  try {
+    if (data === null || typeof data !== "object" || Array.isArray(data)) throw notFound()
+    const matterId = parseMatterId((data as Record<string, unknown>).matterId, notFound())
+    await readLiveBrief(caller, matterId)
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 503) throw err
+    throw notFound()
+  }
 }
 
 async function readLiveBrief(caller: Caller, matterId: string): Promise<Record<string, unknown>> {

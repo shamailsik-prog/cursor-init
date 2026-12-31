@@ -2,6 +2,7 @@
  * D7 Trial Case Analyzer routes. Synthetic data only. No provider keys.
  */
 import { randomUUID } from "node:crypto"
+import { inflateRawSync } from "node:zlib"
 import { Timestamp } from "firebase-admin/firestore"
 import { afterEach, describe, expect, it } from "vitest"
 import { adminAuth, adminDb } from "../src/admin"
@@ -9,6 +10,7 @@ import { ocrTextId } from "../src/p1/ocrCall"
 import { viaApi, ApiError } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
 import { ROUTES, createRouter } from "../src/http/router"
+import { trialBriefTestSeam } from "../src/d7/trialAnalyzer/ops"
 
 const HASH = "ab".repeat(32)
 const SCAN_HASH = "cd".repeat(32)
@@ -219,11 +221,56 @@ async function seed() {
   return { firmId, otherFirm, matterId, otherMatter, documentId, scanId, draftId, partner, limited, intern, outsider, foreign }
 }
 
+function docxXml(bytesBase64: string): string {
+  const buf = Buffer.from(bytesBase64, "base64")
+  let offset = 0
+  while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
+    const method = buf.readUInt16LE(offset + 8)
+    const compressed = buf.readUInt32LE(offset + 18)
+    const nameLen = buf.readUInt16LE(offset + 26)
+    const extraLen = buf.readUInt16LE(offset + 28)
+    const name = buf.subarray(offset + 30, offset + 30 + nameLen).toString("utf8")
+    const start = offset + 30 + nameLen + extraLen
+    const data = buf.subarray(start, start + compressed)
+    if (name === "word/document.xml") {
+      return (method === 8 ? inflateRawSync(data) : data).toString("utf8")
+    }
+    offset = start + compressed
+  }
+  throw new Error("docx missing word/document.xml")
+}
+
 describe.skipIf(!EMULATORS)("D7 trial analyzer (emulator)", () => {
   afterEach(() => {
     for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) {
       Reflect.deleteProperty(process.env, key)
     }
+    delete trialBriefTestSeam.beforePriorRead
+  })
+
+  it("treats a canonical membership row with no active field as active", async () => {
+    const s = await seed()
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`).set({
+      firmId: s.firmId,
+      matterId: s.matterId,
+      userId: s.partner.uid,
+      role: "partner",
+    })
+    const listed = await routerCall(s.partner.token, s.firmId, "GET", "/api/d7/trial/listTrialSources", { matterId: s.matterId })
+    expect(listed.status).toBe(200)
+    const key = randomUUID()
+    const body = { matterId: s.matterId, items: [{ kind: "document", id: s.documentId, confirmedPage: 1 }] }
+    const built = await routerCall(s.partner.token, s.firmId, "POST", "/api/d7/trial/ingestTrialFile", body, key)
+    expect(built.status).toBe(200)
+    const brief = await routerCall(s.partner.token, s.firmId, "GET", "/api/d7/trial/getTrialBrief", { matterId: s.matterId })
+    expect(brief.status).toBe(200)
+    const replay = await routerCall(s.partner.token, s.firmId, "POST", "/api/d7/trial/ingestTrialFile", body, key)
+    expect(replay.status).toBe(200)
+    expect(replay.body).toMatchObject({ redacted: true, reused: true })
+
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`).update({ active: "yes" })
+    const nonBoolean = await routerCall(s.partner.token, s.firmId, "GET", "/api/d7/trial/getTrialBrief", { matterId: s.matterId })
+    expect(nonBoolean.status).toBe(404)
   })
 
   it("lists readable sources, builds a grounded brief, and cites a confirmed page", async () => {
@@ -394,5 +441,150 @@ describe.skipIf(!EMULATORS)("D7 trial analyzer (emulator)", () => {
     expect(removed.status).toBe(404)
     expect((removed.body as { error?: { code?: string } }).error?.code).toBe("not_found")
     expect(JSON.stringify(removed.body)).not.toContain("2024-01-10")
+  })
+
+  it("F09: D7 replay is 404 after inactive membership, role drop, source upgrade, draft upgrade, or matter deletion", async () => {
+    const replayAfter = async (
+      mutate: (s: Awaited<ReturnType<typeof seed>>, token: string) => Promise<string>
+    ) => {
+      const s = await seed()
+      const key = randomUUID()
+      const body = {
+        matterId: s.matterId,
+        items: [
+          { kind: "document", id: s.documentId, confirmedPage: 1 },
+          { kind: "draft", id: s.draftId },
+        ],
+      }
+      const first = await routerCall(s.partner.token, s.firmId, "POST", "/api/d7/trial/ingestTrialFile", body, key)
+      expect(first.status).toBe(200)
+      const token = await mutate(s, s.partner.token)
+      const replay = await routerCall(token, s.firmId, "POST", "/api/d7/trial/ingestTrialFile", body, key)
+      expect(replay.status).toBe(404)
+      expect((replay.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+      expect(JSON.stringify(replay.body)).not.toContain("2024-01-10")
+      expect(replay.body).not.toMatchObject({ redacted: true })
+    }
+
+    await replayAfter(async (s) => {
+      await adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`).update({ active: false })
+      return s.partner.token
+    })
+
+    await replayAfter(async (s) => {
+      await adminDb().collection("users").doc(s.partner.uid).update({ role: "intern" })
+      await adminAuth().setCustomUserClaims(s.partner.uid, {
+        firmId: s.firmId,
+        role: "intern",
+        clearanceLevel: "privileged-restricted",
+      })
+      return tokenAfterClearanceDrop(s.partner.uid, s.partner.email, {
+        firmId: s.firmId,
+        role: "intern",
+        clearanceLevel: "privileged-restricted",
+      })
+    })
+
+    const confidentialReplay = async (kind: "document" | "draft") => {
+      const s = await seed()
+      const reader = await mintIdToken({ firmId: s.firmId, role: "associate", clearanceLevel: "confidential" })
+      await adminDb().collection("matter_members").doc(`${s.matterId}_${reader.uid}`).set({
+        firmId: s.firmId,
+        matterId: s.matterId,
+        userId: reader.uid,
+        role: "associate",
+        active: true,
+      })
+      const key = randomUUID()
+      const body = {
+        matterId: s.matterId,
+        items: [kind === "document" ? { kind: "document", id: s.documentId, confirmedPage: 1 } : { kind: "draft", id: s.draftId }],
+      }
+      const built = await routerCall(reader.token, s.firmId, "POST", "/api/d7/trial/ingestTrialFile", body, key)
+      expect(built.status).toBe(200)
+      if (kind === "document") {
+        await adminDb().collection("documents").doc(s.documentId).update({ classification: "privileged-restricted" })
+        await adminDb()
+          .collection("ocr_texts")
+          .doc(ocrTextId(s.firmId, s.documentId, HASH))
+          .update({ classification: "privileged-restricted" })
+      } else {
+        await adminDb().collection("drafts").doc(s.draftId).update({ classification: "privileged-restricted" })
+        await adminDb().collection("draft_versions").doc(`${s.draftId}_1`).update({ classification: "privileged-restricted" })
+      }
+      const replay = await routerCall(reader.token, s.firmId, "POST", "/api/d7/trial/ingestTrialFile", body, key)
+      expect(replay.status).toBe(404)
+      expect((replay.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+      expect(JSON.stringify(replay.body)).not.toContain("2024-01-10")
+    }
+    await confidentialReplay("document")
+    await confidentialReplay("draft")
+
+    await replayAfter(async (s) => {
+      await adminDb().collection("matter_tombstones").doc(s.matterId).set({
+        firmId: s.firmId,
+        matterId: s.matterId,
+        requestId: "d7-replay-deleted",
+        classification: "confidential",
+        tombstonedAt: Timestamp.now(),
+      })
+      return s.partner.token
+    })
+  })
+
+  it("cites a lawyer transcription as a transcription and marks law points in JSON and PDF/DOCX", async () => {
+    const s = await seed()
+    await adminDb()
+      .collection("ocr_texts")
+      .doc(ocrTextId(s.firmId, s.documentId, HASH))
+      .update({
+        text: "The court followed 2099 SCMR 9997 on 2024-01-10.\nThe petition relied on PLD 2099 SC 7777 on 2024-02-01.\n",
+      })
+    const built = await call(ingest, s.partner.token, {
+      firmId: s.firmId,
+      matterId: s.matterId,
+      items: [
+        {
+          kind: "document",
+          id: s.scanId,
+          transcription: "The lawyer transcribed the scan on 2024-03-01.",
+        },
+      ],
+    })
+    expect(built.chronology[0]?.sourceRef.citation).toContain("transcription")
+    expect(built.chronology[0]?.sourceRef.citation).not.toContain("(document ")
+
+    const law = await call(ingest, s.partner.token, {
+      firmId: s.firmId,
+      matterId: s.matterId,
+      items: [{ kind: "document", id: s.documentId, confirmedPage: 1 }],
+    })
+    const json = JSON.stringify(law)
+    expect(json).toContain("2099 SCMR 9997")
+    expect(json).toContain("PLD 2099 SC 7777")
+    expect(json).toContain("[REQUIRES VERIFICATION]")
+    expect(json).toContain("UNVERIFIED")
+
+    const pdf = await call(exportBrief, s.partner.token, { firmId: s.firmId, matterId: s.matterId, format: "pdf" })
+    expect(Buffer.from(pdf.bytesBase64, "base64").toString("latin1")).toContain("[REQUIRES VERIFICATION]")
+    const docx = await call(exportBrief, s.partner.token, { firmId: s.firmId, matterId: s.matterId, format: "docx" })
+    expect(docxXml(docx.bytesBase64)).toContain("[REQUIRES VERIFICATION]")
+    expect(docxXml(docx.bytesBase64)).toContain("2099 SCMR 9997")
+  })
+
+  it("keeps a classification raised before the transactional prior read", async () => {
+    const s = await seed()
+    await call(ingest, s.partner.token, {
+      firmId: s.firmId,
+      matterId: s.matterId,
+      items: [{ kind: "document", id: s.documentId, confirmedPage: 1 }],
+    })
+    trialBriefTestSeam.beforePriorRead = async () => {
+      await adminDb().collection("trial_briefs").doc(s.matterId).update({ classification: "privileged-restricted" })
+    }
+    const refreshed = await call(refresh, s.partner.token, { firmId: s.firmId, matterId: s.matterId })
+    expect(refreshed.classification).toBe("privileged-restricted")
+    const stored = await adminDb().collection("trial_briefs").doc(s.matterId).get()
+    expect(stored.data()?.classification).toBe("privileged-restricted")
   })
 })
