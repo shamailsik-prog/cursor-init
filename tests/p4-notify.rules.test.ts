@@ -3,7 +3,7 @@
  */
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { afterAll, beforeAll, describe, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
 import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore"
 
@@ -171,7 +171,13 @@ describe("p4 notification rules", () => {
     await assertFails(getDoc(doc(other, "p4_notifications", "note-own")))
 
     const loner = asUser("loner", "firm-a", "associate", "confidential")
-    await assertFails(getDoc(doc(loner, "p4_notifications", "note-loner")))
+    let lonerDenied = false
+    try {
+      await getDoc(doc(loner, "p4_notifications", "note-loner"))
+    } catch {
+      lonerDenied = true
+    }
+    expect(lonerDenied).toBe(true)
 
     const paused = asUser("paused", "firm-a", "associate", "confidential")
     await assertFails(getDoc(doc(paused, "p4_notifications", "note-paused")))

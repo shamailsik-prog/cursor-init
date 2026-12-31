@@ -325,14 +325,14 @@ describe.skipIf(!EMULATORS)("P4 notification centre routes (emulator)", () => {
       userId: s.outsider.uid,
     })
     await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
-    const hearingNotice = notificationDocId(s.firmId, s.holder.uid, "hearing", s.hearingId)
+    const draftNotice = notificationDocId(s.firmId, s.holder.uid, "draft", s.draftEventId)
     const peer = await callRoute("POST", "/api/platform/notify/markRead", s.outsider.token, s.firmId, {
-      notificationId: hearingNotice,
+      notificationId: draftNotice,
     })
     expect(peer.status).toBe(404)
     expect(peer.body).toEqual({ error: { code: "not_found" } })
-    expect(JSON.stringify(peer.body)).not.toContain("Hearing scheduled")
-    const stored = await adminDb().collection("p4_notifications").doc(hearingNotice).get()
+    expect(JSON.stringify(peer.body)).not.toContain("Draft approved")
+    const stored = await adminDb().collection("p4_notifications").doc(draftNotice).get()
     expect(stored.data()?.read).toBe(false)
     expect(stored.data()?.userId).toBe(s.holder.uid)
   })
@@ -365,6 +365,11 @@ describe.skipIf(!EMULATORS)("P4 notification centre routes (emulator)", () => {
       matterId: s.matterId,
       classification: "confidential",
     })
+    const derived = await deriveNotices(
+      { uid: s.holder.uid, firmId: s.firmId, role: "associate", clearanceLevel: "confidential" },
+      Date.now()
+    )
+    expect(derived).toEqual([])
     const listed = await callRoute("GET", "/api/platform/notify/getNotifications", s.holder.token, s.firmId, {})
     expect(listed.status).toBe(200)
     expect((listed.body as { notifications: unknown[] }).notifications).toEqual([])
