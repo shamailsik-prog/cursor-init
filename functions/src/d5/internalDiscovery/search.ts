@@ -1,6 +1,4 @@
-import type { CallAudit } from "../../p5/audit"
-import type { Session } from "../../p5/auth"
-import type { Data } from "../../p5/common"
+import type { CallAudit, Data, Session } from "../../p5/common"
 import { isSafeDocId } from "../../p5/common"
 import {
   accessibleMatterIds,
