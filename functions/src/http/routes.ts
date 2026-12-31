@@ -111,6 +111,16 @@ import {
   subscribeTopicOp,
 } from "../d5/researchOps"
 import {
+  exportArgumentSetOp,
+  generateArgumentsOp,
+  generateCounterOp,
+  generateRebuttalOp,
+  getArgumentSetOp,
+  listArgumentSetVersionsOp,
+  listArgumentSetsOp,
+  updateArgumentPointOp,
+} from "../d5/argumentOps"
+import {
   assignAppearanceOp,
   checkInOp,
   checkOutOp,
@@ -173,6 +183,8 @@ const D3_OCR = "/api/d3/ocr"
 const D5_LIBRARY = "/api/d5/library"
 /** Module 18 Living Research (D5-1). Outside /api/d5/library so the pinned library route count stays put. */
 const D5_RESEARCH = "/api/d5/research"
+/** Module 19 Arguments & Counter-Args (D5). Outside /api/d5/research so route pins stay stable. */
+const D5_ARGUMENTS = "/api/d5/arguments"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
@@ -362,6 +374,26 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_RESEARCH}/listResearchNotes`, listResearchNotesOp),
   get(`${D5_RESEARCH}/listResearchNoteVersions`, listResearchNoteVersionsOp),
   post(`${D5_RESEARCH}/runResearchNote`, runResearchNoteOp, { idempotency: "rebuild", revalidateReplay: true }),
+  post(`${D5_ARGUMENTS}/generateArguments`, generateArgumentsOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+  }),
+  post(`${D5_ARGUMENTS}/generateCounter`, generateCounterOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+  }),
+  post(`${D5_ARGUMENTS}/generateRebuttal`, generateRebuttalOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+  }),
+  post(`${D5_ARGUMENTS}/updateArgumentPoint`, updateArgumentPointOp, { revalidateReplay: true }),
+  get(`${D5_ARGUMENTS}/getArgumentSet`, getArgumentSetOp),
+  get(`${D5_ARGUMENTS}/listArgumentSets`, listArgumentSetsOp),
+  get(`${D5_ARGUMENTS}/listArgumentSetVersions`, listArgumentSetVersionsOp),
+  get(`${D5_ARGUMENTS}/exportArgumentSet`, exportArgumentSetOp),
   post(`${D6_COURT_PRESENCE}/upsertCourtGeofence`, upsertCourtGeofenceOp),
   get(`${D6_COURT_PRESENCE}/listCourtGeofences`, listCourtGeofencesOp),
   post(`${D6_COURT_PRESENCE}/assignAppearance`, assignAppearanceOp),

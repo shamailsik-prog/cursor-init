@@ -33,6 +33,17 @@ const D5_RESEARCH_ROUTES = [
   "POST /api/d5/research/runResearchNote general",
 ]
 
+const D5_ARGUMENT_ROUTES = [
+  "POST /api/d5/arguments/generateArguments general",
+  "POST /api/d5/arguments/generateCounter general",
+  "POST /api/d5/arguments/generateRebuttal general",
+  "POST /api/d5/arguments/updateArgumentPoint general",
+  "GET /api/d5/arguments/getArgumentSet general",
+  "GET /api/d5/arguments/listArgumentSets general",
+  "GET /api/d5/arguments/listArgumentSetVersions general",
+  "GET /api/d5/arguments/exportArgumentSet general",
+]
+
 describe("D5 library boot", () => {
   const saved: Record<string, string | undefined> = {}
   beforeEach(() => {
@@ -53,6 +64,6 @@ describe("D5 library boot", () => {
     const { ROUTES, createRouter } = await import("../src/http/router")
     expect(() => createRouter(ROUTES)).not.toThrow()
     const d5 = ROUTES.filter((r) => r.path.startsWith("/api/d5/")).map((r) => `${r.method} ${r.path} ${r.kind}`)
-    expect(d5.sort()).toEqual([...D5_LIBRARY_ROUTES, ...D5_RESEARCH_ROUTES].sort())
+    expect(d5.sort()).toEqual([...D5_LIBRARY_ROUTES, ...D5_RESEARCH_ROUTES, ...D5_ARGUMENT_ROUTES].sort())
   })
 })

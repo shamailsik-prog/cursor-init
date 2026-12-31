@@ -41,6 +41,7 @@ type NoteCitation = {
 type NoteDetail = {
   noteId: string
   proposition: string
+  matterIds: string[]
   citationsInForce: NoteCitation[]
   removed: unknown[]
   proposalsCount: number
@@ -399,9 +400,20 @@ export default function ResearchWorkspacePage() {
         </section>
       ) : null}
       {openNoteId ? (
-        <Button type="button" size="sm" onClick={() => void runOpenNote()} disabled={busy} data-testid="research-run-note">
-          Run research on note
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" size="sm" onClick={() => void runOpenNote()} disabled={busy} data-testid="research-run-note">
+            Run research on note
+          </Button>
+          {openNote && openNote.matterIds.length === 1 ? (
+            <a
+              className="text-sm text-primary underline"
+              href={`/practice/matters/${openNote.matterIds[0]}/arguments?noteId=${encodeURIComponent(openNoteId)}`}
+              data-testid="research-open-arguments"
+            >
+              Open arguments for this note
+            </a>
+          ) : null}
+        </div>
       ) : null}
       {runCall ? <ApiOutcome step="runResearchNote" status={runCall.status} body={runCall.body} identifier={openNoteId} /> : null}
 

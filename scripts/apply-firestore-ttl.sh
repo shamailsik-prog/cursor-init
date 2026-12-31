@@ -73,7 +73,7 @@ if len(declared) != 9 or len(set(declared)) != 9:
     fail("TTL policy count is not 9")
 if not isinstance(policies, dict) or policies.get("location") != "asia-south1":
     fail("TTL policy location is not asia-south1")
-if policies.get("compositeIndexesReady") != 79:
+if policies.get("compositeIndexesReady") != 81:
     fail("TTL manifest composite index count is not 79")
 
 firestore = manifest.get("firestore") if isinstance(manifest, dict) else None

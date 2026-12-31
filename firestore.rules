@@ -1114,6 +1114,45 @@ service cloud.firestore {
         || (mids is list && mids.size() == 0 && resource.data.createdBy == request.auth.uid)
         || researchNoteMatterMember();
     }
+    function argumentSetMatterMember() {
+      let mids = resource.data.get('matterIds', []);
+      return mids is list && mids.size() > 0
+        && (
+          (mids.size() > 0 && researchMatterGate(mids[0]))
+          || (mids.size() > 1 && researchMatterGate(mids[1]))
+          || (mids.size() > 2 && researchMatterGate(mids[2]))
+        );
+    }
+    function argumentSetReadable() {
+      let mids = resource.data.get('matterIds', []);
+      return role() == 'partner'
+        || (mids is list && mids.size() == 0 && resource.data.createdBy == request.auth.uid)
+        || argumentSetMatterMember();
+    }
+    function argumentSetDocReadable(setDoc) {
+      return setDoc != null
+        && signedIn()
+        && tok().firmId == setDoc.firmId
+        && cleared(setDoc.get('classification', 'confidential'))
+        && cleared(setDoc.get('maxCitationClassification', setDoc.get('classification', 'confidential')))
+        && (
+          role() == 'partner'
+          || (
+            setDoc.get('matterIds', []) is list
+            && setDoc.get('matterIds', []).size() == 0
+            && setDoc.createdBy == request.auth.uid
+          )
+          || (
+            setDoc.get('matterIds', []) is list
+            && setDoc.get('matterIds', []).size() > 0
+            && (
+              (setDoc.get('matterIds', []).size() > 0 && researchMatterGate(setDoc.get('matterIds', [])[0]))
+              || (setDoc.get('matterIds', []).size() > 1 && researchMatterGate(setDoc.get('matterIds', [])[1]))
+              || (setDoc.get('matterIds', []).size() > 2 && researchMatterGate(setDoc.get('matterIds', [])[2]))
+            )
+          )
+        );
+    }
     function researchNoteDocReadable(note) {
       return note != null
         && signedIn()
@@ -1168,6 +1207,19 @@ service cloud.firestore {
           (resource.data.matterId == null && resource.data.createdBy == request.auth.uid)
           || (resource.data.matterId != null && researchMatterGate(resource.data.matterId))
         );
+      allow create, update, delete: if false;
+    }
+    match /argument_sets/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+        && cleared(resource.data.get('maxCitationClassification', resource.data.classification))
+        && argumentSetReadable();
+      allow create, update, delete: if false;
+    }
+    match /argument_set_versions/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk'] && cleared(resource.data.classification)
+        && cleared(resource.data.get('maxCitationClassification', resource.data.classification))
+        && exists(/databases/$(database)/documents/argument_sets/$(resource.data.setId))
+        && argumentSetDocReadable(get(/databases/$(database)/documents/argument_sets/$(resource.data.setId)).data);
       allow create, update, delete: if false;
     }
     match /citation_pins/{id} {
