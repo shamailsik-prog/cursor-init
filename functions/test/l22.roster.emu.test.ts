@@ -151,6 +151,7 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
     expect(courtBody.banner).toContain("[REQUIRES VERIFICATION]")
     expect(courtBody.matterIds).toEqual([s.matterId])
     expect(courtBody.groups[0]?.lines[0]).toMatchObject({ matterId: s.matterId, dayKey: "2026-07-07", initials: ["SS"] })
+    expect((byCourt.body as { truncated: boolean }).truncated).toBe(false)
 
     await adminDb().collection("court_appearances").doc(s.appearanceId).update({
       scheduledAt: Timestamp.fromDate(new Date("2026-07-08T04:30:00.000Z")),
@@ -161,8 +162,9 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
       to: "2026-07-08",
     })
     expect(moved.status).toBe(200)
-    const movedBody = moved.body as { groups: Array<{ lines: Array<{ matterId: string; initials: string[] }> }> }
+    const movedBody = moved.body as { groups: Array<{ lines: Array<{ matterId: string; initials: string[] }> }>; truncated: boolean }
     expect(movedBody.groups.some((group) => group.lines.some((line) => line.matterId === s.matterId && line.initials.includes("SS")))).toBe(true)
+    expect(movedBody.truncated).toBe(false)
 
     const clerkView = await call(s.clerk.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", {
       from: "2026-07-08",
@@ -193,6 +195,7 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
       groupBy: "court",
     })
     expect(exported.status).toBe(200)
+    expect((exported.body as { truncated: boolean }).truncated).toBe(false)
     const docx = Buffer.from((exported.body as { bytesBase64: string }).bytesBase64, "base64")
     const text = docxPlainText(docx)
     expect(text).toContain("[REQUIRES VERIFICATION]")
@@ -211,6 +214,15 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
     const history = await call(s.associate.token, s.firmId, "GET", "/api/d6/roster/getRosterHistory", { matterId: s.matterId })
     expect(history.status).toBe(200)
     expect((history.body as { items: Array<{ kind: string; initials: string }> }).items[0]).toMatchObject({ kind: "mark", initials: "SS" })
+    expect((history.body as { truncated: boolean }).truncated).toBe(false)
+
+    const duplicate = await call(s.partner.token, s.firmId, "POST", "/api/d6/roster/markAssociate", {
+      matterId: s.matterId,
+      advocateId: s.associate.uid,
+      role: "lead",
+    })
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body).toEqual({ error: { code: "already_marked" } })
 
     const associateMark = await call(s.associate.token, s.firmId, "POST", "/api/d6/roster/markAssociate", {
       matterId: s.matterId,
@@ -407,5 +419,109 @@ describe.skipIf(!EMULATORS)("L2.2 associate roster routes", () => {
       (line) => line.matterId === quietId
     )
     expect(quietLine?.classification).toBe("privileged")
+  })
+
+  it("keeps the stricter stored mark label on the sheet and in history", async () => {
+    const s = await seed()
+    const marked = await call(s.partner.token, s.firmId, "POST", "/api/d6/roster/markAssociate", {
+      matterId: s.matterId,
+      advocateId: s.associate.uid,
+      role: "lead",
+    })
+    expect(marked.status).toBe(200)
+    const markId = `${s.firmId}__${s.matterId}__${s.associate.uid}`
+    await adminDb().collection("associate_roster_marks").doc(markId).update({ classification: "privileged" })
+    const changeId = (marked.body as { changeId: string }).changeId
+    await adminDb().collection("associate_roster_changes").doc(changeId).update({ classification: "privileged" })
+
+    const partnerView = await call(s.partner.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", {
+      from: "2026-07-07",
+      to: "2026-07-07",
+    })
+    expect(partnerView.status).toBe(200)
+    expect((partnerView.body as { groups: Array<{ lines: Array<{ classification: string }> }> }).groups[0]?.lines[0]?.classification).toBe(
+      "privileged"
+    )
+
+    const associateView = await call(s.associate.token, s.firmId, "GET", "/api/d6/roster/getRosterByCourt", {
+      from: "2026-07-07",
+      to: "2026-07-07",
+    })
+    expect(associateView.status).toBe(200)
+    expect((associateView.body as { matterIds: string[] }).matterIds).toEqual([])
+
+    const history = await call(s.partner.token, s.firmId, "GET", "/api/d6/roster/getRosterHistory", { matterId: s.matterId })
+    expect(history.status).toBe(200)
+    expect((history.body as { items: Array<{ classification: string }> }).items[0]?.classification).toBe("privileged")
+
+    const associateHistory = await call(s.associate.token, s.firmId, "GET", "/api/d6/roster/getRosterHistory", { matterId: s.matterId })
+    expect(associateHistory.status).toBe(200)
+    expect((associateHistory.body as { items: unknown[] }).items).toEqual([])
+  })
+
+  it("replay returns 404 with no matterId after a partner is demoted or membership is inactive", async () => {
+    const s = await seed()
+    const key = randomUUID()
+    const marked = await call(
+      s.partner.token,
+      s.firmId,
+      "POST",
+      "/api/d6/roster/markAssociate",
+      { matterId: s.matterId, advocateId: s.associate.uid, role: "lead" },
+      key
+    )
+    expect(marked.status).toBe(200)
+    expect((marked.body as { matterId: string }).matterId).toBe(s.matterId)
+
+    await adminDb().collection("users").doc(s.partner.uid).update({ role: "associate" })
+    await adminAuth().setCustomUserClaims(s.partner.uid, {
+      firmId: s.firmId,
+      role: "associate",
+      clearanceLevel: "privileged-restricted",
+    })
+    const demoted = await fetch(
+      `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: s.partner.email, password: "emulator-pass-123", returnSecureToken: true }),
+      }
+    )
+    const demotedToken = ((await demoted.json()) as { idToken: string }).idToken
+    const replayDemoted = await call(
+      demotedToken,
+      s.firmId,
+      "POST",
+      "/api/d6/roster/markAssociate",
+      { matterId: s.matterId, advocateId: s.associate.uid, role: "lead" },
+      key
+    )
+    expect(replayDemoted.status).toBe(404)
+    expect(replayDemoted.body).toEqual({ error: { code: "not_found" } })
+    expect(JSON.stringify(replayDemoted.body)).not.toContain(s.matterId)
+
+    const s2 = await seed()
+    const key2 = randomUUID()
+    const marked2 = await call(
+      s2.partner.token,
+      s2.firmId,
+      "POST",
+      "/api/d6/roster/markAssociate",
+      { matterId: s2.matterId, advocateId: s2.associate.uid, role: "lead" },
+      key2
+    )
+    expect(marked2.status).toBe(200)
+    await adminDb().collection("matter_members").doc(`${s2.matterId}_${s2.partner.uid}`).update({ active: false })
+    const replayInactive = await call(
+      s2.partner.token,
+      s2.firmId,
+      "POST",
+      "/api/d6/roster/markAssociate",
+      { matterId: s2.matterId, advocateId: s2.associate.uid, role: "lead" },
+      key2
+    )
+    expect(replayInactive.status).toBe(404)
+    expect(replayInactive.body).toEqual({ error: { code: "not_found" } })
+    expect(JSON.stringify(replayInactive.body)).not.toContain(s2.matterId)
   })
 })

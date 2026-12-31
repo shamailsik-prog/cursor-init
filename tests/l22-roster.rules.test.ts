@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing"
-import { collection, doc, getDoc, getDocs, query, setDoc, where } from "firebase/firestore"
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from "firebase/firestore"
 
 const RULES = readFileSync(resolve(__dirname, "../firestore.rules"), "utf8")
 
@@ -151,5 +151,11 @@ describe("associate roster rules", () => {
         classification: "confidential",
       })
     )
+  })
+
+  it("denies update and delete on associate_roster_changes", async () => {
+    const db = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
+    await assertFails(updateDoc(doc(db, "associate_roster_changes", "chg-ok"), { initials: "ZZ" }))
+    await assertFails(deleteDoc(doc(db, "associate_roster_changes", "chg-ok")))
   })
 })

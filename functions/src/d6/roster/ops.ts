@@ -58,10 +58,12 @@ async function matterTitle(matterId: string): Promise<string> {
 }
 
 export async function loadVisibleSheet(caller: Caller, from: string, to: string, groupBy: "court" | "associate") {
-  const markSnap = await marks().where("firmId", "==", caller.firmId).limit(MAX_MARKS).get()
+  const markSnap = await marks().where("firmId", "==", caller.firmId).limit(MAX_MARKS + 1).get()
+  const marksTruncated = markSnap.size > MAX_MARKS
+  const markDocs = marksTruncated ? markSnap.docs.slice(0, MAX_MARKS) : markSnap.docs
   const sheetMarks: SheetMark[] = []
   const labelCache = new Map<string, Classification | null>()
-  for (const doc of markSnap.docs) {
+  for (const doc of markDocs) {
     const row = doc.data()
     if (row.firmId !== caller.firmId) continue
     if (typeof row.matterId !== "string" || typeof row.advocateId !== "string") continue
@@ -99,12 +101,14 @@ export async function loadVisibleSheet(caller: Caller, from: string, to: string,
     .where("scheduledAt", ">=", start)
     .where("scheduledAt", "<", end)
     .orderBy("scheduledAt", "asc")
-    .limit(MAX_APPEARANCES)
+    .limit(MAX_APPEARANCES + 1)
     .get()
+  const appearancesTruncated = appearanceSnap.size > MAX_APPEARANCES
+  const appearanceDocs = appearancesTruncated ? appearanceSnap.docs.slice(0, MAX_APPEARANCES) : appearanceSnap.docs
 
   const appearances: SheetAppearance[] = []
   const markedMatters = new Set(sheetMarks.map((mark) => mark.matterId))
-  for (const doc of appearanceSnap.docs) {
+  for (const doc of appearanceDocs) {
     const row = doc.data()
     if (row.firmId !== caller.firmId || typeof row.matterId !== "string") continue
     if (!markedMatters.has(row.matterId)) continue
@@ -132,7 +136,7 @@ export async function loadVisibleSheet(caller: Caller, from: string, to: string,
     })
   }
 
-  return buildRoster({ from, to, marks: sheetMarks, appearances, groupBy })
+  return { ...buildRoster({ from, to, marks: sheetMarks, appearances, groupBy }), truncated: marksTruncated || appearancesTruncated }
 }
 
 async function writeChange(
@@ -386,10 +390,12 @@ export const getRosterHistoryOp: FirmOperation = {
     const matterId = data.matterId === undefined || data.matterId === "" ? null : parseId(data.matterId)
     if (matterId) await requireReadableMatter(caller, matterId)
     const snap = matterId
-      ? await changes().where("matterId", "==", matterId).limit(200).get()
-      : await changes().where("firmId", "==", caller.firmId).limit(200).get()
+      ? await changes().where("matterId", "==", matterId).limit(201).get()
+      : await changes().where("firmId", "==", caller.firmId).limit(201).get()
+    const truncated = snap.size > 200
+    const changeDocs = truncated ? snap.docs.slice(0, 200) : snap.docs
     const items = []
-    for (const doc of snap.docs) {
+    for (const doc of changeDocs) {
       const row = doc.data()
       if (row.firmId !== caller.firmId || typeof row.matterId !== "string") continue
       if (row.kind !== "mark" && row.kind !== "unmark" && row.kind !== "reassign") continue
@@ -419,7 +425,7 @@ export const getRosterHistoryOp: FirmOperation = {
     }
     audit.classification = items[0]?.classification ?? "internal"
     await audit.allow()
-    return { banner: ROSTER_BANNER, items }
+    return { banner: ROSTER_BANNER, items, truncated }
   },
 }
 
@@ -456,6 +462,7 @@ export const exportRosterSheetOp: FirmOperation = {
       mediaType: exported.mediaType,
       bytesBase64: exported.bytes.toString("base64"),
       banner: ROSTER_BANNER,
+      truncated: sheet.truncated,
     }
   },
 }
