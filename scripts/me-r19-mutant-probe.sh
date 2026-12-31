@@ -158,7 +158,7 @@ fail_guard "mutant-D19-3-export-sections" run_unit_guard "mutant D19-3 guard"
 # D19-4 — enforce grounded passes through
 RESTORE_FILES=$DRAFT
 restore "$DRAFT"
-sed -i 's/enforceGroundedArgumentPoints(points, ctx);/void 0; \/\/ mutant-D19-4/' "$DRAFT"
+sed -i '/export function assertGroundedArgumentPoints/,/^}/ s/enforceGroundedArgumentPoints(points, ctx)/void 0 \/\/ mutant-D19-4/' "$DRAFT"
 fail_guard "mutant-D19-4-assert-grounded" run_unit_guard "mutant D19-4 guard"
 
 # D19-5 — reporter without authorities
