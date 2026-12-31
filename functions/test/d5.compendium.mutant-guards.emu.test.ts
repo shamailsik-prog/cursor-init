@@ -10,6 +10,7 @@ import { viaApi } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
 import type { CitationCorpus, CitationLookup } from "../src/d5/citationCorpus"
 import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
+import { compendiumId, compendiumVersionId } from "../src/d5/compendium/ids"
 import type { CitationDetail, CitationHit, CitationPage, LandmarkPage } from "@/platform/library/citationView"
 
 const PUBLIC_ID = "11111111-1111-4111-8111-111111111111"
@@ -149,9 +150,36 @@ describe.skipIf(!EMULATORS)("Module 20 mutant guards (emulator)", () => {
     await resetCitationCorpusForTests()
   })
 
-  it("mutant filter-get guard: getCompendium 404s when stored max exceeds caller clearance", async () => {
+  async function seedStalePrivilegedMax() {
     const s = await seedPrivileged()
-    await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    await adminDb()
+      .collection("compendiums")
+      .doc(first.compendiumId)
+      .update({
+        classification: "confidential",
+        maxCitationClassification: "privileged",
+        authorities: [
+          {
+            order: 1,
+            source: "research_note",
+            corpusId: PUBLIC_ID,
+            citation: CITATION,
+            court: "Supreme Court",
+            decisionDate: "2099-06-01",
+            treatment: "OK",
+            treatmentFlag: null,
+            locator: CITATION,
+            extract: "Bail under section 497 CrPC.",
+            classification: "public",
+          },
+        ],
+      })
+    return s
+  }
+
+  it("mutant filter-get guard: getCompendium 404s when stored max exceeds caller clearance", async () => {
+    const s = await seedStalePrivilegedMax()
     await expect(call(getCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })).rejects.toMatchObject({
       status: 404,
       code: "not_found",
@@ -159,16 +187,14 @@ describe.skipIf(!EMULATORS)("Module 20 mutant guards (emulator)", () => {
   })
 
   it("mutant filter-list guard: listCompendiumVersions 404s when stored max exceeds caller clearance", async () => {
-    const s = await seedPrivileged()
-    await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const s = await seedStalePrivilegedMax()
     await expect(
       call(listVersions, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
     ).rejects.toMatchObject({ status: 404, code: "not_found" })
   })
 
   it("mutant filter-export guard: exportCompendium 404s when stored max exceeds caller clearance", async () => {
-    const s = await seedPrivileged()
-    await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const s = await seedStalePrivilegedMax()
     await expect(
       call(exportCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId, format: "pdf" })
     ).rejects.toMatchObject({ status: 404, code: "not_found" })
@@ -325,6 +351,128 @@ describe.skipIf(!EMULATORS)("Module 20 mutant guards (emulator)", () => {
     await expect(call(getCmp, associate.token, { firmId, matterId, noteId })).rejects.toMatchObject({
       status: 404,
       code: "not_found",
+    })
+  })
+
+  async function seedCleared() {
+    setCitationCorpusForTests(citationCorpus)
+    const firmId = uniq("cmp-c-firm")
+    const matterId = uniq("cmp-c-matter")
+    const noteId = uniq("cmp-c-note")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Compendium firm", plan: "internal", dataResidency: "PK" })
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Synthetic", classification: "confidential", status: "open" })
+    for (const uid of [partner.uid, associate.uid]) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({
+        firmId,
+        matterId,
+        userId: uid,
+        role: uid === associate.uid ? "associate" : "partner",
+        active: true,
+      })
+    }
+    await adminDb()
+      .collection("research_notes")
+      .doc(noteId)
+      .set({
+        firmId,
+        proposition: "Whether bail is grantable under section 497?",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        matterIds: [matterId],
+        citationsInForce: [
+          {
+            citationNo: 1,
+            corpusId: PUBLIC_ID,
+            citation: CITATION,
+            locator: CITATION,
+            score: 80,
+            treatment: "OK",
+            treatmentAlert: false,
+            classification: "public",
+          },
+        ],
+        removed: [],
+        statutes: [],
+        createdBy: partner.uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
+    return { firmId, matterId, noteId, partner, associate }
+  }
+
+  it("mutant list-row-max guard: listCompendiumVersions omits a version whose stored max exceeds caller clearance", async () => {
+    const s = await seedCleared()
+    const first = await call(generate, s.partner.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    const id = first.compendiumId
+    await adminDb()
+      .collection("compendium_versions")
+      .doc(compendiumVersionId(id, 2))
+      .set({
+        firmId: s.firmId,
+        compendiumId: id,
+        matterId: s.matterId,
+        noteId: s.noteId,
+        version: 2,
+        author: s.partner.uid,
+        classification: "confidential",
+        maxCitationClassification: "privileged",
+        authorities: [{ citation: SECRET_CITATION, classification: "privileged" }],
+        createdAt: Timestamp.now(),
+        changedFields: ["authorities"],
+      })
+    await adminDb().collection("compendiums").doc(id).update({ currentVersion: 2 })
+    const listed = await call(listVersions, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    expect(listed.items.map((row) => row.version)).toEqual([1])
+  })
+
+  it("mutant require-max guard: getCompendium 404s when authorities exist and maxCitationClassification is missing", async () => {
+    const s = await seedCleared()
+    const id = compendiumId(s.firmId, s.matterId, s.noteId)
+    await adminDb()
+      .collection("compendiums")
+      .doc(id)
+      .set({
+        firmId: s.firmId,
+        matterId: s.matterId,
+        noteId: s.noteId,
+        classification: "confidential",
+        currentVersion: 1,
+        authorities: [{ citation: CITATION, classification: "confidential", corpusId: PUBLIC_ID }],
+        note: { proposition: "Whether bail is grantable under section 497?" },
+        createdBy: s.partner.uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
+    await expect(call(getCmp, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("mutant pin-clearance guard: generateCompendium does not return a pin above caller clearance", async () => {
+    const s = await seedCleared()
+    await adminDb().collection("research_notes").doc(s.noteId).update({ citationsInForce: [] })
+    await adminDb()
+      .collection("citation_pins")
+      .doc(`pin_secret_${s.noteId}`)
+      .set({
+        firmId: s.firmId,
+        matterId: s.matterId,
+        citation: SECRET_CITATION,
+        judgmentId: SECRET_ID,
+        classification: "privileged",
+        createdBy: s.partner.uid,
+        createdAt: Timestamp.now(),
+      })
+    await expect(
+      call(generate, s.associate.token, { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId })
+    ).resolves.toMatchObject({
+      authorities: expect.not.arrayContaining([expect.objectContaining({ citation: SECRET_CITATION })]),
     })
   })
 })

@@ -178,7 +178,11 @@ export default function CompendiumPage() {
         <ApiOutcome step="exportCompendium" status={exportCall.status} body={exportCall.body} identifier={shown?.compendiumId ?? null} />
       ) : null}
       <p className="text-sm">
-        Research notes live on the <Link href="/practice/research">Research</Link> shelf.
+        Research notes live on the{" "}
+        <Link href="/practice/research" data-testid="compendium-research-link">
+          Research
+        </Link>{" "}
+        shelf.
       </p>
     </div>
   )

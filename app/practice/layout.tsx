@@ -9,7 +9,7 @@ export default function PracticeLayout({ children }: { children: React.ReactNode
       <ConsoleAuthBanner />
       <SecondActorDialog />
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6">
-        <nav className="flex flex-wrap gap-3 text-sm">
+        <nav className="flex flex-wrap gap-3 text-sm" data-testid="practice-nav">
           <Link href="/practice">Practice</Link>
           <Link href="/practice/intake">Client intake</Link>
           <Link href="/practice/conflicts">Conflict check</Link>
@@ -21,7 +21,7 @@ export default function PracticeLayout({ children }: { children: React.ReactNode
           <Link href="/practice/compendium">Compendium</Link>
           <Link href="/practice/court-presence">Court presence</Link>
         </nav>
-        {children}
+        <main>{children}</main>
       </div>
     </ConsoleAuthProvider>
   )

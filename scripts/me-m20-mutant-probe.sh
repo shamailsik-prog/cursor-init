@@ -109,6 +109,12 @@ preflight_emulators "withdraw rebuild (functions/test/d5.compendium.emu.test.ts)
 preflight_emulators "rules 12+ authorities (tests/compendium.rules.test.ts)" \
   "npx vitest run tests/compendium.rules.test.ts -t 'stored maxCitationClassification'" \
   || exit 1
+preflight_emulators "rules parent-upgraded version (tests/compendium.rules.test.ts)" \
+  "npx vitest run tests/compendium.rules.test.ts -t 'denies a version whose parent was upgraded'" \
+  || exit 1
+preflight_emulators "rules missing parent version (tests/compendium.rules.test.ts)" \
+  "npx vitest run tests/compendium.rules.test.ts -t 'denies a version whose parent is missing'" \
+  || exit 1
 echo "Preflight OK."
 
 RESTORE_FILES=$OPS
@@ -148,7 +154,33 @@ fail_guard "mutant-unresolved-row" run_emu_guard "mutant unresolved-row guard"
 
 RESTORE_FILES=$RULES
 restore "$RULES"
-sed -i "/match \/compendiums\/{id}/,/allow create, update, delete: if false;/ s/ && cleared(resource.data.get('maxCitationClassification', resource.data.classification))//" "$RULES"
+sed -i "/match \/compendiums\/{id}/,/allow create, update, delete: if false;/ s/ && compendiumCitationMaxCleared(resource.data)//" "$RULES"
 fail_guard "mutant-rules-stored-max" run_rules_guard "stored maxCitationClassification"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (isKnownClassification(row.maxCitationClassification) && !withinClearance(row.maxCitationClassification, caller.clearanceLevel)) continue \/\/ m20-clearance-list-row-max//' "$OPS"
+fail_guard "mutant-list-row-max" run_emu_guard "mutant list-row-max guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (hasAuthorities && !isKnownClassification(maxCit)) throw notFound() \/\/ m20-require-max//' "$OPS"
+fail_guard "mutant-require-max" run_emu_guard "mutant require-max guard"
+
+RESTORE_FILES=$OPS
+restore "$OPS"
+sed -i 's/if (!withinClearance(data.classification, callerClearance)) continue \/\/ m20-pin-clearance//' "$OPS"
+fail_guard "mutant-pin-clearance" run_emu_guard "mutant pin-clearance guard"
+
+RESTORE_FILES=$RULES
+restore "$RULES"
+sed -i 's/ && parentCompendiumReadable(get(\/databases\/$(database)\/documents\/compendiums\/$(resource.data.compendiumId)).data)//' "$RULES"
+fail_guard "mutant-parent-cleared" run_rules_guard "denies a version whose parent was upgraded"
+
+RESTORE_FILES=$RULES
+restore "$RULES"
+sed -i 's/ && exists(\/databases\/$(database)\/documents\/compendiums\/$(resource.data.compendiumId))//' "$RULES"
+sed -i 's/ && parentCompendiumReadable(get(\/databases\/$(database)\/documents\/compendiums\/$(resource.data.compendiumId)).data)//' "$RULES"
+fail_guard "mutant-parent-missing" run_rules_guard "denies a version whose parent is missing"
 
 echo "All ${PROBE_OK}/${PROBE_TOTAL} ME mutant probes killed via AssertionError."
