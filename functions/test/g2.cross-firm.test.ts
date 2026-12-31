@@ -401,6 +401,7 @@ const HANDLER_MODULES = [
   argumentOps,
   knowledgeOps,
   compendiumOps,
+  internalDiscoveryOps,
   courtPresenceOps,
   notifyOps,
 ] as unknown as Record<string, unknown>[]

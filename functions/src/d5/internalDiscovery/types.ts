@@ -40,6 +40,7 @@ export type ReuseResult = {
   artifactId: string
   sourceMatterId: string
   targetMatterId: string
+  matterIds: string[]
   classification: Classification
   maskedText: string
   reviewRequired: true

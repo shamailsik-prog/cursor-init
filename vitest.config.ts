@@ -116,6 +116,7 @@ export default defineConfig({
             "tests/citation-viewer.rules.test.ts",
             "tests/research-workspace.rules.test.ts",
             "tests/compendium.rules.test.ts",
+            "tests/d5-internal-discovery.rules.test.ts",
             "tests/knowledge.rules.test.ts",
             "tests/matter-index.rules.test.ts",
             "tests/p4-notify.rules.test.ts",
