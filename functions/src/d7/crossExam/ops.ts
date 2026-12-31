@@ -1,10 +1,13 @@
 /**
  * L11.3 Cross-Examination Question Builder HTTP ops.
- * Recomputes from submitted selections and stores nothing. Advisory and
- * download only. Deterministic path works without a provider.
+ * Recomputes from submitted selections. Advisory and download only.
+ * Deterministic path; no P1, no provider egress.
+ * Bookkeeping writes (audit_log, idempotency digest, rate_limits) still occur
+ * on the HTTP path; the module does not persist question sets.
  */
 
 import type { Classification } from "@/platform/p1/types"
+import { adminDb } from "../../admin"
 import { exportBytes, type ExportFormat } from "../../d4/contractMaker/exportBinary"
 import { HttpError } from "../../http/errors"
 import { requireOcrMatter, requireOcrRole, parseId, badBody, notFound } from "../../d3/ocr/access"
@@ -12,7 +15,6 @@ import type { Caller } from "../../p5/auth"
 import { isKnownClassification, rankOf } from "../../p5/classification"
 import { isSafeDocId, type Data, type FirmOperation } from "../../p5/common"
 import { extractFacts, findContradictionsAndAdmissions, findOmissions } from "./findings"
-import { optionalP1Findings } from "./p1Findings"
 import { applyOrder, questionsFromFindings, renderExportBody } from "./questions"
 import { listCandidates, loadSource, maxLabel, parseSourceRef, unreadReports } from "./sources"
 import type { CrossExamResult, CrossQuestion, Finding, SourceRef, WitnessInput, WitnessResult } from "./types"
@@ -24,7 +26,8 @@ const MAX_NAME = 120
 const MAX_ISSUE = 400
 const MAX_ORDER = 80
 
-function parseFormat(value: unknown): ExportFormat {
+/** Unknown export format is 400. Never default to pdf. */
+export function parseExportFormat(value: unknown): ExportFormat {
   if (value === "pdf" || value === "docx") return value
   throw badBody()
 }
@@ -79,8 +82,14 @@ function parseWitnesses(value: unknown): WitnessInput[] {
     if (typeof rec.name !== "string") throw badBody()
     const name = rec.name.trim()
     if (name.length < 2 || name.length > MAX_NAME) throw badBody()
-    const witnessId =
-      typeof rec.witnessId === "string" && isSafeDocId(rec.witnessId) ? rec.witnessId : `w${i + 1}`
+    let witnessId: string
+    if (rec.witnessId === undefined) {
+      witnessId = `w${i + 1}`
+    } else if (!isSafeDocId(rec.witnessId)) {
+      throw badBody()
+    } else {
+      witnessId = rec.witnessId
+    }
     if (names.has(witnessId)) throw badBody()
     names.add(witnessId)
     const statementsRaw = rec.statementIds ?? rec.statements
@@ -95,31 +104,30 @@ function parseWitnesses(value: unknown): WitnessInput[] {
   return out
 }
 
-function parsePartyNames(value: unknown, witnesses: readonly WitnessInput[]): string[] {
-  const names = witnesses.map((w) => w.name)
-  if (value === undefined) return names
-  if (!Array.isArray(value) || value.length > 20) throw badBody()
-  for (const row of value) {
-    if (typeof row !== "string" || row.trim() === "") throw badBody()
-    names.push(row.trim())
-  }
-  return [...new Set(names)]
+/**
+ * Path-local membership gate. Shared checkPermission only tests that the
+ * matter_members row exists; inactive or non-boolean active must 404 here.
+ * Do not fold this into p5/permission.ts from this slice.
+ */
+async function requireActiveMembership(caller: Caller, matterId: string): Promise<void> {
+  const row = (await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()).data()
+  if (!row || row.firmId !== caller.firmId || row.matterId !== matterId) throw notFound()
+  if (row.active !== true) throw notFound()
 }
 
 async function buildResult(caller: Caller, data: Data, audit: { classification: Classification }): Promise<CrossExamResult> {
   requireOcrRole(caller)
   const matterId = parseId(data.matterId, badBody())
   const matterLabel = await requireOcrMatter(caller, matterId)
+  await requireActiveMembership(caller, matterId)
   const witnesses = parseWitnesses(data.witnesses)
   const factsInIssue = parseFactsInIssue(data.factsInIssue)
-  const partyNames = parsePartyNames(data.partyNames, witnesses)
   const order = parseIdList(data.order, MAX_ORDER)
   const dismissed = parseIdList(data.dismissed, MAX_ORDER)
 
   let classification = matterLabel
   const witnessResults: WitnessResult[] = []
   const allUnread: CrossExamResult["unread"] = []
-  const allSources = []
 
   for (const witness of witnesses) {
     const statementSources = []
@@ -128,13 +136,11 @@ async function buildResult(caller: Caller, data: Data, audit: { classification: 
       const loaded = await loadSource(caller, matterId, ref, matterLabel)
       classification = maxLabel(classification, loaded.classification)
       statementSources.push(loaded)
-      allSources.push(loaded)
     }
     for (const ref of witness.record) {
       const loaded = await loadSource(caller, matterId, ref, matterLabel)
       classification = maxLabel(classification, loaded.classification)
       recordSources.push(loaded)
-      allSources.push(loaded)
     }
     if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
     const unread = unreadReports([...statementSources, ...recordSources])
@@ -157,14 +163,6 @@ async function buildResult(caller: Caller, data: Data, audit: { classification: 
 
   if (rankOf(caller.clearanceLevel) < rankOf(classification)) throw notFound()
   if (!isKnownClassification(classification)) throw notFound()
-
-  const p1 = await optionalP1Findings({
-    caller,
-    matterId,
-    classification,
-    partyNames,
-    sources: allSources,
-  })
 
   const questions = applyOrder(
     witnessResults.flatMap((w) => w.questions),
@@ -189,9 +187,7 @@ async function buildResult(caller: Caller, data: Data, audit: { classification: 
     filed: false,
     transmitted: false,
     advisory: true,
-    path: p1.used ? "deterministic_plus_p1" : "deterministic",
-    p1Used: p1.used,
-    p1BlockedReason: p1.blockedReason,
+    path: "deterministic",
     witnesses: witnessResults,
     questions,
     unread: allUnread,
@@ -209,6 +205,7 @@ export const listCrossExamSourcesOp: FirmOperation<Record<string, unknown>> = {
     const matterId = parseId(data.matterId, badBody())
     audit.target = `matters/${matterId}`
     const matterLabel = await requireOcrMatter(caller, matterId)
+    await requireActiveMembership(caller, matterId)
     const candidates = await listCandidates(caller, matterId, matterLabel)
     audit.classification = matterLabel
     await audit.allow()
@@ -262,7 +259,7 @@ export const exportCrossQuestionsOp: FirmOperation<Record<string, unknown>> = {
     audit.firmId = caller.firmId
     const matterId = parseId(data.matterId, badBody())
     audit.target = `matters/${matterId}`
-    const format = parseFormat(data.format)
+    const format = parseExportFormat(data.format)
     const built = await buildResult(caller, data, audit)
     const active = built.questions.filter((q) => q.dismissed !== true)
     if (active.length === 0) throw new HttpError(400, "invalid_body")

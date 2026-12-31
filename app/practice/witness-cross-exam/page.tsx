@@ -49,7 +49,6 @@ type GenerateBody = {
   stored?: boolean
   filed?: boolean
   transmitted?: boolean
-  p1Used?: boolean
   candidates?: Candidate[]
 }
 

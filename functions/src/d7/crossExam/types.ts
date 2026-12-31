@@ -57,6 +57,8 @@ export type ExtractedFact = {
   sourceTitle: string
   page: number | null
   pageConfirmed: boolean
+  /** Numeric dates such as 12/01/2024 that could be DMY or MDY. Not used as contradictions. */
+  ambiguous?: boolean
 }
 
 export type Finding = {
@@ -117,9 +119,7 @@ export type CrossExamResult = {
   filed: false
   transmitted: false
   advisory: true
-  path: "deterministic" | "deterministic_plus_p1"
-  p1Used: boolean
-  p1BlockedReason: string | null
+  path: "deterministic"
   witnesses: WitnessResult[]
   questions: CrossQuestion[]
   unread: UnreadReport[]

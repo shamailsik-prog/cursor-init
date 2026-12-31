@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { describe, expect, it } from "vitest"
-import { Timestamp } from "firebase-admin/firestore"
+import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import { adminAuth, adminDb } from "../src/admin"
 import { ocrTextId } from "../src/p1/ocrCall"
 import { ROUTES, createRouter } from "../src/http/router"
@@ -144,7 +144,7 @@ describe.skipIf(!EMULATORS)("L11.3 cross-exam (emulator)", () => {
     expect(built.path).toBe("deterministic")
     const questions = built.questions as Array<Record<string, unknown>>
     expect(questions.length).toBeGreaterThan(0)
-    expect(questions.some((q) => String(q.question).includes("12/01/2024") && String(q.question).includes("11/01/2024"))).toBe(true)
+    expect(questions.some((q) => String(q.question).includes("100,000") && String(q.question).includes("250,000"))).toBe(true)
     expect(questions.every((q) => q.candidateForReview === true)).toBe(true)
     expect(questions.every((q) => q.openEnded === false)).toBe(true)
     expect(questions.every((q) => q.page === null)).toBe(true)
@@ -422,5 +422,113 @@ describe.skipIf(!EMULATORS)("L11.3 cross-exam (emulator)", () => {
     })
     await expect(generate({ token: intern.token, data: payload(s) })).rejects.toBeInstanceOf(ApiError)
     await expect(generate({ token: intern.token, data: payload(s) })).rejects.toMatchObject({ status: 403, code: "role_not_permitted" })
+  })
+
+  it("returns 404 when membership is inactive, missing active, or not boolean true", async () => {
+    const s = await seed()
+    const memberRef = adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`)
+    await memberRef.update({ active: false })
+    await expect(list({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId } })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    await expect(generate({ token: s.partner.token, data: payload(s) })).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await memberRef.update({ active: FieldValue.delete() })
+    await expect(list({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId } })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    await expect(generate({ token: s.partner.token, data: payload(s) })).rejects.toMatchObject({ status: 404, code: "not_found" })
+    await memberRef.update({ active: "yes" })
+    await expect(list({ token: s.partner.token, data: { firmId: s.firmId, matterId: s.matterId } })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    await expect(generate({ token: s.partner.token, data: payload(s) })).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("generate makes no P1 call and writes none of ai_usage_logs, p1_decisions, or events", async () => {
+    const s = await seed()
+    const built = await generate({ token: s.partner.token, data: payload(s) })
+    expect(built.path).toBe("deterministic")
+    expect((built as { p1Used?: unknown }).p1Used).toBeUndefined()
+    expect((await adminDb().collection("ai_usage_logs").where("firmId", "==", s.firmId).get()).size).toBe(0)
+    expect((await adminDb().collection("p1_decisions").where("firmId", "==", s.firmId).get()).size).toBe(0)
+    expect((await adminDb().collection("events").where("firmId", "==", s.firmId).get()).size).toBe(0)
+  })
+
+  it("returns 400 for an invalid witnessId instead of falling back to w1", async () => {
+    const s = await seed()
+    await expect(
+      generate({
+        token: s.partner.token,
+        data: {
+          ...payload(s),
+          witnesses: [
+            {
+              witnessId: "bad/id",
+              name: "Synthetic opposing witness",
+              statementIds: [{ kind: "document", id: s.statementId }],
+              recordIds: [{ kind: "document", id: s.recordId }],
+            },
+          ],
+        },
+      })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_body" })
+  })
+
+  it("mutant: OCR firm check — other-firm text at this firm's ocr path is unread", async () => {
+    const s = await seed()
+    const leak = "Rs 777,777 unique-other-firm-ocr-token"
+    await adminDb()
+      .collection("ocr_texts")
+      .doc(ocrTextId(s.firmId, s.recordId, HASH))
+      .set({
+        firmId: "other-firm",
+        documentId: s.recordId,
+        matterId: s.matterId,
+        classification: "internal",
+        contentHash: HASH,
+        text: leak,
+        truncated: false,
+        provider: "local-ocr-stub",
+        confidence: 1,
+        lowConfidence: false,
+        mimeType: "text/plain",
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
+    const built = await generate({ token: s.partner.token, data: payload(s) })
+    const unread = built.unread as Array<{ id: string; reason: string }>
+    expect(unread.some((u) => u.id === s.recordId && u.reason === "unread")).toBe(true)
+    expect(JSON.stringify(built)).not.toContain("777,777")
+    expect(JSON.stringify(built)).not.toContain("unique-other-firm-ocr-token")
+  })
+
+  it("mutant: unknown export format returns 400 and does not default to pdf", async () => {
+    const s = await seed()
+    await expect(exportQ({ token: s.partner.token, data: { ...payload(s), format: "rtf" } })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_body",
+    })
+  })
+
+  it("mutant: unknown source kind is rejected with 400", async () => {
+    const s = await seed()
+    await expect(
+      generate({
+        token: s.partner.token,
+        data: {
+          ...payload(s),
+          witnesses: [
+            {
+              name: "Synthetic opposing witness",
+              statementIds: [{ kind: "note", id: s.statementId }],
+              recordIds: [{ kind: "document", id: s.recordId }],
+            },
+          ],
+        },
+      })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_body" })
   })
 })
