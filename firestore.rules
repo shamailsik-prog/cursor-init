@@ -1554,6 +1554,13 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // D7 Trial Case Analyzer. Server-only. A brief can cite many sources, so client
+    // rules cannot fold every live source label within the document-access budget.
+    // The Functions API re-checks live matter, document, draft, membership and clearance.
+    match /trial_briefs/{id} {
+      allow read, write: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }
