@@ -253,6 +253,12 @@ function redactedStoredBody(body: Record<string, unknown>): Record<string, unkno
   return out
 }
 
+/** Client replay of a stored 2xx: keep redacted flags, drop judgmentId (it stays in stored meta only). */
+function clientReplayBody(stored: Record<string, unknown>): Record<string, unknown> {
+  const { judgmentId: _judgmentId, ...rest } = stored
+  return { ...rest, reused: true }
+}
+
 /** The stored form of a result: status and the JSON round trip of its body (redacted for a secret-bearing 2xx). */
 function storedForm(result: HttpResult, redact: boolean | undefined): HttpResult {
   const raw = result.body as Record<string, unknown>
@@ -646,7 +652,7 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
         throw new HttpError(404, "not_found")
       }
     }
-    const body = { ...claim.response.body, reused: true }
+    const body = clientReplayBody(claim.response.body)
     // Stored results keep no headers (storedForm). A committed-write refusal
     // still has effectCommitted in the body; put the header back so a same-key
     // retry carries both F10 signals (FA-F02-001).

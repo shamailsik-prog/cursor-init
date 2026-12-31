@@ -7,6 +7,9 @@ import { afterEach, describe, expect, it } from "vitest"
 import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
 import { adminAuth, adminDb } from "../src/admin"
 import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
+import { openUnreportedCursor, sealUnreportedCursor, unreportedQueryHash } from "../src/d5/unreported/cursor"
+import { unreportedSearchTestSeam } from "../src/d5/unreported/ops"
+import { idempotencyDocId } from "../src/http/idempotency"
 import { ROUTES, createRouter } from "../src/http/router"
 import { viaApi } from "./api"
 import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
@@ -39,6 +42,7 @@ const search = viaApi<{
   reportedUnavailable: string | null
   truncated: boolean
   nextCursor: string | null
+  hint: string | null
 }>("searchWithSourceFilter")
 const exportCite = viaApi<{
   format: string
@@ -182,11 +186,65 @@ function docxXml(bytesBase64: string): string {
   throw new Error("docx missing word/document.xml")
 }
 
+function idsInCursor(token: string): string[] {
+  const ids: string[] = []
+  const encoded = token.includes(".") ? token.slice(0, token.indexOf(".")) : token
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as Record<string, unknown>
+    if (typeof parsed.a === "string") ids.push(parsed.a)
+    if (typeof parsed.id === "string") ids.push(parsed.id)
+  } catch {
+    /* not JSON */
+  }
+  return ids
+}
+
+async function seedFillers(
+  firmId: string,
+  createdBy: string,
+  count: number,
+  opts: { prefix: string; classification: string; needle?: string }
+): Promise<string[]> {
+  const ids: string[] = []
+  const batchSize = 20
+  for (let start = 0; start < count; start += batchSize) {
+    const batch = adminDb().batch()
+    for (let i = start; i < Math.min(count, start + batchSize); i += 1) {
+      const id = `${opts.prefix}${String(i).padStart(3, "0")}_${firmId.slice(0, 8)}`
+      ids.push(id)
+      batch.set(adminDb().collection("unreported_judgments").doc(id), {
+        firmId,
+        source: "unreported",
+        kind: "paste",
+        scope: "firm",
+        matterId: null,
+        classification: opts.classification,
+        title: `Filler ${i}`,
+        parties: [],
+        court: null,
+        decisionDate: null,
+        caseNumber: null,
+        coram: null,
+        plainText: opts.needle ? `${JUDGMENT} ${opts.needle}` : `synthetic filler judgment ${i} without the needle`,
+        textHash: `filler-${opts.prefix}-${i}`,
+        keywords: ["synthetic", "filler", "judgment"],
+        createdBy,
+        updatedBy: createdBy,
+        createdAt: new Date(),
+      })
+    }
+    await batch.commit()
+  }
+  return ids
+}
+
 describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
   afterEach(async () => {
     for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) {
       if (process.env[key]) Reflect.deleteProperty(process.env, key)
     }
+    delete unreportedSearchTestSeam.scanPage
+    delete unreportedSearchTestSeam.maxScanPages
     await resetCitationCorpusForTests()
   })
 
@@ -453,7 +511,11 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     expect(replay.status).toBe(200)
     expect((replay.body as { redacted?: boolean; reused?: boolean }).redacted).toBe(true)
     expect((replay.body as { reused?: boolean }).reused).toBe(true)
-    expect((replay.body as { judgmentId?: unknown }).judgmentId).toBe((first.body as { judgmentId?: unknown }).judgmentId)
+    expect((replay.body as { judgmentId?: unknown }).judgmentId).toBeUndefined()
+    const stored = (await adminDb().collection("idempotency_keys").doc(idempotencyDocId(s.firmId, key)).get()).data()
+    expect((stored?.response as { body?: { judgmentId?: string } } | undefined)?.body?.judgmentId).toBe(
+      (first.body as { judgmentId?: unknown }).judgmentId
+    )
     const lowered = await tokenAfterClearanceDrop(s.associate.uid, s.associate.email, {
       firmId: s.firmId,
       role: "associate",
@@ -638,20 +700,24 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
 
   it("unknown kind is 400 invalid_query and does not default to paste", async () => {
     const s = await seed()
-    await expect(
-      call(upload, s.partner.token, {
-        firmId: s.firmId,
-        kind: "html",
-        scope: "firm",
-        matterId: null,
-        title: "Unknown kind",
-        classification: "internal",
-        text: `${JUDGMENT} unknownkind unique ${randomUUID()}`,
-      })
-    ).rejects.toMatchObject({ status: 400, code: "invalid_query" })
-    await expect(
-      call(extract, s.partner.token, { firmId: s.firmId, kind: "url", text: JUDGMENT })
-    ).rejects.toMatchObject({ status: 400, code: "invalid_query" })
+    const uploadOut = await routerCall(s.partner.token, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", {
+      kind: "html",
+      scope: "firm",
+      matterId: null,
+      title: "Unknown kind",
+      classification: "internal",
+      text: `${JUDGMENT} unknownkind unique ${randomUUID()}`,
+    })
+    expect(uploadOut.status).toBe(400)
+    expect(uploadOut.status).not.toBe(500)
+    expect((uploadOut.body as { error?: { code?: string } }).error?.code).toBe("invalid_query")
+    const extractOut = await routerCall(s.partner.token, s.firmId, "POST", "/api/d5/unreported/extractJudgmentMeta", {
+      kind: "url",
+      text: JUDGMENT,
+    })
+    expect(extractOut.status).toBe(400)
+    expect(extractOut.status).not.toBe(500)
+    expect((extractOut.body as { error?: { code?: string } }).error?.code).toBe("invalid_query")
   })
 
   it("get of a row whose source is reported is 404 not_found", async () => {
@@ -785,10 +851,144 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
       limit: "20",
     })
     expect(found.unreported.some((row) => row.judgmentId === uploaded.judgmentId)).toBe(true)
-    expect(found.truncated === true || found.truncated === false).toBe(true)
-    if (found.truncated) {
-      expect(found.nextCursor).toBeTruthy()
+    expect(found.truncated).toBe(false)
+    expect(found.hint).toBeNull()
+  })
+
+  it("HMAC cursor never carries a non-readable id, resume advances, forged and other-caller cursors are 400", async () => {
+    const s = await seed()
+    unreportedSearchTestSeam.scanPage = 8
+    unreportedSearchTestSeam.maxScanPages = 2
+    const needle = `cursneedle${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    const readableIds = await seedFillers(s.firmId, s.partner.uid, 1, {
+      prefix: "00read_",
+      classification: "internal",
+    })
+    const privilegedIds = await seedFillers(s.firmId, s.partner.uid, 16, {
+      prefix: "0privfill_",
+      classification: "privileged",
+    })
+    const afterCap = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "firm",
+      matterId: null,
+      title: "After cap",
+      classification: "internal",
+      text: `${JUDGMENT} ${needle}`,
+    })
+    const asAssociate = await call(search, s.associate.token, {
+      firmId: s.firmId,
+      q: needle,
+      filter: "unreported",
+      limit: "5",
+    })
+    expect(asAssociate.truncated).toBe(true)
+    expect(asAssociate.unreported.every((row) => row.judgmentId !== afterCap.judgmentId)).toBe(true)
+    for (const id of privilegedIds) {
+      expect(JSON.stringify(asAssociate)).not.toContain(id)
     }
+    expect(asAssociate.unreported.every((row) => !privilegedIds.includes(row.judgmentId))).toBe(true)
+    expect(asAssociate.nextCursor).toBeTruthy()
+    const leaked = idsInCursor(asAssociate.nextCursor as string)
+    expect(leaked.some((id) => privilegedIds.includes(id))).toBe(false)
+    expect(leaked).toEqual([readableIds[0]])
+    const opened = openUnreportedCursor(asAssociate.nextCursor as string, {
+      uid: s.associate.uid,
+      firmId: s.firmId,
+      q: unreportedQueryHash({ q: needle, matterId: null }),
+    })
+    expect(opened.a).toBe(readableIds[0])
+    expect(opened.u).toBe(s.associate.uid)
+
+    const asPartner = await call(search, s.partner.token, {
+      firmId: s.firmId,
+      q: needle,
+      filter: "unreported",
+      limit: "5",
+    })
+    expect(asPartner.truncated).toBe(true)
+    expect(asPartner.nextCursor).toBeTruthy()
+    expect(asPartner.unreported.every((row) => row.judgmentId !== afterCap.judgmentId)).toBe(true)
+    const firstIds = asPartner.unreported.map((row) => row.judgmentId)
+    const resumed = await call(search, s.partner.token, {
+      firmId: s.firmId,
+      q: needle,
+      filter: "unreported",
+      limit: "5",
+      cursor: asPartner.nextCursor,
+    })
+    expect(resumed.unreported.some((row) => row.judgmentId === afterCap.judgmentId)).toBe(true)
+    expect(resumed.unreported.map((row) => row.judgmentId)).not.toEqual(firstIds)
+
+    const forged = await routerCall(s.partner.token, s.firmId, "GET", "/api/d5/unreported/searchWithSourceFilter", {
+      q: needle,
+      filter: "unreported",
+      limit: "5",
+      cursor: `${(asPartner.nextCursor as string).slice(0, -1)}x`,
+    })
+    expect(forged.status).toBe(400)
+    expect(forged.status).not.toBe(200)
+    expect((forged.body as { error?: { code?: string } }).error?.code).toBe("invalid_cursor")
+
+    const otherCaller = await routerCall(s.associate.token, s.firmId, "GET", "/api/d5/unreported/searchWithSourceFilter", {
+      q: needle,
+      filter: "unreported",
+      limit: "5",
+      cursor: asPartner.nextCursor as string,
+    })
+    expect(otherCaller.status).toBe(400)
+    expect(otherCaller.status).not.toBe(200)
+    expect((otherCaller.body as { error?: { code?: string } }).error?.code).toBe("invalid_cursor")
+
+    const unsigned = Buffer.from(JSON.stringify({ sortKey: "scan", id: privilegedIds[0] }), "utf8").toString("base64url")
+    const nonReadable = await routerCall(s.associate.token, s.firmId, "GET", "/api/d5/unreported/searchWithSourceFilter", {
+      q: needle,
+      filter: "unreported",
+      limit: "5",
+      cursor: unsigned,
+    })
+    expect(nonReadable.status).toBe(400)
+    expect(nonReadable.status).not.toBe(200)
+
+    const signedHidden = sealUnreportedCursor({
+      kind: "s",
+      uid: s.associate.uid,
+      firmId: s.firmId,
+      q: unreportedQueryHash({ q: needle, matterId: null }),
+      afterId: privilegedIds[0] as string,
+    })
+    const nonReadableSigned = await routerCall(
+      s.associate.token,
+      s.firmId,
+      "GET",
+      "/api/d5/unreported/searchWithSourceFilter",
+      { q: needle, filter: "unreported", limit: "5", cursor: signedHidden }
+    )
+    expect(nonReadableSigned.status).toBe(400)
+    expect(nonReadableSigned.status).not.toBe(200)
+    expect((nonReadableSigned.body as { error?: { code?: string } }).error?.code).toBe("invalid_cursor")
+  })
+
+  it("cap with no readable hit returns truncated true, no cursor, and a narrow-query hint", async () => {
+    const s = await seed()
+    unreportedSearchTestSeam.scanPage = 8
+    unreportedSearchTestSeam.maxScanPages = 2
+    const privilegedIds = await seedFillers(s.firmId, s.partner.uid, 16, {
+      prefix: "0onlypriv_",
+      classification: "privileged",
+    })
+    const hidden = await call(search, s.associate.token, {
+      firmId: s.firmId,
+      q: "bail",
+      filter: "unreported",
+      limit: "5",
+    })
+    expect(hidden.truncated).toBe(true)
+    expect(hidden.nextCursor).toBeNull()
+    expect(hidden.hint).toBe("narrow the query")
+    expect(JSON.stringify(hidden)).not.toContain(privilegedIds[0])
+    expect(hidden.unreported).toEqual([])
   })
 
   it("sets Cache-Control no-store on every unreported route", async () => {

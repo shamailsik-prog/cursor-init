@@ -154,21 +154,31 @@ describe("L3.5 unreported_judgments rules", () => {
 
   it("associate cannot get a privileged firm-wide row", async () => {
     const db = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
-    await assertFails(getDoc(doc(db, "unreported_judgments", "ur-priv")))
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-priv"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
     await assertSucceeds(getDoc(doc(db, "unreported_judgments", "ur-firm")))
     await assertSucceeds(getDoc(doc(db, "unreported_judgments", "ur-matter")))
   })
 
   it("non-member, intern, clerk and cross-firm are denied matter-bound and firm-wide gets", async () => {
     const peer = env.authenticatedContext("peer", claims("firm-a", "partner", "privileged-restricted")).firestore()
-    await assertFails(getDoc(doc(peer, "unreported_judgments", "ur-matter")))
+    await expect(getDoc(doc(peer, "unreported_judgments", "ur-matter"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
     await assertSucceeds(getDoc(doc(peer, "unreported_judgments", "ur-firm")))
     const intern = env.authenticatedContext("intern", claims("firm-a", "intern", "internal")).firestore()
-    await assertFails(getDoc(doc(intern, "unreported_judgments", "ur-firm")))
+    await expect(getDoc(doc(intern, "unreported_judgments", "ur-firm"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
     const clerk = env.authenticatedContext("clerk", claims("firm-a", "clerk", "internal")).firestore()
-    await assertFails(getDoc(doc(clerk, "unreported_judgments", "ur-firm")))
+    await expect(getDoc(doc(clerk, "unreported_judgments", "ur-firm"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
     const other = env.authenticatedContext("other", claims("firm-b", "partner", "privileged-restricted")).firestore()
-    await assertFails(getDoc(doc(other, "unreported_judgments", "ur-firm")))
+    await expect(getDoc(doc(other, "unreported_judgments", "ur-firm"))).rejects.toMatchObject({
+      code: "permission-denied",
+    })
   })
 
   it("treats active:false membership as non-member", async () => {

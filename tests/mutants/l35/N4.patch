@@ -1,0 +1,20 @@
+diff --git a/functions/src/d5/unreported/ops.ts b/functions/src/d5/unreported/ops.ts
+--- a/functions/src/d5/unreported/ops.ts
++++ b/functions/src/d5/unreported/ops.ts
+@@ -497,14 +497,8 @@ async function searchUnreported(
+   let nextCursor: string | null = null
+   let hint: string | null = null
+   if (truncated) {
+-    if (lastReadableScannedId) {
+-      nextCursor = sealUnreportedCursor({
+-        kind: "s",
+-        uid: caller.uid,
+-        firmId: caller.firmId,
+-        q: qHash,
+-        afterId: lastReadableScannedId,
+-      })
++    if (after) {
++      nextCursor = Buffer.from(JSON.stringify({ sortKey: "scan", id: after.id }), "utf8").toString("base64url")
+     } else {
+       hint = NARROW_QUERY_HINT
+     }
