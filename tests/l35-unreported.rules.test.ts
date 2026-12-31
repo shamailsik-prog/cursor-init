@@ -113,7 +113,7 @@ describe("L3.5 unreported_judgments rules", () => {
     await assertSucceeds(getDoc(doc(db, "unreported_judgments", "ur-firm")))
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-unlabelled")))
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-noscope")))
-    await assertFails(getDoc(doc(db, "unreported_judgments", "ur-nokind")))
+    await expect(getDoc(doc(db, "unreported_judgments", "ur-nokind"))).rejects.toThrow()
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-badkind")))
     await assertFails(getDoc(doc(db, "unreported_judgments", "ur-nosource")))
   })

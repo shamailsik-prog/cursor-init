@@ -247,7 +247,8 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     expect(exported.citation).not.toMatch(/\bPLD\b/)
     const pdf = Buffer.from(exported.bytesBase64, "base64").toString("latin1")
     expect(pdf).toContain("[REQUIRES VERIFICATION]")
-    expect(pdf).toContain("(unreported)")
+    expect(pdf).toContain("source = unreported")
+    expect(pdf).toContain("\\(unreported\\)")
     const docx = await call(exportCite, s.associate.token, {
       firmId: s.firmId,
       judgmentId: uploaded.judgmentId,
@@ -301,6 +302,18 @@ describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
     }
     await expect(
       call(getOne, s.partner.token, { firmId: s.firmId, judgmentId: "no-such-judgment-id-xxxxxxxx" })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+    const firmWide = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "firm",
+      matterId: null,
+      title: "Firm privileged",
+      classification: "privileged",
+      text: `${JUDGMENT} firm privileged unique ${randomUUID()}`,
+    })
+    await expect(
+      call(getOne, s.limitedPartner.token, { firmId: s.firmId, judgmentId: firmWide.judgmentId })
     ).rejects.toMatchObject({ status: 404, code: "not_found" })
   })
 

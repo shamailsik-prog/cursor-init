@@ -1,0 +1,13 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t folds a live matter
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed | 11 skipped (12)
+   Start at  18:09:16
+   Duration  5.05s (tests 75%, import 15%, transform 5%, setup 5%)
+

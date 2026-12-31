@@ -1,0 +1,18 @@
+diff --git a/functions/src/d5/unreported/access.ts b/functions/src/d5/unreported/access.ts
+index e0b72c43..e7d415f8 100644
+--- a/functions/src/d5/unreported/access.ts
++++ b/functions/src/d5/unreported/access.ts
+@@ -98,12 +98,5 @@ export async function effectiveJudgmentLabel(caller: Caller, row: DocumentData):
+   const stored = labelled(row.classification)
+   if (stored === null) return null
+   const scope = asScope(row.scope)
+-  if (scope === "firm") {
+-    if (!(Object.hasOwn(row, "matterId") && row.matterId === null)) return null
+-    return stored
+-  }
+-  if (scope !== "matter" || typeof row.matterId !== "string") return null
+-  const matter = await liveMatterLabel(caller, row.matterId)
+-  if (matter === null) return null
+-  return maxClassification(stored, matter)
++  return stored
+ }
