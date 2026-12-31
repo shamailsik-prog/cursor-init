@@ -2,7 +2,6 @@
  * ME Module 19 — guards that must fail when a matching mutant is applied (see scripts/me-r19-mutant-probe.sh).
  */
 import { randomUUID } from "node:crypto"
-import { FieldValue } from "firebase-admin/firestore"
 import { afterEach, describe, expect, it } from "vitest"
 import { adminAuth, adminDb } from "../src/admin"
 import type { CitationCorpus, CitationLookup } from "../src/d5/citationCorpus"
