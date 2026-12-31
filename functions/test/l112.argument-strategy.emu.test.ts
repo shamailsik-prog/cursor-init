@@ -314,6 +314,114 @@ describe.skipIf(!EMULATORS)("L11.2 argument strategy (emulator)", () => {
     expect(JSON.stringify(revoked.body)).not.toContain("Limitation expired")
   })
 
+  it("F09: export replay after clearance drop or membership removal returns no file bytes", async () => {
+    const s = await seed()
+    const router = createRouter(ROUTES)
+    const key = randomUUID()
+    const post = async (token: string) => {
+      const { res, out } = mockRes()
+      const body = { matterId: s.matterId, setId: s.setId, format: "pdf" }
+      await router(
+        {
+          method: "POST",
+          path: "/api/d5/argument-strategy/exportStrategy",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+            "x-firm-id": s.firmId,
+            "idempotency-key": key,
+            "x-forwarded-for": "198.51.100.53",
+          },
+          body,
+          rawBody: Buffer.from(JSON.stringify(body)),
+          ip: "127.0.0.1",
+        } as never,
+        res as never
+      )
+      return out
+    }
+    const first = await post(s.partner.token)
+    expect(first.status).toBe(200)
+    expect(JSON.stringify(first.body)).toContain("bytesBase64")
+    await adminDb().collection("users").doc(s.partner.uid).update({ clearanceLevel: "public" })
+    await adminAuth().setCustomUserClaims(s.partner.uid, {
+      firmId: s.firmId,
+      role: "partner",
+      clearanceLevel: "public",
+    })
+    const sign = await fetch(
+      `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: s.partner.email, password: "emulator-pass-123", returnSecureToken: true }),
+      }
+    )
+    const loweredToken = ((await sign.json()) as { idToken: string }).idToken
+    const lowered = await post(loweredToken)
+    expect(lowered.status).toBe(404)
+    expect((lowered.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(lowered.body)).not.toContain("bytesBase64")
+    expect(JSON.stringify(lowered.body)).not.toContain("Limitation expired")
+    await adminDb().collection("users").doc(s.partner.uid).update({ clearanceLevel: "privileged-restricted" })
+    await adminAuth().setCustomUserClaims(s.partner.uid, {
+      firmId: s.firmId,
+      role: "partner",
+      clearanceLevel: "privileged-restricted",
+    })
+    const restore = await fetch(
+      `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: s.partner.email, password: "emulator-pass-123", returnSecureToken: true }),
+      }
+    )
+    const restoredToken = ((await restore.json()) as { idToken: string }).idToken
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`).delete()
+    const revoked = await post(restoredToken)
+    expect(revoked.status).toBe(404)
+    expect((revoked.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(revoked.body)).not.toContain("bytesBase64")
+  })
+
+  it("F09: replay after the current version label is upgraded returns 404", async () => {
+    const s = await seed()
+    const router = createRouter(ROUTES)
+    const key = randomUUID()
+    const post = async () => {
+      const { res, out } = mockRes()
+      const body = { matterId: s.matterId, setId: s.setId }
+      await router(
+        {
+          method: "POST",
+          path: "/api/d5/argument-strategy/buildStrategy",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${s.associate.token}`,
+            "x-firm-id": s.firmId,
+            "idempotency-key": key,
+            "x-forwarded-for": "198.51.100.54",
+          },
+          body,
+          rawBody: Buffer.from(JSON.stringify(body)),
+          ip: "127.0.0.1",
+        } as never,
+        res as never
+      )
+      return out
+    }
+    const first = await post()
+    expect(first.status).toBe(200)
+    expect(JSON.stringify(first.body)).toContain("Limitation expired")
+    await adminDb().collection("argument_set_versions").doc(`${s.setId}_1`).update({ classification: "privileged" })
+    const replayed = await post()
+    expect(replayed.status).toBe(404)
+    expect((replayed.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    expect(JSON.stringify(replayed.body)).not.toContain("Limitation expired")
+    expect(JSON.stringify(replayed.body)).not.toContain(s.matterId)
+  })
+
   it("denies membership when active is present and not boolean true", async () => {
     const s = await seed()
     await adminDb().collection("matter_members").doc(`${s.matterId}_${s.partner.uid}`).update({ active: "yes" })

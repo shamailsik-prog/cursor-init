@@ -75,8 +75,8 @@ export function parseAddedContentions(value: unknown): StrategyContention[] {
     const rec = row as Record<string, unknown>
     if (!isSafeDocId(rec.pointId) || seen.has(rec.pointId)) throw badBody()
     seen.add(rec.pointId)
-    const kind: ArgumentPointKind | null = rec.kind === undefined ? "main" : knownKind(rec.kind)
-    const status: ArgumentPointStatus | null = rec.status === undefined ? "accepted" : knownStatus(rec.status)
+    const kind: ArgumentPointKind | null = knownKind(rec.kind)
+    const status: ArgumentPointStatus | null = knownStatus(rec.status)
     if (kind === null || status === null || status === "rejected") throw badBody()
     if (kind !== "main") throw badBody()
     out.push({

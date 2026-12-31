@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { buildPlan, scoreContention } from "../src/d5/argumentStrategy/rank"
-import { parseExportFormat } from "../src/d5/argumentStrategy/parse"
+import { parseAddedContentions, parseExportFormat } from "../src/d5/argumentStrategy/parse"
 import { renderStrategyBody } from "../src/d5/argumentStrategy/render"
 import { HttpError } from "../src/http/errors"
 import type { StrategyContention } from "../src/d5/argumentStrategy/types"
@@ -109,6 +109,26 @@ describe("L11.2 argument strategy ranking", () => {
       lawyerResponses: {},
     })
     expect(plan.opening?.pointId).toBe("p-b")
+  })
+
+  it("added contentions fail closed when kind or status is missing or unknown", () => {
+    expect(() =>
+      parseAddedContentions([{ pointId: "lawyer-added-1", heading: "Added", body: "Body", status: "accepted" }])
+    ).toThrow(HttpError)
+    expect(() =>
+      parseAddedContentions([{ pointId: "lawyer-added-1", heading: "Added", body: "Body", kind: "main" }])
+    ).toThrow(HttpError)
+    expect(() =>
+      parseAddedContentions([
+        { pointId: "lawyer-added-1", heading: "Added", body: "Body", kind: "opening", status: "accepted" },
+      ])
+    ).toThrow(HttpError)
+    const parsed = parseAddedContentions([
+      { pointId: "lawyer-added-1", heading: "Added", body: "Body", kind: "main", status: "accepted" },
+    ])
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0]?.kind).toBe("main")
+    expect(parsed[0]?.status).toBe("accepted")
   })
 
   it("unknown export format is 400 and never defaults", () => {
