@@ -37,6 +37,7 @@ import * as contractReviewOps from "../src/d4/contractReview/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as styleLearnerOps from "../src/d4/styleLearner/ops"
+import * as draftCritiqueOps from "../src/d4/draftCritique/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
 import * as argumentOps from "../src/d5/argumentOps"
@@ -324,6 +325,20 @@ const PROBES: Record<string, Probe> = {
   ingestStyleCorpus: { data: (a) => ({ draftIds: [a.matterId], scope: "firm" }), target: true },
   getStyleProfile: { data: () => ({ scope: "firm" }), target: false },
   recordDraftFeedback: { data: (a) => ({ draftId: a.matterId, profileId: `${a.firmId}_firm`, rating: 4 }), target: true },
+  listCritiqueInputs: { data: (a) => ({ matterId: a.matterId, limit: "10" }), target: true },
+  reviewDraft: {
+    data: (a) => ({
+      kind: "paste",
+      documentTypeId: "constitutional_petition_199",
+      matterId: a.matterId,
+      classification: "confidential",
+      text: "That the petitioner seeks synthetic relief.",
+    }),
+    target: true,
+  },
+  getDraftCritique: { data: (a) => ({ critiqueId: a.matterId }), target: true },
+  resolveCritiqueSuggestion: { data: (a) => ({ critiqueId: a.matterId, suggestionId: "suggestion-1", decision: "dismiss" }), target: true },
+  exportCritique: { data: (a) => ({ critiqueId: a.matterId, format: "pdf" }), target: true },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -394,6 +409,7 @@ const HANDLER_MODULES = [
   templateOps,
   ghostWriterOps,
   styleLearnerOps,
+  draftCritiqueOps,
   agreementOps,
   libraryOps,
   researchOps,
@@ -1029,6 +1045,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "knowledge_chunks"
       ? { scope: "matter", sourceId: ARG_SET_ID, title: "G2 knowledge source", text: "G2-ALPHA-SECRET", chunkIndex: 0 }
       : {}),
+    ...(name === "draft_critiques" ? { kind: "paste", draftId: null, status: "ready" } : {}),
   })
 
   beforeAll(async () => {

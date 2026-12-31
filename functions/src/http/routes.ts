@@ -91,6 +91,13 @@ import {
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { generateDraftOp, listSourceMaterialOp } from "../d4/ghostWriter/ops"
 import { getStyleProfileOp, ingestStyleCorpusOp, recordDraftFeedbackOp } from "../d4/styleLearner/ops"
+import {
+  exportCritiqueOp,
+  getDraftCritiqueOp,
+  listCritiqueInputsOp,
+  resolveCritiqueSuggestionOp,
+  reviewDraftOp,
+} from "../d4/draftCritique/ops"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { browseLibraryOp, bookmarkAuthorityOp, getRelatedJudgmentsOp } from "../d5/library/ops"
 import {
@@ -187,6 +194,8 @@ const D4_CONTRACT_REVIEWS = "/api/d4/contract-reviews"
 const D4_GHOSTWRITER = "/api/d4/ghostwriter"
 /** Module 15 Style Learner. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_STYLE = "/api/d4/style"
+/** L11.1 Draft Reviewer / Critique. Outside /api/d4/drafting so the pinned drafting route count stays put. */
+const D4_DRAFT_CRITIQUE = "/api/d4/draft-critique"
 /** L12.1 / L13.3 corporate agreements + brief-to-agreement. Outside /api/d4/drafting so the pinned drafting route count stays put. */
 const D4_AGREEMENTS = "/api/d4/agreements"
 /** Audit F42: matter deletion (two partners, tombstone, saga) and legal holds. CORE, no layer flag. */
@@ -385,6 +394,24 @@ export const ROUTES: readonly Route[] = [
   }),
   get(`${D4_STYLE}/getStyleProfile`, getStyleProfileOp),
   post(`${D4_STYLE}/recordDraftFeedback`, recordDraftFeedbackOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  get(`${D4_DRAFT_CRITIQUE}/listCritiqueInputs`, listCritiqueInputsOp),
+  post(`${D4_DRAFT_CRITIQUE}/reviewDraft`, reviewDraftOp, {
+    maxBodyBytes: maxUploadRequestBytes,
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  get(`${D4_DRAFT_CRITIQUE}/getDraftCritique`, getDraftCritiqueOp),
+  post(`${D4_DRAFT_CRITIQUE}/resolveCritiqueSuggestion`, resolveCritiqueSuggestionOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D4_DRAFT_CRITIQUE}/exportCritique`, exportCritiqueOp, {
     redactReplay: true,
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
