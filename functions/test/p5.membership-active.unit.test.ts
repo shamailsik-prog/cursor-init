@@ -5,7 +5,7 @@ import { membershipIsActive } from "../src/p5/permission"
 
 describe("membershipIsActive product rule", () => {
   it("treats a missing active field as active", () => {
-    expect(membershipIsActive({ firmId: "f", matterId: "m", userId: "u" })).toBe(true)
+    expect(membershipIsActive({})).toBe(true)
   })
 
   it("treats active:true as active", () => {
