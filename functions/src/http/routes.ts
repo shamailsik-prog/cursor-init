@@ -121,6 +121,12 @@ import {
   updateArgumentPointOp,
 } from "../d5/argumentOps"
 import {
+  exportCompendiumOp,
+  generateCompendiumOp,
+  getCompendiumOp,
+  listCompendiumVersionsOp,
+} from "../d5/compendium/ops"
+import {
   assignAppearanceOp,
   checkInOp,
   checkOutOp,
@@ -185,6 +191,8 @@ const D5_LIBRARY = "/api/d5/library"
 const D5_RESEARCH = "/api/d5/research"
 /** Module 19 Arguments & Counter-Args (D5). Outside /api/d5/research so route pins stay stable. */
 const D5_ARGUMENTS = "/api/d5/arguments"
+/** Module 20 Compendium & Note (D5-1 exportNote). Outside /api/d5/library so the pinned library route count stays put. */
+const D5_COMPENDIUM = "/api/d5/compendium"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
@@ -402,6 +410,11 @@ export const ROUTES: readonly Route[] = [
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
   }),
+  // Module 20: citation package from a research note and matter pins. Download only.
+  post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }), // m20-redact-replay
+  get(`${D5_COMPENDIUM}/getCompendium`, getCompendiumOp),
+  get(`${D5_COMPENDIUM}/listCompendiumVersions`, listCompendiumVersionsOp),
+  get(`${D5_COMPENDIUM}/exportCompendium`, exportCompendiumOp),
   post(`${D6_COURT_PRESENCE}/upsertCourtGeofence`, upsertCourtGeofenceOp),
   get(`${D6_COURT_PRESENCE}/listCourtGeofences`, listCourtGeofencesOp),
   post(`${D6_COURT_PRESENCE}/assignAppearance`, assignAppearanceOp),

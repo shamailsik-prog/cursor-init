@@ -3221,6 +3221,17 @@
       "note": null
     },
     {
+      "file": "functions/src/d5/compendium/access.ts",
+      "line": 20,
+      "via": "checkPermission",
+      "binding": "literal",
+      "action": "research",
+      "actions": [
+        "research"
+      ],
+      "note": null
+    },
+    {
       "file": "functions/src/d5/library/ops.ts",
       "line": 69,
       "via": "requirePermission",

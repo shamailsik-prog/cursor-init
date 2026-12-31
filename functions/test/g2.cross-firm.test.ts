@@ -38,6 +38,7 @@ import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
 import * as argumentOps from "../src/d5/argumentOps"
+import * as compendiumOps from "../src/d5/compendium/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -291,6 +292,10 @@ const PROBES: Record<string, Probe> = {
   listArgumentSets: { data: () => ({ noteId: "g2-a-doc", limit: "5" }), target: false },
   listArgumentSetVersions: { data: (a) => ({ setId: a.argumentSetId }), target: true },
   exportArgumentSet: { data: (a) => ({ setId: a.argumentSetId }), target: true },
+  generateCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
+  getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
+  listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
+  exportCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId, format: "pdf" }), target: true },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -363,6 +368,7 @@ const HANDLER_MODULES = [
   libraryOps,
   researchOps,
   argumentOps,
+  compendiumOps,
   courtPresenceOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {
@@ -980,6 +986,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
       : {}),
     ...(name === "research_note_versions" ? { noteId: "g2-a-doc" } : {}),
     ...(name === "research_sessions" || name === "research_subscriptions" ? { createdBy: A_PARTNER } : {}),
+    ...(name === "compendium_versions" ? { compendiumId: "g2-a-doc" } : {}),
   })
 
   beforeAll(async () => {

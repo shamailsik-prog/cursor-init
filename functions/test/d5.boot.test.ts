@@ -43,6 +43,12 @@ const D5_ARGUMENT_ROUTES = [
   "GET /api/d5/arguments/listArgumentSetVersions general",
   "POST /api/d5/arguments/exportArgumentSet general",
 ]
+const D5_COMPENDIUM_ROUTES = [
+  "POST /api/d5/compendium/generateCompendium general",
+  "GET /api/d5/compendium/getCompendium general",
+  "GET /api/d5/compendium/listCompendiumVersions general",
+  "GET /api/d5/compendium/exportCompendium general",
+]
 
 describe("D5 library boot", () => {
   const saved: Record<string, string | undefined> = {}
@@ -64,6 +70,8 @@ describe("D5 library boot", () => {
     const { ROUTES, createRouter } = await import("../src/http/router")
     expect(() => createRouter(ROUTES)).not.toThrow()
     const d5 = ROUTES.filter((r) => r.path.startsWith("/api/d5/")).map((r) => `${r.method} ${r.path} ${r.kind}`)
-    expect(d5.sort()).toEqual([...D5_LIBRARY_ROUTES, ...D5_RESEARCH_ROUTES, ...D5_ARGUMENT_ROUTES].sort())
+    expect(d5.sort()).toEqual(
+      [...D5_LIBRARY_ROUTES, ...D5_RESEARCH_ROUTES, ...D5_ARGUMENT_ROUTES, ...D5_COMPENDIUM_ROUTES].sort()
+    )
   })
 })
