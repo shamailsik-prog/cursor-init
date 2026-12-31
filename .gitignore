@@ -88,3 +88,4 @@ test-results/
 
 # backup drill results (audit F33)
 ops/backup/.results/
+gitleaks

@@ -11,12 +11,14 @@ unset OPENAI_API_KEY ANTHROPIC_API_KEY
 
 emu() {
   local title="$1"
-  npm run test:emu -- functions/test/d5.arguments.mutant-guards.emu.test.ts -t "$title" 2>&1
+  npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+    "npm --prefix functions test -- test/d5.arguments.mutant-guards.emu.test.ts -t '$title'" 2>&1
 }
 
 rules() {
   local title="$1"
-  npm run test:unit -- tests/research-workspace.rules.test.ts -t "$title" 2>&1
+  npx firebase emulators:exec --only auth,firestore --project demo-sikander \
+    "npx vitest run tests/research-workspace.rules.test.ts -t '$title'" 2>&1
 }
 
 unit() {
@@ -48,7 +50,7 @@ run_mutant() {
     echo "ROW|$id|FAIL|test passed with mutant (mutant survived)"
     return 1
   fi
-  if echo "$out" | rg -q "AssertionError|expected .* to|assertFails|toThrow"; then
+  if echo "$out" | rg -q "AssertionError|expected .* to|assertFails|toThrow|FAIL.*assert"; then
     echo "ROW|$id|KILL|AssertionError"
   else
     echo "ROW|$id|INCONCLUSIVE|exit $ec (no AssertionError in output)"
@@ -63,7 +65,7 @@ run_mutant M09 "mutant R19-M09 guard" \
   sed -i '/me-mutant:R19-M09/,+3 s/if (decision.allow) return/return \/\/ mutant-M09/' "$OPS" || true
 
 run_mutant M14 "mutant R19-M14 guard" \
-  sed -i '/me-mutant:R19-M12V/,+4 s/return false/return true \/\/ mutant-M12V/' "$OPS" || true
+  sed -i '/me-mutant:R19-M12V/a\  return true; \/\/ mutant-M12V' "$OPS" || true
 
 run_mutant M30-rules "rules:mutant R19-M30 guard" \
   sed -i 's/&& argumentSetDocReadable(get(\/databases\/$(database)\/documents\/argument_sets\/$(resource.data.setId)).data)/ \&\& true \/\/ mutant-M30-rules/' "$FS_RULES" || true
@@ -77,8 +79,10 @@ run_mutant M34 "mutant R19-M34 guard" \
 run_mutant M36 "mutant R19-M36 guard" \
   sed -i '/me-mutant:R19-M36/,+1 s/await assertPointsClearance(caller, nextGrounded)/\/\/ mutant-M36/' "$OPS" || true
 
-run_mutant M40prop "unit:mutant R19-M40prop guard" \
-  sed -i '/me-mutant:R19-M40prop/,+2 s/assertCorpusBackedCitationKeys/\/\/ mutant-M40prop assertCorpusBackedCitationKeys/' "$DRAFT" || true
+run_mutant M40prop "fabricated alone" \
+  sed -i '/me-mutant:R19-M40prop/,+3 s/if (typeof/if (false \&\& typeof/' "$DRAFT" && \
+  sed -i '/me-mutant:R19-M40strip/a\  return true; // mutant-M40strip' "$DRAFT" && \
+  sed -i 's/{ includeProposition: scanProposition }/{ includeProposition: false }/' "$DRAFT" || true
 
 run_mutant M40 "mutant R19-M40 guard" \
   sed -i '/me-mutant:R19-M40/,+1 s/if (matterIds.length > 3) throw bad()/if (false \&\& matterIds.length > 3) throw bad()/' "$OPS" || true

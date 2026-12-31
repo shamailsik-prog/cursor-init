@@ -1218,7 +1218,57 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     expect(row!.points[0]!.authorities[0]!.treatment).toBe("UNVERIFIED")
   })
 
-  it("mutant R19-M14 guard: non-member cannot generateArguments on matter-scoped note", async () => {
+  it("mutant R19-M40prop guard: generateArguments rejects ungrounded proposition cite", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-m40prop")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-M40P" })
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${partner.uid}`)
+      .set({ firmId, matterId, userId: partner.uid, role: "partner" })
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Bail per 2099 SCMR 9997",
+      matterIds: [matterId],
+      classification: "confidential",
+      maxCitationClassification: "public",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const setsBefore = (await adminDb().collection("argument_sets").where("firmId", "==", firmId).get()).size
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
+      noteId: noteRef.id,
+      matterId,
+    })
+    expect(gen.status).toBe(400)
+    expect(gen.body).toEqual({ error: { code: "invalid_request" } })
+    expect((await adminDb().collection("argument_sets").where("firmId", "==", firmId).get()).size).toBe(setsBefore)
+  })
+
+  it("mutant R19-M14 guard: non-member cannot load matter note without matterId (visibleNote)", async () => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-m19-m14")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
@@ -1260,7 +1310,6 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     })
     const denied = await call(outsider.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
       noteId: noteRef.id,
-      matterId,
     })
     expect(denied.status).toBe(404)
   })
@@ -1299,7 +1348,7 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     expect((replay.body as { text?: unknown }).text).toBeUndefined()
   })
 
-  it("mutant R19-M12V guard: non-member cannot generateArguments on matter-scoped note", async () => {
+  it("mutant R19-M12V guard: non-member cannot load matter note without matterId (visibleNote)", async () => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-m19-m12")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
@@ -1341,7 +1390,6 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     })
     const denied = await call(outsider.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
       noteId: noteRef.id,
-      matterId,
     })
     expect(denied.status).toBe(404)
   })

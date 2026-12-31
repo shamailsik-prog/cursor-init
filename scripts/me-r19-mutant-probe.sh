@@ -212,13 +212,13 @@ fail_guard "mutant-R19-M12-assert-see-set-member" run_emu_guard "mutant R19-M12 
 # M12V — visibleNote matter membership bypass
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M12V/,+4 s/return false/return true \/\/ mutant-M12V/' "$OPS"
+sed -i '/me-mutant:R19-M12V/a\  return true; \/\/ mutant-M12V' "$OPS"
 fail_guard "mutant-R19-M12V-visible-note" run_emu_guard "mutant R19-M12V guard"
 
 # M14 — same visibleNote membership bypass as M12V (audit names M14)
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M12V/,+4 s/return false/return true \/\/ mutant-M12V/' "$OPS"
+sed -i '/me-mutant:R19-M12V/a\  return true; \/\/ mutant-M12V' "$OPS"
 fail_guard "mutant-R19-M14-visible-note-member" run_emu_guard "mutant R19-M14 guard"
 
 # M20 — classification label drops prior on regenerate (F5)
@@ -284,8 +284,10 @@ fail_guard "mutant-R19-M30-rules-version-parent" run_rules_guard "mutant R19-M30
 # M40prop — proposition corpus gate on write
 RESTORE_FILES=$DRAFT
 restore "$DRAFT"
-sed -i '/me-mutant:R19-M40prop/,+2 s/assertCorpusBackedCitationKeys/\/\/ mutant-M40prop assertCorpusBackedCitationKeys/' "$DRAFT"
-fail_guard "mutant-R19-M40prop-proposition" run_unit_guard "mutant R19-M40prop guard"
+sed -i '/me-mutant:R19-M40prop/,+3 s/if (typeof/if (false \&\& typeof/' "$DRAFT"
+sed -i '/me-mutant:R19-M40strip/a\  return true; // mutant-M40strip' "$DRAFT"
+sed -i 's/{ includeProposition: scanProposition }/{ includeProposition: false }/' "$DRAFT"
+fail_guard "mutant-R19-M40prop-proposition" run_emu_guard "ungrounded cite (fabricated alone)"
 
 # M36 — update points clearance after commit
 RESTORE_FILES=$OPS
