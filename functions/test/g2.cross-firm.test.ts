@@ -1102,6 +1102,11 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
       : {}),
     ...(name === "draft_critiques" ? { kind: "paste", draftId: null, status: "ready" } : {}),
     ...(name === "trial_briefs" ? { status: "fresh", groundedOnly: true } : {}),
+    // L2.2 roster rules allow a read only for an allowlisted status and role, and for a change also an allowlisted kind.
+    ...(name === "associate_roster_marks" ? { status: "active", role: "lead", advocateId: A_PARTNER, initials: "PP" } : {}),
+    ...(name === "associate_roster_changes"
+      ? { status: "recorded", kind: "mark", role: "lead", advocateId: A_PARTNER, initials: "PP" }
+      : {}),
   })
 
   beforeAll(async () => {
