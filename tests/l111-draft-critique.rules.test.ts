@@ -164,6 +164,44 @@ describe("draft critique rules", () => {
     await assertFails(
       getDocs(query(collection(db, "draft_critiques"), where("firmId", "==", "firm-a"), where("kind", "==", "draft")))
     )
+    const urlList = await getDocs(
+      query(
+        collection(db, "draft_critiques"),
+        where("firmId", "==", "firm-a"),
+        where("kind", "==", "url"),
+        where("matterId", "==", "matter-1"),
+        where("classification", "==", "confidential")
+      )
+    ).then(
+      () => "allowed",
+      () => "denied"
+    )
+    expect(urlList).toBe("denied")
+    const emptyKindList = await getDocs(
+      query(
+        collection(db, "draft_critiques"),
+        where("firmId", "==", "firm-a"),
+        where("kind", "==", ""),
+        where("matterId", "==", "matter-1"),
+        where("classification", "==", "confidential")
+      )
+    ).then(
+      () => "allowed",
+      () => "denied"
+    )
+    expect(emptyKindList).toBe("denied")
+    const pasteOnly = await assertSucceeds(
+      getDocs(
+        query(
+          collection(db, "draft_critiques"),
+          where("firmId", "==", "firm-a"),
+          where("kind", "==", "paste"),
+          where("matterId", "==", "matter-1"),
+          where("classification", "==", "confidential")
+        )
+      )
+    )
+    expect(pasteOnly.docs.map((row) => row.id)).toEqual(["c-paste"])
   })
 
   it("denies client writes", async () => {

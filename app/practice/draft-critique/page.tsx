@@ -182,7 +182,7 @@ export default function DraftCritiquePage() {
           Load inputs
         </Button>
       </form>
-      <ApiOutcome call={listCall} />
+      {listCall ? <ApiOutcome step="listCritiqueInputs" status={listCall.status} body={listCall.body} identifier={matterId || null} /> : null}
       {inputs ? (
         <section data-testid="draft-critique-inputs">
           <h2 className="font-medium">Saved drafts</h2>
@@ -272,7 +272,9 @@ export default function DraftCritiquePage() {
           Run critique
         </Button>
       </form>
-      <ApiOutcome call={reviewCall} />
+      {reviewCall ? (
+        <ApiOutcome step="reviewDraft" status={reviewCall.status} body={reviewCall.body} identifier={critique?.critiqueId ?? null} />
+      ) : null}
       {critique ? (
         <section className="flex flex-col gap-3" data-testid="draft-critique-result">
           <p data-testid="draft-critique-readiness">
@@ -368,8 +370,12 @@ export default function DraftCritiquePage() {
               Download PDF copy
             </Button>
           </div>
-          <ApiOutcome call={resolveCall} />
-          <ApiOutcome call={exportCall} />
+          {resolveCall ? (
+            <ApiOutcome step="resolveCritiqueSuggestion" status={resolveCall.status} body={resolveCall.body} identifier={critique.critiqueId} />
+          ) : null}
+          {exportCall ? (
+            <ApiOutcome step="exportCritique" status={exportCall.status} body={exportCall.body} identifier={critique.critiqueId} />
+          ) : null}
         </section>
       ) : null}
     </main>

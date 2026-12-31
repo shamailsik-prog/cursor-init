@@ -25,7 +25,7 @@ import {
  * it is aimed at firm A (`aimed`).
  */
 
-export type Service = "D1-1" | "D1-2" | "D3-1" | "D5-1" | "D2-1" | "D6-1" | "P5"
+export type Service = "D1-1" | "D1-2" | "D3-1" | "D4-1" | "D5-1" | "D2-1" | "D6-1" | "P5"
 export type Channel = "web" | "whatsapp"
 
 
