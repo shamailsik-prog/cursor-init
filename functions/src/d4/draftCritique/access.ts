@@ -99,6 +99,20 @@ export async function readDraftBody(
   return { text: row.body, classification: draftLabel, matterId: draft.matterId, version, documentTypeId }
 }
 
+export async function readDraftVersion(caller: Caller, draftId: string): Promise<number> {
+  let loaded: Awaited<ReturnType<typeof loadDraftForCaller>>
+  try {
+    loaded = await loadDraftForCaller(caller, draftId, "draft.read")
+  } catch (err) {
+    if (err instanceof HttpError && (err.status === 403 || err.status === 404)) throw notFound()
+    throw err
+  }
+  const { draft } = loaded
+  if (typeof draft.matterId !== "string") throw notFound()
+  if (!(await memberActive(caller, draft.matterId))) throw notFound()
+  return typeof draft.currentVersion === "number" ? draft.currentVersion : 1
+}
+
 export async function liveDraftLabel(firmId: string, draftId: string): Promise<Classification | null> {
   if (!isSafeDocId(draftId)) return null
   const row = (await adminDb().collection("drafts").doc(draftId).get()).data()

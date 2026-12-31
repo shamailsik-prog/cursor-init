@@ -29,6 +29,7 @@ import {
   parseId,
   parseKind,
   readDraftBody,
+  readDraftVersion,
   requireDraftRead,
   withinClearance,
 } from "./access"
@@ -341,9 +342,9 @@ export const resolveCritiqueSuggestionOp: FirmOperation<CritiqueView> = {
     audit.target = `${DRAFT_CRITIQUES}/${critiqueId}`
     if (loaded.row.kind === "draft") {
       const draftId = typeof loaded.row.draftId === "string" ? loaded.row.draftId : ""
-      const live = await readDraftBody(caller, draftId)
+      const liveVersion = await readDraftVersion(caller, draftId)
       const storedVersion = typeof loaded.row.draftVersion === "number" ? loaded.row.draftVersion : null
-      if (storedVersion === null || live.version !== storedVersion) throw new HttpError(409, "draft_version_changed")
+      if (storedVersion === null || liveVersion !== storedVersion) throw new HttpError(409, "draft_version_changed")
     }
     const suggestions = asSuggestions(loaded.row.suggestions)
     const index = suggestions.findIndex((row) => row.suggestionId === data.suggestionId)
