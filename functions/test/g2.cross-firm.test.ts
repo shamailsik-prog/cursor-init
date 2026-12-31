@@ -51,6 +51,7 @@ import * as alertOps from "../src/alerts/ops"
 import * as libraryOps from "../src/d5/library/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
+import * as rosterOps from "../src/d6/roster/ops"
 import * as notifyOps from "../src/p4/notify/ops"
 import * as trialOps from "../src/d7/trialAnalyzer/ops"
 import { alertIdFor } from "../src/alerts/model"
@@ -274,6 +275,13 @@ const PROBES: Record<string, Probe> = {
   correctAttendance: { data: (a) => ({ logId: a.matterId, note: "G2 probe correction note" }), target: true },
   getVisitReport: { data: (a) => ({ visitId: a.matterId }), target: true },
   getAttendanceReport: { data: () => ({ date: "2026-07-07" }), target: false },
+  markAssociate: { data: (a) => ({ matterId: a.matterId, advocateId: a.victim, role: "lead" }), target: true },
+  unmarkAssociate: { data: (a) => ({ matterId: a.matterId, advocateId: a.victim }), target: true },
+  reassignAssociate: { data: (a) => ({ matterId: a.matterId, fromAdvocateId: a.victim, toAdvocateId: a.victim, role: "lead" }), target: true },
+  getRosterByCourt: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  getRosterByAssociate: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  getRosterHistory: { data: (a) => ({ matterId: a.matterId }), target: true },
+  exportRosterSheet: { data: () => ({ from: "2026-07-07", to: "2026-07-07", format: "pdf", groupBy: "court" }), target: false },
   // Module 22 / D5-2: corpus reads are not firm-scoped (target false so a same-firm probe
   // never reaches Postgres). pinStatuteSection names firm A's matter; the firm check runs
   // before the corpus reader, so a cross-firm pin is 404 not 503.
@@ -460,6 +468,7 @@ const HANDLER_MODULES = [
   compendiumOps,
   internalDiscoveryOps,
   courtPresenceOps,
+  rosterOps,
   notifyOps,
   trialOps,
 ] as unknown as Record<string, unknown>[]

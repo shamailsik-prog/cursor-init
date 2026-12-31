@@ -175,6 +175,15 @@ import {
   recordHearingOutcomeOp,
   upsertCourtGeofenceOp,
 } from "../d6/courtPresence/ops"
+import {
+  exportRosterSheetOp,
+  getRosterByAssociateOp,
+  getRosterByCourtOp,
+  getRosterHistoryOp,
+  markAssociateOp,
+  reassignAssociateOp,
+  unmarkAssociateOp,
+} from "../d6/roster/ops"
 import { F02_NEXT_AUTHORITY_ROUTES } from "./f02NextAuthority"
 import type { Route } from "./routerRuntime"
 
@@ -222,6 +231,8 @@ const PLATFORM_RETENTION = "/api/platform/retention"
 const PLATFORM_NOTIFY = "/api/platform/notify"
 /** Module 41 / L2.1 court presence and time-log. Outside /api/d1 so the pinned d1 route count stays put. */
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
+/** L2.2 Associate Roster. Outside /api/d6/court-presence so the court-presence route set stays put. */
+const D6_ROSTER = "/api/d6/roster"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_VAULT = "/api/d3/vault"
 /** Module 8 Auto-OCR. Outside /api/d1 so the pinned d1 route count stays put. */
@@ -578,6 +589,26 @@ export const ROUTES: readonly Route[] = [
   post(`${D6_COURT_PRESENCE}/correctAttendance`, correctAttendanceOp),
   get(`${D6_COURT_PRESENCE}/getVisitReport`, getVisitReportOp),
   get(`${D6_COURT_PRESENCE}/getAttendanceReport`, getAttendanceReportOp),
+  // L2.2: partner markings bound to the matter; the sheet is generated from stored appearances.
+  post(`${D6_ROSTER}/markAssociate`, markAssociateOp, {
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D6_ROSTER}/unmarkAssociate`, unmarkAssociateOp, {
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D6_ROSTER}/reassignAssociate`, reassignAssociateOp, {
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  get(`${D6_ROSTER}/getRosterByCourt`, getRosterByCourtOp),
+  get(`${D6_ROSTER}/getRosterByAssociate`, getRosterByAssociateOp),
+  get(`${D6_ROSTER}/getRosterHistory`, getRosterHistoryOp),
+  post(`${D6_ROSTER}/exportRosterSheet`, exportRosterSheetOp, {
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   // D7 Trial Case Analyzer: existing documents and drafts only. No OCR, split, or court dispatch.
   get(`${D7_TRIAL}/listTrialSources`, listTrialSourcesOp),
   post(`${D7_TRIAL}/ingestTrialFile`, ingestTrialFileOp, {

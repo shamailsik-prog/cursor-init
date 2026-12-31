@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 364,
+  "inventoryCount": 367,
   "uniqueLiveActionCount": 64,
-  "literalCount": 343,
+  "literalCount": 346,
   "parameterCount": 21,
   "genericActions": [
     "research",
@@ -3572,6 +3572,39 @@
       "action": "court.attendance.read",
       "actions": [
         "court.attendance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/roster/access.ts",
+      "line": 69,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.read",
+      "actions": [
+        "court.appearance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/roster/access.ts",
+      "line": 73,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.write",
+      "actions": [
+        "court.appearance.write"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d6/roster/ops.ts",
+      "line": 368,
+      "via": "requirePermission",
+      "binding": "literal",
+      "action": "court.appearance.read",
+      "actions": [
+        "court.appearance.read"
       ],
       "note": null
     },

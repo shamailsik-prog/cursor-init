@@ -123,6 +123,8 @@
     {"id": "firestore:audit_dead_letter", "kind": "firestore", "name": "audit_dead_letter", "profile": "audit_trail", "key": {"kind": "none"}},
     {"id": "firestore:audit_log", "kind": "firestore", "name": "audit_log", "profile": "audit_trail", "key": {"kind": "none"}},
     {"id": "firestore:audit_outbox", "kind": "firestore", "name": "audit_outbox", "profile": "audit_trail", "key": {"kind": "none"}},
+    {"id": "firestore:associate_roster_changes", "kind": "firestore", "name": "associate_roster_changes", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
+    {"id": "firestore:associate_roster_marks", "kind": "firestore", "name": "associate_roster_marks", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:autoconfirm_deferrals", "kind": "firestore", "name": "autoconfirm_deferrals", "profile": "conflict_register", "key": {"kind": "none"}},
     {"id": "firestore:change_proposals", "kind": "firestore", "name": "change_proposals", "profile": "firm_governance", "key": {"kind": "none"}},
     {"id": "firestore:citation_pins", "kind": "firestore", "name": "citation_pins", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
