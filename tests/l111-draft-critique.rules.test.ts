@@ -39,8 +39,31 @@ describe("draft critique rules", () => {
       await setDoc(doc(db, "matter_members", "matter-1_associate"), { firmId: "firm-a", matterId: "matter-1", userId: "associate", active: true })
       await setDoc(doc(db, "matter_members", "matter-1_clerk"), { firmId: "firm-a", matterId: "matter-1", userId: "clerk", active: true })
       await setDoc(doc(db, "matter_members", "matter-1_inactive"), { firmId: "firm-a", matterId: "matter-1", userId: "inactive", active: false })
-      await setDoc(doc(db, "drafts", "draft-ok"), { firmId: "firm-a", matterId: "matter-1", classification: "confidential", title: "Ok" })
-      await setDoc(doc(db, "drafts", "draft-up"), { firmId: "firm-a", matterId: "matter-1", classification: "privileged", title: "Up" })
+      await setDoc(doc(db, "drafts", "draft-ok"), { firmId: "firm-a", matterId: "matter-1", classification: "confidential", title: "Ok", currentVersion: 1 })
+      await setDoc(doc(db, "drafts", "draft-up"), { firmId: "firm-a", matterId: "matter-1", classification: "privileged", title: "Up", currentVersion: 1 })
+      await setDoc(doc(db, "drafts", "draft-version-up"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        classification: "confidential",
+        title: "Version up",
+        currentVersion: 1,
+      })
+      await setDoc(doc(db, "drafts", "draft-version-bare"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        classification: "confidential",
+        title: "Version bare",
+        currentVersion: 1,
+      })
+      await setDoc(doc(db, "draft_versions", "draft-ok_1"), { firmId: "firm-a", draftId: "draft-ok", version: 1, classification: "confidential" })
+      await setDoc(doc(db, "draft_versions", "draft-up_1"), { firmId: "firm-a", draftId: "draft-up", version: 1, classification: "privileged" })
+      await setDoc(doc(db, "draft_versions", "draft-version-up_1"), {
+        firmId: "firm-a",
+        draftId: "draft-version-up",
+        version: 1,
+        classification: "privileged",
+      })
+      await setDoc(doc(db, "draft_versions", "draft-version-bare_1"), { firmId: "firm-a", draftId: "draft-version-bare", version: 1 })
       await setDoc(doc(db, "draft_critiques", "c-paste"), {
         firmId: "firm-a",
         matterId: "matter-1",
@@ -97,6 +120,20 @@ describe("draft critique rules", () => {
         draftId: "draft-up",
         classification: "confidential",
       })
+      await setDoc(doc(db, "draft_critiques", "c-draft-version-up"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        kind: "draft",
+        draftId: "draft-version-up",
+        classification: "confidential",
+      })
+      await setDoc(doc(db, "draft_critiques", "c-draft-version-bare"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        kind: "draft",
+        draftId: "draft-version-bare",
+        classification: "confidential",
+      })
       await setDoc(doc(db, "draft_critiques", "c-draft-missing"), {
         firmId: "firm-a",
         matterId: "matter-1",
@@ -139,8 +176,12 @@ describe("draft critique rules", () => {
     await assertSucceeds(getDoc(doc(associate, "draft_critiques", "c-draft-ok")))
     await assertFails(getDoc(doc(associate, "draft_critiques", "c-draft-up")))
     await assertFails(getDoc(doc(associate, "draft_critiques", "c-draft-missing")))
+    await assertFails(getDoc(doc(associate, "draft_critiques", "c-draft-version-up")))
+    await assertFails(getDoc(doc(associate, "draft_critiques", "c-draft-version-bare")))
     const partner = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
     await assertSucceeds(getDoc(doc(partner, "draft_critiques", "c-draft-up")))
+    await assertSucceeds(getDoc(doc(partner, "draft_critiques", "c-draft-version-up")))
+    await assertFails(getDoc(doc(partner, "draft_critiques", "c-draft-version-bare")))
   })
 
   it("denies a broad list and allows a kind-constrained paste/docx list of permitted rows", async () => {

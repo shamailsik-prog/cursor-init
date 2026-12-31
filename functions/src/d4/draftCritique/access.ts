@@ -94,9 +94,12 @@ export async function readDraftBody(
   const row = (await adminDb().collection("draft_versions").doc(versionId(draftId, version)).get()).data()
   if (!row || row.firmId !== caller.firmId || typeof row.body !== "string") throw notFound()
   const draftLabel = labelled(draft.classification)
-  if (draftLabel === null) throw notFound()
+  const versionLabel = labelled(row.classification)
+  if (draftLabel === null || versionLabel === null) throw notFound()
+  const live = maxClassification(draftLabel, versionLabel)
+  if (!withinClearance(live, caller.clearanceLevel)) throw notFound()
   const documentTypeId = typeof draft.documentTypeId === "string" ? draft.documentTypeId : ""
-  return { text: row.body, classification: draftLabel, matterId: draft.matterId, version, documentTypeId }
+  return { text: row.body, classification: live, matterId: draft.matterId, version, documentTypeId }
 }
 
 export async function readDraftVersion(caller: Caller, draftId: string): Promise<number> {
@@ -118,5 +121,12 @@ export async function liveDraftLabel(firmId: string, draftId: string): Promise<C
   const row = (await adminDb().collection("drafts").doc(draftId).get()).data()
   if (!row || row.firmId !== firmId) return null
   if (row.deleted === true || row.status === "deleted") return null
-  return labelled(row.classification)
+  const header = labelled(row.classification)
+  if (header === null) return null
+  const version = typeof row.currentVersion === "number" ? row.currentVersion : 1
+  const versionRow = (await adminDb().collection("draft_versions").doc(versionId(draftId, version)).get()).data()
+  if (!versionRow || versionRow.firmId !== firmId) return null
+  const versionLabel = labelled(versionRow.classification)
+  if (versionLabel === null) return null
+  return maxClassification(header, versionLabel)
 }

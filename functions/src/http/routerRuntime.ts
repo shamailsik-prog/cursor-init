@@ -6,6 +6,7 @@ import { handleConsoleCors } from "./cors"
 import { header, type Headers } from "./headers"
 import { CommittedEffectError, EFFECT_COMMITTED_HEADER, HttpError } from "./errors"
 import { withIdempotency, type HttpResult, type IdempotencyMode, type IdempotentOperation } from "./idempotency"
+import { revalidateDraftCritiqueReplay } from "../d4/draftCritique/replay"
 import { logFailure } from "../log"
 import { RateLimitedError, clientIp, rateLimit, rateLimitAnonymous, type RateKind } from "./rateLimit"
 
@@ -294,6 +295,18 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))
         : await run()
+      if (
+        hasBody &&
+        auth.kind === "firm" &&
+        route.path.startsWith("/api/d4/draft-critique/") &&
+        result.status >= 200 &&
+        result.status < 300 &&
+        result.body !== null &&
+        typeof result.body === "object" &&
+        (result.body as { reused?: unknown }).reused === true
+      ) {
+        await revalidateDraftCritiqueReplay(auth.session.caller, route.path, body)
+      }
       reply(result)
     } catch (err) {
       if (err instanceof RateLimitedError) {

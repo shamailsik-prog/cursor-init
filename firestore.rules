@@ -1514,9 +1514,20 @@ service cloud.firestore {
           && doc.get('draftId', '') is string
           && doc.get('draftId', '').size() > 0
           && exists(/databases/$(database)/documents/drafts/$(doc.draftId))
-          && get(/databases/$(database)/documents/drafts/$(doc.draftId)).data.firmId == tok().firmId
-          && cleared(get(/databases/$(database)/documents/drafts/$(doc.draftId)).data.classification)
-          && get(/databases/$(database)/documents/drafts/$(doc.draftId)).data.get('deleted', false) != true);
+          && critiqueDraftAndVersionOk(doc.draftId));
+    }
+    function critiqueDraftAndVersionOk(draftId) {
+      let draft = get(/databases/$(database)/documents/drafts/$(draftId)).data;
+      let version = draft.get('currentVersion', 1);
+      let versionPath = /databases/$(database)/documents/draft_versions/$(draftId + '_' + string(version));
+      let versionDoc = get(versionPath).data;
+      return draft.firmId == tok().firmId
+        && draft.get('deleted', false) == false
+        && draft.get('status', '') != 'deleted'
+        && cleared(draft.classification)
+        && exists(versionPath)
+        && versionDoc.firmId == tok().firmId
+        && cleared(versionDoc.classification);
     }
     function critiqueMembershipLive(matterId) {
       let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);

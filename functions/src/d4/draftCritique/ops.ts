@@ -177,6 +177,10 @@ async function loadCritique(caller: Caller, critiqueId: string): Promise<{ row: 
   return { row, label: live.label }
 }
 
+export async function loadCritiqueForReplay(caller: Caller, critiqueId: string): Promise<void> {
+  await loadCritique(caller, critiqueId)
+}
+
 export const listCritiqueInputsOp: FirmOperation<{
   documentTypes: Array<{ id: string; name: string }>
   drafts: Array<{ draftId: string; title: string; documentTypeId: string; classification: Classification; currentVersion: number }>
@@ -204,9 +208,11 @@ export const listCritiqueInputsOp: FirmOperation<{
     const drafts = []
     for (const doc of draftSnap.docs) {
       const row = doc.data()
-      const label = labelled(row.classification)
-      if (label === null) continue
-      const live = maxClassification(label, matterLabel)
+      const header = labelled(row.classification)
+      if (header === null) continue
+      const draftLabel = await liveDraftLabel(caller.firmId, doc.id)
+      if (draftLabel === null) continue
+      const live = maxClassification(draftLabel, matterLabel)
       if (!withinClearance(live, caller.clearanceLevel)) continue
       drafts.push({
         draftId: doc.id,

@@ -55,7 +55,9 @@ describe("L11.1 draft critique engine", () => {
     expect(result.advisory).toBe(ADVISORY_BANNER)
     expect(result.gaps.length).toBeGreaterThan(0)
     expect(result.gaps[0]?.section.length).toBeGreaterThan(0)
-    expect(result.gaps[0]?.reason).toBe(`The draft does not contain the expected section "${result.gaps[0]?.section}".`)
+    expect(result.gaps[0]?.reason).toBe(
+      `The draft does not contain the expected section "${result.gaps[0]?.section}". ${REQUIRES_VERIFICATION}`
+    )
     expect(result.gaps.some((row) => row.section === "impugned Order Or Act")).toBe(true)
     expect(result.contentions.length).toBeGreaterThan(0)
     expect(result.contentions[0]?.passage.quote).toContain("That the petitioner")
@@ -68,10 +70,10 @@ describe("L11.1 draft critique engine", () => {
     const text = "That the applicant was arrested on 01.02.2024 under Annexure A."
     const result = runDeterministicCritique(text, "constitutional_petition_199")
     const supported = result.contentions.find((row) => row.mark === "supported")
-    expect(supported?.reason).toBe(SUPPORTED_REASON)
+    expect(supported?.reason).toBe(`${SUPPORTED_REASON} ${REQUIRES_VERIFICATION}`)
     expect(supported?.passage.quote).toContain("01.02.2024")
     expect(markUnverified("Relief under section 497")).toBe(`Relief under section 497 ${REQUIRES_VERIFICATION}`)
-    expect(markUnverified("plain drafting note")).toBe("plain drafting note")
+    expect(markUnverified("plain drafting note")).toBe(`plain drafting note ${REQUIRES_VERIFICATION}`)
     expect(markUnverified("Relief under section 497")).toBe(`Relief under section 497 ${REQUIRES_VERIFICATION}`)
     expect(markUnverified("Relief under section 497").includes("49[REQUIRES")).toBe(false)
   })

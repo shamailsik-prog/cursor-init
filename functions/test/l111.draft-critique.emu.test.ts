@@ -188,6 +188,7 @@ describe.skipIf(!EMULATORS)("L11.1 draft critique routes", () => {
     const critiqueId = (reviewed.body as { critiqueId: string }).critiqueId
     expect((reviewed.body as { contentions: Array<{ mark: string; reason: string }> }).contentions[0]?.mark).toBe("supported")
     expect((reviewed.body as { contentions: Array<{ reason: string }> }).contentions[0]?.reason).toContain("Supported means")
+    expect((reviewed.body as { contentions: Array<{ reason: string }> }).contentions[0]?.reason).toContain("[REQUIRES VERIFICATION]")
     const got = await call(s.associate.token, s.firmId, "GET", "/api/d4/draft-critique/getDraftCritique", { critiqueId })
     expect(got.status).toBe(200)
     expect((got.body as { critiqueId: string }).critiqueId).toBe(critiqueId)
@@ -225,6 +226,14 @@ describe.skipIf(!EMULATORS)("L11.1 draft critique routes", () => {
     expect(draft.data()?.currentVersion).toBe(1)
     const version = await adminDb().collection("draft_versions").doc(`${s.draftId}_1`).get()
     expect(version.data()?.body).toBe(s.body)
+    await adminDb().collection("draft_versions").doc(`${s.draftId}_2`).set({
+      firmId: s.firmId,
+      draftId: s.draftId,
+      matterId: s.matterId,
+      version: 2,
+      body: s.body,
+      classification: "confidential",
+    })
     await adminDb().collection("drafts").doc(s.draftId).update({ currentVersion: 2 })
     const blocked = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/resolveCritiqueSuggestion", {
       critiqueId: critique.critiqueId,
@@ -349,6 +358,140 @@ describe.skipIf(!EMULATORS)("L11.1 draft critique routes", () => {
     const hidden = await call(s.associate.token, s.firmId, "GET", "/api/d4/draft-critique/getDraftCritique", { critiqueId })
     expect(hidden.status).toBe(404)
     expect((hidden.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+  })
+
+  it("404s an intern on an internal matter and rejects an unknown export format", async () => {
+    const s = await seed()
+    await adminDb().collection("matters").doc(s.matterId).update({ classification: "internal" })
+    await adminDb().collection("drafts").doc(s.draftId).update({ classification: "internal" })
+    await adminDb().collection("draft_versions").doc(`${s.draftId}_1`).update({ classification: "internal" })
+    await adminDb().collection("users").doc(s.intern.uid).update({ clearanceLevel: "internal" })
+    const internReview = await call(s.intern.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "paste",
+      documentTypeId: "constitutional_petition_199",
+      matterId: s.matterId,
+      classification: "internal",
+      text: "That the applicant was arrested on 01.02.2024 under Annexure A.",
+    })
+    expect(internReview.status).toBe(404)
+    expect((internReview.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    const reviewed = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "paste",
+      documentTypeId: "constitutional_petition_199",
+      matterId: s.matterId,
+      classification: "internal",
+      text: "That the applicant was arrested on 01.02.2024 under Annexure A.",
+    })
+    expect(reviewed.status).toBe(200)
+    const critiqueId = (reviewed.body as { critiqueId: string }).critiqueId
+    const badFormat = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/exportCritique", {
+      critiqueId,
+      format: "txt",
+    })
+    expect(badFormat.status).toBe(400)
+    expect((badFormat.body as { error?: { code?: string } }).error?.code).toBe("invalid_format")
+  })
+
+  it("404s a paste labelled above the caller clearance", async () => {
+    const s = await seed()
+    const denied = await call(s.associate.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "paste",
+      documentTypeId: "constitutional_petition_199",
+      matterId: s.matterId,
+      classification: "privileged",
+      text: "That the applicant was arrested on 01.02.2024 under Annexure A.",
+    })
+    expect(denied.status).toBe(404)
+    expect((denied.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+  })
+
+  it("404s a critique whose stored firm or live draft firm does not match the caller", async () => {
+    const s = await seed()
+    const reviewed = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "draft",
+      draftId: s.draftId,
+      documentTypeId: "constitutional_petition_199",
+    })
+    expect(reviewed.status).toBe(200)
+    const critiqueId = (reviewed.body as { critiqueId: string }).critiqueId
+    await adminDb().collection("draft_critiques").doc(critiqueId).update({ firmId: s.otherFirm })
+    const foreignCritique = await call(s.partner.token, s.firmId, "GET", "/api/d4/draft-critique/getDraftCritique", { critiqueId })
+    expect(foreignCritique.status).toBe(404)
+    await adminDb().collection("draft_critiques").doc(critiqueId).update({ firmId: s.firmId })
+    await adminDb().collection("drafts").doc(s.draftId).update({ firmId: s.otherFirm })
+    const foreignDraft = await call(s.partner.token, s.firmId, "GET", "/api/d4/draft-critique/getDraftCritique", { critiqueId })
+    expect(foreignDraft.status).toBe(404)
+  })
+
+  it("404s when the current version label is stricter than the draft header, or the version is unlabelled", async () => {
+    const s = await seed()
+    await adminDb().collection("draft_versions").doc(`${s.draftId}_1`).update({ classification: "privileged" })
+    const strict = await call(s.associate.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "draft",
+      draftId: s.draftId,
+      documentTypeId: "constitutional_petition_199",
+    })
+    expect(strict.status).toBe(404)
+    const partner = await call(s.partner.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", {
+      kind: "draft",
+      draftId: s.draftId,
+      documentTypeId: "constitutional_petition_199",
+    })
+    expect(partner.status).toBe(200)
+    expect((partner.body as { classification: string }).classification).toBe("privileged")
+    await adminDb().collection("draft_versions").doc(`${s.draftId}_1`).update({ classification: null })
+    const unlabelled = await call(s.partner.token, s.firmId, "GET", "/api/d4/draft-critique/getDraftCritique", {
+      critiqueId: (partner.body as { critiqueId: string }).critiqueId,
+    })
+    expect(unlabelled.status).toBe(404)
+  })
+
+  it("F09: reviewDraft replay 404s after a role drop, inactive membership, or a draft or version label upgrade", async () => {
+    const s = await seed()
+    const key = randomUUID()
+    const payload = {
+      kind: "draft",
+      draftId: s.draftId,
+      documentTypeId: "constitutional_petition_199",
+    }
+    const first = await call(s.associate.token, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", payload, key)
+    expect(first.status).toBe(200)
+    expect(JSON.stringify(first.body)).toContain("01.02.2024")
+
+    await adminDb().collection("users").doc(s.associate.uid).update({ role: "intern" })
+    const internToken = await tokenAfterClearanceDrop(s.associate.uid, s.associate.email, {
+      firmId: s.firmId,
+      role: "intern",
+      clearanceLevel: "confidential",
+    })
+    const roleDrop = await call(internToken, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", payload, key)
+    expect(roleDrop.status).toBe(404)
+    expect(JSON.stringify(roleDrop.body)).not.toContain("01.02.2024")
+    const freshRole = await call(internToken, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", payload)
+    expect(freshRole.status).toBe(404)
+
+    await adminDb().collection("users").doc(s.associate.uid).update({ role: "associate", clearanceLevel: "confidential" })
+    const restored = await tokenAfterClearanceDrop(s.associate.uid, s.associate.email, {
+      firmId: s.firmId,
+      role: "associate",
+      clearanceLevel: "confidential",
+    })
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.associate.uid}`).update({ active: false })
+    const inactive = await call(restored, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", payload, key)
+    expect(inactive.status).toBe(404)
+    expect(JSON.stringify(inactive.body)).not.toContain("01.02.2024")
+
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.associate.uid}`).update({ active: true })
+    await adminDb().collection("drafts").doc(s.draftId).update({ classification: "privileged" })
+    const draftUpgrade = await call(restored, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", payload, key)
+    expect(draftUpgrade.status).toBe(404)
+    expect(JSON.stringify(draftUpgrade.body)).not.toContain("01.02.2024")
+
+    await adminDb().collection("drafts").doc(s.draftId).update({ classification: "confidential" })
+    await adminDb().collection("draft_versions").doc(`${s.draftId}_1`).update({ classification: "privileged" })
+    const versionUpgrade = await call(restored, s.firmId, "POST", "/api/d4/draft-critique/reviewDraft", payload, key)
+    expect(versionUpgrade.status).toBe(404)
+    expect(JSON.stringify(versionUpgrade.body)).not.toContain("01.02.2024")
   })
 
   it("rejects unknown kind, URL fields, and unknown document types", async () => {

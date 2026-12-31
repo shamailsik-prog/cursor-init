@@ -19,9 +19,6 @@ import {
   type StyleObservation,
 } from "./types"
 
-const CITATION_LIKE =
-  /\b(?:pld|plj|scmr|clc|ylr|mld|nlr|ptd|pcrlj|crpc|ppc|cpc|plc|section|article|art\.|s\.)\b|\b\d{4}\s+[A-Za-z.]{2,}/i
-
 const CONTENTION_START =
   /^(?:that the\b|ground\s+\d+|it is submitted\b|the petitioner\b|the applicant\b|the plaintiff\b|the appellant\b|\d+[.)]\s+)/i
 
@@ -43,7 +40,6 @@ export function markUnverified(text: string): string {
   const trimmed = text.trim()
   if (!trimmed) return trimmed
   if (trimmed.includes(REQUIRES_VERIFICATION)) return trimmed
-  if (!CITATION_LIKE.test(trimmed)) return trimmed
   return `${trimmed} ${REQUIRES_VERIFICATION}`
 }
 
@@ -143,7 +139,7 @@ function findGaps(text: string, documentTypeId: string): CritiqueGap[] {
     gaps.push({
       gapId: `gap-${gaps.length + 1}`,
       section,
-      reason: `The draft does not contain the expected section "${section}".`,
+      reason: markUnverified(`The draft does not contain the expected section "${section}".`),
       passage: null,
     })
   }
@@ -254,7 +250,7 @@ function suggestionsFor(
     out.push({
       suggestionId: `suggestion-${out.length + 1}`,
       section: "Consistency",
-      text: `Reconcile the inconsistent ${row.kind} values: ${row.values.join(" / ")}.`,
+      text: markUnverified(`Reconcile the inconsistent ${row.kind} values: ${row.values.join(" / ")}.`),
       status: "open",
       passage: row.passages[0] ?? null,
       missingSection: null,
@@ -273,18 +269,18 @@ function readinessOf(
   if (unsupported > 0 || gaps.length >= 3 || inconsistencies.length > 0) {
     return {
       verdict: "not_ready",
-      reason: "Advisory: gaps, unsupported contentions, or inconsistent dates or amounts remain.",
+      reason: markUnverified("Advisory: gaps, unsupported contentions, or inconsistent dates or amounts remain."),
     }
   }
   if (gaps.length > 0 || weak > 0) {
     return {
       verdict: "needs_work",
-      reason: "Advisory: some expected sections or contention support are still thin.",
+      reason: markUnverified("Advisory: some expected sections or contention support are still thin."),
     }
   }
   return {
     verdict: "ready_for_partner_review",
-    reason: "Advisory: no deterministic gap, unsupported contention, or inconsistency was found. This is not an approval.",
+    reason: markUnverified("Advisory: no deterministic gap, unsupported contention, or inconsistency was found. This is not an approval."),
   }
 }
 

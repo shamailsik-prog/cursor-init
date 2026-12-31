@@ -2890,7 +2890,7 @@
     },
     {
       "file": "functions/src/d4/draftCritique/access.ts",
-      "line": 105,
+      "line": 108,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
