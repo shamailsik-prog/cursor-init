@@ -436,6 +436,9 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
       .sort()
     expect(rebuild).toEqual(
       [
+        "POST /api/d3/matter-index/buildMatterIndex",
+        "POST /api/d3/matter-index/exportIndex",
+        "POST /api/d3/matter-index/refreshIndex",
         "POST /api/d3/vault/generateExport",
         "POST /api/d5/research/runResearchNote",
         "POST /api/d5/research/saveResearchSession",

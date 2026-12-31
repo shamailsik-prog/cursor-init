@@ -131,4 +131,7 @@ test("matter index screen builds a paginated preview and stays download-only", a
   expect(body.rows?.[0]?.annexure).toBe("Annexure A")
   await expect(page.getByTestId("matter-index-preview-rows")).toContainText("Annexure A")
   await expect(page.getByTestId("matter-index-status")).toContainText("working")
+  if (process.env.CURSOR_WALKTHROUGH === "1") {
+    await page.screenshot({ path: "/opt/cursor/artifacts/matter-index-preview.png", fullPage: true })
+  }
 })
