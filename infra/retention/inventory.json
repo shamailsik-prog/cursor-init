@@ -221,6 +221,8 @@
     {"id": "firestore:firm_feature_overrides", "kind": "firestore", "name": "firm_feature_overrides", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:firm_template_versions", "kind": "firestore", "name": "firm_template_versions", "profile": "firm_governance", "key": {"kind": "none"}},
     {"id": "firestore:firm_templates", "kind": "firestore", "name": "firm_templates", "profile": "firm_governance", "key": {"kind": "none"}},
+    {"id": "firestore:firm_style_profiles", "kind": "firestore", "name": "firm_style_profiles", "profile": "firm_governance", "key": {"kind": "none"}, "ageField": {"field": "updatedAt", "type": "timestamp"}},
+    {"id": "firestore:firm_style_feedback", "kind": "firestore", "name": "firm_style_feedback", "profile": "firm_governance", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:firms", "kind": "firestore", "name": "firms", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:follow_ups", "kind": "firestore", "name": "follow_ups", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},
     {"id": "firestore:gate_passes", "kind": "firestore", "name": "gate_passes", "profile": "audit_trail", "key": {"kind": "none"}},

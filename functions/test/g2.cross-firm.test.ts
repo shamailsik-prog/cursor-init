@@ -36,6 +36,7 @@ import * as contractOps from "../src/d4/contractMaker/ops"
 import * as contractReviewOps from "../src/d4/contractReview/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
+import * as styleLearnerOps from "../src/d4/styleLearner/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
 import * as argumentOps from "../src/d5/argumentOps"
@@ -300,6 +301,9 @@ const PROBES: Record<string, Probe> = {
   getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   exportCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId, format: "pdf" }), target: true },
+  ingestStyleCorpus: { data: (a) => ({ draftIds: [a.matterId], scope: "firm" }), target: true },
+  getStyleProfile: { data: () => ({ scope: "firm" }), target: false },
+  recordDraftFeedback: { data: (a) => ({ draftId: a.matterId, profileId: `${a.firmId}_firm`, rating: 4 }), target: true },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -369,6 +373,7 @@ const HANDLER_MODULES = [
   contractReviewOps,
   templateOps,
   ghostWriterOps,
+  styleLearnerOps,
   agreementOps,
   libraryOps,
   researchOps,
@@ -992,6 +997,10 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "research_note_versions" ? { noteId: "g2-a-doc" } : {}),
     ...(name === "research_sessions" || name === "research_subscriptions" ? { createdBy: A_PARTNER } : {}),
     ...(name === "compendium_versions" ? { compendiumId: "g2-a-doc" } : {}),
+    ...(name === "firm_style_profiles" ? { scope: "firm", status: "draft", partnerUserId: null } : {}),
+    ...(name === "firm_style_feedback"
+      ? { matterId: MATTER_A, draftId: "g2-a-doc", profileId: `${FIRM_A}_firm`, createdBy: A_PARTNER }
+      : {}),
   })
 
   beforeAll(async () => {
