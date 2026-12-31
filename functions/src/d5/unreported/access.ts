@@ -9,7 +9,7 @@ import { recordOperationMatter } from "@/platform/retention/operationMatters"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
-import { isKnownClassification, rankOf } from "../../p5/classification"
+import { isKnownClassification } from "../../p5/classification"
 import { isSafeDocId } from "../../p5/common"
 import { checkPermission } from "../../p5/permission"
 import { loadMatterLabel, notFound, parseId, requireResearch, withinClearance, badQuery } from "../compendium/access"
@@ -82,6 +82,10 @@ export async function scopeAllows(caller: Caller, row: DocumentData): Promise<bo
 export async function liveMatterLabel(caller: Caller, matterId: string): Promise<Classification | null> {
   try {
     recordOperationMatter(matterId)
+    const snap = await adminDb().collection("matters").doc(matterId).get()
+    const data = snap.data()
+    if (!data || data.firmId !== caller.firmId) return null
+    if (data.deleted === true || data.tombstoned === true || data.status === "deleted") return null
     return await loadMatterLabel(caller, matterId)
   } catch (err) {
     if (err instanceof HttpError && err.status === 404) return null
@@ -102,8 +106,4 @@ export async function effectiveJudgmentLabel(caller: Caller, row: DocumentData):
   const matter = await liveMatterLabel(caller, row.matterId)
   if (matter === null) return null
   return maxClassification(stored, matter)
-}
-
-export function stricterThanClearance(label: Classification, clearance: Classification): boolean {
-  return rankOf(label) > rankOf(clearance)
 }

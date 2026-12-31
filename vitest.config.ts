@@ -118,6 +118,7 @@ export default defineConfig({
             "tests/compendium.rules.test.ts",
             "tests/d5-internal-discovery.rules.test.ts",
             "tests/knowledge.rules.test.ts",
+            "tests/l35-unreported.rules.test.ts",
             "tests/l113-cross-exam.rules.test.ts",
             "tests/matter-index.rules.test.ts",
             "tests/p4-notify.rules.test.ts",

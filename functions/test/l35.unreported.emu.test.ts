@@ -1,0 +1,497 @@
+/**
+ * L3.5 unreported-judgment routes. Synthetic data only. No provider keys.
+ */
+import { randomUUID } from "node:crypto"
+import { inflateRawSync } from "node:zlib"
+import { afterEach, describe, expect, it } from "vitest"
+import { CorpusUnavailableError } from "@/services/d5-1/corpusUnavailable"
+import { adminAuth, adminDb } from "../src/admin"
+import { resetCitationCorpusForTests, setCitationCorpusForTests } from "../src/d5/citationCorpus"
+import { ROUTES, createRouter } from "../src/http/router"
+import { viaApi } from "./api"
+import { EMULATORS, mintIdToken, mockRes, uniq } from "./emu"
+
+const extract = viaApi<{
+  parties: string[]
+  court: string | null
+  caseNumber: string | null
+  source: string
+  verification: string
+}>("extractJudgmentMeta")
+const upload = viaApi<{
+  judgmentId: string
+  source: string
+  matterId: string | null
+  classification: string
+  duplicate: boolean
+}>("uploadUnreported")
+const getOne = viaApi<{
+  judgmentId: string
+  source: string
+  classification: string
+  text: string
+  matterId: string | null
+}>("getUnreported")
+const search = viaApi<{
+  filter: string
+  unreported: Array<{ judgmentId: string; source: string; classification: string; excerpt: string }>
+  reported: Array<{ source: string; id: string }>
+  reportedUnavailable: string | null
+}>("searchWithSourceFilter")
+const exportCite = viaApi<{
+  format: string
+  bytesBase64: string
+  citation: string
+  verification: string
+  classification: string
+}>("exportUnreportedCitation")
+
+function call<T>(api: (c: never) => Promise<T>, token: string, data: Record<string, unknown>): Promise<T> {
+  return api({ token, data } as never)
+}
+
+async function routerCall(
+  token: string,
+  firmId: string,
+  method: "GET" | "POST",
+  path: string,
+  data: Record<string, unknown>,
+  idempotencyKey = ""
+) {
+  const { res, out } = mockRes()
+  await createRouter(ROUTES)(
+    {
+      method,
+      path,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-firm-id": firmId,
+        "content-type": "application/json",
+        "idempotency-key": method === "POST" ? idempotencyKey || randomUUID() : "",
+        "x-forwarded-for": `10.35.0.${Math.floor(Math.random() * 200) + 1}`,
+      },
+      body: method === "POST" ? data : undefined,
+      query: method === "GET" ? data : undefined,
+      rawBody: Buffer.from(method === "POST" ? JSON.stringify(data) : ""),
+      ip: "127.0.0.1",
+    } as never,
+    res as never
+  )
+  return out
+}
+
+async function tokenAfterClearanceDrop(uid: string, email: string, claims: Record<string, unknown>): Promise<string> {
+  await adminDb().collection("users").doc(uid).update({ clearanceLevel: claims.clearanceLevel })
+  await adminAuth().setCustomUserClaims(uid, claims)
+  const res = await fetch(
+    `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake-api-key`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password: "emulator-pass-123", returnSecureToken: true }),
+    }
+  )
+  const body = (await res.json()) as { idToken: string }
+  return body.idToken
+}
+
+const JUDGMENT = [
+  "Ali Khan versus State",
+  "IN THE LAHORE HIGH COURT",
+  "Crl. Appeal No. 12 of 2024",
+  "Dated: 31st December, 2024",
+  "CORAM: Hon'ble Mr. Justice Synthetic",
+  "JUDGMENT",
+  "This synthetic unreported text discusses bail under section 497.",
+].join("\n")
+
+async function seed() {
+  const firmId = uniq("ur-firm")
+  const otherFirm = uniq("ur-other")
+  const matterId = uniq("ur-matter")
+  const otherMatter = uniq("ur-matter-b")
+  await adminDb().collection("firms").doc(firmId).set({ name: "Unreported firm", plan: "internal", dataResidency: "PK" })
+  await adminDb().collection("firms").doc(otherFirm).set({ name: "Other firm", plan: "internal", dataResidency: "PK" })
+  const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged-restricted" })
+  const limitedPartner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "internal" })
+  const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+  const clerk = await mintIdToken({ firmId, role: "clerk", clearanceLevel: "internal" })
+  const intern = await mintIdToken({ firmId, role: "intern", clearanceLevel: "internal" })
+  const foreign = await mintIdToken({ firmId: otherFirm, role: "partner", clearanceLevel: "privileged-restricted" })
+  await adminDb().collection("matters").doc(matterId).set({
+    firmId,
+    title: "Synthetic unreported matter",
+    classification: "confidential",
+    status: "open",
+  })
+  await adminDb().collection("matters").doc(otherMatter).set({
+    firmId,
+    title: "Other matter",
+    classification: "confidential",
+    status: "open",
+  })
+  for (const user of [partner, limitedPartner, associate, clerk, intern]) {
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${user.uid}`)
+      .set({
+        firmId,
+        matterId,
+        userId: user.uid,
+        role: user === associate ? "associate" : user === clerk ? "clerk" : user === intern ? "intern" : "partner",
+      })
+  }
+  await adminDb().collection("matter_members").doc(`${otherMatter}_${partner.uid}`).set({
+    firmId,
+    matterId: otherMatter,
+    userId: partner.uid,
+    role: "partner",
+  })
+  return {
+    firmId,
+    otherFirm,
+    matterId,
+    otherMatter,
+    partner,
+    limitedPartner,
+    associate,
+    clerk,
+    intern,
+    foreign,
+  }
+}
+
+function docxXml(bytesBase64: string): string {
+  const buf = Buffer.from(bytesBase64, "base64")
+  let offset = 0
+  while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
+    const method = buf.readUInt16LE(offset + 8)
+    const compressed = buf.readUInt32LE(offset + 18)
+    const nameLen = buf.readUInt16LE(offset + 26)
+    const extraLen = buf.readUInt16LE(offset + 28)
+    const name = buf.subarray(offset + 30, offset + 30 + nameLen).toString("utf8")
+    const start = offset + 30 + nameLen + extraLen
+    const data = buf.subarray(start, start + compressed)
+    if (name === "word/document.xml") {
+      return (method === 8 ? inflateRawSync(data) : data).toString("utf8")
+    }
+    offset = start + compressed
+  }
+  throw new Error("docx missing word/document.xml")
+}
+
+describe.skipIf(!EMULATORS)("L3.5 unreported judgments (emulator)", () => {
+  afterEach(async () => {
+    for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) {
+      if (process.env[key]) Reflect.deleteProperty(process.env, key)
+    }
+    await resetCitationCorpusForTests()
+  })
+
+  it("extracts metadata from paste and tags source = unreported", async () => {
+    const s = await seed()
+    const meta = await call(extract, s.partner.token, { firmId: s.firmId, kind: "paste", text: JUDGMENT })
+    expect(meta.source).toBe("unreported")
+    expect(meta.verification).toBe("[REQUIRES VERIFICATION]")
+    expect(meta.parties).toEqual(["Ali Khan", "State"])
+    expect(meta.court?.toLowerCase()).toContain("lahore high court")
+    expect(meta.caseNumber).toMatch(/12 of 2024/)
+  })
+
+  it("refuses URL fetch fields with 400 invalid_query", async () => {
+    const s = await seed()
+    await expect(
+      call(extract, s.partner.token, { firmId: s.firmId, kind: "paste", text: JUDGMENT, url: "https://example.test/j" })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_query" })
+  })
+
+  it("uploads a matter-bound judgment, gets it, searches it, and exports an unreported citation", async () => {
+    const s = await seed()
+    const uploaded = await call(upload, s.associate.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Synthetic bail judgment",
+      classification: "internal",
+      text: JUDGMENT,
+      parties: ["Ali Khan", "State"],
+      court: "Lahore High Court",
+      caseNumber: "Crl. Appeal No. 12 of 2024",
+    })
+    expect(uploaded.source).toBe("unreported")
+    expect(uploaded.matterId).toBe(s.matterId)
+    expect(uploaded.classification).toBe("confidential")
+    const got = await call(getOne, s.associate.token, { firmId: s.firmId, judgmentId: uploaded.judgmentId })
+    expect(got.source).toBe("unreported")
+    expect(got.classification).toBe("confidential")
+    expect(got.text).toContain("synthetic unreported text")
+    const found = await call(search, s.associate.token, {
+      firmId: s.firmId,
+      q: "bail",
+      filter: "unreported",
+      limit: "20",
+    })
+    expect(found.filter).toBe("unreported")
+    expect(found.unreported.some((row) => row.judgmentId === uploaded.judgmentId)).toBe(true)
+    expect(found.unreported.every((row) => row.source === "unreported")).toBe(true)
+    expect(found.reported).toEqual([])
+    const exported = await call(exportCite, s.associate.token, {
+      firmId: s.firmId,
+      judgmentId: uploaded.judgmentId,
+      format: "pdf",
+    })
+    expect(exported.verification).toBe("[REQUIRES VERIFICATION]")
+    expect(exported.citation).toContain("(unreported)")
+    expect(exported.citation).toContain("source = unreported")
+    expect(exported.citation).not.toMatch(/\bPLD\b/)
+    const pdf = Buffer.from(exported.bytesBase64, "base64").toString("latin1")
+    expect(pdf).toContain("[REQUIRES VERIFICATION]")
+    expect(pdf).toContain("(unreported)")
+    const docx = await call(exportCite, s.associate.token, {
+      firmId: s.firmId,
+      judgmentId: uploaded.judgmentId,
+      format: "docx",
+    })
+    const xml = docxXml(docx.bytesBase64)
+    expect(xml).toContain("[REQUIRES VERIFICATION]")
+    expect(xml).toContain("source = unreported")
+  })
+
+  it("requires explicit firm scope and matterId === null for firm-wide; associates cannot write firm-wide", async () => {
+    const s = await seed()
+    const body = {
+      firmId: s.firmId,
+      kind: "paste",
+      title: "Firm library",
+      classification: "internal",
+      text: `${JUDGMENT} firm-wide unique ${randomUUID()}`,
+    }
+    await expect(call(upload, s.partner.token, { ...body, scope: "firm" })).rejects.toMatchObject({
+      status: 400,
+      code: "invalid_query",
+    })
+    await expect(call(upload, s.associate.token, { ...body, scope: "firm", matterId: null })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    const uploaded = await call(upload, s.partner.token, { ...body, scope: "firm", matterId: null })
+    expect(uploaded.matterId).toBeNull()
+    expect(uploaded.source).toBe("unreported")
+  })
+
+  it("maps above-clearance, cross-matter, intern, clerk and foreign reads to 404 not_found", async () => {
+    const s = await seed()
+    const uploaded = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Privileged unreported",
+      classification: "privileged",
+      text: `${JUDGMENT} privileged unique ${randomUUID()}`,
+    })
+    const denied = [s.limitedPartner, s.clerk, s.intern, s.foreign]
+    for (const user of denied) {
+      const firm = user === s.foreign ? s.otherFirm : s.firmId
+      await expect(call(getOne, user.token, { firmId: firm, judgmentId: uploaded.judgmentId })).rejects.toMatchObject({
+        status: 404,
+        code: "not_found",
+      })
+    }
+    await expect(
+      call(getOne, s.partner.token, { firmId: s.firmId, judgmentId: "no-such-judgment-id-xxxxxxxx" })
+    ).rejects.toMatchObject({ status: 404, code: "not_found" })
+  })
+
+  it("folds a live matter upgrade without reindex and omits the row from search", async () => {
+    const s = await seed()
+    const uploaded = await call(upload, s.associate.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Live fold",
+      classification: "internal",
+      text: `${JUDGMENT} livefold unique ${randomUUID()} habeas`,
+    })
+    const before = await call(getOne, s.associate.token, { firmId: s.firmId, judgmentId: uploaded.judgmentId })
+    expect(before.classification).toBe("confidential")
+    await adminDb().collection("matters").doc(s.matterId).update({ classification: "privileged" })
+    await expect(call(getOne, s.associate.token, { firmId: s.firmId, judgmentId: uploaded.judgmentId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+    const found = await call(search, s.associate.token, { firmId: s.firmId, q: "habeas", filter: "unreported", limit: "20" })
+    expect(found.unreported.every((row) => row.judgmentId !== uploaded.judgmentId)).toBe(true)
+  })
+
+  it("search both still returns unreported when the reported corpus is unavailable", async () => {
+    setCitationCorpusForTests({
+      source: "public_corpus",
+      search: async () => {
+        throw new CorpusUnavailableError("not_configured")
+      },
+      get: async () => null,
+      landmarks: async () => ({ items: [], nextCursor: null, source: "public_corpus", landmarkFlag: "available" }),
+    })
+    const s = await seed()
+    const uploaded = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Both filter",
+      classification: "internal",
+      text: `${JUDGMENT} bothfilter unique ${randomUUID()} remanding`,
+    })
+    const found = await call(search, s.partner.token, { firmId: s.firmId, q: "remanding", filter: "both", limit: "20" })
+    expect(found.unreported.some((row) => row.judgmentId === uploaded.judgmentId)).toBe(true)
+    expect(found.unreported.every((row) => row.source === "unreported")).toBe(true)
+    expect(found.reportedUnavailable).toBeTruthy()
+    expect(found.reported).toEqual([])
+  })
+
+  it("unknown export format is 400 invalid_format, unknown filter is 400 invalid_query", async () => {
+    const s = await seed()
+    const uploaded = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Format",
+      classification: "internal",
+      text: `${JUDGMENT} format unique ${randomUUID()}`,
+    })
+    await expect(
+      call(exportCite, s.partner.token, { firmId: s.firmId, judgmentId: uploaded.judgmentId, format: "html" })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_format" })
+    await expect(
+      call(search, s.partner.token, { firmId: s.firmId, q: "bail", filter: "maybe", limit: "10" })
+    ).rejects.toMatchObject({ status: 400, code: "invalid_query" })
+  })
+
+  it("detects an accessible duplicate without revealing an inaccessible one", async () => {
+    const s = await seed()
+    const text = `${JUDGMENT} duplicate unique ${randomUUID()}`
+    const first = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Dup A",
+      classification: "internal",
+      text,
+    })
+    await expect(
+      call(upload, s.partner.token, {
+        firmId: s.firmId,
+        kind: "paste",
+        scope: "matter",
+        matterId: s.matterId,
+        title: "Dup B",
+        classification: "internal",
+        text,
+      })
+    ).rejects.toMatchObject({ status: 409, code: "duplicate" })
+    const hiddenText = `${JUDGMENT} hidden unique ${randomUUID()}`
+    const hidden = await call(upload, s.partner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Hidden privileged",
+      classification: "privileged",
+      text: hiddenText,
+    })
+    expect(hidden.classification).toBe("privileged")
+    const second = await call(upload, s.limitedPartner.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "firm",
+      matterId: null,
+      title: "Limited copy",
+      classification: "internal",
+      text: hiddenText,
+    })
+    expect(second.judgmentId).not.toBe(hidden.judgmentId)
+    expect(second.classification).toBe("internal")
+  })
+
+  it("F09: upload replay redacts after clearance drop or membership removal", async () => {
+    const s = await seed()
+    const payload = {
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Replay",
+      classification: "internal",
+      text: `${JUDGMENT} replay unique ${randomUUID()}`,
+    }
+    const key = randomUUID()
+    const first = await routerCall(s.associate.token, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, key)
+    expect(first.status).toBe(200)
+    expect(first.headers["cache-control"]).toBe("no-store")
+    const replay = await routerCall(s.associate.token, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, key)
+    expect(replay.status).toBe(200)
+    expect((replay.body as { redacted?: boolean; reused?: boolean }).redacted).toBe(true)
+    expect((replay.body as { reused?: boolean }).reused).toBe(true)
+    expect((replay.body as { judgmentId?: unknown }).judgmentId).toBeUndefined()
+    const lowered = await tokenAfterClearanceDrop(s.associate.uid, s.associate.email, {
+      firmId: s.firmId,
+      role: "associate",
+      clearanceLevel: "public",
+    })
+    const afterClearance = await routerCall(lowered, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, key)
+    expect(afterClearance.status).toBe(404)
+    expect(JSON.stringify(afterClearance.body)).not.toContain(s.matterId)
+    expect(JSON.stringify(afterClearance.body)).not.toContain("confidential")
+    expect((afterClearance.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+    const restored = await tokenAfterClearanceDrop(s.associate.uid, s.associate.email, {
+      firmId: s.firmId,
+      role: "associate",
+      clearanceLevel: "confidential",
+    })
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.associate.uid}`).delete()
+    const afterRevoke = await routerCall(restored, s.firmId, "POST", "/api/d5/unreported/uploadUnreported", payload, key)
+    expect(afterRevoke.status).toBe(404)
+    expect(JSON.stringify(afterRevoke.body)).not.toContain(s.matterId)
+    expect((afterRevoke.body as { error?: { code?: string } }).error?.code).toBe("not_found")
+  })
+
+  it("treats canonical membership (no active field) as active and active:false as denied", async () => {
+    const s = await seed()
+    const uploaded = await call(upload, s.associate.token, {
+      firmId: s.firmId,
+      kind: "paste",
+      scope: "matter",
+      matterId: s.matterId,
+      title: "Membership",
+      classification: "internal",
+      text: `${JUDGMENT} member unique ${randomUUID()}`,
+    })
+    const got = await call(getOne, s.associate.token, { firmId: s.firmId, judgmentId: uploaded.judgmentId })
+    expect(got.judgmentId).toBe(uploaded.judgmentId)
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${s.associate.uid}`).update({ active: false })
+    await expect(call(getOne, s.associate.token, { firmId: s.firmId, judgmentId: uploaded.judgmentId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("sets Cache-Control no-store on every unreported route", async () => {
+    const s = await seed()
+    const extractOut = await routerCall(s.partner.token, s.firmId, "POST", "/api/d5/unreported/extractJudgmentMeta", {
+      kind: "paste",
+      text: JUDGMENT,
+    })
+    expect(extractOut.headers["cache-control"]).toBe("no-store")
+    const searchOut = await routerCall(s.partner.token, s.firmId, "GET", "/api/d5/unreported/searchWithSourceFilter", {
+      q: "bail",
+      filter: "unreported",
+      limit: "5",
+    })
+    expect(searchOut.headers["cache-control"]).toBe("no-store")
+  })
+})
+

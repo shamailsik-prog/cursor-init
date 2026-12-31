@@ -156,6 +156,13 @@ import {
   searchInternalOp,
 } from "../d5/internalDiscovery/ops"
 import {
+  extractJudgmentMetaOp,
+  exportUnreportedCitationOp,
+  getUnreportedOp,
+  searchWithSourceFilterOp,
+  uploadUnreportedOp,
+} from "../d5/unreported/ops"
+import {
   exportCrossQuestionsOp,
   generateCrossQuestionsOp,
   listCrossExamSourcesOp,
@@ -240,6 +247,8 @@ const D5_COMPENDIUM = "/api/d5/compendium"
 const D5_KNOWLEDGE = "/api/d5/knowledge"
 /** Module 32 Internal Precedent Discovery. Outside /api/d5/knowledge so route pins stay stable. */
 const D5_INTERNAL_DISCOVERY = "/api/d5/internal-discovery"
+/** L3.5 Unreported Judgments — Manual Library. Outside /api/d5/knowledge so route pins stay stable. */
+const D5_UNREPORTED = "/api/d5/unreported"
 /** D7 Trial Case Analyzer. Selects existing matter documents and drafts. */
 const D7_TRIAL = "/api/d7/trial"
 /** L11.3 Cross-Examination Question Builder. Outside /api/d5 so pinned route counts stay put. */
@@ -537,6 +546,26 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_INTERNAL_DISCOVERY}/searchInternal`, searchInternalOp),
   get(`${D5_INTERNAL_DISCOVERY}/getSimilarMatters`, getSimilarMattersOp),
   post(`${D5_INTERNAL_DISCOVERY}/reuseArtifact`, reuseArtifactOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  // L3.5: manual unreported-judgment library. Separate folder; never mixed with the reported corpus.
+  post(`${D5_UNREPORTED}/extractJudgmentMeta`, extractJudgmentMetaOp, {
+    maxBodyBytes: maxUploadRequestBytes,
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D5_UNREPORTED}/uploadUnreported`, uploadUnreportedOp, {
+    maxBodyBytes: maxUploadRequestBytes,
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  get(`${D5_UNREPORTED}/getUnreported`, getUnreportedOp),
+  get(`${D5_UNREPORTED}/searchWithSourceFilter`, searchWithSourceFilterOp),
+  post(`${D5_UNREPORTED}/exportUnreportedCitation`, exportUnreportedCitationOp, {
     redactReplay: true,
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,

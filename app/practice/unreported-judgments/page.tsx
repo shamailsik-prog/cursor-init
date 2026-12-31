@@ -59,7 +59,22 @@ export default function UnreportedJudgmentsPage() {
   const [getCall, setGetCall] = useState<LawyerCall | null>(null)
   const [exportCall, setExportCall] = useState<LawyerCall | null>(null)
   const [lastId, setLastId] = useState<string | null>(null)
+  const [hits, setHits] = useState<Array<{ judgmentId: string; source: string; title: string; excerpt: string }>>([])
+  const [reportedUnavailable, setReportedUnavailable] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  function downloadBase64(filename: string, mediaType: string, bytesBase64: string) {
+    const binary = atob(bytesBase64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+    const blob = new Blob([bytes], { type: mediaType })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
+  }
 
   function applyMeta(meta: Meta) {
     setParties(meta.parties.join(" ; "))
@@ -73,11 +88,11 @@ export default function UnreportedJudgmentsPage() {
     event.preventDefault()
     if (!signedIn) return
     setBusy(true)
-    const body: Record<string, unknown> = { kind }
+    const body: Record<string, unknown> = { kind, scope }
     if (kind === "paste") body.text = text
     if (kind === "docx") body.docxBase64 = docxBase64
     if (scope === "matter" && matterId.trim()) body.matterId = matterId.trim()
-    if (scope === "firm") body.scope = "firm"
+    if (scope === "firm") body.matterId = null
     const next = await postFunction(auth, "/api/d5/unreported/extractJudgmentMeta", body)
     setExtractCall(next)
     const meta = next.ok ? asMeta(next.body) : null
@@ -121,6 +136,32 @@ export default function UnreportedJudgmentsPage() {
     if (matterId.trim()) params.matterId = matterId.trim()
     const next = await getFunction(auth, "/api/d5/unreported/searchWithSourceFilter", params)
     setSearchCall(next)
+    if (next.ok && next.body && typeof next.body === "object" && !Array.isArray(next.body)) {
+      const rec = next.body as {
+        unreported?: unknown
+        reported?: unknown
+        reportedUnavailable?: unknown
+      }
+      const unreported = Array.isArray(rec.unreported) ? rec.unreported : []
+      const reported = Array.isArray(rec.reported) ? rec.reported : []
+      setHits(
+        [...unreported, ...reported].flatMap((row) => {
+          if (row === null || typeof row !== "object") return []
+          const item = row as Record<string, unknown>
+          const id = typeof item.judgmentId === "string" ? item.judgmentId : typeof item.id === "string" ? item.id : ""
+          if (!id) return []
+          return [
+            {
+              judgmentId: id,
+              source: typeof item.source === "string" ? item.source : "",
+              title: typeof item.title === "string" ? item.title : typeof item.caseTitle === "string" ? item.caseTitle : "",
+              excerpt: typeof item.excerpt === "string" ? item.excerpt : "",
+            },
+          ]
+        })
+      )
+      setReportedUnavailable(typeof rec.reportedUnavailable === "string" ? rec.reportedUnavailable : null)
+    }
     setBusy(false)
   }
 
@@ -134,7 +175,14 @@ export default function UnreportedJudgmentsPage() {
   async function onExport() {
     if (!signedIn || !lastId) return
     setBusy(true)
-    setExportCall(await postFunction(auth, "/api/d5/unreported/exportUnreportedCitation", { judgmentId: lastId, format: "pdf" }))
+    const next = await postFunction(auth, "/api/d5/unreported/exportUnreportedCitation", { judgmentId: lastId, format: "pdf" })
+    setExportCall(next)
+    if (next.ok && next.body && typeof next.body === "object" && !Array.isArray(next.body)) {
+      const rec = next.body as { filename?: unknown; mediaType?: unknown; bytesBase64?: unknown }
+      if (typeof rec.filename === "string" && typeof rec.mediaType === "string" && typeof rec.bytesBase64 === "string") {
+        downloadBase64(rec.filename, rec.mediaType, rec.bytesBase64)
+      }
+    }
     setBusy(false)
   }
 
@@ -223,6 +271,20 @@ export default function UnreportedJudgmentsPage() {
       </form>
       {searchCall ? (
         <ApiOutcome step="searchWithSourceFilter" status={searchCall.status} body={searchCall.body} identifier={lastId} />
+      ) : null}
+      {reportedUnavailable ? (
+        <p data-testid="unreported-reported-unavailable">Reported corpus unavailable: {reportedUnavailable}</p>
+      ) : null}
+      {hits.length > 0 ? (
+        <ol className="list-decimal pl-5 text-sm" data-testid="unreported-hits">
+          {hits.map((hit) => (
+            <li key={`${hit.source}-${hit.judgmentId}`}>
+              <span data-testid="unreported-hit-source">{hit.source}</span>
+              {" — "}
+              {hit.title} — {hit.excerpt}
+            </li>
+          ))}
+        </ol>
       ) : null}
 
       <div className="flex flex-wrap gap-2">

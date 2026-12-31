@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest"
 import { extractJudgmentMeta } from "../src/d5/unreported/extract"
 import { judgmentTextHash, normalizeJudgmentText } from "../src/d5/unreported/hash"
+import { formatUnreportedCitation } from "../src/d5/unreported/citation"
 import { membershipIsActive } from "../src/d5/internalDiscovery/membership"
 
 describe("L3.5 extractJudgmentMeta", () => {
@@ -41,6 +42,37 @@ describe("L3.5 text hash", () => {
     const b = judgmentTextHash("hello world case")
     expect(a).toBe(b)
     expect(normalizeJudgmentText("  A  B ")).toBe("a b")
+  })
+})
+
+describe("L3.5 unreported citation provenance", () => {
+  it("labels source = unreported, marks verification, and never invents a reporter cite", () => {
+    const text = formatUnreportedCitation({
+      title: "Synthetic caption",
+      parties: ["Ali Khan", "State"],
+      court: "Lahore High Court",
+      decisionDate: "31 December 2024",
+      caseNumber: "Crl. Appeal No. 12 of 2024",
+      coram: "Hon'ble Mr. Justice Synthetic",
+    })
+    expect(text).toContain("(unreported)")
+    expect(text).toContain("source = unreported")
+    expect(text).toContain("[REQUIRES VERIFICATION]")
+    expect(text).not.toMatch(/\bPLD\b/)
+    expect(text).not.toMatch(/\bSCMR\b/)
+    expect(text).not.toMatch(/\bPLJ\b/)
+  })
+
+  it("omits blank metadata rather than filling a reporter citation", () => {
+    const text = formatUnreportedCitation({
+      title: "Untitled",
+      parties: [],
+      court: null,
+      decisionDate: null,
+      caseNumber: null,
+      coram: null,
+    })
+    expect(text).toBe("Untitled (unreported)\nsource = unreported\n[REQUIRES VERIFICATION]")
   })
 })
 
