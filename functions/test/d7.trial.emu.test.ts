@@ -303,6 +303,28 @@ describe.skipIf(!EMULATORS)("D7 trial analyzer (emulator)", () => {
     expect(rebuilt.status).toBe("fresh")
     const stored = await adminDb().collection("trial_briefs").doc(s.matterId).get()
     expect(stored.data()?.classification).toBe("privileged")
+    await adminDb().collection("documents").doc(s.documentId).update({ classification: "confidential" })
+    await adminDb()
+      .collection("ocr_texts")
+      .doc(ocrTextId(s.firmId, s.documentId, HASH))
+      .update({ classification: "confidential" })
+    await adminDb().collection("matters").doc(s.matterId).update({ classification: "confidential" })
+    const held = await call(refresh, s.partner.token, { firmId: s.firmId, matterId: s.matterId })
+    expect(held.classification).toBe("privileged")
+    const heldStored = await adminDb().collection("trial_briefs").doc(s.matterId).get()
+    expect(heldStored.data()?.classification).toBe("privileged")
+    const confidentialReader = await mintIdToken({ firmId: s.firmId, role: "associate", clearanceLevel: "confidential" })
+    await adminDb().collection("matter_members").doc(`${s.matterId}_${confidentialReader.uid}`).set({
+      firmId: s.firmId,
+      matterId: s.matterId,
+      userId: confidentialReader.uid,
+      role: "associate",
+      active: true,
+    })
+    await expect(call(getBrief, confidentialReader.token, { firmId: s.firmId, matterId: s.matterId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
 
     await expect(call(getBrief, s.outsider.token, { firmId: s.firmId, matterId: s.matterId })).rejects.toMatchObject({
       status: 404,

@@ -79,7 +79,18 @@ describe("d7 trial brief rules", () => {
   it("denies a broad unconstrained list and allows a status-constrained list of permitted rows", async () => {
     const partner = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
     await assertFails(getDocs(collection(partner, "trial_briefs")))
-    const listed = await assertSucceeds(getDocs(query(collection(partner, "trial_briefs"), where("status", "in", ["fresh", "stale"]))))
+    await assertFails(getDocs(query(collection(partner, "trial_briefs"), where("firmId", "==", "firm-a"))))
+    const listed = await assertSucceeds(
+      getDocs(
+        query(
+          collection(partner, "trial_briefs"),
+          where("firmId", "==", "firm-a"),
+          where("matterId", "==", "matter-1"),
+          where("status", "in", ["fresh", "stale"]),
+          where("classification", "==", "confidential")
+        )
+      )
+    )
     expect(listed.docs.map((row) => row.id)).toEqual(["matter-1"])
   })
 
