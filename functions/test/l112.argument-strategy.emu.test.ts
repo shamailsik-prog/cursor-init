@@ -158,6 +158,17 @@ describe.skipIf(!EMULATORS)("L11.2 argument strategy (emulator)", () => {
     expect(flanks.some((row) => row.pointId === "p-weak" && row.kinds.includes("unanswered_counter"))).toBe(true)
   })
 
+  it("list omits a set whose current version label is above the caller clearance", async () => {
+    const high = await seed({
+      setClassification: "confidential",
+      versionClassification: "privileged",
+      matterClassification: "confidential",
+    })
+    const listed = await list({ token: high.associate.token, data: { firmId: high.firmId, matterId: high.matterId } })
+    const sets = listed.sets as Array<{ setId: string }>
+    expect(sets.map((row) => row.setId)).not.toContain(high.setId)
+  })
+
   it("maps missing membership, cross-matter and above-clearance to 404", async () => {
     const s = await seed()
     await expect(build({ token: s.outsider.token, data: { firmId: s.firmId, matterId: s.matterId, setId: s.setId } })).rejects.toMatchObject({

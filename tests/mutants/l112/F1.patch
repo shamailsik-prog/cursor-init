@@ -1,0 +1,11 @@
+diff --git a/functions/src/d5/argumentStrategy/parse.ts b/functions/src/d5/argumentStrategy/parse.ts
+index c8439c42..b7d4ceac 100644
+--- a/functions/src/d5/argumentStrategy/parse.ts
++++ b/functions/src/d5/argumentStrategy/parse.ts
+@@ -95,5 +95,5 @@ export function parseAddedContentions(value: unknown): StrategyContention[] {
+ 
+ export function parseExportFormat(value: unknown): "pdf" | "docx" {
+   if (value === "pdf" || value === "docx") return value
+-  throw badBody()
++  return "pdf"
+ }

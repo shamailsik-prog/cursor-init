@@ -89,13 +89,32 @@ describe("l112 argument strategy source rules", () => {
   it("denies a broad unconstrained list and allows a firm-constrained list of permitted sets only", async () => {
     const partner = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
     await assertFails(getDocs(collection(partner, "argument_sets")))
-    const listed = await assertSucceeds(getDocs(query(collection(partner, "argument_sets"), where("firmId", "==", "firm-a"))))
+    await assertFails(getDocs(query(collection(partner, "argument_sets"), where("firmId", "==", "firm-a"))))
+    const listed = await assertSucceeds(
+      getDocs(
+        query(
+          collection(partner, "argument_sets"),
+          where("firmId", "==", "firm-a"),
+          where("classification", "==", "confidential"),
+          where("maxCitationClassification", "==", "confidential")
+        )
+      )
+    )
     const ids = listed.docs.map((row) => row.id).sort()
-    expect(ids).toContain("set-ok")
-    expect(ids).toContain("set-high")
+    expect(ids).toEqual(["set-ok"])
     expect(ids).not.toContain("set-b")
+    expect(ids).not.toContain("set-high")
     const associate = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
-    await assertFails(getDocs(query(collection(associate, "argument_sets"), where("firmId", "==", "firm-a"))))
+    await assertFails(
+      getDocs(
+        query(
+          collection(associate, "argument_sets"),
+          where("firmId", "==", "firm-a"),
+          where("classification", "==", "privileged"),
+          where("maxCitationClassification", "==", "privileged")
+        )
+      )
+    )
   })
 
   it("denies get of an unlabelled argument set", async () => {
