@@ -45,6 +45,7 @@ import * as alertOps from "../src/alerts/ops"
 import * as libraryOps from "../src/d5/library/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
+import * as notifyOps from "../src/p4/notify/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
 import { F02_NEXT_AUTHORITY_ROUTES } from "../src/http/f02NextAuthority"
@@ -170,6 +171,9 @@ const PROBES: Record<string, Probe> = {
   // Audit F43: the partner worklist (firm-bound, no target), the partners' acknowledge and resolve aimed at firm A's
   // alert (already escalated to the partners, so only the firm boundary can refuse), and the operator's firmless route.
   listAlerts: { data: () => ({}), target: false },
+  getNotifications: { data: () => ({}), target: false },
+  markRead: { data: (a) => ({ notificationId: a.matterId }), target: true },
+  setChannelPrefs: { data: () => ({ channels: { in_app: true } }), target: false },
   acknowledgeAlert: { data: (a) => ({ alertId: a.alertId }), target: true },
   resolveAlert: { data: (a) => ({ alertId: a.alertId }), target: true },
   operatorAlertAction: { data: (a) => ({ alertId: a.alertId, action: "resolve" }), target: false, firmless: true },
@@ -370,6 +374,7 @@ const HANDLER_MODULES = [
   argumentOps,
   compendiumOps,
   courtPresenceOps,
+  notifyOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {
   const tail = routeTail(route)

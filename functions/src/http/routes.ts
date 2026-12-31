@@ -304,8 +304,8 @@ export const ROUTES: readonly Route[] = [
   post(`${PLATFORM_ALERTS}/operatorAlertAction`, operatorAlertActionOp),
   // P4: in-app notification centre. WhatsApp, SMS and email stay disabled.
   get(`${PLATFORM_NOTIFY}/getNotifications`, getNotificationsOp),
-  post(`${PLATFORM_NOTIFY}/markRead`, markReadOp, { redactReplay: true }),
-  post(`${PLATFORM_NOTIFY}/setChannelPrefs`, setChannelPrefsOp, { redactReplay: true }),
+  post(`${PLATFORM_NOTIFY}/markRead`, markReadOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
+  post(`${PLATFORM_NOTIFY}/setChannelPrefs`, setChannelPrefsOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
   // Audit F09: a same-key retry after the provider call resumes publication from the operation's receipt.
   post(`${PLATFORM_BRAIN}/committeeBrain`, committeeBrainOp, { idempotency: "resume" }),
   get(`${PLATFORM_BRAIN}/getAiUsage`, getAiUsageOp),
