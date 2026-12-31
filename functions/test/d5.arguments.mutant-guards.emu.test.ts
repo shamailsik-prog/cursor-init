@@ -402,7 +402,54 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
     const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const matterId = uniq("matter")
-    const noteId = await seedPrivilegedNote(firmId, partner.uid, associate.uid, matterId)
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-F6" })
+    for (const [uid, role] of [
+      [partner.uid, "partner"],
+      [associate.uid, "associate"],
+    ] as const) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({ firmId, matterId, userId: uid, role })
+    }
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Export clearance",
+      matterIds: [matterId],
+      classification: "confidential",
+      maxCitationClassification: "public",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+        {
+          citationNo: 2,
+          corpusId: SECRET_ID,
+          citation: "2099 SCMR 4402",
+          locator: "p.2",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "confidential",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const noteId = noteRef.id
     const setRef = adminDb().collection("argument_sets").doc()
     await setRef.set({
       firmId,
