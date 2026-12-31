@@ -42,6 +42,52 @@ export type NoteCitationRow = {
 
 const VERIFY = "[REQUIRES VERIFICATION]"
 
+/** Year-first canonical keys for continuous reporters when the proposition uses reporter-first order (SCMR 2099 4401). */
+const REPORTER_FIRST_CONTINUOUS_RE =
+  /\b(SCMR|SCR|CLC|YLR|MLD|PCrLJ|PTD|PTCL|CLD|GBLR|PLC)\s+((?:19|20)\d{2})\s+(\d+)\b/giu
+
+function stripQuotedProposition(text: string, proposition?: string): string {
+  if (!proposition || proposition.trim() === "") return text
+  const quoted = `«${proposition}»`
+  if (!text.includes(quoted)) return text
+  return text.split(quoted).join(" ")
+}
+
+function ingestTextIntoCitationAnchors(text: string, anchors: Set<string>): void {
+  for (const token of extractCitations(text)) {
+    if (!isUnrecognisedRef(token)) {
+      anchors.add(token)
+      const n = normaliseCitation(token)
+      if (n !== null) anchors.add(n)
+    }
+  }
+  for (const match of text.matchAll(REPORTER_FIRST_CONTINUOUS_RE)) {
+    const canonical = `${match[2]} ${match[1]!.toUpperCase()} ${match[3]}`
+    const n = normaliseCitation(canonical)
+    if (n !== null) anchors.add(n)
+    else anchors.add(canonical)
+  }
+}
+
+function citationTokenAnchored(token: string, anchors: ReadonlySet<string>, depth = 0): boolean {
+  if (!isUnrecognisedRef(token)) return anchors.has(token)
+  if (depth > 6) return false
+  const inner = token.slice(UNRECOGNISED_PREFIX.length).trim()
+  const innerNorm = normaliseCitation(inner)
+  if (innerNorm !== null && anchors.has(innerNorm)) return true
+  const embedded = extractCitations(inner)
+  const strict = embedded.filter((t) => !isUnrecognisedRef(t))
+  const nestedUnrec = embedded.filter(isUnrecognisedRef)
+  if (strict.length > 0) {
+    if (!strict.every((t) => anchors.has(t))) return false
+    if (nestedUnrec.length === 0) return true
+    return nestedUnrec.every((u) => citationTokenAnchored(u, anchors, depth + 1))
+  }
+  const salvage = new Set<string>()
+  ingestTextIntoCitationAnchors(inner, salvage)
+  return [...salvage].some((k) => anchors.has(k))
+}
+
 function treatmentBlocksSilentUse(treatment: CitationVerdict, treatmentAlert: boolean): boolean {
   // me-mutant:R19-M28
   return treatmentAlert || treatment === "OVERRULED" || treatment === "UNVERIFIED"
@@ -240,6 +286,9 @@ export function noteGroundingContextFromCitations(
     addCitationAnchor(citationAnchors, row.citation)
     if (typeof row.locator === "string" && row.locator.trim() !== "") locatorLabels.add(row.locator.trim())
   }
+  if (typeof opts.proposition === "string" && opts.proposition.trim() !== "") {
+    ingestTextIntoCitationAnchors(opts.proposition, citationAnchors)
+  }
   return { corpusIds, citationAnchors, locatorLabels, proposition: opts.proposition }
 }
 
@@ -273,8 +322,9 @@ function citationTokensInText(text: string): string[] {
 
 function fieldHasUnanchoredCitation(text: string | null | undefined, ctx: NoteGroundingContext): boolean {
   if (typeof text !== "string" || text.trim() === "") return false
-  for (const token of citationTokensInText(text)) {
-    if (isUnrecognisedRef(token) || !ctx.citationAnchors.has(token)) return true
+  const scanText = stripQuotedProposition(text, ctx.proposition)
+  for (const token of citationTokensInText(scanText)) {
+    if (!citationTokenAnchored(token, ctx.citationAnchors)) return true
   }
   return false
 }
@@ -337,8 +387,14 @@ function scanPointCitationTokens(
   ctx: NoteGroundingContext,
   opts: { includeProposition?: boolean } = {}
 ): string[] {
-  const fields = [point.body, point.heading, point.statutoryBasis, point.anticipatedJudicialResponse]
-  if (opts.includeProposition !== false && ctx.proposition) fields.push(ctx.proposition)
+  const prop = ctx.proposition
+  const fields = [
+    stripQuotedProposition(point.body ?? "", prop),
+    point.heading,
+    point.statutoryBasis,
+    point.anticipatedJudicialResponse,
+  ]
+  if (opts.includeProposition !== false && prop) fields.push(prop)
   const tokens: string[] = []
   for (const field of fields) {
     tokens.push(...citationTokensInText(field ?? ""))
@@ -346,8 +402,14 @@ function scanPointCitationTokens(
   return [...new Set(tokens)]
 }
 
-function scanPointBodyCitationTokens(point: ArgumentPoint): string[] {
-  const fields = [point.body, point.heading, point.statutoryBasis, point.anticipatedJudicialResponse]
+function scanPointBodyCitationTokens(point: ArgumentPoint, ctx: NoteGroundingContext): string[] {
+  const prop = ctx.proposition
+  const fields = [
+    stripQuotedProposition(point.body ?? "", prop),
+    point.heading,
+    point.statutoryBasis,
+    point.anticipatedJudicialResponse,
+  ]
   const tokens: string[] = []
   for (const field of fields) {
     tokens.push(...citationTokensInText(field ?? ""))
@@ -358,10 +420,7 @@ function scanPointBodyCitationTokens(point: ArgumentPoint): string[] {
 function assertProseCitationsAnchored(tokens: readonly string[], ctx: NoteGroundingContext): void {
   for (const token of tokens) {
     // me-mutant:D19-1
-    if (isUnrecognisedRef(token)) {
-      throw new Error("grounding: unanchored reporter citation in point body")
-    }
-    if (!ctx.citationAnchors.has(token)) {
+    if (!citationTokenAnchored(token, ctx.citationAnchors)) {
       throw new Error("grounding: unanchored reporter citation in point body")
     }
   }
@@ -384,7 +443,9 @@ function assertAnchoredCitationsHaveAuthorities(
 export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
   const out: ArgumentPoint[] = []
   for (const point of points) {
-    const tokens = scanPointCitationTokens(point, ctx, { includeProposition: point.kind === "main" })
+    const scanProposition =
+      point.kind === "main" || point.kind === "counter" || point.kind === "rebuttal"
+    const tokens = scanPointCitationTokens(point, ctx, { includeProposition: scanProposition })
     assertProseCitationsAnchored(tokens, ctx)
     const authorities = []
     for (const auth of point.authorities) {
@@ -407,7 +468,7 @@ export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], 
       }
       authorities.push(auth)
     }
-    const bodyTokens = scanPointBodyCitationTokens(point)
+    const bodyTokens = scanPointBodyCitationTokens(point, ctx)
     assertAnchoredCitationsHaveAuthorities(bodyTokens, authorities.length, point, ctx)
     out.push({ ...point, authorities })
   }

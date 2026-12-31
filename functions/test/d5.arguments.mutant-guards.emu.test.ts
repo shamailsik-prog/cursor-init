@@ -698,6 +698,11 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       matterId,
     })
     expect(denied.status).toBe(404)
+    const allowed = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
+      noteId: noteRef.id,
+      matterId,
+    })
+    expect(allowed.status).toBe(200)
   })
 
   it("mutant R19-M12 guard: non-member cannot getArgumentSet on matter-scoped set", async () => {
@@ -974,8 +979,13 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       action: "accept",
     })
     expect(denied.status).toBe(404)
-    const after = (await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion
-    expect(after).toBe(before)
+    expect((await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion).toBe(before)
+    const partnerAccepted = await call(partner.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", {
+      setId,
+      pointId,
+      action: "accept",
+    })
+    expect(partnerAccepted.status).toBe(200)
   })
 
   it("mutant R19-M40 guard: fourth matterId on note is rejected", async () => {

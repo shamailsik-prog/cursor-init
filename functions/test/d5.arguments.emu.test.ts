@@ -163,10 +163,27 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     resetCitationCorpusForTests()
   })
 
-  it.each([
-    ["Bail per 2099 SCMR 4401", "2099 SCMR 4401"],
-    ["Bail per  2099   SCMR   4401", "2099 SCMR 4401"],
-  ])("generateCounter returns 200 when proposition cites anchored reporter (%s)", async (proposition, citeInBody) => {
+  const PROPOSITION_CITE_VARIANTS = [
+    ["Bail per 2099 Scmr 4401", "2099 SCMR 4401"],
+    ["Bail per 2099  scmr  4401", "2099 SCMR 4401"],
+    ["Bail per SCMR 2099 4401", "2099 SCMR 4401"],
+  ] as const
+
+  it.each(PROPOSITION_CITE_VARIANTS)("generateArguments returns 200 for proposition cite (%s)", async (proposition, citeLabel) => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-arg-gen-prop")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedNote(firmId, partner.uid, matterId)
+    await adminDb().collection("research_notes").doc(noteId).update({ proposition })
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    expect(gen.status).toBe(200)
+    const setId = (gen.body as { setId: string }).setId
+    const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    expect(got.status).toBe(200)
+  })
+
+  it.each(PROPOSITION_CITE_VARIANTS)("generateCounter returns 200 when proposition cites anchored reporter (%s)", async (proposition, citeInBody) => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-arg-counter")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
@@ -181,6 +198,21 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
     const bodies = (got.body as { set: { points: Array<{ body: string; kind: string }> } }).set.points.map((p) => p.body).join("\n")
     expect(bodies).toContain(citeInBody)
+  })
+
+  it.each(PROPOSITION_CITE_VARIANTS)("generateRebuttal returns 200 when proposition cites anchored reporter (%s)", async (proposition) => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-arg-rebut")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedNote(firmId, partner.uid, matterId)
+    await adminDb().collection("research_notes").doc(noteId).update({ proposition })
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    expect(gen.status).toBe(200)
+    const setId = (gen.body as { setId: string }).setId
+    await call(partner.token, firmId, "POST", "/api/d5/arguments/generateCounter", { noteId, matterId, setId })
+    const rebut = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateRebuttal", { noteId, matterId, setId })
+    expect(rebut.status).toBe(200)
   })
 
   it("generateCounter rejects proposition that mixes anchored SCMR with fabricated PLD", async () => {

@@ -305,6 +305,28 @@ describe("argumentDraft", () => {
     expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
   })
 
+  it.each([
+    ["Bail per 2099 Scmr 4401"],
+    ["Bail per 2099  scmr  4401"],
+    ["Bail per SCMR 2099 4401"],
+  ])("grounding: main generate tolerates proposition cite variant (%s)", (proposition) => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }], {
+      proposition,
+    })
+    const points = buildMainPoints(proposition, [
+      {
+        corpusId: PUBLIC_ID,
+        citation: "2099 SCMR 4401",
+        locator: "p.1",
+        treatment: "VERIFIED",
+        treatmentAlert: false,
+        ratioLine: "Bail is discretionary.",
+      },
+    ])
+    expect(() => enforceGroundedArgumentPoints(points, ctx)).not.toThrow()
+    expect(points[0]!.body).toContain("«")
+  })
+
   it("grounding: proposition citation does not duplicate as UNRECOGNISED", () => {
     const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }], {
       proposition: "Bail per 2099 SCMR 4401",
