@@ -198,6 +198,75 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     expect((replay.body as { setId?: string }).setId).toBeUndefined()
   })
 
+  it("generateArguments replay returns 404 after matter membership removed", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-arg3")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-ARG-2" })
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${partner.uid}`)
+      .set({ firmId, matterId, userId: partner.uid, role: "partner" })
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${associate.uid}`)
+      .set({ firmId, matterId, userId: associate.uid, role: "associate" })
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Whether bail is grantable?",
+      matterIds: [matterId],
+      classification: "confidential",
+      maxCitationClassification: "public",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.12",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const noteId = noteRef.id
+    const key = randomUUID()
+    const first = await call(
+      associate.token,
+      firmId,
+      "POST",
+      "/api/d5/arguments/generateArguments",
+      { noteId, matterId },
+      key
+    )
+    expect(first.status).toBe(200)
+    await adminDb().collection("matter_members").doc(`${matterId}_${associate.uid}`).delete()
+    const replay = await call(
+      associate.token,
+      firmId,
+      "POST",
+      "/api/d5/arguments/generateArguments",
+      { noteId, matterId },
+      key
+    )
+    expect(replay.status).toBe(404)
+    expect((replay.body as { setId?: string }).setId).toBeUndefined()
+  })
+
   it("cross-firm getArgumentSet returns 404", async () => {
     setCitationCorpusForTests(corpus)
     const firmA = uniq("firm-a")
