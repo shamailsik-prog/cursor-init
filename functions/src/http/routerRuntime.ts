@@ -5,6 +5,7 @@ import { CallAudit, runAudited, type Data, type FirmlessIdentity, type Operation
 import { handleConsoleCors } from "./cors"
 import { header, type Headers } from "./headers"
 import { CommittedEffectError, EFFECT_COMMITTED_HEADER, HttpError } from "./errors"
+import { internalDiscoveryReuseReplayHook } from "../d5/internalDiscovery/replay"
 import { withIdempotency, type HttpResult, type IdempotencyMode, type IdempotentOperation } from "./idempotency"
 import { logFailure } from "../log"
 import { RateLimitedError, clientIp, rateLimit, rateLimitAnonymous, type RateKind } from "./rateLimit"
@@ -290,6 +291,10 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
               revalidateReplay: route.revalidateReplay,
               clearanceLevel,
               replayAccessDeniedAsNotFound: route.replayAccessDeniedAsNotFound,
+              replayAccessHook:
+                route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
+                  ? internalDiscoveryReuseReplayHook
+                  : undefined,
             },
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))

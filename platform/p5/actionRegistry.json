@@ -3280,7 +3280,7 @@
     },
     {
       "file": "functions/src/d5/internalDiscovery/catalog.ts",
-      "line": 257,
+      "line": 260,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",

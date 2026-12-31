@@ -166,7 +166,18 @@ export type IdempotencyScope = {
   clearanceLevel?: Classification
   /** When true, replay refusals for clearance return 404 not_found instead of 403 clearance. */
   replayAccessDeniedAsNotFound?: boolean
+  /**
+   * Optional module-specific replay access check after the generic membership and matter-label pass.
+   * Return `not_found` or `clearance` to refuse replay without leaking stored classification.
+   */
+  replayAccessHook?: ReplayAccessHook
 }
+
+export type ReplayAccessHook = (
+  tx: Transaction,
+  scope: IdempotencyScope,
+  response: HttpResult
+) => Promise<"replay" | "not_found" | "clearance">
 
 /**
  * The `idempotency_keys` doc id of a key in a firm: `{firmId}_{key}` with the key in lower case, `_nofirm` for a
@@ -431,10 +442,12 @@ async function replayAccess(
     }
     const stored = replayStoredClassification(body)
     if (stored !== null && exceeds(stored)) return "clearance"
+    if (scope.replayAccessHook) return scope.replayAccessHook(tx, scope, response)
     return "replay"
   }
   const stored = replayStoredClassification(body)
   if (stored !== null && exceeds(stored)) return "clearance"
+  if (scope.replayAccessHook) return scope.replayAccessHook(tx, scope, response)
   return "replay"
 }
 

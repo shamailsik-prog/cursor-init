@@ -68,20 +68,20 @@ export function excerptAroundTerms(text: string, terms: readonly string[]): stri
 export function titleFor(type: string, row: DocumentData, fallbackId: string): string {
   if (type === "research_note") {
     const p = typeof row.proposition === "string" ? row.proposition.trim() : ""
-    return p.length > 0 ? p.slice(0, 120) : `Research note ${fallbackId}`
+    return p.length > 0 ? markUnverifiedExcerpt(p.slice(0, 120)) : `Research note ${fallbackId}`
   }
   if (type === "argument_set") {
     const p = typeof row.proposition === "string" ? row.proposition.trim() : ""
-    return p.length > 0 ? p.slice(0, 120) : `Argument set ${fallbackId}`
+    return p.length > 0 ? markUnverifiedExcerpt(p.slice(0, 120)) : `Argument set ${fallbackId}`
   }
   if (type === "compendium") {
     const note = row.note && typeof row.note === "object" ? (row.note as Record<string, unknown>) : {}
     const p = typeof note.proposition === "string" ? note.proposition.trim() : ""
-    return p.length > 0 ? p.slice(0, 120) : `Compendium ${fallbackId}`
+    return p.length > 0 ? markUnverifiedExcerpt(p.slice(0, 120)) : `Compendium ${fallbackId}`
   }
   if (type === "draft") {
     const t = typeof row.title === "string" ? row.title.trim() : ""
-    return t.length > 0 ? t.slice(0, 120) : `Draft ${fallbackId}`
+    return t.length > 0 ? markUnverifiedExcerpt(t.slice(0, 120)) : `Draft ${fallbackId}`
   }
   return fallbackId
 }

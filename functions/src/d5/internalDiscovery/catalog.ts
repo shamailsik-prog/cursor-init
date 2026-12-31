@@ -17,6 +17,7 @@ import {
   visibleCompendium,
   visibleDraft,
   visibleResearchNote,
+  withinClearance,
 } from "./access"
 import {
   argumentSetText,
@@ -45,6 +46,8 @@ async function draftBody(caller: Caller, draftId: string, version: number): Prom
   if (!isSafeDocId(draftId) || !Number.isFinite(version)) return ""
   const row = (await adminDb().collection("draft_versions").doc(versionId(draftId, version)).get()).data()
   if (!row || row.firmId !== caller.firmId) return ""
+  const label = storedLabel(row)
+  if (label === null || !withinClearance(label, caller.clearanceLevel)) return ""
   return typeof row.body === "string" ? row.body : ""
 }
 
@@ -59,7 +62,7 @@ async function collectFromQuery(
   textOf: (id: string, row: DocumentData) => string | Promise<string>,
   matterIdsOf: (row: DocumentData) => string[],
   visible: (row: DocumentData) => Promise<boolean>,
-  labelOf: (row: DocumentData) => Promise<Classification | null>
+  labelOf: (id: string, row: DocumentData) => Promise<Classification | null>
 ): Promise<{ items: Candidate[]; scanned: number; truncated: boolean }> {
   const items: Candidate[] = []
   let scanned = 0
@@ -81,7 +84,7 @@ async function collectFromQuery(
       const matterIds = matterIdsOf(row)
       const sourceMatterId = pickSourceMatter(row, matterIds, targetMatterId)
       if (sourceMatterId === null) continue
-      const label = await labelOf(row)
+      const label = await labelOf(doc.id, row)
       if (label === null) continue
       const rawText = await textOf(doc.id, row)
       const score = scoreTerms(rawText, terms)
@@ -133,7 +136,7 @@ export async function scanInternalCatalog(
       async (_id, row) => researchNoteText(row),
       (row) => noteMatterIds(row),
       (row) => visibleResearchNote(caller, row),
-      async (row) => foldMatterLabels(caller, noteMatterIds(row), storedLabel(row), cache)
+      async (_id, row) => foldMatterLabels(caller, noteMatterIds(row), storedLabel(row), cache)
     )
     merged.push(...out.items)
     scanned += out.scanned
@@ -154,7 +157,7 @@ export async function scanInternalCatalog(
       (row) =>
         Array.isArray(row.matterIds) ? row.matterIds.filter((m): m is string => typeof m === "string" && isSafeDocId(m)) : [],
       (row) => visibleArgumentSet(caller, row),
-      async (row) => {
+      async (_id, row) => {
         const matterIds = Array.isArray(row.matterIds)
           ? row.matterIds.filter((m): m is string => typeof m === "string" && isSafeDocId(m))
           : []
@@ -186,7 +189,7 @@ export async function scanInternalCatalog(
       async (_id, row) => compendiumText(row),
       (row) => (typeof row.matterId === "string" && isSafeDocId(row.matterId) ? [row.matterId] : []),
       (row) => visibleCompendium(caller, row),
-      async (row) =>
+      async (_id, row) =>
         typeof row.matterId === "string" ? foldMatterLabels(caller, [row.matterId], storedLabel(row), cache) : null
     )
     merged.push(...out.items)
@@ -215,7 +218,7 @@ export async function scanInternalCatalog(
         },
         (row) => (typeof row.matterId === "string" ? [row.matterId] : []),
         (row) => visibleDraft(caller, row),
-        (row) => effectiveDraftLabel(caller, row, cache)
+        (id, row) => effectiveDraftLabel(caller, id, row, cache)
       )
       merged.push(...out.items)
       scanned += out.scanned
@@ -256,8 +259,12 @@ export async function loadArtifactText(
   }
   const { draft } = await loadDraftForCaller(caller, artifactId, "draft.read")
   const version = draft.currentVersion
-  const body = await draftBody(caller, artifactId, version)
   const row = (await adminDb().collection(DRAFTS).doc(artifactId).get()).data() ?? {}
+  const cache: LabelCache = new Map()
+  const label = await effectiveDraftLabel(caller, artifactId, { ...row, ...draft }, cache)
+  if (label === null) throw new Error("hidden")
+  const body = await draftBody(caller, artifactId, version)
+  if (body === "") throw new Error("hidden")
   const matterIds = typeof row.matterId === "string" ? [row.matterId] : []
   return { text: body, row: { ...row, title: draft.title }, matterIds }
 }

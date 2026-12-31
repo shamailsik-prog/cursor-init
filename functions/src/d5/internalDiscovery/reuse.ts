@@ -4,10 +4,13 @@ import type { Classification } from "@/platform/p1/types"
 import { exportBytes } from "../../d4/contractMaker/exportBinary"
 import { HttpError } from "../../http/errors"
 import type { CallAudit, Data, Session } from "../../p5/common"
+import { rankOf } from "../../p5/classification"
 import { notFound } from "../compendium/access"
-import { maxClassification } from "../knowledge/classify"
+import { markUnverifiedExcerpt, maxClassification } from "../knowledge/classify"
 import {
   type LabelCache,
+  activeMember,
+  effectiveDraftLabel,
   foldMatterLabels,
   loadMatterLabel,
   requireResearch,
@@ -26,10 +29,14 @@ function parseDownload(data: Data): boolean {
 async function effectiveSourceLabel(
   caller: Session["caller"],
   artifactType: ArtifactType,
+  artifactId: string,
   row: Record<string, unknown>,
   matterIds: string[]
 ): Promise<Classification | null> {
   const cache: LabelCache = new Map()
+  if (artifactType === "draft") {
+    return effectiveDraftLabel(caller, artifactId, row, cache)
+  }
   const stored = storedLabel(row)
   if (stored === null) return null
   if (artifactType === "argument_set") {
@@ -50,20 +57,23 @@ export async function reuseArtifactHandler(session: Session, data: Data, audit: 
   let loaded: Awaited<ReturnType<typeof loadArtifactText>>
   try {
     loaded = await loadArtifactText(caller, artifactType, artifactId)
-  } catch {
+  } catch (err) {
+    if (err instanceof HttpError) throw err
     throw notFound()
   }
   const sourceMatterId = loaded.matterIds.find((id) => id !== targetMatterId) ?? loaded.matterIds[0]
   if (!sourceMatterId || typeof sourceMatterId !== "string") throw notFound()
   await requireResearch(caller, sourceMatterId)
   await loadMatterLabel(caller, sourceMatterId)
-  const sourceLabel = await effectiveSourceLabel(caller, artifactType, loaded.row, loaded.matterIds)
+  const sourceLabel = await effectiveSourceLabel(caller, artifactType, artifactId, loaded.row, loaded.matterIds)
   if (sourceLabel === null) throw notFound()
+  if (rankOf(targetLabel) < rankOf(sourceLabel)) throw notFound()
+  if (!(await activeMember(caller, sourceMatterId))) throw notFound()
   const excerptLabel = maxClassification(sourceLabel, targetLabel)
   audit.classification = excerptLabel
   audit.target = `matters/${targetMatterId}/internal-discovery/${artifactType}/${artifactId}`
   const partyNames: string[] = []
-  const masked = maskOutboundPII(loaded.text, { partyNames }).masked.trim()
+  const masked = markUnverifiedExcerpt(maskOutboundPII(loaded.text, { partyNames }).masked.trim())
   const download = parseDownload(data)
   const base: ReuseResult = {
     artifactType,
@@ -83,7 +93,8 @@ export async function reuseArtifactHandler(session: Session, data: Data, audit: 
   audit.committed()
   if (download) {
     const title = `internal-precedent-${artifactId}`
-    const { bytes, extension } = exportBytes("pdf", title, `${REVIEW_BANNER}\n\n${masked}`)
+    const exportBody = markUnverifiedExcerpt(`${REVIEW_BANNER}\n\n${masked}`)
+    const { bytes, extension } = exportBytes("pdf", title, exportBody)
     return {
       ...base,
       bytesBase64: bytes.toString("base64"),

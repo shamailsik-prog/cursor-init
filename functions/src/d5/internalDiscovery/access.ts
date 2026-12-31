@@ -1,6 +1,7 @@
 import type { Classification } from "@/platform/p1/types"
 import { Timestamp, type DocumentData } from "firebase-admin/firestore"
 import { recordOperationMatter } from "@/platform/retention/operationMatters"
+import { versionId } from "../../d4/drafts"
 import { adminDb } from "../../admin"
 import { HttpError } from "../../http/errors"
 import type { Caller } from "../../p5/auth"
@@ -8,7 +9,10 @@ import { isKnownClassification } from "../../p5/classification"
 import { isSafeDocId } from "../../p5/common"
 import { loadMatterLabel, notFound, parseId, requireResearch, withinClearance, badQuery } from "../compendium/access"
 import { maxClassification } from "../knowledge/classify"
+import { membershipIsActive } from "./membership"
 import { MAX_SOURCE_MATTERS } from "./types"
+
+export { membershipIsActive } from "./membership"
 
 export { badQuery, notFound, parseId, requireResearch, withinClearance, loadMatterLabel }
 
@@ -28,6 +32,7 @@ export function parseQueryText(value: unknown): string {
 export async function requireTargetMatter(caller: Caller, matterId: string): Promise<Classification> {
   recordOperationMatter(matterId)
   await requireResearch(caller, matterId)
+  if (!(await activeMember(caller, matterId))) throw notFound()
   return loadMatterLabel(caller, matterId)
 }
 
@@ -37,8 +42,7 @@ export async function activeMember(caller: Caller, matterId: string): Promise<bo
   if (!snap.exists) return false
   const row = snap.data()
   if (!row || row.firmId !== caller.firmId || row.matterId !== matterId) return false
-  if (row.active === false) return false
-  return true
+  return membershipIsActive(row)
 }
 
 /** Matter ids the caller may read as an active member (bounded). Partners still need membership for matter-scoped artefacts. */
@@ -52,7 +56,7 @@ export async function accessibleMatterIds(caller: Caller, excludeMatterId: strin
   const out: string[] = []
   for (const doc of snap.docs) {
     const row = doc.data()
-    if (row.active === false) continue
+    if (!membershipIsActive(row)) continue
     const matterId = typeof row.matterId === "string" ? row.matterId : ""
     if (!isSafeDocId(matterId) || matterId === excludeMatterId) continue
     if (!out.includes(matterId)) out.push(matterId)
@@ -90,7 +94,8 @@ export async function foldMatterLabels(
   const parts: Classification[] = [stored]
   for (const matterId of matterIds) {
     const live = await liveMatterLabel(caller, matterId, cache)
-    if (live !== null) parts.push(live)
+    if (live === null) return null
+    parts.push(live)
   }
   return maxClassification(...parts)
 }
@@ -112,7 +117,6 @@ export async function visibleResearchNote(caller: Caller, note: DocumentData): P
   if (note.firmId !== caller.firmId) return false
   const label = storedLabel(note)
   if (label === null || !withinClearance(label, caller.clearanceLevel)) return false
-  if (caller.role === "partner") return true
   const matterIds = noteMatterIds(note)
   if (matterIds.length === 0) return note.createdBy === caller.uid
   for (const matterId of matterIds) {
@@ -127,7 +131,6 @@ export async function visibleArgumentSet(caller: Caller, row: DocumentData): Pro
   const maxCit = isKnownClassification(row.maxCitationClassification) ? row.maxCitationClassification : label
   const effective = label !== null && maxCit !== null ? maxClassification(label, maxCit) : null
   if (effective === null || !withinClearance(effective, caller.clearanceLevel)) return false
-  if (caller.role === "partner") return true
   const matterIds = Array.isArray(row.matterIds) ? row.matterIds.filter((m): m is string => typeof m === "string") : []
   if (matterIds.length === 0 && row.createdBy === caller.uid) return true
   for (const matterId of matterIds) {
@@ -166,10 +169,22 @@ export async function visibleDraft(caller: Caller, row: DocumentData): Promise<b
   }
 }
 
-export async function effectiveDraftLabel(caller: Caller, row: DocumentData, cache: LabelCache): Promise<Classification | null> {
+export async function effectiveDraftLabel(
+  caller: Caller,
+  draftId: string,
+  row: DocumentData,
+  cache: LabelCache
+): Promise<Classification | null> {
   const stored = storedLabel(row)
-  if (stored === null || typeof row.matterId !== "string") return null
-  return foldMatterLabels(caller, [row.matterId], stored, cache)
+  if (stored === null || typeof row.matterId !== "string" || !isSafeDocId(draftId)) return null
+  const version = typeof row.currentVersion === "number" ? row.currentVersion : 1
+  const vSnap = await adminDb().collection("draft_versions").doc(versionId(draftId, version)).get()
+  const vRow = vSnap.data()
+  if (!vRow || vRow.firmId !== caller.firmId) return null
+  const versionLabel = storedLabel(vRow)
+  if (versionLabel === null || !withinClearance(versionLabel, caller.clearanceLevel)) return null
+  const artifactLabel = maxClassification(stored, versionLabel)
+  return foldMatterLabels(caller, [row.matterId], artifactLabel, cache)
 }
 
 export function updatedMs(row: DocumentData): number {
