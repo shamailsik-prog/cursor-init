@@ -526,6 +526,7 @@ export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], 
   }
   const out: ArgumentPoint[] = []
   for (const point of points) {
+    // me-mutant:R19-M40scan
     const scanProposition =
       point.kind === "main" || point.kind === "counter" || point.kind === "rebuttal"
     const tokens = scanPointCitationTokens(point, ctx, { includeProposition: scanProposition })
