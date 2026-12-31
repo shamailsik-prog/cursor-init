@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/unreported/access.ts b/functions/src/d5/unreported/access.ts
+index e0b72c43..a3e0aef9 100644
+--- a/functions/src/d5/unreported/access.ts
++++ b/functions/src/d5/unreported/access.ts
+@@ -34,7 +34,7 @@ export async function requireUnreportedRead(caller: Caller, matterId?: string):
+ export async function requireUnreportedWrite(caller: Caller, scope: UnreportedScope, matterId: string | null): Promise<void> {
+   if (!RESEARCH_ROLES.has(caller.role)) throw notFound()
+   if (scope === "firm") {
+-    if (caller.role !== "partner") throw notFound()
++    // mutant P1: firm-wide write not partner-only
+     const decision = await checkPermission(caller, "research")
+     if (decision.allow) return
+     if (decision.reason === "audit_unavailable") throw new HttpError(503, "audit_unavailable")

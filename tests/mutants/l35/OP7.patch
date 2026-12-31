@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/unreported/cursor.ts b/functions/src/d5/unreported/cursor.ts
+--- a/functions/src/d5/unreported/cursor.ts
++++ b/functions/src/d5/unreported/cursor.ts
+@@ -45,7 +45,7 @@ function b64url(bytes: Buffer): string {
+   return bytes.toString("base64url")
+ }
+ 
+ function sameTag(left: Buffer, right: Buffer): boolean {
+-  return left.length === right.length && crypto.timingSafeEqual(left, right)
++  return left.length === right.length && left === right
+ }
+ 
+ function refused(): never {

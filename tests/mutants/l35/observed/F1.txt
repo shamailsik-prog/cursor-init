@@ -1,0 +1,51 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t unknown export format
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (12 tests | 1 failed | 11 skipped) 458ms
+   ❯ L3.5 unreported judgments (emulator) (12)
+     × unknown export format is 400 invalid_format, unknown filter is 400 invalid_query 456ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > unknown export format is 400 invalid_format, unknown filter is 400 invalid_query
+AssertionError: promise resolved "{ …(9) }" instead of rejecting
+
+- Expected
++ Received
+
+- Error {
+-   "message": "rejected promise",
++ {
++   "bytesBase64": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4gZW5kb2JqCjIgMCBvYmogPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFs0IDAgUl0gL0NvdW50IDEgPj4gZW5kb2JqCjMgMCBvYmogPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvVGltZXMtUm9tYW4gPj4gZW5kb2JqCjQgMCBvYmogPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA1OTUgODQyXSAvQ29udGVudHMgNSAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgMyAwIFIgPj4gPj4gPj4gZW5kb2JqCjUgMCBvYmogPDwgL0xlbmd0aCAxOTIgPj4gc3RyZWFtCkJUCi9GMSAxMiBUZgoxNCBUTAo1MCA4MDAgVGQKKFVucmVwb3J0ZWQgY2l0YXRpb24gdXJqX2UxMTcwYjgyMjUyNWE5MjUxZTIwOTUxOWM3YzM2NzZjKSBUagpUKgooKSBUagpUKgooRm9ybWF0IFwodW5yZXBvcnRlZFwpKSBUagpUKgooc291cmNlID0gdW5yZXBvcnRlZCkgVGoKVCoKKFtSRVFVSVJFUyBWRVJJRklDQVRJT05dKSBUagpFVAplbmRzdHJlYW0gZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDE4NyAwMDAwMCBuIAowMDAwMDAwMzEzIDAwMDAwIG4gCnRyYWlsZXIgPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNTU2CiUlRU9GCg==",
++   "citation": "Format (unreported)
++ source = unreported
++ [REQUIRES VERIFICATION]",
++   "classification": "confidential",
++   "filename": "unreported-citation-urj_e1170b822525a9251e209519c7c3676c.pdf",
++   "format": "pdf",
++   "judgmentId": "urj_e1170b822525a9251e209519c7c3676c",
++   "mediaType": "application/pdf",
++   "source": "unreported",
++   "verification": "[REQUIRES VERIFICATION]",
+  }
+
+ ❯ test/l35.unreported.emu.test.ts:369:5
+    367|     await expect(
+    368|       call(exportCite, s.partner.token, { firmId: s.firmId, judgmentId…
+    369|     ).rejects.toMatchObject({ status: 400, code: "invalid_format" })
+       |     ^
+    370|     await expect(
+    371|       call(search, s.partner.token, { firmId: s.firmId, q: "bail", fil…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 11 skipped (12)
+   Start at  18:07:50
+   Duration  1.93s (import 42%, tests 25%, transform 16%, setup 16%)
+

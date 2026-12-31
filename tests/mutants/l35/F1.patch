@@ -1,0 +1,15 @@
+diff --git a/functions/src/d5/unreported/ops.ts b/functions/src/d5/unreported/ops.ts
+index 7ba2b351..a799efe5 100644
+--- a/functions/src/d5/unreported/ops.ts
++++ b/functions/src/d5/unreported/ops.ts
+@@ -110,8 +110,8 @@ function parseFilter(value: unknown): SourceFilter {
+ }
+ 
+ function parseExportFormat(value: unknown): UnreportedExportFormat {
+-  if (value !== "pdf" && value !== "docx") throw new HttpError(400, "invalid_format")
+-  return value
++  if (value === "docx") return "docx"
++  return "pdf"
+ }
+ 
+ function clipField(value: unknown): string | null {

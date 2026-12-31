@@ -110,6 +110,12 @@
       "retentionClass": "public_corpus",
       "deleter": "out of scope of matter deletion",
       "acknowledgement": "deletion_acks/{requestId}_{storeKey} and the request's acked map: not_applicable"
+    },
+    "unreported_firm_library": {
+      "classification": "firm-wide and matter-bound unreported judgment library (source = unreported). Firm-wide rows have matterId null and age on createdAt; they are not matter_content.",
+      "retentionClass": "unreported_firm_library",
+      "deleter": "retention.apply after the class period (PROPOSED until ratifiedBy is set); a matter-deletion test policy may purge matter-keyed rows",
+      "acknowledgement": "deletion_acks/{requestId}_{storeKey} and the request's acked map: purged | retained, count and id hash"
     }
   },
   "stores": [
@@ -285,6 +291,7 @@
     {"id": "firestore:tenancy_session_references", "kind": "firestore", "name": "tenancy_session_references", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:transliteration_map", "kind": "firestore", "name": "transliteration_map", "profile": "conflict_register", "key": {"kind": "none"}},
     {"id": "firestore:trial_briefs", "kind": "firestore", "name": "trial_briefs", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "updatedAt", "type": "timestamp"}},
+    {"id": "firestore:unreported_judgments", "kind": "firestore", "name": "unreported_judgments", "profile": "unreported_firm_library", "key": {"kind": "field", "field": "matterId"}, "ageField": {"field": "createdAt", "type": "timestamp"}},
     {"id": "firestore:users", "kind": "firestore", "name": "users", "profile": "identity_platform", "key": {"kind": "none"}},
     {"id": "firestore:vault_object_tombstones", "kind": "firestore", "name": "vault_object_tombstones", "profile": "audit_trail", "key": {"kind": "none"}},
     {"id": "firestore:workflow_events", "kind": "firestore", "name": "workflow_events", "profile": "matter_content", "key": {"kind": "field", "field": "matterId"}},

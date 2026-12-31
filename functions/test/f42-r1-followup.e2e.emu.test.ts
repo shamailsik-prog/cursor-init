@@ -48,7 +48,7 @@ const send = <T>(api: (c: never) => Promise<T>, f: { firmId: string }, m: Member
 function testPolicy(): RetentionPolicy {
   const p = structuredClone(shippedPolicy) as unknown as RetentionPolicy
   p.policyVersion = "test-f42-r1"
-  for (const name of ["matter_access", "matter_content", "derived_index", "job_record", "legacy_matter_ops"]) {
+  for (const name of ["matter_access", "matter_content", "derived_index", "job_record", "legacy_matter_ops", "unreported_firm_library"]) {
     p.classes[name] = { ...p.classes[name], onMatterDeletion: "purge", legalHold: false }
   }
   p.classes.matter_record = { ...p.classes.matter_record, onMatterDeletion: "anonymise", legalHold: false }

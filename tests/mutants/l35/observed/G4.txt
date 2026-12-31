@@ -1,0 +1,61 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t source is reported
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (20 tests | 1 failed | 19 skipped) 360ms
+   ❯ L3.5 unreported judgments (emulator) (20)
+     × get of a row whose source is reported is 404 not_found 358ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > get of a row whose source is reported is 404 not_found
+AssertionError: promise resolved "{ …(15) }" instead of rejecting
+
+- Expected
++ Received
+
+- Error {
+-   "message": "rejected promise",
++ {
++   "caseNumber": null,
++   "classification": "internal",
++   "coram": null,
++   "court": null,
++   "createdAt": null,
++   "decisionDate": null,
++   "judgmentId": "urj_reported_537d47b260354219",
++   "kind": "paste",
++   "matterId": null,
++   "parties": [],
++   "scope": "firm",
++   "source": "unreported",
++   "text": "Ali Khan versus State
++ IN THE LAHORE HIGH COURT
++ Crl. Appeal No. 12 of 2024
++ Dated: 31st December, 2024
++ CORAM: Hon'ble Mr. Justice Synthetic
++ JUDGMENT
++ This synthetic unreported text discusses bail under section 497. reportedsource unique",
++   "title": "Reported source",
++   "updatedAt": null,
+  }
+
+ ❯ test/l35.unreported.emu.test.ts:682:81
+    680|         updatedBy: s.partner.uid,
+    681|       })
+    682|     await expect(call(getOne, s.partner.token, { firmId: s.firmId, jud…
+       |                                                                                 ^
+    683|       status: 404,
+    684|       code: "not_found",
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 19 skipped (20)
+   Start at  18:59:20
+   Duration  1.95s (import 46%, transform 21%, tests 20%, setup 14%)
+

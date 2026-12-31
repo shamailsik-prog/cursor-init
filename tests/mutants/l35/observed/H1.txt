@@ -1,0 +1,38 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t live judgment-label raise
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (20 tests | 1 failed | 19 skipped) 1275ms
+   ❯ L3.5 unreported judgments (emulator) (20)
+     × upload and export replay 404 after a live judgment-label raise, with no matterId or classification 1273ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > upload and export replay 404 after a live judgment-label raise, with no matterId or classification
+AssertionError: expected 200 to be 404 // Object.is equality
+
+- Expected
++ Received
+
+- 404
++ 200
+
+ ❯ test/l35.unreported.emu.test.ts:537:33
+    535|       uploadKey
+    536|     )
+    537|     expect(uploadReplay.status).toBe(404)
+       |                                 ^
+    538|     expect((uploadReplay.body as { error?: { code?: string } }).error?…
+    539|     expect(JSON.stringify(uploadReplay.body)).not.toContain(s.matterId)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 19 skipped (20)
+   Start at  18:59:04
+   Duration  5.46s (transform 53%, tests 24%, import 17%, setup 6%)
+

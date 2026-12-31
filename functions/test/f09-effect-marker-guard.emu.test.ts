@@ -43,6 +43,7 @@ import * as knowledgeOps from "../src/d5/knowledge/ops"
 import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
+import * as unreportedOps from "../src/d5/unreported/ops"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import * as rosterOps from "../src/d6/roster/ops"
 import * as notifyOps from "../src/p4/notify/ops"
@@ -104,6 +105,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d7/crossExam/ops.ts", crossExamOps],
   ["d5/compendium/ops.ts", compendiumOps],
   ["d5/internalDiscovery/ops.ts", internalDiscoveryOps],
+  ["d5/unreported/ops.ts", unreportedOps],
   ["d6/courtPresence/ops.ts", courtPresenceOps],
   ["d6/roster/ops.ts", rosterOps],
   ["p4/notify/ops.ts", notifyOps],

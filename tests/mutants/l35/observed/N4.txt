@@ -1,0 +1,39 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t HMAC cursor never carries
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (22 tests | 1 failed | 21 skipped) 360ms
+   ❯ L3.5 unreported judgments (emulator) (22)
+     × HMAC cursor never carries a non-readable id, resume advances, forged and other-caller cursors are 400 358ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > HMAC cursor never carries a non-readable id, resume advances, forged and other-caller cursors are 400
+AssertionError: expected true to be false // Object.is equality
+
+- Expected
++ Received
+
+- false
++ true
+
+ ❯ test/l35.unreported.emu.test.ts:894:61
+    892|     expect(asAssociate.nextCursor).toBeTruthy()
+    893|     const leaked = idsInCursor(asAssociate.nextCursor as string)
+    894|     expect(leaked.some((id) => privilegedIds.includes(id))).toBe(false)
+       |                                                             ^
+    895|     expect(leaked).toEqual([readableIds[0]])
+    896|     const opened = openUnreportedCursor(asAssociate.nextCursor as stri…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 21 skipped (22)
+   Start at  19:28:28
+   Duration  1.65s (import 45%, tests 23%, transform 17%, setup 15%)
+
+exit=1

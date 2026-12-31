@@ -280,6 +280,16 @@ export function treatmentOf(s: InventoryStore, action: PolicyAction): Treatment 
  */
 const COURT_CLASSES_AWAITING_RATIFICATION: ReadonlySet<string> = new Set(["court_presence_record", "court_location_fix"])
 
+/**
+ * Periodic age (retention.apply) for these classes waits on `ratifiedBy`. Includes the court classes and
+ * the unreported firm library. Matter-deletion treatment is `actionInForce` (court only): the unreported
+ * class ships `onMatterDeletion: retain` so an unratified plan still destroys nothing.
+ */
+export const PERIOD_CLASSES_AWAITING_RATIFICATION: ReadonlySet<string> = new Set([
+  ...COURT_CLASSES_AWAITING_RATIFICATION,
+  "unreported_firm_library",
+])
+
 export function policyRatified(p: RetentionPolicy): boolean {
   return typeof p.ratifiedBy === "string" && p.ratifiedBy.trim() !== ""
 }

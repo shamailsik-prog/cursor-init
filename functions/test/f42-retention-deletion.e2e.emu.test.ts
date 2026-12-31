@@ -67,7 +67,7 @@ const send = <T>(api: (c: never) => Promise<T>, f: Firm, m: Member, data: Record
 function testPolicy(): RetentionPolicy {
   const p = structuredClone(shippedPolicy) as unknown as RetentionPolicy
   p.policyVersion = "test-f42-purge"
-  for (const name of ["matter_access", "matter_content", "derived_index", "job_record", "legacy_matter_ops"]) {
+  for (const name of ["matter_access", "matter_content", "derived_index", "job_record", "legacy_matter_ops", "unreported_firm_library"]) {
     p.classes[name] = { ...p.classes[name], onMatterDeletion: "purge", legalHold: false }
   }
   // The matter row is anonymised, not purged: the conflict screen still reads it (spec R8).
@@ -119,6 +119,23 @@ async function seedStores(firmId: string, matterId: string, tag: string): Promis
   await put("workflow_ops_alert_digests", { matterId, classification: "internal", recomputeReason: TITLE })
   await put("follow_ups", { matterId, raw: TITLE })
   await put("jobs", { matterId, jobType: "ocr", documentId: docId, classification: "internal" })
+  await put("unreported_judgments", {
+    matterId,
+    source: "unreported",
+    kind: "paste",
+    scope: "matter",
+    classification: "internal",
+    title: TITLE,
+    parties: [],
+    court: null,
+    decisionDate: null,
+    caseNumber: null,
+    coram: null,
+    plainText: TITLE,
+    textHash: `unreported-${tag}`,
+    keywords: ["synthetic"],
+    createdAt: Timestamp.now(),
+  })
   await put("matter_parties", { matterId, name: `${tag} Opposing Party` })
   await put("conflict_checks", { matterId, subjects: [] })
   const exported = await put("ai_usage_logs", { matterId, model: "m", costMicroUsd: 5, trace: { id: `trace-${tag}-1`, status: "exported" }, createdAt: Timestamp.now() })
@@ -174,6 +191,7 @@ const PURGED = [
   "workflow_ops_alert_digests",
   "follow_ups",
   "jobs",
+  "unreported_judgments",
 ]
 
 // Every firm and auth user this file creates, deleted in afterAll. The anonymised usage rows, vault tombstones and
@@ -380,6 +398,7 @@ describe.skipIf(!EMULATORS)("F42: matter deletion through tombstone, saga and ac
     expect(ack("firestore:matters")).toMatchObject({ outcome: "anonymised", count: 1 })
     expect(ack("firestore:matter_members")).toMatchObject({ outcome: "purged", count: 0 })
     expect(ack("firestore:documents")).toMatchObject({ outcome: "purged", count: 1 })
+    expect(ack("firestore:unreported_judgments")).toMatchObject({ outcome: "purged", count: 1 })
     expect(ack("firestore:committee_outputs")).toMatchObject({ outcome: "purged", count: 1 })
     expect(ack("firestore:workflow_ops_alert_digests")).toMatchObject({ outcome: "purged", count: 1 })
     expect(ack("firestore:ai_usage_logs")).toMatchObject({ outcome: "anonymised", count: 2 })

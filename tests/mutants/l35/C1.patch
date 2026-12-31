@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/unreported/ops.ts b/functions/src/d5/unreported/ops.ts
+index 7ba2b351..dbed7a0a 100644
+--- a/functions/src/d5/unreported/ops.ts
++++ b/functions/src/d5/unreported/ops.ts
+@@ -220,7 +220,7 @@ export async function loadJudgmentForCaller(
+   if (!(await scopeAllows(caller, row))) throw notFound()
+   const live = await effectiveJudgmentLabel(caller, row)
+   if (live === null) throw notFound()
+-  if (!withinClearance(live, caller.clearanceLevel)) throw notFound()
++  // mutant C1: skip live clearance
+   return { id: judgmentId, row, label: live }
+ }
+ 

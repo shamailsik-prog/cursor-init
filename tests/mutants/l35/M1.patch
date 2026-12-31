@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/unreported/access.ts b/functions/src/d5/unreported/access.ts
+index e0b72c43..92de9434 100644
+--- a/functions/src/d5/unreported/access.ts
++++ b/functions/src/d5/unreported/access.ts
+@@ -67,7 +67,7 @@ export async function scopeAllows(caller: Caller, row: DocumentData): Promise<bo
+   if (scope === "firm") return Object.hasOwn(row, "matterId") && row.matterId === null
+   if (scope === "matter") {
+     if (typeof row.matterId !== "string") return false
+-    if (!(await activeMember(caller, row.matterId))) return false
++    // mutant M1: skip live membership
+     try {
+       await loadMatterLabel(caller, row.matterId)
+       return true

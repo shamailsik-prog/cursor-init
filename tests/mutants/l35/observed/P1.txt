@@ -1,0 +1,45 @@
+
+> functions@0.0.0 test
+> node ./scripts/run-tests.mjs test/l35.unreported.emu.test.ts -t associates cannot write firm-wide
+
+
+ RUN  v5.1.0 /agent/repos/cursor-init/functions
+
+ ❯ test/l35.unreported.emu.test.ts (12 tests | 1 failed | 11 skipped) 342ms
+   ❯ L3.5 unreported judgments (emulator) (12)
+     × requires explicit firm scope and matterId === null for firm-wide; associates cannot write firm-wide 341ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/l35.unreported.emu.test.ts > L3.5 unreported judgments (emulator) > requires explicit firm scope and matterId === null for firm-wide; associates cannot write firm-wide
+AssertionError: promise resolved "{ …(5) }" instead of rejecting
+
+- Expected
++ Received
+
+- Error {
+-   "message": "rejected promise",
++ {
++   "classification": "internal",
++   "duplicate": false,
++   "judgmentId": "urj_b39a0fe12d8577b86f9494ae215a5be0",
++   "matterId": null,
++   "source": "unreported",
+  }
+
+ ❯ test/l35.unreported.emu.test.ts:275:93
+    273|       code: "invalid_query",
+    274|     })
+    275|     await expect(call(upload, s.associate.token, { ...body, scope: "fi…
+       |                                                                                             ^
+    276|       status: 404,
+    277|       code: "not_found",
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 11 skipped (12)
+   Start at  18:07:48
+   Duration  1.67s (import 46%, tests 22%, transform 17%, setup 15%)
+

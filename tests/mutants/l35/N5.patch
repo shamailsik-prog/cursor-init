@@ -1,0 +1,13 @@
+diff --git a/functions/src/d5/unreported/ops.ts b/functions/src/d5/unreported/ops.ts
+--- a/functions/src/d5/unreported/ops.ts
++++ b/functions/src/d5/unreported/ops.ts
+@@ -408,7 +408,7 @@ async function searchUnreported(
+   const bind = { uid: caller.uid, firmId: caller.firmId, q: qHash }
+   let after: QueryDocumentSnapshot | DocumentSnapshot | undefined
+   if (cursor) {
+     const opened = openUnreportedCursor(cursor, bind)
+-    after = await col.doc(opened.a).get()
++    after = undefined
+   }
+   let truncated = false
+   let lastConsumed: QueryDocumentSnapshot | undefined
