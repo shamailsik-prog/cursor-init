@@ -450,6 +450,9 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
         "POST /api/d3/vault/generateExport",
         "POST /api/d5/research/runResearchNote",
         "POST /api/d5/research/saveResearchSession",
+        "POST /api/d7/cross-exam/exportCrossQuestions",
+        "POST /api/d7/cross-exam/generateCrossQuestions",
+        "POST /api/d7/cross-exam/reorderCrossQuestions",
       ].sort(),
     )
   })
