@@ -1,0 +1,11 @@
+--- a/functions/src/p4/dashboard/access.ts
++++ b/functions/src/p4/dashboard/access.ts
+@@ -1,7 +1,7 @@
+ import type { Classification } from "@/platform/p1/types"
+ import type { DocumentData } from "firebase-admin/firestore"
+ import { MATTER_TOMBSTONES, isTombstoneFor } from "@/platform/retention/tombstone"
+-import { membershipIsActive } from "../../d5/internalDiscovery/membership"
++import { membershipActive as membershipIsActive } from "../notify/derive"
+ import { maxClassification } from "../../d5/knowledge/classify"
+ import { adminDb } from "../../admin"
+ import type { Caller, Role } from "../../p5/auth"

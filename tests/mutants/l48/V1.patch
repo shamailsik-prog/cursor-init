@@ -1,0 +1,16 @@
+--- a/functions/src/p4/dashboard/outstanding.ts
++++ b/functions/src/p4/dashboard/outstanding.ts
+@@ -70,7 +70,7 @@
+     const matterId = row.matterId
+     if (typeof matterId !== "string" || matterId === "") continue
+-    const classification = await liveDraftVersionLabel(caller, doc.id, row, labels, members)
++    const classification = await foldMatterItem(caller, matterId, storedLabel(row), labels, members)
+     if (!classification) continue
+     drafts.push({
+       draftId: doc.id,
+       matterId,
+       title: typeof row.title === "string" ? row.title : "",
+       status: AWAITING_DRAFT_STATUS,
+       currentVersion: typeof row.currentVersion === "number" ? row.currentVersion : 1,
+       classification,
+     })

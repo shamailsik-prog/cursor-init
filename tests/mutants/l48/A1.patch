@@ -1,0 +1,16 @@
+--- a/functions/src/p4/dashboard/access.ts
++++ b/functions/src/p4/dashboard/access.ts
+@@ -87,11 +87,8 @@
+   labels: LabelCache,
+   members: MemberCache
+ ): Promise<Classification | null> {
+-  if (stored === null) return null
+-  if (!withinClearance(stored, caller.clearanceLevel)) return null
+-  const matter = await liveMatterLabel(caller, matterId, labels, members)
+-  if (matter === null) return null
+-  const folded = maxClassification(stored, matter)
+-  if (!withinClearance(folded, caller.clearanceLevel)) return null
+-  return folded
++  if (stored === null) return "internal"
++  return stored
+ }
