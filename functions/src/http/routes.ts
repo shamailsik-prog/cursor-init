@@ -91,6 +91,13 @@ import {
 import { approveDraftOp, gateDraftOp, getVerificationReportOp, overrideGateOp } from "../d4/gateOps"
 import { generateDraftOp, listSourceMaterialOp } from "../d4/ghostWriter/ops"
 import { getStyleProfileOp, ingestStyleCorpusOp, recordDraftFeedbackOp } from "../d4/styleLearner/ops"
+import {
+  exportTrialBriefOp,
+  getTrialBriefOp,
+  ingestTrialFileOp,
+  listTrialSourcesOp,
+  refreshTrialBriefOp,
+} from "../d7/trialAnalyzer/ops"
 import { approveMatterDeletionOp, getDeletionRequestOp, placeLegalHoldOp, releaseLegalHoldOp, requestMatterDeletionOp } from "../retention/ops"
 import { browseLibraryOp, bookmarkAuthorityOp, getRelatedJudgmentsOp } from "../d5/library/ops"
 import {
@@ -141,6 +148,12 @@ import {
   reuseArtifactOp,
   searchInternalOp,
 } from "../d5/internalDiscovery/ops"
+import {
+  exportCrossQuestionsOp,
+  generateCrossQuestionsOp,
+  listCrossExamSourcesOp,
+  reorderCrossQuestionsOp,
+} from "../d7/crossExam/ops"
 import {
   assignAppearanceOp,
   checkInOp,
@@ -218,12 +231,25 @@ const D5_COMPENDIUM = "/api/d5/compendium"
 const D5_KNOWLEDGE = "/api/d5/knowledge"
 /** Module 32 Internal Precedent Discovery. Outside /api/d5/knowledge so route pins stay stable. */
 const D5_INTERNAL_DISCOVERY = "/api/d5/internal-discovery"
+/** D7 Trial Case Analyzer. Selects existing matter documents and drafts. */
+const D7_TRIAL = "/api/d7/trial"
+/** L11.3 Cross-Examination Question Builder. Outside /api/d5 so pinned route counts stay put. */
+const D7_CROSS_EXAM = "/api/d7/cross-exam"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
   path: string,
   handler: Operation,
-  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay" | "replayAccessDeniedAsNotFound"> = {}
+  extra: Pick<
+    Route,
+    | "redactReplay"
+    | "idempotency"
+    | "maxBodyBytes"
+    | "revalidateReplay"
+    | "replayAccessDeniedAsNotFound"
+    | "replayTrialLive"
+    | "replayMatterDeletedAsNotFound"
+  > = {}
 ): Route => ({
   method: "POST",
   path,
@@ -488,6 +514,26 @@ export const ROUTES: readonly Route[] = [
     revalidateReplay: true,
     replayAccessDeniedAsNotFound: true,
   }),
+  // L11.3: witness cross-examination questions. Recomputed, never stored. Advisory and download only.
+  get(`${D7_CROSS_EXAM}/listCrossExamSources`, listCrossExamSourcesOp),
+  post(`${D7_CROSS_EXAM}/generateCrossQuestions`, generateCrossQuestionsOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D7_CROSS_EXAM}/reorderCrossQuestions`, reorderCrossQuestionsOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D7_CROSS_EXAM}/exportCrossQuestions`, exportCrossQuestionsOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   // Module 20: citation package from a research note and matter pins. Download only.
   post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }), // m20-redact-replay
   get(`${D5_COMPENDIUM}/getCompendium`, getCompendiumOp),
@@ -505,6 +551,30 @@ export const ROUTES: readonly Route[] = [
   post(`${D6_COURT_PRESENCE}/correctAttendance`, correctAttendanceOp),
   get(`${D6_COURT_PRESENCE}/getVisitReport`, getVisitReportOp),
   get(`${D6_COURT_PRESENCE}/getAttendanceReport`, getAttendanceReportOp),
+  // D7 Trial Case Analyzer: existing documents and drafts only. No OCR, split, or court dispatch.
+  get(`${D7_TRIAL}/listTrialSources`, listTrialSourcesOp),
+  post(`${D7_TRIAL}/ingestTrialFile`, ingestTrialFileOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+    replayTrialLive: true,
+    replayMatterDeletedAsNotFound: true,
+  }),
+  get(`${D7_TRIAL}/getTrialBrief`, getTrialBriefOp),
+  post(`${D7_TRIAL}/refreshTrialBrief`, refreshTrialBriefOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+    replayTrialLive: true,
+    replayMatterDeletedAsNotFound: true,
+  }),
+  post(`${D7_TRIAL}/exportTrialBrief`, exportTrialBriefOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+    replayTrialLive: true,
+    replayMatterDeletedAsNotFound: true,
+  }),
   // Audit F02: the nine Next domain routes, authorised here and served by the Next core in-process.
   ...F02_NEXT_AUTHORITY_ROUTES,
 ]

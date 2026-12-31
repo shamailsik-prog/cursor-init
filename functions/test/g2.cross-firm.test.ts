@@ -41,6 +41,7 @@ import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
 import * as argumentOps from "../src/d5/argumentOps"
 import * as knowledgeOps from "../src/d5/knowledge/ops"
+import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
 import * as retentionOps from "../src/retention/ops"
@@ -50,6 +51,7 @@ import * as libraryOps from "../src/d5/library/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import * as notifyOps from "../src/p4/notify/ops"
+import * as trialOps from "../src/d7/trialAnalyzer/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
 import { F02_NEXT_AUTHORITY_ROUTES } from "../src/http/f02NextAuthority"
@@ -324,6 +326,38 @@ const PROBES: Record<string, Probe> = {
     data: (a) => ({ artifactType: "argument_set", artifactId: a.argumentSetId, targetMatterId: a.matterId }),
     target: true,
   },
+  listTrialSources: { data: (a) => ({ matterId: a.matterId }), target: true },
+  ingestTrialFile: { data: (a) => ({ matterId: a.matterId, items: [{ kind: "document", id: a.matterId }] }), target: true },
+  getTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
+  refreshTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
+  exportTrialBrief: { data: (a) => ({ matterId: a.matterId, format: "pdf" }), target: true },
+  listCrossExamSources: { data: (a) => ({ matterId: a.matterId }), target: true },
+  generateCrossQuestions: {
+    data: (a) => ({
+      matterId: a.matterId,
+      witnesses: [{ name: "G2 witness", statementIds: [{ kind: "document", id: a.matterId }], recordIds: [{ kind: "document", id: a.matterId }] }],
+      factsInIssue: ["G2 date of incident"],
+    }),
+    target: true,
+  },
+  reorderCrossQuestions: {
+    data: (a) => ({
+      matterId: a.matterId,
+      witnesses: [{ name: "G2 witness", statementIds: [{ kind: "document", id: a.matterId }], recordIds: [{ kind: "document", id: a.matterId }] }],
+      factsInIssue: ["G2 date of incident"],
+      order: [],
+    }),
+    target: true,
+  },
+  exportCrossQuestions: {
+    data: (a) => ({
+      matterId: a.matterId,
+      witnesses: [{ name: "G2 witness", statementIds: [{ kind: "document", id: a.matterId }], recordIds: [{ kind: "document", id: a.matterId }] }],
+      factsInIssue: ["G2 date of incident"],
+      format: "pdf",
+    }),
+    target: true,
+  },
   generateCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
@@ -406,10 +440,12 @@ const HANDLER_MODULES = [
   researchOps,
   argumentOps,
   knowledgeOps,
+  crossExamOps,
   compendiumOps,
   internalDiscoveryOps,
   courtPresenceOps,
   notifyOps,
+  trialOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {
   const tail = routeTail(route)
@@ -981,7 +1017,9 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
           ? `template:${FIRM_A}:g2_template`
           : name === "argument_set_versions"
             ? `${ARG_SET_ID}_1`
-            : ARG_SET_ID
+            : name === "trial_briefs"
+              ? MATTER_A
+              : ARG_SET_ID
   const seedFor = (name: string) => ({
     firmId: FIRM_A,
     classification: "public",
@@ -1037,6 +1075,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
     ...(name === "knowledge_chunks"
       ? { scope: "matter", sourceId: ARG_SET_ID, title: "G2 knowledge source", text: "G2-ALPHA-SECRET", chunkIndex: 0 }
       : {}),
+    ...(name === "trial_briefs" ? { status: "fresh", groundedOnly: true } : {}),
   })
 
   beforeAll(async () => {
