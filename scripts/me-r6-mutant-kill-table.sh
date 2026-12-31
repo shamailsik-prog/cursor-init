@@ -19,6 +19,11 @@ rules() {
   npm run test:unit -- tests/research-workspace.rules.test.ts -t "$title" 2>&1
 }
 
+unit() {
+  local title="$1"
+  npm run test:unit -- tests/d5-1.argument-draft.test.ts -t "$title" 2>&1
+}
+
 run_mutant() {
   local id="$1"
   shift
@@ -31,6 +36,8 @@ run_mutant() {
   local out
   if [[ "$test_label" == rules:* ]]; then
     out="$(rules "${test_label#rules:}")"
+  elif [[ "$test_label" == unit:* ]]; then
+    out="$(unit "${test_label#unit:}")"
   else
     out="$(emu "$test_label")"
   fi
@@ -70,7 +77,7 @@ run_mutant M34 "mutant R19-M34 guard" \
 run_mutant M36 "mutant R19-M36 guard" \
   sed -i '/me-mutant:R19-M36/,+1 s/await assertPointsClearance(caller, nextGrounded)/\/\/ mutant-M36/' "$OPS" || true
 
-run_mutant M40prop "mutant R19-M40prop guard" \
+run_mutant M40prop "unit:mutant R19-M40prop guard" \
   sed -i '/me-mutant:R19-M40prop/,+2 s/assertCorpusBackedCitationKeys/\/\/ mutant-M40prop assertCorpusBackedCitationKeys/' "$DRAFT" || true
 
 run_mutant M40 "mutant R19-M40 guard" \
