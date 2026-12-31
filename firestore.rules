@@ -1503,6 +1503,40 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // D7 Trial Case Analyzer. Server writes. Status allowlist so a broad list cannot skip the gate.
+    function trialActiveMember(matterId) {
+      let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+      return exists(path) && get(path).data.get('active', true) != false;
+    }
+    function trialKnownStatus(doc) {
+      return doc.get('status', '') in ['fresh', 'stale'];
+    }
+    function trialKnownLabel(doc) {
+      return doc.get('classification', '') in ['public', 'internal', 'confidential', 'privileged', 'privileged-restricted'];
+    }
+    match /trial_briefs/{id} {
+      allow get: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && resource.data.matterId is string
+        && resource.data.matterId == id
+        && trialKnownStatus(resource.data)
+        && trialKnownLabel(resource.data)
+        && trialActiveMember(resource.data.matterId)
+        && notDeleted(resource.data.matterId)
+        && matterOwned(resource.data.matterId)
+        && cleared(resource.data.classification)
+        && cleared(matterLabel(resource.data.matterId));
+      allow list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && resource.data.matterId is string
+        && resource.data.status in ['fresh', 'stale']
+        && trialKnownLabel(resource.data)
+        && trialActiveMember(resource.data.matterId)
+        && notDeleted(resource.data.matterId)
+        && matterOwned(resource.data.matterId)
+        && cleared(resource.data.classification)
+        && cleared(matterLabel(resource.data.matterId));
+      allow create, update, delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

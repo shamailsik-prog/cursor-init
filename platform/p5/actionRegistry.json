@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 358,
+  "inventoryCount": 359,
   "uniqueLiveActionCount": 64,
-  "literalCount": 337,
+  "literalCount": 338,
   "parameterCount": 21,
   "genericActions": [
     "research",
@@ -3528,6 +3528,17 @@
       "action": "court.attendance.read",
       "actions": [
         "court.attendance.read"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d7/trialAnalyzer/sources.ts",
+      "line": 188,
+      "via": "loadDraftForCaller",
+      "binding": "literal",
+      "action": "draft.read",
+      "actions": [
+        "draft.read"
       ],
       "note": null
     },
