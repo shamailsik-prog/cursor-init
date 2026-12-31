@@ -29,6 +29,7 @@ describe("knowledge rules", () => {
       await setDoc(doc(db, "firms", "firm-b"), { firmId: "firm-b", mfaEnforcedRoles: [] })
       await setDoc(doc(db, "users", "partner"), { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted", active: true })
       await setDoc(doc(db, "users", "associate"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
+      await setDoc(doc(db, "users", "clerk"), { firmId: "firm-a", role: "clerk", clearanceLevel: "confidential", active: true })
       await setDoc(doc(db, "users", "inactive"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
       await setDoc(doc(db, "users", "intern"), { firmId: "firm-a", role: "intern", clearanceLevel: "internal", active: true })
       await setDoc(doc(db, "users", "other"), { firmId: "firm-b", role: "partner", clearanceLevel: "privileged-restricted", active: true })
@@ -37,6 +38,7 @@ describe("knowledge rules", () => {
       await setDoc(doc(db, "matters", "matter-2"), { firmId: "firm-a", classification: "confidential", title: "M2" })
       await setDoc(doc(db, "matter_members", "matter-1_partner"), { firmId: "firm-a", matterId: "matter-1", userId: "partner" })
       await setDoc(doc(db, "matter_members", "matter-1_associate"), { firmId: "firm-a", matterId: "matter-1", userId: "associate" })
+      await setDoc(doc(db, "matter_members", "matter-1_clerk"), { firmId: "firm-a", matterId: "matter-1", userId: "clerk" })
       await setDoc(doc(db, "matter_members", "matter-1_inactive"), {
         firmId: "firm-a",
         matterId: "matter-1",
@@ -121,6 +123,52 @@ describe("knowledge rules", () => {
         term: "bail",
         chunkIds: ["src-firm_0000"],
       })
+      await setDoc(doc(db, "drafts", "draft-conf"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        classification: "confidential",
+      })
+      await setDoc(doc(db, "drafts", "draft-priv"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        classification: "privileged",
+      })
+      await setDoc(doc(db, "drafts", "draft-blank"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+      })
+      await setDoc(doc(db, "drafts", "draft-b"), {
+        firmId: "firm-b",
+        matterId: "matter-1",
+        classification: "confidential",
+      })
+      const draftSources: Array<{ id: string; draftId: string | null }> = [
+        { id: "src-draft-ok", draftId: "draft-conf" },
+        { id: "src-draft-upgraded", draftId: "draft-priv" },
+        { id: "src-draft-missing", draftId: "draft-gone" },
+        { id: "src-draft-unlabelled", draftId: "draft-blank" },
+        { id: "src-draft-xfirm", draftId: "draft-b" },
+        { id: "src-draft-nodraftid", draftId: null },
+      ]
+      for (const row of draftSources) {
+        await setDoc(doc(db, "knowledge_sources", row.id), {
+          firmId: "firm-a",
+          kind: "draft",
+          scope: "matter",
+          matterId: "matter-1",
+          classification: "confidential",
+          title: row.id,
+          ...(row.draftId ? { draftId: row.draftId } : {}),
+        })
+        await setDoc(doc(db, "knowledge_chunks", `${row.id}_0000`), {
+          firmId: "firm-a",
+          sourceId: row.id,
+          scope: "matter",
+          matterId: "matter-1",
+          classification: "confidential",
+          text: "Draft chunk text",
+        })
+      }
     })
   })
 
@@ -172,6 +220,37 @@ describe("knowledge rules", () => {
     const db = env.authenticatedContext("inactive", claims("firm-a", "associate", "confidential")).firestore()
     await assertFails(getDoc(doc(db, "knowledge_sources", "src-matter")))
     await assertFails(getDoc(doc(db, "knowledge_chunks", "src-matter_0000")))
+  })
+
+  it("denies associate and clerk SDK reads after a live draft upgrade without reindex (MED-R3-1)", async () => {
+    for (const [uid, role] of [
+      ["associate", "associate"],
+      ["clerk", "clerk"],
+    ] as const) {
+      const db = env.authenticatedContext(uid, claims("firm-a", role, "confidential")).firestore()
+      await assertFails(getDoc(doc(db, "knowledge_sources", "src-draft-upgraded")))
+      await assertFails(getDoc(doc(db, "knowledge_chunks", "src-draft-upgraded_0000")))
+    }
+  })
+
+  it("denies SDK reads when the live draft is missing, unlabelled, cross-firm, or has no draftId", async () => {
+    const associate = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
+    for (const id of ["src-draft-missing", "src-draft-unlabelled", "src-draft-xfirm", "src-draft-nodraftid"]) {
+      await assertFails(getDoc(doc(associate, "knowledge_sources", id)))
+      await assertFails(getDoc(doc(associate, "knowledge_chunks", `${id}_0000`)))
+    }
+  })
+
+  it("lets cleared users SDK-read a draft-kind source and chunk", async () => {
+    const associate = env.authenticatedContext("associate", claims("firm-a", "associate", "confidential")).firestore()
+    await assertSucceeds(getDoc(doc(associate, "knowledge_sources", "src-draft-ok")))
+    await assertSucceeds(getDoc(doc(associate, "knowledge_chunks", "src-draft-ok_0000")))
+    const clerk = env.authenticatedContext("clerk", claims("firm-a", "clerk", "confidential")).firestore()
+    await assertSucceeds(getDoc(doc(clerk, "knowledge_sources", "src-draft-ok")))
+    await assertSucceeds(getDoc(doc(clerk, "knowledge_chunks", "src-draft-ok_0000")))
+    const partner = env.authenticatedContext("partner", claims("firm-a", "partner", "privileged-restricted")).firestore()
+    await assertSucceeds(getDoc(doc(partner, "knowledge_sources", "src-draft-upgraded")))
+    await assertSucceeds(getDoc(doc(partner, "knowledge_chunks", "src-draft-upgraded_0000")))
   })
 
   it("term index is server-only and client writes are denied", async () => {

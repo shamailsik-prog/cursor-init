@@ -1277,11 +1277,26 @@ service cloud.firestore {
     function knowledgeScopeOk(doc) {
       return knowledgeFirmWide(doc) || knowledgeMatterBound(doc);
     }
+    // Draft-kind sources re-check drafts/{draftId} at read time. kind != 'draft' skips
+    // the extra get so the 10-get budget stays for signedIn (2) and matter gates.
+    // Missing, unlabelled, cross-firm, or empty draftId fails closed (no exists()).
+    function knowledgeDraftRowOk(draft) {
+      return draft.firmId == tok().firmId && knowledgeLabelCleared(draft);
+    }
+    function knowledgeLiveDraftCleared(draftId) {
+      return draftId is string
+        && draftId.size() > 0
+        && knowledgeDraftRowOk(get(/databases/$(database)/documents/drafts/$(draftId)).data);
+    }
+    function knowledgeDraftLiveOk(doc) {
+      return doc.get('kind', '') != 'draft' || knowledgeLiveDraftCleared(doc.get('draftId', ''));
+    }
     function knowledgeSourceReadable(parent) {
       return parent != null
         && parent.firmId == tok().firmId
         && knowledgeLabelCleared(parent)
-        && knowledgeScopeOk(parent);
+        && knowledgeScopeOk(parent)
+        && knowledgeDraftLiveOk(parent);
     }
     function parentKnowledgeReadable(sourceId) {
       return sourceId is string
@@ -1291,7 +1306,8 @@ service cloud.firestore {
     match /knowledge_sources/{id} {
       allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
         && knowledgeLabelCleared(resource.data)
-        && knowledgeScopeOk(resource.data);
+        && knowledgeScopeOk(resource.data)
+        && knowledgeDraftLiveOk(resource.data);
       allow create, update, delete: if false;
     }
     match /knowledge_chunks/{id} {
