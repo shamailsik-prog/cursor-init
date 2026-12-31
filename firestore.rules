@@ -1502,6 +1502,57 @@ service cloud.firestore {
       allow list: if sameFirm() && isStaff() && resource.data.userId == request.auth.uid;
       allow create, update, delete: if false;
     }
+    // L11.1 Draft Reviewer / Critique. Functions write only. kind uses a positive
+    // allowlist so a broad list cannot skip the live-draft get. Draft-kind rows
+    // are readable by get() (which folds the live draft) or the API.
+    function critiqueNonDraftKind(doc) {
+      return doc.get('kind', '') in ['paste', 'docx'];
+    }
+    function critiqueLiveDraftOk(doc) {
+      return critiqueNonDraftKind(doc)
+        || (doc.get('kind', '') == 'draft'
+          && doc.get('draftId', '') is string
+          && doc.get('draftId', '').size() > 0
+          && exists(/databases/$(database)/documents/drafts/$(doc.draftId))
+          && critiqueDraftAndVersionOk(doc.draftId));
+    }
+    function critiqueDraftAndVersionOk(draftId) {
+      let draft = get(/databases/$(database)/documents/drafts/$(draftId)).data;
+      let version = draft.get('currentVersion', 1);
+      let versionPath = /databases/$(database)/documents/draft_versions/$(draftId + '_' + string(version));
+      let versionDoc = get(versionPath).data;
+      return draft.firmId == tok().firmId
+        && draft.get('deleted', false) == false
+        && draft.get('status', '') != 'deleted'
+        && cleared(draft.classification)
+        && exists(versionPath)
+        && versionDoc.firmId == tok().firmId
+        && cleared(versionDoc.classification);
+    }
+    function critiqueMembershipLive(matterId) {
+      let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+      return exists(path) && get(path).data.get('active', true) != false;
+    }
+    function critiqueMatterOk(matterId) {
+      return matterId is string
+        && matterId.size() > 0
+        && critiqueMembershipLive(matterId)
+        && notDeleted(matterId)
+        && get(/databases/$(database)/documents/matters/$(matterId)).data.firmId == tok().firmId
+        && cleared(get(/databases/$(database)/documents/matters/$(matterId)).data.classification);
+    }
+    match /draft_critiques/{id} {
+      allow get: if sameFirm() && isAuthor()
+        && resource.data.get('kind', '') in ['draft', 'paste', 'docx']
+        && cleared(resource.data.classification)
+        && critiqueMatterOk(resource.data.matterId)
+        && critiqueLiveDraftOk(resource.data);
+      allow list: if sameFirm() && isAuthor()
+        && critiqueNonDraftKind(resource.data)
+        && cleared(resource.data.classification)
+        && critiqueMatterOk(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
 
     // D7 Trial Case Analyzer. Server-only. A brief can cite many sources, so client
     // rules cannot fold every live source label within the document-access budget.
