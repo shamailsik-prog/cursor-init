@@ -293,6 +293,7 @@ function setView(id: string, data: DocumentData) {
 
 async function assertCanSeeSet(caller: Caller, data: DocumentData): Promise<void> {
   if (data.firmId !== caller.firmId) throw notFound()
+  // me-mutant:R19-F1
   if (!withinClearance(effectiveSetClassification(data), caller.clearanceLevel)) throw notFound()
   if (caller.role === "partner") return
   const matterIds = Array.isArray(data.matterIds) ? data.matterIds.filter((m): m is string => typeof m === "string") : []
@@ -647,6 +648,7 @@ export const exportArgumentSetOp: FirmOperation<{ format: string; text: string }
       await assertCanSeeSet(caller, row)
       const note = await loadNote(caller, typeof row.noteId === "string" ? row.noteId : "")
       const points = applyGrounding(parsePoints(row.points), noteGroundingFromNote(note))
+      // me-mutant:R19-F6
       await assertPointsClearance(caller, points)
       label = effectiveSetClassification(row)
       audit.classification = label
@@ -749,6 +751,7 @@ export const listArgumentSetVersionsOp: FirmOperation<{ items: Array<Record<stri
     for (const doc of snap.docs) {
       const v = doc.data()
       const effective = effectiveDocClassification(v)
+      // me-mutant:R19-F7
       if (!withinClearance(effective, caller.clearanceLevel)) throw notFound()
       await assertPointsClearance(caller, parsePoints(v.points))
       items.push({

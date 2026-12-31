@@ -91,7 +91,7 @@ fail_guard "mutant-R19-N3-update-redact" run_emu_guard "mutant R19-N3 guard"
 # R19-F1 — get/list/export clearance gate
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i 's/if (!withinClearance(effectiveSetClassification(data), caller.clearanceLevel)) throw notFound()/if (false) throw notFound() \/\/ mutant-R19-F1/' "$OPS"
+sed -i '/me-mutant:R19-F1/,+1 s/if (!withinClearance/if (false \&\& !withinClearance/' "$OPS"
 fail_guard "mutant-R19-F1-clearance-gate" run_emu_guard "mutant R19-F1 guard"
 
 # R19-F2 — cross-firm hides as 404 not 403
@@ -121,13 +121,13 @@ fail_guard "mutant-R19-F5-monotonic-classification" run_emu_guard "mutant R19-F5
 # R19-F6 — per-authority clearance on export
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i 's/await assertPointsClearance(caller, points)/\/\/ mutant-R19-F6 assertPointsClearance disabled/' "$OPS"
+sed -i '/me-mutant:R19-F6/{n;s/await assertPointsClearance(caller, points)/void 0 \/\/ mutant-R19-F6/}' "$OPS"
 fail_guard "mutant-R19-F6-export-clearance" run_emu_guard "mutant R19-F6 guard"
 
 # R19-F7 — per-version clearance
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i 's/if (!withinClearance(effective, caller.clearanceLevel)) throw notFound()/if (false) throw notFound() \/\/ mutant-R19-F7/' "$OPS"
+sed -i '/me-mutant:R19-F7/,+1 s/if (!withinClearance/if (false \&\& !withinClearance/' "$OPS"
 fail_guard "mutant-R19-F7-version-clearance" run_emu_guard "mutant R19-F7 guard"
 
 # R19-F8 — grounding on edit
