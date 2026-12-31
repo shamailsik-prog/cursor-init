@@ -101,19 +101,19 @@ describe("argumentDraft", () => {
     expect(exported.text).toContain("Ground 1")
   })
 
-  it("mutant D19-4 guard: assertGrounded accepts anchored authorities", () => {
+  it("mutant D19-4 guard: assertGrounded rejects authority not on note", () => {
     const points = buildMainPoints("Prop", [
       {
-        corpusId: PUBLIC_ID,
-        citation: "2099 SCMR 1",
-        locator: "p.1",
+        corpusId: SECRET_ID,
+        citation: "2099 SCMR 2",
+        locator: "p.2",
         treatment: "VERIFIED",
         treatmentAlert: false,
         ratioLine: "Ratio.",
       },
     ])
     const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 1", locator: "p.1" }])
-    expect(() => assertGroundedArgumentPoints(points, ctx)).not.toThrow()
+    expect(() => assertGroundedArgumentPoints(points, ctx)).toThrow(/grounding/)
   })
 
   it("mutant D19-5 guard: body reporter cite requires authority or VERIFICATION tag", () => {
