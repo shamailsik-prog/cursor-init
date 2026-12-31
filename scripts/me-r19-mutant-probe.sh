@@ -115,7 +115,8 @@ fail_guard "mutant-R19-F4-combined-citation-label" run_emu_guard "mutant R19-F4 
 # R19-F5 — monotonic classification on regenerate
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-F5/,+1 s/if (isKnownClassification(prior.classification)) parts.push(prior.classification)/if (false) void prior.classification \/\/ mutant-R19-F5/' "$OPS"
+sed -i '/me-mutant:R19-F5/,+3 s/if (isKnownClassification(prior.classification)) parts.push(prior.classification)/if (false) void prior \/\/ mutant-R19-F5a/' "$OPS"
+sed -i '/me-mutant:R19-F5/,+3 s/if (isClassification(prior.maxCitationClassification)) parts.push(prior.maxCitationClassification)/if (false) void prior \/\/ mutant-R19-F5b/' "$OPS"
 fail_guard "mutant-R19-F5-monotonic-classification" run_emu_guard "mutant R19-F5 guard"
 
 # R19-F6 — per-authority clearance on export
