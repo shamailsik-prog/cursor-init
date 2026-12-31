@@ -197,6 +197,25 @@ async function foldLiveDraft(
   return maxClassification(stored, live)
 }
 
+/** Stored label folded with the live draft and, for matter-scope, the live matter. */
+async function effectiveSourceLabel(
+  caller: Caller,
+  row: DocumentData,
+  drafts: Map<string, Classification | null>
+): Promise<Classification | null> {
+  const live = await foldLiveDraft(caller.firmId, row, drafts)
+  if (live === null) return null
+  if (asScope(row.scope) !== "matter") return live
+  if (typeof row.matterId !== "string") return null
+  try {
+    const matter = await loadMatterLabel(caller, row.matterId)
+    return maxClassification(live, matter)
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) return null
+    throw err
+  }
+}
+
 async function sourceVisible(
   caller: Caller,
   row: DocumentData,
@@ -619,7 +638,13 @@ export const listSourcesOp: FirmOperation<{ items: KnowledgeSourceView[] }> = {
       const row = snap.data()
       if (!(await sourceVisible(caller, row, drafts))) continue
       if (filterMatter !== null && row.matterId !== filterMatter) continue
-      ranked.push({ ms: createdMs(row.createdAt), id: snap.id, view: presentSource(snap.id, row) })
+      const live = await effectiveSourceLabel(caller, row, drafts)
+      if (live === null) continue
+      ranked.push({
+        ms: createdMs(row.createdAt),
+        id: snap.id,
+        view: { ...presentSource(snap.id, row), classification: live },
+      })
     }
     ranked.sort((a, b) => b.ms - a.ms || b.id.localeCompare(a.id))
     await audit.allow()
@@ -639,7 +664,7 @@ export const getInjectionStatusOp: FirmOperation<KnowledgeStatusView> = {
     const sourceId = parseId(data.sourceId)
     const loaded = await loadSource(caller, sourceId)
     if (typeof loaded.row.matterId === "string") await requireResearch(caller, loaded.row.matterId)
-    const live = await foldLiveDraft(caller.firmId, loaded.row, new Map())
+    const live = await effectiveSourceLabel(caller, loaded.row, new Map())
     if (live === null) throw notFound()
     if (!withinClearance(live, caller.clearanceLevel)) throw notFound()
     audit.target = `${KNOWLEDGE_SOURCES}/${sourceId}`

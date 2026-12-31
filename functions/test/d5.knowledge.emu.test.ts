@@ -593,6 +593,13 @@ describe.skipIf(!EMULATORS)("Module 16 knowledge injection (emulator)", () => {
       status: 404,
       code: "not_found",
     })
+    const listed = await call(list, s.associate.token, { firmId: s.firmId, limit: "40" })
+    expect(listed.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+    const partnerStatus = await call(status, s.partner.token, { firmId: s.firmId, sourceId: injected.sourceId })
+    expect(partnerStatus.classification).toBe("privileged")
+    const partnerList = await call(list, s.partner.token, { firmId: s.firmId, limit: "40" })
+    const listedRow = partnerList.items.find((row) => row.sourceId === injected.sourceId)
+    expect(listedRow?.classification).toBe("privileged")
   })
 
   it("fails closed when a draft-kind source's live draft is missing or unlabelled", async () => {
@@ -630,6 +637,30 @@ describe.skipIf(!EMULATORS)("Module 16 knowledge injection (emulator)", () => {
     const unlabelledSearch = await call(search, s.associate.token, { firmId: s.firmId, q: "unlabelleddraftcorpus" })
     expect(unlabelledSearch.items.every((row) => row.sourceId !== unlabelled.sourceId)).toBe(true)
     await expect(call(status, s.associate.token, { firmId: s.firmId, sourceId: unlabelled.sourceId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
+  })
+
+  it("fails closed when the live draft belongs to another firm", async () => {
+    const s = await seed()
+    const draftId = await seedDraft(s, "Synthetic crossfirmdraftcorpus notes for fail-closed.", "confidential")
+    const injected = await call(inject, s.partner.token, {
+      firmId: s.firmId,
+      kind: "draft",
+      title: "Cross-firm draft DNA",
+      sourceType: "draft",
+      classification: "confidential",
+      draftId,
+      matterId: s.matterId,
+      scope: "matter",
+    })
+    await adminDb().collection("drafts").doc(draftId).update({ firmId: s.otherFirm })
+    const found = await call(search, s.partner.token, { firmId: s.firmId, q: "crossfirmdraftcorpus" })
+    expect(found.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+    const listed = await call(list, s.partner.token, { firmId: s.firmId, limit: "40" })
+    expect(listed.items.every((row) => row.sourceId !== injected.sourceId)).toBe(true)
+    await expect(call(status, s.partner.token, { firmId: s.firmId, sourceId: injected.sourceId })).rejects.toMatchObject({
       status: 404,
       code: "not_found",
     })

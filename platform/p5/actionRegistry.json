@@ -3291,7 +3291,7 @@
     },
     {
       "file": "functions/src/d5/knowledge/ops.ts",
-      "line": 285,
+      "line": 304,
       "via": "loadDraftForCaller",
       "binding": "literal",
       "action": "draft.read",
