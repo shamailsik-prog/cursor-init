@@ -164,6 +164,8 @@ export type IdempotencyScope = {
   revalidateReplay?: boolean
   /** The caller's current clearance (used only when `revalidateReplay` is set). */
   clearanceLevel?: Classification
+  /** When true, replay refusals for clearance return 404 not_found instead of 403 clearance. */
+  replayAccessDeniedAsNotFound?: boolean
 }
 
 /**
@@ -214,6 +216,20 @@ function redactedStoredBody(body: Record<string, unknown>): Record<string, unkno
     if (nested.matterIds !== undefined) shallow.matterIds = nested.matterIds
     if (nested.classification !== undefined) shallow.classification = nested.classification
     if (Object.keys(shallow).length > 0) out.note = shallow
+  }
+  const topHasReplayMeta = body.matterIds !== undefined || body.classification !== undefined
+  const set = body.set
+  if (
+    !topHasReplayMeta &&
+    set !== null &&
+    typeof set === "object" &&
+    !Array.isArray(set)
+  ) {
+    const nested = set as Record<string, unknown>
+    const shallow: Record<string, unknown> = {}
+    if (nested.matterIds !== undefined) shallow.matterIds = nested.matterIds
+    if (nested.classification !== undefined) shallow.classification = nested.classification
+    if (Object.keys(shallow).length > 0) out.set = shallow
   }
   return out
 }
@@ -356,6 +372,16 @@ function replayMatterIds(body: Record<string, unknown>): string[] {
       }
     }
   }
+  const set = body.set
+  if (set !== null && typeof set === "object" && !Array.isArray(set)) {
+    const nested = (set as Record<string, unknown>).matterIds
+    if (Array.isArray(nested)) {
+      for (const raw of nested) {
+        const id = validReplayMatterId(raw)
+        if (id) ids.add(id)
+      }
+    }
+  }
   return [...ids]
 }
 
@@ -365,6 +391,11 @@ function replayStoredClassification(body: Record<string, unknown>): Classificati
   const note = body.note
   if (note !== null && typeof note === "object" && !Array.isArray(note)) {
     const nested = (note as Record<string, unknown>).classification
+    if (isKnownClassification(nested)) return nested
+  }
+  const set = body.set
+  if (set !== null && typeof set === "object" && !Array.isArray(set)) {
+    const nested = (set as Record<string, unknown>).classification
     if (isKnownClassification(nested)) return nested
   }
   return null
@@ -576,7 +607,11 @@ export async function withIdempotency(scope: IdempotencyScope, handler: (op: Ide
   if (claim.kind === "matter_deleted") throw new HttpError(403, "matter_deleted")
   if (claim.kind === "replay_unavailable") throw new HttpError(409, "idempotency_replay_unavailable")
   if (claim.kind === "not_found") throw new HttpError(404, "not_found")
-  if (claim.kind === "clearance") throw new HttpError(403, "clearance")
+  if (claim.kind === "clearance") {
+    throw scope.replayAccessDeniedAsNotFound === true
+      ? new HttpError(404, "not_found")
+      : new HttpError(403, "clearance")
+  }
   if (claim.kind === "replay") {
     const body = { ...claim.response.body, reused: true }
     // Stored results keep no headers (storedForm). A committed-write refusal

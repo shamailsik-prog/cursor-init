@@ -23,6 +23,8 @@ export type Route = {
    * (a clearance drop or a membership removal must not replay contract text).
    */
   revalidateReplay?: boolean
+  /** When set, a replay refused for clearance is answered 404 not_found (membership refusals stay 404). */
+  replayAccessDeniedAsNotFound?: boolean
   /**
    * What a same-key request gets once the operation's effect committed without a stored answer (audit F09, spec §2.2):
    * `once` (the default) 409 idempotency_effect_committed; `resume` a takeover that resumes the operation from its
@@ -287,6 +289,7 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
               mode: route.idempotency ?? "once",
               revalidateReplay: route.revalidateReplay,
               clearanceLevel,
+              replayAccessDeniedAsNotFound: route.replayAccessDeniedAsNotFound,
             },
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))

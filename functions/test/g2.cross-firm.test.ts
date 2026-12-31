@@ -37,6 +37,7 @@ import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
+import * as argumentOps from "../src/d5/argumentOps"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
@@ -280,6 +281,17 @@ const PROBES: Record<string, Probe> = {
   listResearchNotes: { data: () => ({ limit: "10" }), target: false },
   listResearchNoteVersions: { data: (a) => ({ noteId: a.matterId }), target: true },
   runResearchNote: { data: (a) => ({ noteId: a.matterId, runNo: 1 }), target: true },
+  generateArguments: { data: (a) => ({ noteId: "g2-a-doc", matterId: a.matterId }), target: true },
+  generateCounter: { data: (a) => ({ noteId: "g2-a-doc", matterId: a.matterId, setId: a.argumentSetId }), target: true },
+  generateRebuttal: { data: (a) => ({ noteId: "g2-a-doc", matterId: a.matterId, setId: a.argumentSetId }), target: true },
+  updateArgumentPoint: {
+    data: (a) => ({ setId: a.argumentSetId, pointId: a.argumentPointId, action: "accept" }),
+    target: true,
+  },
+  getArgumentSet: { data: (a) => ({ setId: a.argumentSetId, noteId: "g2-a-doc" }), target: true },
+  listArgumentSets: { data: () => ({ noteId: "g2-a-doc", limit: "5" }), target: false },
+  listArgumentSetVersions: { data: (a) => ({ setId: a.argumentSetId }), target: true },
+  exportArgumentSet: { data: (a) => ({ setId: a.argumentSetId }), target: true },
   generateCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
@@ -355,6 +367,7 @@ const HANDLER_MODULES = [
   agreementOps,
   libraryOps,
   researchOps,
+  argumentOps,
   compendiumOps,
   courtPresenceOps,
 ] as unknown as Record<string, unknown>[]
@@ -379,7 +392,27 @@ const OTHER_EXPORTS = Object.keys(index)
   .sort()
 
 type Member = { uid: string; token: string; email: string }
-type FirmA = { firmId: string; partner: Member; victim: string; victimEmail: string; approvalId: string; users: string[]; clientId: string; matterId: string; checkId: string; entityId: string; linkId: string; deadJobId: string; queuedJobId: string; draftId: string; reviewId: string; deletionRequestId: string; alertId: string }
+type FirmA = {
+  firmId: string
+  partner: Member
+  victim: string
+  victimEmail: string
+  approvalId: string
+  users: string[]
+  clientId: string
+  matterId: string
+  checkId: string
+  entityId: string
+  linkId: string
+  deadJobId: string
+  queuedJobId: string
+  draftId: string
+  reviewId: string
+  deletionRequestId: string
+  alertId: string
+  argumentSetId: string
+  argumentPointId: string
+}
 type FirmB = { firmId: string; members: Record<Role, Member> }
 
 async function seedFirm(firmId: string, name: string): Promise<Record<Role, Member>> {
@@ -461,7 +494,40 @@ async function snapshotFirmA(a: FirmA): Promise<unknown> {
 
 /** Every identifier and name of firm A that must never appear in a firm-B response. */
 function firmATokens(a: FirmA): string[] {
-  return [a.firmId, a.victim, a.victimEmail, a.approvalId, a.partner.uid, a.partner.email, ...a.users, a.clientId, a.matterId, a.checkId, a.entityId, a.linkId, a.deadJobId, a.queuedJobId, a.draftId, a.reviewId, a.deletionRequestId, a.alertId, "G2 Alpha Draft Title", "G2 ALPHA DRAFT BODY", "G2 ALPHA USED TEXT", "G2 ALPHA REVIEW TEXT", "G2 ALPHA REVIEW MEMO", "G2 Alpha Review", G2_RESULT_ID, "G2 Alpha Chambers", "G2 Alpha Client", "G2 Alpha Matter", "ALPHA-0001", "G2 Alpha Entity"]
+  return [
+    a.firmId,
+    a.victim,
+    a.victimEmail,
+    a.approvalId,
+    a.partner.uid,
+    a.partner.email,
+    ...a.users,
+    a.clientId,
+    a.matterId,
+    a.checkId,
+    a.entityId,
+    a.linkId,
+    a.deadJobId,
+    a.queuedJobId,
+    a.draftId,
+    a.reviewId,
+    a.deletionRequestId,
+    a.alertId,
+    a.argumentSetId,
+    a.argumentPointId,
+    "G2 Alpha Draft Title",
+    "G2 ALPHA DRAFT BODY",
+    "G2 ALPHA USED TEXT",
+    "G2 ALPHA REVIEW TEXT",
+    "G2 ALPHA REVIEW MEMO",
+    "G2 Alpha Review",
+    G2_RESULT_ID,
+    "G2 Alpha Chambers",
+    "G2 Alpha Client",
+    "G2 Alpha Matter",
+    "ALPHA-0001",
+    "G2 Alpha Entity",
+  ]
 }
 
 function leaked(body: unknown, tokens: string[]): string[] {
@@ -621,6 +687,38 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: the P5 HTTP api", () => {
         updatedAt: Timestamp.now(),
       })
     // Audit F42: a pending firm-A deletion request (as requestMatterDeletion writes one), for the approve and status probes.
+    const argumentSetId = uniq("g2argA")
+    const argumentPointId = "g2-arg-point-1"
+    await adminDb()
+      .collection("argument_sets")
+      .doc(argumentSetId)
+      .set({
+        ...stamp,
+        noteId: "g2-a-doc",
+        matterIds: [matterId],
+        proposition: "G2 argument probe",
+        classification: "public",
+        maxCitationClassification: "public",
+        points: [
+          {
+            pointId: argumentPointId,
+            kind: "main",
+            heading: "G2 ground",
+            body: "Synthetic argument point for G-2 probe.",
+            statutoryBasis: null,
+            authorities: [],
+            anticipatedJudicialResponse: null,
+            status: "suggested",
+            requiresVerification: false,
+            linkedPointId: null,
+          },
+        ],
+        currentVersion: 1,
+        generationMode: "deterministic",
+        createdBy: aMembers.partner.uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      })
     const deletionRequestId = uniq("g2delA")
     await adminDb().collection("deletion_requests").doc(deletionRequestId).set({
       ...stamp,
@@ -660,6 +758,8 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: the P5 HTTP api", () => {
       approvalId: approval.id,
       users: [...Object.values(aMembers).map((m) => m.uid), victim.uid],
       deletionRequestId,
+      argumentSetId,
+      argumentPointId,
     }
     const firmB = uniq("g2-firm-b")
     B = { firmId: firmB, members: await seedFirm(firmB, "G2 Beta Associates") }
@@ -831,8 +931,17 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
   let env: RulesTestEnvironment
 
   // FA-D4-001: a draft_template_analytics get needs the firm-qualified id template:{firmId}:{templateId}.
+  const ARG_SET_ID = "g2-a-doc"
   const docIdFor = (name: string) =>
-    name === "firms" ? FIRM_A : name === "matters" ? MATTER_A : name === "draft_template_analytics" ? `template:${FIRM_A}:g2_template` : "g2-a-doc"
+    name === "firms"
+      ? FIRM_A
+      : name === "matters"
+        ? MATTER_A
+        : name === "draft_template_analytics"
+          ? `template:${FIRM_A}:g2_template`
+          : name === "argument_set_versions"
+            ? `${ARG_SET_ID}_1`
+            : ARG_SET_ID
   const seedFor = (name: string) => ({
     firmId: FIRM_A,
     classification: "public",
@@ -849,6 +958,32 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
       : {}),
     ...(name === "draft_template_analytics" ? { templateId: "g2_template" } : {}),
     ...(name === "research_notes" ? { matterIds: [MATTER_A], createdBy: A_PARTNER } : {}),
+    ...(name === "argument_sets"
+      ? {
+          matterIds: [MATTER_A],
+          createdBy: A_PARTNER,
+          noteId: ARG_SET_ID,
+          proposition: "G2 argument probe",
+          classification: "public",
+          maxCitationClassification: "public",
+          points: [],
+          currentVersion: 1,
+        }
+      : {}),
+    ...(name === "argument_set_versions"
+      ? {
+          setId: ARG_SET_ID,
+          version: 1,
+          matterIds: [MATTER_A],
+          createdBy: A_PARTNER,
+          author: A_PARTNER,
+          changedFields: ["points"],
+          proposition: "G2 argument probe",
+          classification: "public",
+          maxCitationClassification: "public",
+          points: [],
+        }
+      : {}),
     ...(name === "research_note_versions" ? { noteId: "g2-a-doc" } : {}),
     ...(name === "research_sessions" || name === "research_subscriptions" ? { createdBy: A_PARTNER } : {}),
     ...(name === "compendium_versions" ? { compendiumId: "g2-a-doc" } : {}),

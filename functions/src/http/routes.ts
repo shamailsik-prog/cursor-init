@@ -111,6 +111,16 @@ import {
   subscribeTopicOp,
 } from "../d5/researchOps"
 import {
+  exportArgumentSetOp,
+  generateArgumentsOp,
+  generateCounterOp,
+  generateRebuttalOp,
+  getArgumentSetOp,
+  listArgumentSetVersionsOp,
+  listArgumentSetsOp,
+  updateArgumentPointOp,
+} from "../d5/argumentOps"
+import {
   exportCompendiumOp,
   generateCompendiumOp,
   getCompendiumOp,
@@ -179,6 +189,8 @@ const D3_OCR = "/api/d3/ocr"
 const D5_LIBRARY = "/api/d5/library"
 /** Module 18 Living Research (D5-1). Outside /api/d5/library so the pinned library route count stays put. */
 const D5_RESEARCH = "/api/d5/research"
+/** Module 19 Arguments & Counter-Args (D5). Outside /api/d5/research so route pins stay stable. */
+const D5_ARGUMENTS = "/api/d5/arguments"
 /** Module 20 Compendium & Note (D5-1 exportNote). Outside /api/d5/library so the pinned library route count stays put. */
 const D5_COMPENDIUM = "/api/d5/compendium"
 
@@ -186,7 +198,7 @@ const D5_COMPENDIUM = "/api/d5/compendium"
 const post = (
   path: string,
   handler: Operation,
-  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay"> = {}
+  extra: Pick<Route, "redactReplay" | "idempotency" | "maxBodyBytes" | "revalidateReplay" | "replayAccessDeniedAsNotFound"> = {}
 ): Route => ({
   method: "POST",
   path,
@@ -370,6 +382,34 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_RESEARCH}/listResearchNotes`, listResearchNotesOp),
   get(`${D5_RESEARCH}/listResearchNoteVersions`, listResearchNoteVersionsOp),
   post(`${D5_RESEARCH}/runResearchNote`, runResearchNoteOp, { idempotency: "rebuild", revalidateReplay: true }),
+  post(`${D5_ARGUMENTS}/generateArguments`, generateArgumentsOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D5_ARGUMENTS}/generateCounter`, generateCounterOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D5_ARGUMENTS}/generateRebuttal`, generateRebuttalOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D5_ARGUMENTS}/updateArgumentPoint`, updateArgumentPointOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  get(`${D5_ARGUMENTS}/getArgumentSet`, getArgumentSetOp),
+  get(`${D5_ARGUMENTS}/listArgumentSets`, listArgumentSetsOp),
+  get(`${D5_ARGUMENTS}/listArgumentSetVersions`, listArgumentSetVersionsOp),
+  post(`${D5_ARGUMENTS}/exportArgumentSet`, exportArgumentSetOp, {
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   // Module 20: citation package from a research note and matter pins. Download only.
   post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }), // m20-redact-replay
   get(`${D5_COMPENDIUM}/getCompendium`, getCompendiumOp),

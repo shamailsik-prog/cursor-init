@@ -1114,6 +1114,58 @@ service cloud.firestore {
         || (mids is list && mids.size() == 0 && resource.data.createdBy == request.auth.uid)
         || researchNoteMatterMember();
     }
+    function argumentSetCitationMaxCleared(setDoc) {
+      let maxCit = setDoc.get('maxCitationClassification', '');
+      return maxCit is string && maxCit.size() > 0 && cleared(maxCit);
+    }
+    function argumentSetClassificationPresent(setDoc) {
+      let cls = setDoc.get('classification', '');
+      return cls is string && cls.size() > 0;
+    }
+    function argumentSetStoredClassificationCleared(setDoc) {
+      return argumentSetClassificationPresent(setDoc)
+        && cleared(setDoc.get('classification', ''));
+    }
+    function argumentSetMatterMember() {
+      let mids = resource.data.get('matterIds', []);
+      return mids is list && mids.size() > 0
+        && (
+          (mids.size() > 0 && researchMatterGate(mids[0]))
+          || (mids.size() > 1 && researchMatterGate(mids[1]))
+          || (mids.size() > 2 && researchMatterGate(mids[2]))
+        );
+    }
+    function argumentSetReadable() {
+      let mids = resource.data.get('matterIds', []);
+      return role() == 'partner'
+        || (mids is list && mids.size() == 0 && resource.data.createdBy == request.auth.uid)
+        || argumentSetMatterMember();
+    }
+    function argumentSetDocReadable(setDoc) {
+      return setDoc != null
+        && signedIn()
+        && tok().firmId == setDoc.firmId
+        && argumentSetClassificationPresent(setDoc)
+        && argumentSetStoredClassificationCleared(setDoc)
+        && argumentSetCitationMaxCleared(setDoc)
+        && (
+          role() == 'partner'
+          || (
+            setDoc.get('matterIds', []) is list
+            && setDoc.get('matterIds', []).size() == 0
+            && setDoc.createdBy == request.auth.uid
+          )
+          || (
+            setDoc.get('matterIds', []) is list
+            && setDoc.get('matterIds', []).size() > 0
+            && (
+              (setDoc.get('matterIds', []).size() > 0 && researchMatterGate(setDoc.get('matterIds', [])[0]))
+              || (setDoc.get('matterIds', []).size() > 1 && researchMatterGate(setDoc.get('matterIds', [])[1]))
+              || (setDoc.get('matterIds', []).size() > 2 && researchMatterGate(setDoc.get('matterIds', [])[2]))
+            )
+          )
+        );
+    }
     function researchNoteDocReadable(note) {
       return note != null
         && signedIn()
@@ -1168,6 +1220,21 @@ service cloud.firestore {
           (resource.data.matterId == null && resource.data.createdBy == request.auth.uid)
           || (resource.data.matterId != null && researchMatterGate(resource.data.matterId))
         );
+      allow create, update, delete: if false;
+    }
+    match /argument_sets/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && argumentSetStoredClassificationCleared(resource.data)
+        && argumentSetCitationMaxCleared(resource.data)
+        && argumentSetReadable();
+      allow create, update, delete: if false;
+    }
+    match /argument_set_versions/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && argumentSetStoredClassificationCleared(resource.data)
+        && argumentSetCitationMaxCleared(resource.data)
+        && exists(/databases/$(database)/documents/argument_sets/$(resource.data.setId))
+        && argumentSetDocReadable(get(/databases/$(database)/documents/argument_sets/$(resource.data.setId)).data);
       allow create, update, delete: if false;
     }
     match /citation_pins/{id} {

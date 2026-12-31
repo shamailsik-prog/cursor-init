@@ -253,3 +253,145 @@ describe("research note rules", () => {
     await assertSucceeds(getDoc(doc(member, "research_subscriptions", "sub-matter")))
   })
 })
+
+describe("argument set rules (Module 19)", () => {
+  let env: RulesTestEnvironment
+
+  beforeAll(async () => {
+    const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080").split(":")
+    env = await initializeTestEnvironment({
+      projectId: "demo-argument-sets",
+      firestore: { rules: RULES, host, port: Number(port) },
+    })
+    await env.clearFirestore()
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "firms", "firm-a"), { firmId: "firm-a", mfaEnforcedRoles: [] })
+      await setDoc(doc(db, "firms", "firm-b"), { firmId: "firm-b", mfaEnforcedRoles: [] })
+      await setDoc(doc(db, "users", "member"), { firmId: "firm-a", role: "associate", clearanceLevel: "confidential", active: true })
+      await setDoc(doc(db, "users", "other"), { firmId: "firm-b", role: "partner", clearanceLevel: "privileged", active: true })
+      await setDoc(doc(db, "matters", "matter-1"), { firmId: "firm-a", classification: "confidential", title: "M1" })
+      await setDoc(doc(db, "matter_members", "matter-1_member"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        userId: "member",
+      })
+      await setDoc(doc(db, "argument_sets", "set-a"), {
+        firmId: "firm-a",
+        noteId: "note-a",
+        matterIds: ["matter-1"],
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        createdBy: "member",
+        proposition: "Bail",
+        points: [],
+      })
+      await setDoc(doc(db, "argument_set_versions", "set-a_1"), {
+        firmId: "firm-a",
+        setId: "set-a",
+        version: 1,
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        author: "member",
+        changedFields: ["points"],
+        proposition: "Bail",
+        points: [],
+      })
+    })
+  })
+
+  afterAll(async () => {
+    await env.cleanup()
+  })
+
+  it("allows matter members and denies other firms", async () => {
+    const member = env.authenticatedContext("member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    const other = env.authenticatedContext("other", { firmId: "firm-b", role: "partner", clearanceLevel: "privileged" }).firestore()
+    await assertSucceeds(getDoc(doc(member, "argument_sets", "set-a")))
+    await assertSucceeds(getDoc(doc(member, "argument_set_versions", "set-a_1")))
+    await assertFails(getDoc(doc(other, "argument_sets", "set-a")))
+  })
+
+  it("mutant argument-class guard: missing classification denies read", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "argument_sets", "set-nolabel"), {
+        firmId: "firm-a",
+        noteId: "note-a",
+        matterIds: ["matter-1"],
+        maxCitationClassification: "confidential",
+        createdBy: "member",
+        proposition: "Bail",
+        points: [],
+      })
+    })
+    const member = env.authenticatedContext("member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(member, "argument_sets", "set-nolabel")))
+  })
+
+  it("mutant R19-M30 guard: confidential version denied when parent argument_set is privileged", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "argument_sets", "set-priv-parent"), {
+        firmId: "firm-a",
+        noteId: "note-a",
+        matterIds: ["matter-1"],
+        classification: "privileged",
+        maxCitationClassification: "privileged",
+        createdBy: "member",
+        proposition: "Bail",
+        points: [],
+      })
+      await setDoc(doc(db, "argument_set_versions", "set-priv-parent_1"), {
+        firmId: "firm-a",
+        setId: "set-priv-parent",
+        version: 1,
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        author: "member",
+        changedFields: ["points"],
+        proposition: "Bail",
+        points: [],
+      })
+    })
+    const member = env.authenticatedContext("member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(member, "argument_set_versions", "set-priv-parent_1")))
+  })
+
+  it("mutant R19-M30 guard: version read denied when parent argument_set is missing", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "argument_set_versions", "orphan_1"), {
+        firmId: "firm-a",
+        setId: "missing-set-parent",
+        version: 1,
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        author: "member",
+        changedFields: ["points"],
+        proposition: "Bail",
+        points: [],
+      })
+    })
+    const member = env.authenticatedContext("member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(member, "argument_set_versions", "orphan_1")))
+  })
+
+  it("mutant argument-max guard: confidential reader denied when maxCitationClassification is privileged", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore()
+      await setDoc(doc(db, "argument_sets", "set-priv"), {
+        firmId: "firm-a",
+        noteId: "note-a",
+        matterIds: ["matter-1"],
+        classification: "confidential",
+        maxCitationClassification: "privileged",
+        createdBy: "member",
+        proposition: "Bail",
+        points: [],
+      })
+    })
+    const member = env.authenticatedContext("member", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" }).firestore()
+    await assertFails(getDoc(doc(member, "argument_sets", "set-priv")))
+  })
+})
