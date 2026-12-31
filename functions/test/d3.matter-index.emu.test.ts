@@ -403,6 +403,29 @@ describe.skipIf(!EMULATORS)("Module 17 matter index (emulator)", () => {
         },
       })
     ).rejects.toMatchObject({ status: 400, code: "index_not_final" })
+    const draftBuilt = await build({
+      token: s.partner.token,
+      data: {
+        firmId: s.firmId,
+        matterId: s.matterId,
+        items: [{ kind: "draft", id: s.draftId, confirmed: true }],
+      },
+    })
+    const draftRow = (draftBuilt.rows as Array<Record<string, unknown>>)[0]
+    expect(draftBuilt.incomplete).toBe(true)
+    expect(draftRow?.confirmed).toBe(false)
+    expect(draftRow?.estimated).toBe(true)
+    await expect(
+      build({
+        token: s.partner.token,
+        data: {
+          firmId: s.firmId,
+          matterId: s.matterId,
+          asFinal: true,
+          items: [{ kind: "draft", id: s.draftId, confirmed: true }],
+        },
+      })
+    ).rejects.toMatchObject({ status: 400, code: "index_not_final" })
   })
 
   it("M05: intern is role_not_permitted", async () => {
@@ -492,6 +515,17 @@ describe.skipIf(!EMULATORS)("Module 17 matter index (emulator)", () => {
         data: { firmId: s.firmId, matterId: s.matterId, items: [{ kind: "draft", id: s.draftId, pageCount: 1, confirmed: true }] },
       })
     ).rejects.toMatchObject({ status: 404, code: "not_found" })
+
+    const headerPriv = await seed({
+      docClassification: "internal",
+      matterClassification: "confidential",
+      draftClassification: "privileged",
+    })
+    await adminDb().collection("draft_versions").doc(`${headerPriv.draftId}_1`).update({ classification: "internal" })
+    const headerView = await build({ token: headerPriv.associate.token, data: { firmId: headerPriv.firmId, matterId: headerPriv.matterId } })
+    const headerIds = (headerView.candidates as Array<{ id: string }>).map((row) => row.id)
+    expect(headerIds).toEqual([headerPriv.documentId])
+    expect(headerIds).not.toContain(headerPriv.draftId)
   })
 
   it("M13: index classification is the max of the matter and included items", async () => {
