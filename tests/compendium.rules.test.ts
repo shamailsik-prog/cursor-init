@@ -29,8 +29,10 @@ describe("compendium rules", () => {
       await setDoc(doc(db, "users", "other"), { firmId: "firm-b", role: "partner", clearanceLevel: "privileged-restricted", active: true })
       await setDoc(doc(db, "users", "peer"), { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted", active: true })
       await setDoc(doc(db, "matters", "matter-1"), { firmId: "firm-a", classification: "confidential", title: "M1" })
+      await setDoc(doc(db, "matters", "matter-2"), { firmId: "firm-a", classification: "confidential", title: "M2" })
       await setDoc(doc(db, "matter_members", "matter-1_partner"), { firmId: "firm-a", matterId: "matter-1", userId: "partner" })
       await setDoc(doc(db, "matter_members", "matter-1_associate"), { firmId: "firm-a", matterId: "matter-1", userId: "associate" })
+      await setDoc(doc(db, "matter_members", "matter-2_partner"), { firmId: "firm-a", matterId: "matter-2", userId: "partner" })
       await setDoc(doc(db, "compendiums", "cmp-internal"), {
         firmId: "firm-a",
         matterId: "matter-1",
@@ -89,6 +91,70 @@ describe("compendium rules", () => {
         maxCitationClassification: "privileged",
         authorities: mkAuthorities(12),
       })
+      await setDoc(doc(db, "compendiums", "cmp-upgraded"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-up",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(1),
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-upgraded_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-upgraded",
+        matterId: "matter-1",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+        authorities: mkAuthorities(1),
+      })
+      await setDoc(doc(db, "compendiums", "cmp-legacy"), {
+        firmId: "firm-a",
+        matterId: "matter-1",
+        noteId: "note-legacy",
+        classification: "confidential",
+        authorities: mkAuthorities(1),
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-legacy_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-legacy",
+        matterId: "matter-1",
+        classification: "confidential",
+        authorities: mkAuthorities(1),
+      })
+      await setDoc(doc(db, "compendiums", "cmp-xfirm-parent"), {
+        firmId: "firm-b",
+        matterId: "matter-b",
+        noteId: "note-b",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-xfirm_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-xfirm-parent",
+        matterId: "matter-1",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      await setDoc(doc(db, "compendiums", "cmp-xmatter"), {
+        firmId: "firm-a",
+        matterId: "matter-2",
+        noteId: "note-x",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-xmatter_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-xmatter",
+        matterId: "matter-1",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
+      await setDoc(doc(db, "compendium_versions", "cmp-missing-parent_1"), {
+        firmId: "firm-a",
+        compendiumId: "cmp-does-not-exist",
+        classification: "confidential",
+        maxCitationClassification: "confidential",
+      })
     })
   })
 
@@ -128,5 +194,60 @@ describe("compendium rules", () => {
     await assertSucceeds(getDoc(doc(partner, "compendium_versions", "cmp-many-12_1")))
     await expect(getDoc(doc(associate, "compendiums", "cmp-max-priv"))).rejects.toThrow()
     await assertSucceeds(getDoc(doc(partner, "compendiums", "cmp-max-priv")))
+  })
+
+  it("denies a version whose parent was upgraded above the caller's clearance", async () => {
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    await assertSucceeds(getDoc(doc(associate, "compendium_versions", "cmp-upgraded_1")))
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), "compendiums", "cmp-upgraded"),
+        {
+          firmId: "firm-a",
+          matterId: "matter-1",
+          noteId: "note-up",
+          classification: "privileged",
+          maxCitationClassification: "privileged",
+          authorities: [
+            {
+              order: 1,
+              citation: "2099 SCMR 4400",
+              locator: "2099 SCMR 4400",
+              corpusId: "11111111-1111-4111-8111-000000000001",
+              classification: "privileged",
+              treatment: "OK",
+              extract: "Synthetic extract.",
+            },
+          ],
+        }
+      )
+    })
+    await expect(getDoc(doc(associate, "compendium_versions", "cmp-upgraded_1"))).rejects.toThrow()
+  })
+
+  it("denies a legacy unlabelled parent and version when authorities exist", async () => {
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    const partner = db("partner", { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted" })
+    await expect(getDoc(doc(associate, "compendiums", "cmp-legacy"))).rejects.toThrow()
+    await expect(getDoc(doc(partner, "compendiums", "cmp-legacy"))).rejects.toThrow()
+    await expect(getDoc(doc(associate, "compendium_versions", "cmp-legacy_1"))).rejects.toThrow()
+    await expect(getDoc(doc(partner, "compendium_versions", "cmp-legacy_1"))).rejects.toThrow()
+  })
+
+  it("denies a cross-firm version even when the version row is labelled for the caller firm", async () => {
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    await expect(getDoc(doc(associate, "compendium_versions", "cmp-xfirm_1"))).rejects.toThrow()
+  })
+
+  it("denies a cross-matter version whose parent is on a matter the caller is not a member of", async () => {
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    await expect(getDoc(doc(associate, "compendium_versions", "cmp-xmatter_1"))).rejects.toThrow()
+  })
+
+  it("denies a version whose parent is missing", async () => {
+    const associate = db("associate", { firmId: "firm-a", role: "associate", clearanceLevel: "confidential" })
+    const partner = db("partner", { firmId: "firm-a", role: "partner", clearanceLevel: "privileged-restricted" })
+    await expect(getDoc(doc(associate, "compendium_versions", "cmp-missing-parent_1"))).rejects.toThrow()
+    await expect(getDoc(doc(partner, "compendium_versions", "cmp-missing-parent_1"))).rejects.toThrow()
   })
 })
