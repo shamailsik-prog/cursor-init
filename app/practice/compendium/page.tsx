@@ -112,7 +112,7 @@ export default function CompendiumPage() {
   if (!ready) return <p className="text-sm text-muted-foreground">Loading…</p>
 
   return (
-    <div className="flex flex-col gap-4">
+    <main className="flex flex-col gap-4">
       <h1 className="font-heading text-2xl" data-testid="compendium-heading">
         Compendium
       </h1>
@@ -184,6 +184,6 @@ export default function CompendiumPage() {
         </Link>{" "}
         shelf.
       </p>
-    </div>
+    </main>
   )
 }

@@ -73,7 +73,7 @@ export default function MatterCompendiumPage() {
   if (!ready) return <p className="text-sm text-muted-foreground">Loading…</p>
 
   return (
-    <div className="flex flex-col gap-4">
+    <main className="flex flex-col gap-4">
       <MatterNav matterId={matterId} />
       <h1 className="font-heading text-2xl" data-testid="compendium-heading">
         Compendium
@@ -116,6 +116,6 @@ export default function MatterCompendiumPage() {
       {exportCall ? (
         <ApiOutcome step="exportCompendium" status={exportCall.status} body={exportCall.body} identifier={matterId} />
       ) : null}
-    </div>
+    </main>
   )
 }
