@@ -189,16 +189,22 @@ describe("L3.5 unreported retention inventory", () => {
     expect(shippedPolicy.status).toMatch(/PROPOSED/)
     expect(shippedPolicy.ratifiedBy).toBeNull()
     expect(policyRatified(shippedPolicy as unknown as RetentionPolicy)).toBe(false)
-    expect(shippedPolicy.classes.unreported_firm_library.periodDays).toBe(2190)
-    expect(shippedPolicy.classes.unreported_firm_library.periodicAction).toBe("purge")
+    expect(shippedPolicy.classes.unreported_firm_library.periodDays).toBeNull()
+    expect(shippedPolicy.classes.unreported_firm_library.periodicAction).toBe("retain")
     expect(shippedPolicy.classes.unreported_firm_library.legalHold).toBe(false)
     expect(shippedPolicy.classes.unreported_firm_library.periodBasis).toBe("row_age")
+    expect(shippedPolicy.classes.unreported_firm_library.proposed?.periodDays).toBe(2190)
+    expect(shippedPolicy.classes.unreported_firm_library.proposed?.periodicAction).toBe("purge")
     expect(PERIOD_CLASSES_AWAITING_RATIFICATION.has("unreported_firm_library")).toBe(true)
     expect(retentionTargets(shippedPolicy as unknown as RetentionPolicy, Date.parse("2026-12-16T00:00:00.000Z")).some((row) => row.store.name === "unreported_judgments")).toBe(false)
   })
 
-  it("a ratified copy makes firm-wide unreported rows eligible for deletion by age", () => {
+  it("a ratified copy of the proposed period makes firm-wide unreported rows eligible for deletion by age", () => {
     const policy = structuredClone(shippedPolicy) as unknown as RetentionPolicy
+    const proposed = shippedPolicy.classes.unreported_firm_library.proposed
+    expect(proposed?.periodDays).toBe(2190)
+    policy.classes.unreported_firm_library.periodDays = proposed!.periodDays
+    policy.classes.unreported_firm_library.periodicAction = "purge"
     policy.ratifiedBy = "test-only"
     policy.ratifiedAt = "2026-12-16T00:00:00.000Z"
     const cutoff = Date.parse("2026-12-16T00:00:00.000Z")
@@ -210,5 +216,6 @@ describe("L3.5 unreported retention inventory", () => {
     expect(unreported?.store.ageField).toEqual({ field: "createdAt", type: "timestamp" })
     expect(unreported?.cutoffMs).toBe(cutoff - 2190 * 86_400_000)
     expect(shippedPolicy.ratifiedBy).toBeNull()
+    expect(shippedPolicy.classes.unreported_firm_library.periodicAction).toBe("retain")
   })
 })

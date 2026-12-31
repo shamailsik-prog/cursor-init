@@ -204,14 +204,15 @@
     "unreported_firm_library": {
       "onMatterDeletion": "retain",
       "legalHold": false,
-      "periodDays": 2190,
-      "periodicAction": "purge",
+      "periodDays": null,
+      "periodicAction": "retain",
       "periodBasis": "row_age",
-      "basis": "[REQUIRES VERIFICATION] Firm-wide unreported judgments (matterId null) and matter-bound copies. Aged by row createdAt; not matter_content. Six years (2190 days) mirrors the architecture's O-8 figure; Module 9 states seven years. Neither is adopted as law. The period is inert until ratifiedBy is set.",
+      "basis": "[REQUIRES VERIFICATION] Firm-wide unreported judgments (matterId null) and matter-bound copies. Aged by row createdAt; not matter_content. The shipped class retains, as every class except the two court exceptions does until ratification. The deleting period lives in proposed.",
       "proposed": {
         "onMatterDeletion": "purge",
+        "periodicAction": "purge",
         "periodDays": 2190,
-        "note": "PROPOSED, owner ratification required. Matter-bound rows may follow a matter deletion under a test policy; firm-wide rows age on createdAt. Legal basis [REQUIRES VERIFICATION]."
+        "note": "PROPOSED, owner ratification required. Matter-bound rows may follow a matter deletion under a test policy; firm-wide rows age on createdAt. Six years (2190 days) mirrors the architecture's O-8 figure; Module 9 states seven years. Neither is adopted as law. Legal basis [REQUIRES VERIFICATION]."
       }
     }
   }

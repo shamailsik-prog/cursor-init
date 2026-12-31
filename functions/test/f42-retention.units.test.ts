@@ -154,7 +154,7 @@ describe("F42 units: treatments, plan and holds", () => {
     ])
     expect(destroying.every((row) => row.treatment === "purge")).toBe(true)
     const targets = retentionTargets(policy, Date.parse("2026-12-16T00:00:00.000Z"))
-    expect(targets.map((row) => row.store.name).sort()).toEqual(["court_attendance_locations", "unreported_judgments"])
+    expect(targets.map((row) => row.store.name).sort()).toEqual(["court_attendance_locations"])
     expect(targets.every((row) => row.action === "purge")).toBe(true)
   })
 
