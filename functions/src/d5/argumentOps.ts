@@ -704,7 +704,6 @@ export const updateArgumentPointOp: FirmOperation<{ set: ReturnType<typeof setVi
     const nextGrounded = applyGrounding(next, groundingCtx)
     let labels = await argumentSetLabel(note, matterIds, row)
     labels = {
-      // me-mutant:R19-F5
       classification: maxClassification(labels.classification, priorLabel),
       maxCitationClassification: maxClassification(labels.maxCitationClassification, priorLabel),
     }
