@@ -256,14 +256,56 @@ function tokensOf(text: string): string[] {
   return text.toLowerCase().match(/[a-z0-9]+/g) ?? []
 }
 
+function dateTok(year: string, month: string, day: string): string {
+  return `d${year}${month}${day}`
+}
+
+/** Collapse written, ISO and numeric dates to `dYYYYMMDD` tokens so 12 January 2024 matches 12/01/2024. */
+function rewriteDates(text: string, ambiguous: "both" | "dmy" | "mdy"): string {
+  let out = text
+  DATE_WRITTEN.lastIndex = 0
+  out = out.replace(DATE_WRITTEN, (full, day, month, year) => {
+    const m = MONTHS[String(month).toLowerCase()]
+    const d = Number(day)
+    if (!m || !Number.isInteger(d)) return full
+    return dateTok(String(year), m, pad2(d))
+  })
+  DATE_ISO.lastIndex = 0
+  out = out.replace(DATE_ISO, (_full, year, month, day) => dateTok(String(year), String(month), String(day)))
+  DATE_NUM.lastIndex = 0
+  out = out.replace(DATE_NUM, (full, aRaw, bRaw, yRaw) => {
+    const year = year4(String(yRaw))
+    const a = Number(aRaw)
+    const b = Number(bRaw)
+    if (year === null || !Number.isInteger(a) || !Number.isInteger(b)) return full
+    const bothMonths = a >= 1 && a <= 12 && b >= 1 && b <= 12
+    if (bothMonths && a !== b) {
+      const dmy = dateTok(year, pad2(b), pad2(a))
+      const mdy = dateTok(year, pad2(a), pad2(b))
+      if (ambiguous === "both") return `${dmy} ${mdy}`
+      return ambiguous === "dmy" ? dmy : mdy
+    }
+    const keys = ambiguousDateKeys(a, b, year)
+    return keys.length > 0 ? `d${keys[0]!.replaceAll("-", "")}` : full
+  })
+  return out
+}
+
+function hasConsecutive(hay: readonly string[], needle: readonly string[]): boolean {
+  if (needle.length === 0 || hay.length < needle.length) return false
+  for (let i = 0; i <= hay.length - needle.length; i++) {
+    if (needle.every((tok, j) => hay[i + j] === tok)) return true
+  }
+  return false
+}
+
 function containsIssue(text: string, issue: string): boolean {
   const trimmed = issue.trim()
   if (trimmed.length < 3) return false
-  const hay = tokensOf(text)
-  const needle = tokensOf(trimmed)
-  if (needle.length === 0) return false
-  for (let i = 0; i <= hay.length - needle.length; i++) {
-    if (needle.every((tok, j) => hay[i + j] === tok)) return true
+  const hay = tokensOf(rewriteDates(text, "both"))
+  for (const mode of ["dmy", "mdy"] as const) {
+    const needle = tokensOf(rewriteDates(trimmed, mode))
+    if (hasConsecutive(hay, needle)) return true
   }
   return false
 }

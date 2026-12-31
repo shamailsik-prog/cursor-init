@@ -69,6 +69,15 @@ describe("L11.3 deterministic findings", () => {
     expect(already).toHaveLength(0)
   })
 
+  it("does not flag an omission when the same date appears as 12 January 2024 and 12/01/2024", () => {
+    const witness = [source("stmt", [{ line: 1, text: "I arrived on 12/01/2024 at 09:00." }])]
+    const record = [source("rec", [{ line: 4, text: "The cheque of 12 January 2024 was presented." }])]
+    expect(findOmissions(["12 January 2024"], witness, record)).toHaveLength(0)
+    expect(findOmissions(["12/01/2024"], witness, record)).toHaveLength(0)
+    const otherDay = [source("stmt", [{ line: 1, text: "I arrived on 11/01/2024 at 09:00." }])]
+    expect(findOmissions(["12 January 2024"], otherDay, record)).toHaveLength(1)
+  })
+
   it("does not extract facts from unread sources", () => {
     expect(extractFacts(source("stmt", [{ line: 1, text: "12/01/2024" }], true))).toEqual([])
   })
