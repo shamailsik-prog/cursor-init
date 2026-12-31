@@ -178,11 +178,10 @@ function labelFromStoredRow(row: object): Classification | null {
 async function combinedCitationLabel(corpusId: string, row: object): Promise<Classification> {
   const stored = labelFromStoredRow(row)
   const detail = await activeCitationCorpus().get({ id: corpusId })
-  const live = detail !== null && isClassification(detail.classification) ? detail.classification : null
-  const parts: Classification[] = []
+  const live =
+    detail !== null && isClassification(detail.classification) ? detail.classification : FAIL_CLOSED_LABEL
+  const parts: Classification[] = [live]
   if (stored !== null) parts.push(stored)
-  if (live !== null) parts.push(live)
-  if (parts.length === 0) return FAIL_CLOSED_LABEL
   // me-mutant:R19-F4
   return maxClassification(...parts)
 }
