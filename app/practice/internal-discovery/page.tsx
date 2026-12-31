@@ -133,7 +133,14 @@ export default function InternalDiscoveryPage() {
           </div>
         </form>
       )}
-      <ApiOutcome label="searchInternal" call={searchCall} />
+      {searchCall ? (
+        <ApiOutcome
+          step="searchInternal"
+          status={searchCall.status}
+          body={searchCall.body}
+          identifier={targetMatterId.trim() || null}
+        />
+      ) : null}
       {hits && hits.length > 0 && (
         <section>
           <h2 className="text-lg font-medium">Matches</h2>
@@ -155,7 +162,14 @@ export default function InternalDiscoveryPage() {
           </ul>
         </section>
       )}
-      <ApiOutcome label="getSimilarMatters" call={similarCall} />
+      {similarCall ? (
+        <ApiOutcome
+          step="getSimilarMatters"
+          status={similarCall.status}
+          body={similarCall.body}
+          identifier={targetMatterId.trim() || null}
+        />
+      ) : null}
       {similar && similar.length > 0 && (
         <section>
           <h2 className="text-lg font-medium">Similar matters</h2>
@@ -168,7 +182,9 @@ export default function InternalDiscoveryPage() {
           </ul>
         </section>
       )}
-      <ApiOutcome label="reuseArtifact" call={reuseCall} />
+      {reuseCall ? (
+        <ApiOutcome step="reuseArtifact" status={reuseCall.status} body={reuseCall.body} identifier={preview ? "excerpt" : null} />
+      ) : null}
       {preview !== "" && (
         <section>
           <h2 className="text-lg font-medium">Masked excerpt (review before reuse)</h2>
