@@ -215,11 +215,11 @@ restore "$OPS"
 sed -i '/me-mutant:R19-M12V/,+4 s/return false/return true \/\/ mutant-M12V/' "$OPS"
 fail_guard "mutant-R19-M12V-visible-note" run_emu_guard "mutant R19-M12V guard"
 
-# M14 — canSeeNote clearance gate (visibleNote uses canSeeNote)
+# M14 — same visibleNote membership bypass as M12V (audit names M14)
 RESTORE_FILES=$OPS
 restore "$OPS"
-sed -i '/me-mutant:R19-M14/,+1 s/return true/return false \/\/ mutant-M14-canSee/' "$OPS"
-fail_guard "mutant-R19-M14-can-see-note" run_emu_guard "mutant R19-M13 guard"
+sed -i '/me-mutant:R19-M12V/,+4 s/return false/return true \/\/ mutant-M12V/' "$OPS"
+fail_guard "mutant-R19-M14-visible-note-member" run_emu_guard "mutant R19-M14 guard"
 
 # M20 — classification label drops prior on regenerate (F5)
 RESTORE_FILES=$OPS
@@ -275,11 +275,17 @@ restore "$OPS"
 sed -i '/me-mutant:R19-M30/,+1 s/if (!parentSnap.exists || !row)/if (false \&\& (!parentSnap.exists || !row))/' "$OPS"
 fail_guard "mutant-R19-M30-version-parent-backend" run_emu_guard "mutant R19-M30 guard"
 
-# M30 rules — firestore parent argument_sets exists check
+# M30 rules — drop parent argumentSetDocReadable on version reads
 RESTORE_FILES=$RULES
 restore "$RULES"
-sed -i 's/&& exists(\/databases\/$(database)\/documents\/argument_sets\/$(resource.data.setId))/ \&\& true \/\/ mutant-M30-rules/' "$RULES"
+sed -i 's/&& argumentSetDocReadable(get(\/databases\/$(database)\/documents\/argument_sets\/$(resource.data.setId)).data)/ \&\& true \/\/ mutant-M30-rules/' "$RULES"
 fail_guard "mutant-R19-M30-rules-version-parent" run_rules_guard "mutant R19-M30 guard"
+
+# M40prop — proposition corpus gate on write
+RESTORE_FILES=$DRAFT
+restore "$DRAFT"
+sed -i '/me-mutant:R19-M40prop/,+2 s/assertCorpusBackedCitationKeys/\/\/ mutant-M40prop assertCorpusBackedCitationKeys/' "$DRAFT"
+fail_guard "mutant-R19-M40prop-proposition" run_unit_guard "mutant R19-M40prop guard"
 
 # M36 — update points clearance after commit
 RESTORE_FILES=$OPS

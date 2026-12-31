@@ -53,39 +53,96 @@ function stripQuotedProposition(text: string, proposition?: string): string {
   return text.split(quoted).join(" ")
 }
 
-function ingestTextIntoCitationAnchors(text: string, anchors: Set<string>): void {
+function anchorKeyForToken(token: string): string | null {
+  const n = normaliseCitation(token)
+  return n ?? token
+}
+
+function noteAnchorHasKey(noteAnchors: ReadonlySet<string>, key: string): boolean {
+  return noteAnchors.has(key)
+}
+
+/** Every reporter key asserted in `text` must already be in corpus-backed note anchors (no self-vouch from proposition). */
+function assertCorpusBackedCitationKeys(
+  text: string,
+  noteAnchors: ReadonlySet<string>,
+  label: string
+): void {
+  const seen = new Set<string>()
   for (const token of extractCitations(text)) {
-    if (!isUnrecognisedRef(token)) {
-      anchors.add(token)
-      const n = normaliseCitation(token)
-      if (n !== null) anchors.add(n)
+    if (isUnrecognisedRef(token)) {
+      const inner = token.slice(UNRECOGNISED_PREFIX.length).trim()
+      const embedded = extractCitations(inner).filter((t) => !isUnrecognisedRef(t))
+      if (embedded.length === 0) {
+        let reporterFirstAnchored = false
+        for (const match of inner.matchAll(REPORTER_FIRST_CONTINUOUS_RE)) {
+          const canonical = `${match[2]} ${match[1]!.toUpperCase()} ${match[3]}`
+          const key = anchorKeyForToken(canonical)
+          if (key !== null && noteAnchorHasKey(noteAnchors, key)) {
+            reporterFirstAnchored = true
+            seen.add(key)
+          }
+        }
+        if (!reporterFirstAnchored) {
+          throw new Error(`grounding: ${label} unanchored reporter citation in point body`)
+        }
+        continue
+      }
+      for (const strict of embedded) {
+        const key = anchorKeyForToken(strict)
+        if (key === null || !noteAnchorHasKey(noteAnchors, key)) {
+          throw new Error(`grounding: ${label} unanchored reporter citation in point body`)
+        }
+        seen.add(key)
+      }
+      continue
     }
+    const key = anchorKeyForToken(token)
+    if (key === null || !noteAnchorHasKey(noteAnchors, key)) {
+      throw new Error(`grounding: ${label} unanchored reporter citation in point body`)
+    }
+    seen.add(key)
   }
   for (const match of text.matchAll(REPORTER_FIRST_CONTINUOUS_RE)) {
     const canonical = `${match[2]} ${match[1]!.toUpperCase()} ${match[3]}`
-    const n = normaliseCitation(canonical)
-    if (n !== null) anchors.add(n)
-    else anchors.add(canonical)
+    const key = anchorKeyForToken(canonical)
+    if (key === null || !noteAnchorHasKey(noteAnchors, key)) {
+      throw new Error(`grounding: ${label} unanchored reporter citation in point body`)
+    }
+    seen.add(key)
+  }
+}
+
+function propositionQuoteMayBeStripped(ctx: NoteGroundingContext): boolean {
+  const p = ctx.proposition?.trim()
+  if (!p) return false
+  try {
+    assertCorpusBackedCitationKeys(p, ctx.citationAnchors, "proposition")
+    return true
+  } catch {
+    return false
   }
 }
 
 function citationTokenAnchored(token: string, anchors: ReadonlySet<string>, depth = 0): boolean {
-  if (!isUnrecognisedRef(token)) return anchors.has(token)
+  if (!isUnrecognisedRef(token)) {
+    const key = anchorKeyForToken(token)
+    return key !== null && noteAnchorHasKey(anchors, key)
+  }
   if (depth > 6) return false
   const inner = token.slice(UNRECOGNISED_PREFIX.length).trim()
-  const innerNorm = normaliseCitation(inner)
-  if (innerNorm !== null && anchors.has(innerNorm)) return true
-  const embedded = extractCitations(inner)
-  const strict = embedded.filter((t) => !isUnrecognisedRef(t))
-  const nestedUnrec = embedded.filter(isUnrecognisedRef)
-  if (strict.length > 0) {
-    if (!strict.every((t) => anchors.has(t))) return false
-    if (nestedUnrec.length === 0) return true
-    return nestedUnrec.every((u) => citationTokenAnchored(u, anchors, depth + 1))
+  const embedded = extractCitations(inner).filter((t) => !isUnrecognisedRef(t))
+  if (embedded.length === 0) {
+    for (const match of inner.matchAll(REPORTER_FIRST_CONTINUOUS_RE)) {
+      const canonical = `${match[2]} ${match[1]!.toUpperCase()} ${match[3]}`
+      const key = anchorKeyForToken(canonical)
+      if (key !== null && noteAnchorHasKey(anchors, key)) return true
+    }
+    return false
   }
-  const salvage = new Set<string>()
-  ingestTextIntoCitationAnchors(inner, salvage)
-  return [...salvage].some((k) => anchors.has(k))
+  if (!embedded.every((t) => citationTokenAnchored(t, anchors, depth + 1))) return false
+  const nestedUnrec = extractCitations(inner).filter(isUnrecognisedRef)
+  return nestedUnrec.every((u) => citationTokenAnchored(u, anchors, depth + 1))
 }
 
 function treatmentBlocksSilentUse(treatment: CitationVerdict, treatmentAlert: boolean): boolean {
@@ -286,9 +343,6 @@ export function noteGroundingContextFromCitations(
     addCitationAnchor(citationAnchors, row.citation)
     if (typeof row.locator === "string" && row.locator.trim() !== "") locatorLabels.add(row.locator.trim())
   }
-  if (typeof opts.proposition === "string" && opts.proposition.trim() !== "") {
-    ingestTextIntoCitationAnchors(opts.proposition, citationAnchors)
-  }
   return { corpusIds, citationAnchors, locatorLabels, proposition: opts.proposition }
 }
 
@@ -320,9 +374,19 @@ function citationTokensInText(text: string): string[] {
   return dedupeCitationTokens(extractCitations(text))
 }
 
-function fieldHasUnanchoredCitation(text: string | null | undefined, ctx: NoteGroundingContext): boolean {
+function fieldHasUnanchoredCitation(
+  text: string | null | undefined,
+  ctx: NoteGroundingContext,
+  mode: "read" | "write" = "read"
+): boolean {
   if (typeof text !== "string" || text.trim() === "") return false
-  const scanText = stripQuotedProposition(text, ctx.proposition)
+  let scanText = text
+  if (mode === "write" && propositionQuoteMayBeStripped(ctx)) {
+    scanText = stripQuotedProposition(text, ctx.proposition)
+  }
+  if (mode === "read" && ctx.proposition?.trim() && !propositionQuoteMayBeStripped(ctx)) {
+    if (text.includes(`«${ctx.proposition}»`)) return true
+  }
   for (const token of citationTokensInText(scanText)) {
     if (!citationTokenAnchored(token, ctx.citationAnchors)) return true
   }
@@ -338,15 +402,27 @@ function markFieldFabricated(text: string): string {
 /** Read path: flag legacy fabricated prose and authorities without rejecting the whole set. */
 // me-mutant:R19-M41
 export function softenPointsForRead(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
+  const propositionPoisoned = Boolean(ctx.proposition?.trim() && !propositionQuoteMayBeStripped(ctx))
   return points.map((point) => {
-    const heading = fieldHasUnanchoredCitation(point.heading, ctx) ? markFieldFabricated(point.heading) : point.heading
-    const body = fieldHasUnanchoredCitation(point.body, ctx) ? markFieldFabricated(point.body) : point.body
+    const heading = fieldHasUnanchoredCitation(point.heading, ctx, "read")
+      ? markFieldFabricated(point.heading)
+      : point.heading
+    let body = fieldHasUnanchoredCitation(point.body, ctx, "read") ? markFieldFabricated(point.body) : point.body
+    if (
+      propositionPoisoned &&
+      typeof ctx.proposition === "string" &&
+      point.body.includes(`«${ctx.proposition}»`) &&
+      !body.includes(VERIFY)
+    ) {
+      body = markFieldFabricated(body)
+    }
     const statutoryBasis =
-      point.statutoryBasis !== null && fieldHasUnanchoredCitation(point.statutoryBasis, ctx)
+      point.statutoryBasis !== null && fieldHasUnanchoredCitation(point.statutoryBasis, ctx, "read")
         ? markFieldFabricated(point.statutoryBasis)
         : point.statutoryBasis
     const anticipatedJudicialResponse =
-      point.anticipatedJudicialResponse !== null && fieldHasUnanchoredCitation(point.anticipatedJudicialResponse, ctx)
+      point.anticipatedJudicialResponse !== null &&
+      fieldHasUnanchoredCitation(point.anticipatedJudicialResponse, ctx, "read")
         ? markFieldFabricated(point.anticipatedJudicialResponse)
         : point.anticipatedJudicialResponse
     const authorities = point.authorities.map((auth) => {
@@ -388,8 +464,9 @@ function scanPointCitationTokens(
   opts: { includeProposition?: boolean } = {}
 ): string[] {
   const prop = ctx.proposition
+  const stripQuote = propositionQuoteMayBeStripped(ctx)
   const fields = [
-    stripQuotedProposition(point.body ?? "", prop),
+    stripQuote ? stripQuotedProposition(point.body ?? "", prop) : (point.body ?? ""),
     point.heading,
     point.statutoryBasis,
     point.anticipatedJudicialResponse,
@@ -404,8 +481,9 @@ function scanPointCitationTokens(
 
 function scanPointBodyCitationTokens(point: ArgumentPoint, ctx: NoteGroundingContext): string[] {
   const prop = ctx.proposition
+  const stripQuote = propositionQuoteMayBeStripped(ctx)
   const fields = [
-    stripQuotedProposition(point.body ?? "", prop),
+    stripQuote ? stripQuotedProposition(point.body ?? "", prop) : (point.body ?? ""),
     point.heading,
     point.statutoryBasis,
     point.anticipatedJudicialResponse,
@@ -441,6 +519,10 @@ function assertAnchoredCitationsHaveAuthorities(
 
 /** Production + tests: reject or flag points that cite authorities outside the research note. */
 export function enforceGroundedArgumentPoints(points: readonly ArgumentPoint[], ctx: NoteGroundingContext): ArgumentPoint[] {
+  // me-mutant:R19-M40prop
+  if (typeof ctx.proposition === "string" && ctx.proposition.trim() !== "") {
+    assertCorpusBackedCitationKeys(ctx.proposition, ctx.citationAnchors, "proposition")
+  }
   const out: ArgumentPoint[] = []
   for (const point of points) {
     const scanProposition =

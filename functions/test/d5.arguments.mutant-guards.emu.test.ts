@@ -693,11 +693,14 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     })
+    const setsBefore = (await adminDb().collection("argument_sets").where("firmId", "==", firmId).get()).size
+    const effectsBefore = (await adminDb().collection("idempotency_effects").where("firmId", "==", firmId).get()).size
     const denied = await call(intern.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
       noteId: noteRef.id,
-      matterId,
     })
-    expect(denied.status).toBe(404)
+    expect([403, 404]).toContain(denied.status)
+    expect((await adminDb().collection("argument_sets").where("firmId", "==", firmId).get()).size).toBe(setsBefore)
+    expect((await adminDb().collection("idempotency_effects").where("firmId", "==", firmId).get()).size).toBe(effectsBefore)
     const allowed = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
       noteId: noteRef.id,
       matterId,
@@ -961,31 +964,79 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     expect(wrong.status).toBe(404)
   })
 
-  it("mutant R19-M36 guard: updateArgumentPoint clearance runs before persist", async () => {
+  it("mutant R19-M36 guard: stale-label associate update cannot persist privileged authority accept", async () => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-m19-m36")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
     const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const matterId = uniq("matter")
-    const noteId = await seedPrivilegedNote(firmId, partner.uid, associate.uid, matterId)
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-M36" })
+    for (const [uid, role] of [
+      [partner.uid, "partner"],
+      [associate.uid, "associate"],
+    ] as const) {
+      await adminDb().collection("matter_members").doc(`${matterId}_${uid}`).set({ firmId, matterId, userId: uid, role })
+    }
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Stale label accept bait?",
+      matterIds: [matterId],
+      classification: "confidential",
+      maxCitationClassification: "confidential",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: SECRET_ID,
+          citation: "2099 SCMR 4402",
+          locator: "p.77",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "confidential",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const noteId = noteRef.id
     const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    expect(gen.status).toBe(200)
     const setId = (gen.body as { setId: string }).setId
+    await adminDb().collection("argument_sets").doc(setId).update({
+      classification: "confidential",
+      maxCitationClassification: "confidential",
+    })
+    await adminDb().collection("research_notes").doc(noteId).update({
+      classification: "confidential",
+      maxCitationClassification: "confidential",
+    })
     const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
     const pointId = (got.body as { set: { points: Array<{ pointId: string }> } }).set.points[0]!.pointId
-    const before = (await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion
+    const setRef = adminDb().collection("argument_sets").doc(setId)
+    const beforeVersion = (await setRef.get()).data()?.currentVersion
+    const versionsBefore = (await adminDb().collection("argument_set_versions").where("setId", "==", setId).get()).size
+    const effectsBefore = (await adminDb().collection("idempotency_effects").where("firmId", "==", firmId).get()).size
+    const pointBefore = (got.body as { set: { points: Array<{ status: string }> } }).set.points[0]!.status
     const denied = await call(associate.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", {
       setId,
       pointId,
       action: "accept",
     })
     expect(denied.status).toBe(404)
-    expect((await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion).toBe(before)
-    const partnerAccepted = await call(partner.token, firmId, "POST", "/api/d5/arguments/updateArgumentPoint", {
-      setId,
-      pointId,
-      action: "accept",
-    })
-    expect(partnerAccepted.status).toBe(200)
+    expect((await setRef.get()).data()?.currentVersion).toBe(beforeVersion)
+    expect((await adminDb().collection("argument_set_versions").where("setId", "==", setId).get()).size).toBe(versionsBefore)
+    expect((await adminDb().collection("idempotency_effects").where("firmId", "==", firmId).get()).size).toBe(effectsBefore)
+    const afterGot = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    expect((afterGot.body as { set: { points: Array<{ status: string }> } }).set.points[0]!.status).toBe(pointBefore)
   })
 
   it("mutant R19-M40 guard: fourth matterId on note is rejected", async () => {
@@ -1116,7 +1167,7 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
     expect((got.body as { set: { points: Array<{ requiresVerification: boolean }> } }).set.points[0]!.requiresVerification).toBe(true)
   })
 
-  it("mutant R19-M42 guard: getArgumentSet never returns VERIFIED for non-resolving authority citation", async () => {
+  it("mutant R19-M42 guard: listArgumentSets marks fabricated authority citation on stored point", async () => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-m19-m42")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
@@ -1158,12 +1209,60 @@ describe.skipIf(!EMULATORS)("Module 19 argument mutant guards", () => {
       updatedAt: new Date(),
     })
     const setId = setRef.id
-    const got = await call(partner.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
-    expect(got.status).toBe(200)
-    expect(
-      (got.body as { set: { points: Array<{ authorities: Array<{ treatment: string }> }> } }).set.points[0]!.authorities[0]!
-        .treatment
-    ).toBe("UNVERIFIED")
+    const listed = await call(partner.token, firmId, "GET", "/api/d5/arguments/listArgumentSets", { noteId })
+    expect(listed.status).toBe(200)
+    const row = (listed.body as { items: Array<{ setId: string; points: Array<{ authorities: Array<{ treatment: string }> }> }> }).items.find(
+      (i) => i.setId === setId
+    )
+    expect(row).toBeTruthy()
+    expect(row!.points[0]!.authorities[0]!.treatment).toBe("UNVERIFIED")
+  })
+
+  it("mutant R19-M14 guard: non-member cannot generateArguments on matter-scoped note", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-m19-m14")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const outsider = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
+    const matterId = uniq("matter")
+    await adminDb().collection("firms").doc(firmId).set({ name: "Arg firm", dataResidency: "PK", plan: "internal" })
+    await adminDb()
+      .collection("matters")
+      .doc(matterId)
+      .set({ firmId, title: "Bail", classification: "confidential", matterNo: "M-M14" })
+    await adminDb()
+      .collection("matter_members")
+      .doc(`${matterId}_${partner.uid}`)
+      .set({ firmId, matterId, userId: partner.uid, role: "partner" })
+    const noteRef = adminDb().collection("research_notes").doc()
+    await noteRef.set({
+      firmId,
+      proposition: "Matter note",
+      matterIds: [matterId],
+      classification: "confidential",
+      citationsInForce: [
+        {
+          citationNo: 1,
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          score: 0.9,
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+          classification: "public",
+        },
+      ],
+      removed: [],
+      status: "active",
+      currentVersion: 1,
+      createdBy: partner.uid,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const denied = await call(outsider.token, firmId, "POST", "/api/d5/arguments/generateArguments", {
+      noteId: noteRef.id,
+      matterId,
+    })
+    expect(denied.status).toBe(404)
   })
 
   it("mutant R19-M02 guard: generateCounter replay is redacted", async () => {

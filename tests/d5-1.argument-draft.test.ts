@@ -327,6 +327,87 @@ describe("argumentDraft", () => {
     expect(points[0]!.body).toContain("«")
   })
 
+  it.each([
+    ["Bail per 2099 SCMR 9997"],
+    ["Bail per 2099 SCMR 4401 and 2099 SCMR 9997"],
+    ["Bail per 2099 SCMR 44010"],
+    ["Bail per 2099 SCMR 440"],
+    ["Bail per PLD 2099 SC 7777"],
+    ["Bail per SCMR 2099 9997"],
+  ])("grounding: ungrounded proposition cite is rejected (%s)", (proposition) => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }], {
+      proposition,
+    })
+    const points = buildMainPoints("Whether bail?", [
+      {
+        corpusId: PUBLIC_ID,
+        citation: "2099 SCMR 4401",
+        locator: "p.1",
+        treatment: "VERIFIED",
+        treatmentAlert: false,
+        ratioLine: "Bail is discretionary.",
+      },
+    ])
+    expect(() => enforceGroundedArgumentPoints(points, ctx)).toThrow(/grounding/)
+  })
+
+  it("mutant R19-M40prop guard: proposition corpus check cannot be skipped", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }], {
+      proposition: "Bail per 2099 SCMR 9997",
+    })
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: "Ground only.",
+      statutoryBasis: null,
+      authorities: [
+        {
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+        },
+      ],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    expect(() => enforceGroundedArgumentPoints([point], ctx)).toThrow(/grounding/)
+  })
+
+  it("grounding: soften marks body quoting an ungrounded proposition on read", () => {
+    const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }], {
+      proposition: "Bail per 2099 SCMR 9997",
+    })
+    const badProp = "Bail per 2099 SCMR 9997"
+    const point: ArgumentPoint = {
+      pointId: "p1",
+      kind: "main",
+      heading: "H",
+      body: `On («${badProp}»), verify.`,
+      statutoryBasis: null,
+      authorities: [
+        {
+          corpusId: PUBLIC_ID,
+          citation: "2099 SCMR 4401",
+          locator: "p.1",
+          treatment: "VERIFIED",
+          treatmentAlert: false,
+        },
+      ],
+      anticipatedJudicialResponse: null,
+      status: "suggested",
+      requiresVerification: false,
+      linkedPointId: null,
+    }
+    const softened = softenPointsForRead([point], ctx)[0]!
+    expect(softened.body).toContain("[REQUIRES VERIFICATION]")
+    expect(softened.requiresVerification).toBe(true)
+  })
+
   it("grounding: proposition citation does not duplicate as UNRECOGNISED", () => {
     const ctx = noteGroundingContextFromCitations([{ corpusId: PUBLIC_ID, citation: "2099 SCMR 4401", locator: "p.1" }], {
       proposition: "Bail per 2099 SCMR 4401",

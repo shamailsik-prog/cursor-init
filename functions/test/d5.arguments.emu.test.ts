@@ -169,7 +169,7 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     ["Bail per SCMR 2099 4401", "2099 SCMR 4401"],
   ] as const
 
-  it.each(PROPOSITION_CITE_VARIANTS)("generateArguments returns 200 for proposition cite (%s)", async (proposition, citeLabel) => {
+  it.each(PROPOSITION_CITE_VARIANTS)("generateArguments returns 200 for proposition cite (%s)", async (proposition, _citeLabel) => {
     setCitationCorpusForTests(corpus)
     const firmId = uniq("firm-arg-gen-prop")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
@@ -215,20 +215,165 @@ describe.skipIf(!EMULATORS)("Module 19 arguments workspace", () => {
     expect(rebut.status).toBe(200)
   })
 
-  it("generateCounter rejects proposition that mixes anchored SCMR with fabricated PLD", async () => {
+  const UNGROUNDED_PROPOSITION_CASES = [
+    ["fabricated alone", "Bail per 2099 SCMR 9997"],
+    ["genuine plus fabricated", "Bail per 2099 SCMR 4401 and 2099 SCMR 9997"],
+    ["near miss volume 44010", "Bail per 2099 SCMR 44010"],
+    ["near miss volume 440", "Bail per 2099 SCMR 440"],
+    ["fabricated PLD", "Bail per PLD 2099 SC 7777"],
+    ["reporter-first fabricated", "Bail per SCMR 2099 9997"],
+  ] as const
+
+  it.each(UNGROUNDED_PROPOSITION_CASES)(
+    "generateArguments returns 400 when note proposition has ungrounded cite (%s)",
+    async (_label, proposition) => {
+      setCitationCorpusForTests(corpus)
+      const firmId = uniq("firm-arg-gen-bad-prop")
+      const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+      const matterId = uniq("matter")
+      const noteId = await seedNote(firmId, partner.uid, matterId)
+      const setsBefore = (await adminDb().collection("argument_sets").where("firmId", "==", firmId).get()).size
+      await adminDb().collection("research_notes").doc(noteId).update({ proposition })
+      const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+      expect(gen.status).toBe(400)
+      expect(gen.body).toEqual({ error: { code: "invalid_request" } })
+      const setsAfter = (await adminDb().collection("argument_sets").where("firmId", "==", firmId).get()).size
+      expect(setsAfter).toBe(setsBefore)
+    }
+  )
+
+  it.each(UNGROUNDED_PROPOSITION_CASES)(
+    "generateCounter returns 400 when note proposition has ungrounded cite (%s)",
+    async (_label, proposition) => {
+      setCitationCorpusForTests(corpus)
+      const firmId = uniq("firm-arg-counter-bad-prop")
+      const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+      const matterId = uniq("matter")
+      const noteId = await seedNote(firmId, partner.uid, matterId)
+      const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+      expect(gen.status).toBe(200)
+      const setId = (gen.body as { setId: string }).setId
+      const versionBefore = (await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion
+      await adminDb().collection("research_notes").doc(noteId).update({ proposition })
+      const counter = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateCounter", { noteId, matterId, setId })
+      expect(counter.status).toBe(400)
+      expect((await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion).toBe(versionBefore)
+    }
+  )
+
+  it.each(UNGROUNDED_PROPOSITION_CASES)(
+    "generateRebuttal returns 400 when note proposition has ungrounded cite (%s)",
+    async (_label, proposition) => {
+      setCitationCorpusForTests(corpus)
+      const firmId = uniq("firm-arg-rebut-bad-prop")
+      const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+      const matterId = uniq("matter")
+      const noteId = await seedNote(firmId, partner.uid, matterId)
+      const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+      expect(gen.status).toBe(200)
+      const setId = (gen.body as { setId: string }).setId
+      await call(partner.token, firmId, "POST", "/api/d5/arguments/generateCounter", { noteId, matterId, setId })
+      const versionBefore = (await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion
+      await adminDb().collection("research_notes").doc(noteId).update({ proposition })
+      const rebut = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateRebuttal", { noteId, matterId, setId })
+      expect(rebut.status).toBe(400)
+      expect((await adminDb().collection("argument_sets").doc(setId).get()).data()?.currentVersion).toBe(versionBefore)
+    }
+  )
+
+  it("getArgumentSet marks body when stored point quotes an ungrounded proposition", async () => {
     setCitationCorpusForTests(corpus)
-    const firmId = uniq("firm-arg-counter-bad")
+    const firmId = uniq("firm-arg-read-bad-prop")
     const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const associate = await mintIdToken({ firmId, role: "associate", clearanceLevel: "confidential" })
     const matterId = uniq("matter")
     const noteId = await seedNote(firmId, partner.uid, matterId)
     await adminDb()
-      .collection("research_notes")
-      .doc(noteId)
-      .update({ proposition: "Bail per 2099 SCMR 4401 and 2099 PLD SC 9999" })
+      .collection("matter_members")
+      .doc(`${matterId}_${associate.uid}`)
+      .set({ firmId, matterId, userId: associate.uid, role: "associate" })
+    const badProp = "Bail per 2099 SCMR 9997"
     const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
     const setId = (gen.body as { setId: string }).setId
-    const counter = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateCounter", { noteId, matterId, setId })
-    expect(counter.status).toBe(400)
+    await adminDb().collection("research_notes").doc(noteId).update({ proposition: badProp })
+    const poisonedBody = `On the record («${badProp}»), counsel should verify bail grounds before pleading.`
+    await adminDb()
+      .collection("argument_sets")
+      .doc(setId)
+      .update({
+        points: [
+          {
+            pointId: "legacy-main",
+            kind: "main",
+            heading: "Bail",
+            body: poisonedBody,
+            statutoryBasis: null,
+            authorities: [
+              {
+                corpusId: PUBLIC_ID,
+                citation: "2099 SCMR 4401",
+                locator: "p.12",
+                treatment: "VERIFIED",
+                treatmentAlert: false,
+              },
+            ],
+            anticipatedJudicialResponse: null,
+            status: "suggested",
+            requiresVerification: false,
+            linkedPointId: null,
+          },
+        ],
+      })
+    const got = await call(associate.token, firmId, "GET", "/api/d5/arguments/getArgumentSet", { setId, noteId })
+    expect(got.status).toBe(200)
+    const body = (got.body as { set: { points: Array<{ body: string; requiresVerification: boolean }> } }).set.points[0]!
+      .body
+    expect(body).toContain("[REQUIRES VERIFICATION]")
+    expect((got.body as { set: { points: Array<{ requiresVerification: boolean }> } }).set.points[0]!.requiresVerification).toBe(
+      true
+    )
+  })
+
+  it("exportArgumentSet returns 400 when note proposition cites reporters outside the corpus", async () => {
+    setCitationCorpusForTests(corpus)
+    const firmId = uniq("firm-arg-export-bad-prop")
+    const partner = await mintIdToken({ firmId, role: "partner", clearanceLevel: "privileged" })
+    const matterId = uniq("matter")
+    const noteId = await seedNote(firmId, partner.uid, matterId)
+    const gen = await call(partner.token, firmId, "POST", "/api/d5/arguments/generateArguments", { noteId, matterId })
+    const setId = (gen.body as { setId: string }).setId
+    const badProp = "Bail per 2099 SCMR 9997"
+    await adminDb().collection("research_notes").doc(noteId).update({ proposition: badProp })
+    await adminDb()
+      .collection("argument_sets")
+      .doc(setId)
+      .update({
+        points: [
+          {
+            pointId: "legacy-main",
+            kind: "main",
+            heading: "Bail",
+            body: `Ground tied to («${badProp}»).`,
+            statutoryBasis: null,
+            authorities: [
+              {
+                corpusId: PUBLIC_ID,
+                citation: "2099 SCMR 4401",
+                locator: "p.12",
+                treatment: "VERIFIED",
+                treatmentAlert: false,
+              },
+            ],
+            anticipatedJudicialResponse: null,
+            status: "suggested",
+            requiresVerification: false,
+            linkedPointId: null,
+          },
+        ],
+      })
+    const exported = await call(partner.token, firmId, "POST", "/api/d5/arguments/exportArgumentSet", { setId })
+    expect(exported.status).toBe(400)
+    expect(exported.body).toEqual({ error: { code: "invalid_request" } })
   })
 
   it("generateArguments builds grounded main points and export returns markdown", async () => {

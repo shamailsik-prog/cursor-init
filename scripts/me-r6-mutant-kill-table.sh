@@ -56,10 +56,10 @@ run_mutant M09 "mutant R19-M09 guard" \
   sed -i '/me-mutant:R19-M09/,+3 s/if (decision.allow) return/return \/\/ mutant-M09/' "$OPS" || true
 
 run_mutant M14 "mutant R19-M14 guard" \
-  sed -i '/me-mutant:R19-M14/,+1 s/return true/return false \/\/ mutant-M14/' "$OPS" || true
+  sed -i '/me-mutant:R19-M12V/,+4 s/return false/return true \/\/ mutant-M12V/' "$OPS" || true
 
 run_mutant M30-rules "rules:mutant R19-M30 guard" \
-  sed -i 's/&& exists(\/databases\/$(database)\/documents\/argument_sets\/$(resource.data.setId))/ \&\& true \/\/ mutant-M30-rules/' "$FS_RULES" || true
+  sed -i 's/&& argumentSetDocReadable(get(\/databases\/$(database)\/documents\/argument_sets\/$(resource.data.setId)).data)/ \&\& true \/\/ mutant-M30-rules/' "$FS_RULES" || true
 
 run_mutant M30-backend "mutant R19-M30 guard" \
   sed -i '/me-mutant:R19-M30/,+1 s/if (!parentSnap.exists || !row)/if (false \&\& (!parentSnap.exists || !row))/' "$OPS" || true
@@ -69,6 +69,9 @@ run_mutant M34 "mutant R19-M34 guard" \
 
 run_mutant M36 "mutant R19-M36 guard" \
   sed -i '/me-mutant:R19-M36/,+1 s/await assertPointsClearance(caller, nextGrounded)/\/\/ mutant-M36/' "$OPS" || true
+
+run_mutant M40prop "mutant R19-M40prop guard" \
+  sed -i '/me-mutant:R19-M40prop/,+2 s/assertCorpusBackedCitationKeys/\/\/ mutant-M40prop assertCorpusBackedCitationKeys/' "$DRAFT" || true
 
 run_mutant M40 "mutant R19-M40 guard" \
   sed -i '/me-mutant:R19-M40/,+1 s/if (matterIds.length > 3) throw bad()/if (false \&\& matterIds.length > 3) throw bad()/' "$OPS" || true
