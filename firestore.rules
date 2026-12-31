@@ -1114,14 +1114,9 @@ service cloud.firestore {
         || (mids is list && mids.size() == 0 && resource.data.createdBy == request.auth.uid)
         || researchNoteMatterMember();
     }
-    function argumentSetHasPoints(setDoc) {
-      let points = setDoc.get('points', []);
-      return points is list && points.size() > 0;
-    }
     function argumentSetCitationMaxCleared(setDoc) {
       let maxCit = setDoc.get('maxCitationClassification', '');
-      return !argumentSetHasPoints(setDoc)
-        || (maxCit is string && maxCit.size() > 0 && cleared(maxCit));
+      return maxCit is string && maxCit.size() > 0 && cleared(maxCit);
     }
     function argumentSetMatterMember() {
       let mids = resource.data.get('matterIds', []);
@@ -1142,7 +1137,9 @@ service cloud.firestore {
       return setDoc != null
         && signedIn()
         && tok().firmId == setDoc.firmId
-        && cleared(setDoc.get('classification', 'confidential'))
+        && setDoc.get('classification', '') is string
+        && setDoc.get('classification', '').size() > 0
+        && cleared(setDoc.get('classification'))
         && argumentSetCitationMaxCleared(setDoc)
         && (
           role() == 'partner'

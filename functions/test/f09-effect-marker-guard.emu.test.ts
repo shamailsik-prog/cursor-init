@@ -35,7 +35,6 @@ import * as retentionOps from "../src/retention/ops"
 import * as alertOps from "../src/alerts/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as researchOps from "../src/d5/researchOps"
-import * as argumentOps from "../src/d5/argumentOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import { EMULATORS, mintIdToken, mintMfaIdToken, mockRes, uniq } from "./emu"
 
@@ -86,7 +85,6 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["alerts/ops.ts", alertOps],
   ["d5/citationOps.ts", citationOps],
   ["d5/researchOps.ts", researchOps],
-  ["d5/argumentOps.ts", argumentOps],
   ["d6/courtPresence/ops.ts", courtPresenceOps],
 ]
 

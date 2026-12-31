@@ -37,7 +37,6 @@ import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
-import * as argumentOps from "../src/d5/argumentOps"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -351,7 +350,6 @@ const HANDLER_MODULES = [
   agreementOps,
   libraryOps,
   researchOps,
-  argumentOps,
   courtPresenceOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {
