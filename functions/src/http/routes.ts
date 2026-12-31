@@ -35,6 +35,7 @@ import {
   reprocessOcrOp,
   reviewOcrOp,
 } from "../d3/ocr/ops"
+import { buildMatterIndexOp, exportIndexOp, refreshIndexOp } from "../d3/matterIndex/ops"
 import { maxUploadRequestBytes } from "@/platform/http/validation"
 import { getEntityOp, listAliasesOp, listReviewQueueOp } from "../d1/entity/read"
 import { confirmMergeOp, disputeLinkOp, rejectLinkOp } from "../d1/entity/ops"
@@ -191,6 +192,8 @@ const D6_COURT_PRESENCE = "/api/d6/court-presence"
 const D3_VAULT = "/api/d3/vault"
 /** Module 8 Auto-OCR. Outside /api/d1 so the pinned d1 route count stays put. */
 const D3_OCR = "/api/d3/ocr"
+/** Module 17 Auto-Clerk Virtual Indexer. Outside /api/d3/vault so the pinned vault route count stays put. */
+const D3_MATTER_INDEX = "/api/d3/matter-index"
 /** D5-2 Law Library Viewer (Module 34) and Module 22 Statutes Viewer share /api/d5/library. */
 const D5_LIBRARY = "/api/d5/library"
 /** Module 18 Living Research (D5-1). Outside /api/d5/library so the pinned library route count stays put. */
@@ -289,6 +292,21 @@ export const ROUTES: readonly Route[] = [
   get(`${D3_OCR}/listLowConfidenceOcr`, listLowConfidenceOcrOp),
   post(`${D3_OCR}/reprocessOcr`, reprocessOcrOp, { redactReplay: true }),
   post(`${D3_OCR}/reviewOcr`, reviewOcrOp, { redactReplay: true }),
+  post(`${D3_MATTER_INDEX}/buildMatterIndex`, buildMatterIndexOp, {
+    idempotency: "rebuild",
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D3_MATTER_INDEX}/refreshIndex`, refreshIndexOp, {
+    idempotency: "rebuild",
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D3_MATTER_INDEX}/exportIndex`, exportIndexOp, {
+    idempotency: "rebuild",
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   get(`${D1_ENTITY}/listReviewQueue`, listReviewQueueOp),
   get(`${D1_ENTITY}/getEntity`, getEntityOp),
   get(`${D1_ENTITY}/listAliases`, listAliasesOp),
