@@ -41,6 +41,7 @@ import * as agreementOps from "../src/d4/corporateAgreements/ops"
 import * as researchOps from "../src/d5/researchOps"
 import * as argumentOps from "../src/d5/argumentOps"
 import * as knowledgeOps from "../src/d5/knowledge/ops"
+import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
@@ -323,6 +324,33 @@ const PROBES: Record<string, Probe> = {
   getTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
   refreshTrialBrief: { data: (a) => ({ matterId: a.matterId }), target: true },
   exportTrialBrief: { data: (a) => ({ matterId: a.matterId, format: "pdf" }), target: true },
+  listCrossExamSources: { data: (a) => ({ matterId: a.matterId }), target: true },
+  generateCrossQuestions: {
+    data: (a) => ({
+      matterId: a.matterId,
+      witnesses: [{ name: "G2 witness", statementIds: [{ kind: "document", id: a.matterId }], recordIds: [{ kind: "document", id: a.matterId }] }],
+      factsInIssue: ["G2 date of incident"],
+    }),
+    target: true,
+  },
+  reorderCrossQuestions: {
+    data: (a) => ({
+      matterId: a.matterId,
+      witnesses: [{ name: "G2 witness", statementIds: [{ kind: "document", id: a.matterId }], recordIds: [{ kind: "document", id: a.matterId }] }],
+      factsInIssue: ["G2 date of incident"],
+      order: [],
+    }),
+    target: true,
+  },
+  exportCrossQuestions: {
+    data: (a) => ({
+      matterId: a.matterId,
+      witnesses: [{ name: "G2 witness", statementIds: [{ kind: "document", id: a.matterId }], recordIds: [{ kind: "document", id: a.matterId }] }],
+      factsInIssue: ["G2 date of incident"],
+      format: "pdf",
+    }),
+    target: true,
+  },
   generateCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   getCompendium: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
   listCompendiumVersions: { data: (a) => ({ matterId: a.matterId, noteId: a.matterId }), target: true },
@@ -405,6 +433,7 @@ const HANDLER_MODULES = [
   researchOps,
   argumentOps,
   knowledgeOps,
+  crossExamOps,
   compendiumOps,
   courtPresenceOps,
   notifyOps,

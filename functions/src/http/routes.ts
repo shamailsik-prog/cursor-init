@@ -144,6 +144,12 @@ import {
   searchKnowledgeOp,
 } from "../d5/knowledge/ops"
 import {
+  exportCrossQuestionsOp,
+  generateCrossQuestionsOp,
+  listCrossExamSourcesOp,
+  reorderCrossQuestionsOp,
+} from "../d7/crossExam/ops"
+import {
   assignAppearanceOp,
   checkInOp,
   checkOutOp,
@@ -220,6 +226,8 @@ const D5_COMPENDIUM = "/api/d5/compendium"
 const D5_KNOWLEDGE = "/api/d5/knowledge"
 /** D7 Trial Case Analyzer. Selects existing matter documents and drafts. */
 const D7_TRIAL = "/api/d7/trial"
+/** L11.3 Cross-Examination Question Builder. Outside /api/d5 so pinned route counts stay put. */
+const D7_CROSS_EXAM = "/api/d7/cross-exam"
 
 /** A POST route whose rate-limit kind is the operation's own. */
 const post = (
@@ -491,6 +499,26 @@ export const ROUTES: readonly Route[] = [
   get(`${D5_KNOWLEDGE}/listSources`, listSourcesOp),
   get(`${D5_KNOWLEDGE}/getInjectionStatus`, getInjectionStatusOp),
   get(`${D5_KNOWLEDGE}/searchKnowledge`, searchKnowledgeOp),
+  // L11.3: witness cross-examination questions. Recomputed, never stored. Advisory and download only.
+  get(`${D7_CROSS_EXAM}/listCrossExamSources`, listCrossExamSourcesOp),
+  post(`${D7_CROSS_EXAM}/generateCrossQuestions`, generateCrossQuestionsOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D7_CROSS_EXAM}/reorderCrossQuestions`, reorderCrossQuestionsOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
+  post(`${D7_CROSS_EXAM}/exportCrossQuestions`, exportCrossQuestionsOp, {
+    idempotency: "rebuild",
+    redactReplay: true,
+    revalidateReplay: true,
+    replayAccessDeniedAsNotFound: true,
+  }),
   // Module 20: citation package from a research note and matter pins. Download only.
   post(`${D5_COMPENDIUM}/generateCompendium`, generateCompendiumOp, { redactReplay: true, revalidateReplay: true }), // m20-redact-replay
   get(`${D5_COMPENDIUM}/getCompendium`, getCompendiumOp),

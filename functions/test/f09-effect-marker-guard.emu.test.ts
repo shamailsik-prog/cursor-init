@@ -39,6 +39,7 @@ import * as citationOps from "../src/d5/citationOps"
 import * as researchOps from "../src/d5/researchOps"
 import * as argumentOps from "../src/d5/argumentOps"
 import * as knowledgeOps from "../src/d5/knowledge/ops"
+import * as crossExamOps from "../src/d7/crossExam/ops"
 import * as compendiumOps from "../src/d5/compendium/ops"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import * as notifyOps from "../src/p4/notify/ops"
@@ -96,6 +97,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d5/researchOps.ts", researchOps],
   ["d5/argumentOps.ts", argumentOps],
   ["d5/knowledge/ops.ts", knowledgeOps],
+  ["d7/crossExam/ops.ts", crossExamOps],
   ["d5/compendium/ops.ts", compendiumOps],
   ["d6/courtPresence/ops.ts", courtPresenceOps],
   ["p4/notify/ops.ts", notifyOps],
@@ -450,6 +452,9 @@ describe("re-audit LOW-3: every `once` POST route stages its allow row in its ef
         "POST /api/d3/vault/generateExport",
         "POST /api/d5/research/runResearchNote",
         "POST /api/d5/research/saveResearchSession",
+        "POST /api/d7/cross-exam/exportCrossQuestions",
+        "POST /api/d7/cross-exam/generateCrossQuestions",
+        "POST /api/d7/cross-exam/reorderCrossQuestions",
       ].sort(),
     )
   })
