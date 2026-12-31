@@ -58,7 +58,9 @@ export async function requireDraftRead(caller: Caller, matterId: string): Promis
 export async function memberActive(caller: Caller, matterId: string): Promise<boolean> {
   const snap = await adminDb().collection("matter_members").doc(`${matterId}_${caller.uid}`).get()
   if (!snap.exists) return false
-  return snap.data()?.active !== false
+  const row = snap.data()
+  if (row?.active === false) return false
+  return true
 }
 
 export async function loadMatterLabel(caller: Caller, matterId: string): Promise<Classification> {

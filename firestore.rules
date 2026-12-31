@@ -1513,13 +1513,19 @@ service cloud.firestore {
         || (doc.get('kind', '') == 'draft'
           && doc.get('draftId', '') is string
           && doc.get('draftId', '').size() > 0
+          && exists(/databases/$(database)/documents/drafts/$(doc.draftId))
           && get(/databases/$(database)/documents/drafts/$(doc.draftId)).data.firmId == tok().firmId
-          && cleared(get(/databases/$(database)/documents/drafts/$(doc.draftId)).data.classification));
+          && cleared(get(/databases/$(database)/documents/drafts/$(doc.draftId)).data.classification)
+          && get(/databases/$(database)/documents/drafts/$(doc.draftId)).data.get('deleted', false) != true);
+    }
+    function critiqueMembershipLive(matterId) {
+      let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+      return exists(path) && get(path).data.get('active', true) != false;
     }
     function critiqueMatterOk(matterId) {
       return matterId is string
         && matterId.size() > 0
-        && isMember(matterId)
+        && critiqueMembershipLive(matterId)
         && notDeleted(matterId)
         && get(/databases/$(database)/documents/matters/$(matterId)).data.firmId == tok().firmId
         && cleared(get(/databases/$(database)/documents/matters/$(matterId)).data.classification);

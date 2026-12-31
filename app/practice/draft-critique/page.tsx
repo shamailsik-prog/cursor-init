@@ -54,6 +54,16 @@ async function fileBase64(file: File): Promise<string> {
   return btoa(binary)
 }
 
+function sectionsOf(critique: Critique): string[] {
+  const names = new Set<string>()
+  for (const gap of critique.gaps) names.add(gap.section)
+  for (const row of critique.suggestions) names.add(row.section)
+  if (critique.contentions.length > 0) names.add("Contentions")
+  if (critique.repetitions.length > 0) names.add("Repetition")
+  if (critique.inconsistencies.length > 0) names.add("Consistency")
+  return [...names]
+}
+
 function downloadBase64(filename: string, mediaType: string, bytesBase64: string) {
   const binary = atob(bytesBase64)
   const bytes = new Uint8Array(binary.length)
@@ -273,16 +283,25 @@ export default function DraftCritiquePage() {
             <h2 className="font-medium">Source text</h2>
             <pre className="whitespace-pre-wrap rounded border p-2 text-sm">{critique.sourceText}</pre>
           </div>
+          <div data-testid="draft-critique-sections">
+            {sectionsOf(critique).map((section) => (
+              <p key={section}>
+                <a href={`#section-${section.replaceAll(" ", "-")}`}>{section}</a>
+              </p>
+            ))}
+          </div>
           <div data-testid="draft-critique-gaps">
             <h2 className="font-medium">Gaps</h2>
             {critique.gaps.map((gap) => (
-              <article key={gap.gapId} id={gap.gapId}>
+              <article key={gap.gapId} id={`section-${gap.section.replaceAll(" ", "-")}`}>
                 <strong>{gap.section}</strong>: {gap.reason}
               </article>
             ))}
           </div>
           <div data-testid="draft-critique-contentions">
-            <h2 className="font-medium">Contentions</h2>
+            <h2 className="font-medium" id="section-Contentions">
+              Contentions
+            </h2>
             {critique.contentions.map((row) => (
               <article key={row.contentionId}>
                 <a href={`#quote-${row.contentionId}`}>{row.mark}</a>: {row.reason}
@@ -291,7 +310,9 @@ export default function DraftCritiquePage() {
             ))}
           </div>
           <div data-testid="draft-critique-repetitions">
-            <h2 className="font-medium">Repeated passages</h2>
+            <h2 className="font-medium" id="section-Repetition">
+              Repeated passages
+            </h2>
             {critique.repetitions.map((row) => (
               <p key={row.repetitionId}>
                 Repeated {row.count} times: {row.quote}
@@ -299,7 +320,9 @@ export default function DraftCritiquePage() {
             ))}
           </div>
           <div data-testid="draft-critique-inconsistencies">
-            <h2 className="font-medium">Inconsistent dates or amounts</h2>
+            <h2 className="font-medium" id="section-Consistency">
+              Inconsistent dates or amounts
+            </h2>
             {critique.inconsistencies.map((row) => (
               <p key={row.inconsistencyId}>
                 {row.kind}: {row.values.join(" / ")}
