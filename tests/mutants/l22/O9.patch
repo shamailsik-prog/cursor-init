@@ -1,0 +1,11 @@
+--- a/functions/src/d6/roster/ops.ts
++++ b/functions/src/d6/roster/ops.ts
+@@ -409,7 +409,7 @@
+         if (err instanceof HttpError && err.status === 503) throw err
+         continue
+       }
+-      const effective = maxClassification(stored, live)
++      const effective = live
+       if (!withinClearance(effective, caller.clearanceLevel)) continue
+       items.push({
+         changeId: doc.id,

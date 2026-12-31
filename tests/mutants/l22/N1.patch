@@ -1,0 +1,11 @@
+--- a/functions/src/d6/roster/access.ts
++++ b/functions/src/d6/roster/access.ts
+@@ -60,7 +60,7 @@
+     await run()
+   } catch (err) {
+     if (err instanceof HttpError && err.status === 503) throw err
+-    if (err instanceof HttpError && (err.status === 403 || err.status === 404)) throw notFound()
++    if (err instanceof HttpError && (err.status === 403 || err.status === 404)) throw err
+     throw err
+   }
+ }

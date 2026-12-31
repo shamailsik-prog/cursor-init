@@ -1,0 +1,11 @@
+--- a/functions/src/d6/roster/access.ts
++++ b/functions/src/d6/roster/access.ts
+@@ -101,7 +101,7 @@
+ 
+ /** Partner write gate. Runs before any roster write. */
+ export async function requirePartnerMark(caller: Caller, matterId: string): Promise<Classification> {
+-  if (caller.role !== "partner") throw notFound()
++  if (caller.role === "never") throw notFound()
+   await permitWrite(caller, matterId)
+   return loadMatterLabel(caller, matterId)
+ }

@@ -1,0 +1,9 @@
+--- a/functions/src/d6/roster/sheet.ts
++++ b/functions/src/d6/roster/sheet.ts
+@@ -120,5 +120,5 @@
+     const sortedMarks = [...marks].sort((a, b) => a.initials.localeCompare(b.initials) || a.advocateId.localeCompare(b.advocateId))
+     const advocates = sortedMarks.map((mark) => ({ advocateId: mark.advocateId, initials: mark.initials, role: mark.role }))
+     const advocateIds = advocates.map((row) => row.advocateId)
+-    const initials = advocates.map((row) => row.initials)
++    const initials = advocates.flatMap((row) => Array.from({ length: 501 }, () => row.initials))
+     const title = sortedMarks[0]?.title ?? ""

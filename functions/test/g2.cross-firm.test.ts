@@ -53,6 +53,7 @@ import * as alertOps from "../src/alerts/ops"
 import * as libraryOps from "../src/d5/library/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
+import * as rosterOps from "../src/d6/roster/ops"
 import * as notifyOps from "../src/p4/notify/ops"
 import * as dashboardOps from "../src/p4/dashboard/ops"
 import * as trialOps from "../src/d7/trialAnalyzer/ops"
@@ -282,6 +283,13 @@ const PROBES: Record<string, Probe> = {
   correctAttendance: { data: (a) => ({ logId: a.matterId, note: "G2 probe correction note" }), target: true },
   getVisitReport: { data: (a) => ({ visitId: a.matterId }), target: true },
   getAttendanceReport: { data: () => ({ date: "2026-07-07" }), target: false },
+  markAssociate: { data: (a) => ({ matterId: a.matterId, advocateId: a.victim, role: "lead" }), target: true },
+  unmarkAssociate: { data: (a) => ({ matterId: a.matterId, advocateId: a.victim }), target: true },
+  reassignAssociate: { data: (a) => ({ matterId: a.matterId, fromAdvocateId: a.victim, toAdvocateId: a.victim, role: "lead" }), target: true },
+  getRosterByCourt: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  getRosterByAssociate: { data: () => ({ from: "2026-07-07", to: "2026-07-07" }), target: false },
+  getRosterHistory: { data: (a) => ({ matterId: a.matterId }), target: true },
+  exportRosterSheet: { data: () => ({ from: "2026-07-07", to: "2026-07-07", format: "pdf", groupBy: "court" }), target: false },
   // Module 22 / D5-2: corpus reads are not firm-scoped (target false so a same-firm probe
   // never reaches Postgres). pinStatuteSection names firm A's matter; the firm check runs
   // before the corpus reader, so a cross-firm pin is 404 not 503.
@@ -491,6 +499,7 @@ const HANDLER_MODULES = [
   unreportedOps,
   argumentStrategyOps,
   courtPresenceOps,
+  rosterOps,
   notifyOps,
   dashboardOps,
   trialOps,
@@ -1128,6 +1137,11 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
       ? { scope: "matter", kind: "paste", source: "unreported", title: "G2 unreported", parties: ["G2", "State"] }
       : {}),
     ...(name === "trial_briefs" ? { status: "fresh", groundedOnly: true } : {}),
+    // L2.2 roster rules allow a read only for an allowlisted status and role, and for a change also an allowlisted kind.
+    ...(name === "associate_roster_marks" ? { status: "active", role: "lead", advocateId: A_PARTNER, initials: "PP" } : {}),
+    ...(name === "associate_roster_changes"
+      ? { status: "recorded", kind: "mark", role: "lead", advocateId: A_PARTNER, initials: "PP" }
+      : {}),
   })
 
   beforeAll(async () => {

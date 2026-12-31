@@ -1,0 +1,13 @@
+--- a/functions/src/http/routerRuntime.ts
++++ b/functions/src/http/routerRuntime.ts
+@@ -304,9 +304,7 @@
+                   ? () => assertTrialReplayLive(auth.session.caller, body)
+                   : undefined,
+               replayAccessHook:
+-                route.method === "POST" && route.path.startsWith("/api/d6/roster/")
+-                  ? associateRosterReplayHook
+-                  : route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
++                route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
+                     ? internalDiscoveryReuseReplayHook
+                     : undefined,
+             },

@@ -125,6 +125,7 @@ export default defineConfig({
             "tests/l48-dashboard.rules.test.ts",
             "tests/style-learner.rules.test.ts",
             "tests/l111-draft-critique.rules.test.ts",
+            "tests/l22-roster.rules.test.ts",
             "tests/d7-trial.rules.test.ts",
             "tests/l112-argument-strategy.rules.test.ts",
             "tests/pr310-e003-resolve-workflow.two-next.test.ts",

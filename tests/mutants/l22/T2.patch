@@ -1,0 +1,11 @@
+--- a/functions/src/d6/roster/ops.ts
++++ b/functions/src/d6/roster/ops.ts
+@@ -193,5 +193,8 @@
+   }
+ 
+-  return { ...buildRoster({ from, to, marks: sheetMarks, appearances, groupBy }), truncated: marksTruncated || appearancesTruncated }
++  const rawMarks = await marks().where("firmId", "==", caller.firmId).limit(MAX_MARKS + 1).get()
++  const rawAppearances = await adminDb().collection(COURT_APPEARANCES_COLLECTION).where("firmId", "==", caller.firmId).limit(MAX_APPEARANCES + 1).get()
++  const firmWideTruncated = rawMarks.size > MAX_MARKS || rawAppearances.size > MAX_APPEARANCES
++  return { ...buildRoster({ from, to, marks: sheetMarks, appearances, groupBy }), truncated: firmWideTruncated }
+ }

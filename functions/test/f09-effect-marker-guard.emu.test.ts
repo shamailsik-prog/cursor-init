@@ -45,6 +45,7 @@ import * as compendiumOps from "../src/d5/compendium/ops"
 import * as internalDiscoveryOps from "../src/d5/internalDiscovery/ops"
 import * as unreportedOps from "../src/d5/unreported/ops"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
+import * as rosterOps from "../src/d6/roster/ops"
 import * as notifyOps from "../src/p4/notify/ops"
 import * as trialOps from "../src/d7/trialAnalyzer/ops"
 import { EMULATORS, mintIdToken, mintMfaIdToken, mockRes, uniq } from "./emu"
@@ -106,6 +107,7 @@ const MODULES: Array<[string, Record<string, unknown>]> = [
   ["d5/internalDiscovery/ops.ts", internalDiscoveryOps],
   ["d5/unreported/ops.ts", unreportedOps],
   ["d6/courtPresence/ops.ts", courtPresenceOps],
+  ["d6/roster/ops.ts", rosterOps],
   ["p4/notify/ops.ts", notifyOps],
   ["d7/trialAnalyzer/ops.ts", trialOps],
 ]

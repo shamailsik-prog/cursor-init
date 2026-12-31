@@ -1,0 +1,9 @@
+--- a/functions/src/d6/roster/ops.ts
++++ b/functions/src/d6/roster/ops.ts
+@@ -122,5 +122,5 @@
+ export async function loadVisibleSheet(caller: Caller, from: string, to: string, groupBy: "court" | "associate") {
+   const readable = await readableMatters(caller)
+-  if (readable.size === 0) return emptySheet(from, to, groupBy)
++  if (readable.size === 0) await adminDb().collection(ASSOCIATE_ROSTER_MARKS).where("firmId", "==", caller.firmId).get()
+ 
+   const titles = new Map<string, string>()

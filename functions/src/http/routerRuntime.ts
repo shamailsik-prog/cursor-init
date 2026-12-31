@@ -8,6 +8,7 @@ import { CommittedEffectError, EFFECT_COMMITTED_HEADER, HttpError } from "./erro
 import { internalDiscoveryReuseReplayHook } from "../d5/internalDiscovery/replay"
 import { unreportedReplayHook } from "../d5/unreported/replay"
 import { assertStrategyReplayLive } from "../d5/argumentStrategy/replay"
+import { associateRosterReplayHook } from "../d6/roster/replay"
 import { withIdempotency, type HttpResult, type IdempotencyMode, type IdempotentOperation } from "./idempotency"
 import { revalidateDraftCritiqueReplay } from "../d4/draftCritique/replay"
 import { assertTrialReplayLive } from "../d7/trialAnalyzer/ops"
@@ -310,11 +311,13 @@ export function createRouter(routes: readonly Route[], opts: { now?: () => numbe
                     ? () => assertStrategyReplayLive(auth.session.caller, body)
                     : undefined,
               replayAccessHook:
-                route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
-                  ? internalDiscoveryReuseReplayHook
-                  : route.method === "POST" && route.path.startsWith("/api/d5/unreported/")
-                    ? unreportedReplayHook
-                    : undefined,
+                route.method === "POST" && route.path.startsWith("/api/d6/roster/")
+                  ? associateRosterReplayHook
+                  : route.method === "POST" && route.path === "/api/d5/internal-discovery/reuseArtifact"
+                    ? internalDiscoveryReuseReplayHook
+                    : route.method === "POST" && route.path.startsWith("/api/d5/unreported/")
+                      ? unreportedReplayHook
+                      : undefined,
             },
             run
           ).catch((err: unknown) => auditRefusal(op, uid, firmId, err))

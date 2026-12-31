@@ -1561,6 +1561,53 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // L2.2 Associate Roster. Markings are matter-bound. Client writes stay closed.
+    // Missing membership `active` means active; any present value other than true denies.
+    function rosterMembershipLive(matterId) {
+      let path = /databases/$(database)/documents/matter_members/$(matterId + '_' + request.auth.uid);
+      let row = get(path).data;
+      return exists(path)
+        && row.firmId == tok().firmId
+        && row.matterId == matterId
+        && (!('active' in row) || row.active == true);
+    }
+    function rosterMatterOk(matterId) {
+      return matterId is string
+        && matterId.size() > 0
+        && rosterMembershipLive(matterId)
+        && notDeleted(matterId)
+        && get(/databases/$(database)/documents/matters/$(matterId)).data.firmId == tok().firmId
+        && cleared(get(/databases/$(database)/documents/matters/$(matterId)).data.classification);
+    }
+    match /associate_roster_marks/{id} {
+      allow get: if sameFirm() && isStaff()
+        && resource.data.status in ['active']
+        && resource.data.role in ['lead', 'assisting', 'watching']
+        && cleared(resource.data.classification)
+        && rosterMatterOk(resource.data.matterId);
+      allow list: if sameFirm() && isStaff()
+        && resource.data.status in ['active']
+        && resource.data.role in ['lead', 'assisting', 'watching']
+        && cleared(resource.data.classification)
+        && rosterMatterOk(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
+    match /associate_roster_changes/{id} {
+      allow get: if sameFirm() && isStaff()
+        && resource.data.status in ['recorded']
+        && resource.data.kind in ['mark', 'unmark', 'reassign']
+        && resource.data.role in ['lead', 'assisting', 'watching']
+        && cleared(resource.data.classification)
+        && rosterMatterOk(resource.data.matterId);
+      allow list: if sameFirm() && isStaff()
+        && resource.data.status in ['recorded']
+        && resource.data.kind in ['mark', 'unmark', 'reassign']
+        && resource.data.role in ['lead', 'assisting', 'watching']
+        && cleared(resource.data.classification)
+        && rosterMatterOk(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
+
     // L3.5 Unreported Judgments — Manual Library. Functions write only.
     // kind and source are positive allowlists so a broad list cannot skip them.
     // Firm-wide requires explicit scope "firm" and a stored null matterId.

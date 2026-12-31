@@ -1,0 +1,11 @@
+--- a/functions/src/d6/roster/ops.ts
++++ b/functions/src/d6/roster/ops.ts
+@@ -80,7 +80,7 @@
+       labelCache.set(row.matterId, live)
+     }
+     if (live === null) continue
+-    const effective = maxClassification(stored, live)
++    const effective = live
+     if (!withinClearance(effective, caller.clearanceLevel)) continue
+     if (typeof row.initials !== "string" || row.initials === "") continue
+     sheetMarks.push({
