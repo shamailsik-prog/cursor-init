@@ -1370,6 +1370,24 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // P4 Notification Centre. Server writes; a user reads only their own in-app rows.
+    match /p4_notifications/{id} {
+      allow get: if sameFirm() && resource.data.userId == request.auth.uid
+        && matterLive(resource.data.get('matterId', null))
+        && cleared(resource.data.classification)
+        && (resource.data.get('matterId', null) == null || (isMember(resource.data.matterId) && clearedLiveMatter(resource.data.matterId)));
+      allow list: if sameFirm() && resource.data.userId == request.auth.uid
+        && matterLive(resource.data.matterId)
+        && cleared(resource.data.classification)
+        && (resource.data.matterId == null || (isMember(resource.data.matterId) && clearedLiveMatter(resource.data.matterId)));
+      allow create, update, delete: if false;
+    }
+    match /p4_channel_prefs/{id} {
+      allow get: if sameFirm() && resource.data.userId == request.auth.uid;
+      allow list: if sameFirm() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }
