@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest"
+import {
+  corpusExtract,
+  emptyNote,
+  maxClassification,
+  mergeAuthorities,
+  neverLower,
+  renderCompendiumBody,
+  treatmentFlag,
+} from "../src/d5/compendium/assemble"
+import { compendiumId, compendiumVersionId } from "../src/d5/compendium/ids"
+import type { CompendiumAuthority } from "../src/d5/compendium/types"
+
+function auth(partial: Partial<CompendiumAuthority> & Pick<CompendiumAuthority, "citation">): CompendiumAuthority {
+  return {
+    order: 0,
+    source: "research_note",
+    corpusId: null,
+    court: null,
+    decisionDate: null,
+    treatment: "OK",
+    treatmentFlag: null,
+    locator: partial.citation,
+    extract: null,
+    classification: "internal",
+    ...partial,
+  }
+}
+
+describe("Module 20 assembly", () => {
+  it("flags overruled and doubted treatments and leaves followed authorities unflagged", () => {
+    expect(treatmentFlag("OVERRULED")).toBe("overruled")
+    expect(treatmentFlag("doubted by later bench")).toBe("doubted")
+    expect(treatmentFlag("UNVERIFIED")).toBe("unverified")
+    expect(treatmentFlag("OK")).toBe(null)
+    expect(treatmentFlag("VERIFIED")).toBe(null)
+    expect(treatmentFlag("DISTINGUISHED")).toBe(null)
+    expect(treatmentFlag("FOLLOWED")).toBe(null)
+  })
+
+  it("never lowers a stored classification on rebuild", () => {
+    expect(neverLower("privileged", "internal")).toBe("privileged")
+    expect(neverLower("internal", "privileged")).toBe("privileged")
+    expect(neverLower(null, "confidential")).toBe("confidential")
+    expect(maxClassification("public", "internal", "privileged")).toBe("privileged")
+  })
+
+  it("takes extracts from corpus text only and drops empty fragments", () => {
+    expect(corpusExtract("Headnote ratio.", "Summary.", "Full")).toBe("Headnote ratio.")
+    expect(corpusExtract(null, "  Summary line  ", null)).toBe("Summary line")
+    expect(corpusExtract(null, null, "")).toBe(null)
+    expect(corpusExtract("   ", "\n", null)).toBe(null)
+  })
+
+  it("deduplicates note citations and pins by corpus id then citation", () => {
+    const merged = mergeAuthorities(
+      [auth({ citation: "2099 SCMR 4401", corpusId: "11111111-1111-4111-8111-111111111111" })],
+      [
+        auth({
+          citation: "2099 SCMR 4401",
+          corpusId: "11111111-1111-4111-8111-111111111111",
+          source: "citation_pin",
+        }),
+        auth({ citation: "2099 CLC 12", corpusId: "33333333-3333-4333-8333-333333333333", source: "citation_pin" }),
+      ]
+    )
+    expect(merged.map((row) => row.citation)).toEqual(["2099 SCMR 4401", "2099 CLC 12"])
+    expect(merged[0]?.order).toBe(1)
+    expect(merged[1]?.order).toBe(2)
+  })
+
+  it("stable id is unique per firm/matter/note and versions are sequential", () => {
+    const a = compendiumId("firm-a", "matter-1", "note-1")
+    const b = compendiumId("firm-a", "matter-1", "note-2")
+    const c = compendiumId("firm-b", "matter-1", "note-1")
+    expect(a).toMatch(/^cmp_[0-9a-f]{32}$/)
+    expect(a).not.toBe(b)
+    expect(a).not.toBe(c)
+    expect(compendiumVersionId(a, 2)).toBe(`${a}_2`)
+  })
+
+  it("renders a numbered note without inventing a position or a citation", () => {
+    const note = emptyNote("Whether bail is grantable under section 497?")
+    const body = renderCompendiumBody("Research Compendium", note, [
+      auth({
+        order: 1,
+        citation: "2099 SCMR 4401",
+        court: "Supreme Court",
+        decisionDate: "2099-06-01",
+        locator: "2099 SCMR 4401",
+        extract: "Bail under section 497 CrPC.",
+        treatmentFlag: "overruled",
+        treatment: "OVERRULED",
+      }),
+    ])
+    expect(body).toContain("Whether bail is grantable under section 497?")
+    expect(body).toContain("2099 SCMR 4401")
+    expect(body).toContain("[OVERRULED]")
+    expect(body).toContain("Bail under section 497 CrPC.")
+    expect(body).toContain("This report does not invent one.")
+    expect(body).toContain("Not a filing")
+    expect(body).not.toMatch(/PLD 2020 SC 1/)
+  })
+})

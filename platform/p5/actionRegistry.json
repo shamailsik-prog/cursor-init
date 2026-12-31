@@ -1,8 +1,8 @@
 {
   "base": "bb8fcc3f02b0fc0a6bcc1c705bcbc270ad3c7961",
-  "inventoryCount": 347,
+  "inventoryCount": 348,
   "uniqueLiveActionCount": 61,
-  "literalCount": 326,
+  "literalCount": 327,
   "parameterCount": 21,
   "genericActions": [
     "research",
@@ -3201,6 +3201,17 @@
     {
       "file": "functions/src/d5/citationOps.ts",
       "line": 38,
+      "via": "checkPermission",
+      "binding": "literal",
+      "action": "research",
+      "actions": [
+        "research"
+      ],
+      "note": null
+    },
+    {
+      "file": "functions/src/d5/compendium/access.ts",
+      "line": 20,
       "via": "checkPermission",
       "binding": "literal",
       "action": "research",

@@ -1185,6 +1185,21 @@ service cloud.firestore {
         );
       allow create, update, delete: if false;
     }
+    // Module 20: a court compendium is a classified matter artefact. The API is the writer.
+    match /compendiums/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && cleared(resource.data.classification)
+        && resource.data.matterId is string
+        && researchMatterGate(resource.data.matterId);
+      allow create, update, delete: if false;
+    }
+    match /compendium_versions/{id} {
+      allow get, list: if sameFirm() && role() in ['partner', 'associate', 'clerk']
+        && cleared(resource.data.classification)
+        && exists(/databases/$(database)/documents/compendiums/$(resource.data.compendiumId))
+        && researchMatterGate(get(/databases/$(database)/documents/compendiums/$(resource.data.compendiumId)).data.matterId);
+      allow create, update, delete: if false;
+    }
     match /feature_flags/{id}  { allow read: if signedIn() && !isRegisterOnly(); allow write: if false; }
     match /firm_feature_overrides/{id} { allow read: if sameFirm() && !isRegisterOnly(); allow write: if false; }
 
