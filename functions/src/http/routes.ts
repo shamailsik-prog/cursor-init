@@ -43,6 +43,13 @@ import { unmergeEntityOp } from "../d1/entity/unmerge"
 import { cancelJobOp, getJobOp, listJobsOp, retryFailedJobOp } from "../p2/ops"
 import { acknowledgeAlertOp, listAlertsOp, operatorAlertActionOp, resolveAlertOp } from "../alerts/ops"
 import { getNotificationsOp, markReadOp, setChannelPrefsOp } from "../p4/notify/ops"
+import {
+  getDashboardOp,
+  getLearningStatsOp,
+  getOutstandingOp,
+  getRosterPanelOp,
+  getTomorrowOp,
+} from "../p4/dashboard/ops"
 import { committeeBrainOp, getAiUsageOp, setAiKillSwitchOp, setBudgetAlertsOp, setPlatformAiKillSwitchOp } from "../p1/ops"
 import { createDraftOp, getDraftOp, listDraftVersionsOp, listDraftsOp, restoreDraftVersionOp, saveDraftVersionOp } from "../d4/drafts"
 import { getTypeProfileOp, listDocumentTypesOp } from "../d4/doctypeOps"
@@ -225,6 +232,8 @@ const D4_AGREEMENTS = "/api/d4/agreements"
 const PLATFORM_RETENTION = "/api/platform/retention"
 /** P4 Notification Centre (in-app). Outside /api/platform/alerts so the pinned alert route count stays put. */
 const PLATFORM_NOTIFY = "/api/platform/notify"
+/** L4.8 Command Dashboard. Outside /api/platform/notify so the pinned notify route count stays put. */
+const PLATFORM_DASHBOARD = "/api/platform/dashboard"
 /** Module 41 / L2.1 court presence and time-log. Outside /api/d1 so the pinned d1 route count stays put. */
 const D6_COURT_PRESENCE = "/api/d6/court-presence"
 /** E2E-API-004: matter export. Outside /api/d1 so the pinned d1 route count stays put. */
@@ -385,6 +394,11 @@ export const ROUTES: readonly Route[] = [
   get(`${PLATFORM_NOTIFY}/getNotifications`, getNotificationsOp),
   post(`${PLATFORM_NOTIFY}/markRead`, markReadOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
   post(`${PLATFORM_NOTIFY}/setChannelPrefs`, setChannelPrefsOp, { redactReplay: true, revalidateReplay: true, replayAccessDeniedAsNotFound: true }),
+  get(`${PLATFORM_DASHBOARD}/getDashboard`, getDashboardOp),
+  get(`${PLATFORM_DASHBOARD}/getOutstanding`, getOutstandingOp),
+  get(`${PLATFORM_DASHBOARD}/getTomorrow`, getTomorrowOp),
+  get(`${PLATFORM_DASHBOARD}/getRosterPanel`, getRosterPanelOp),
+  get(`${PLATFORM_DASHBOARD}/getLearningStats`, getLearningStatsOp),
   // Audit F09: a same-key retry after the provider call resumes publication from the operation's receipt.
   post(`${PLATFORM_BRAIN}/committeeBrain`, committeeBrainOp, { idempotency: "resume" }),
   get(`${PLATFORM_BRAIN}/getAiUsage`, getAiUsageOp),

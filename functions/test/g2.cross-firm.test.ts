@@ -53,6 +53,7 @@ import * as libraryOps from "../src/d5/library/ops"
 import * as citationOps from "../src/d5/citationOps"
 import * as courtPresenceOps from "../src/d6/courtPresence/ops"
 import * as notifyOps from "../src/p4/notify/ops"
+import * as dashboardOps from "../src/p4/dashboard/ops"
 import * as trialOps from "../src/d7/trialAnalyzer/ops"
 import { alertIdFor } from "../src/alerts/model"
 import { enqueueJob } from "../src/p2/enqueue"
@@ -185,6 +186,11 @@ const PROBES: Record<string, Probe> = {
   getNotifications: { data: () => ({}), target: false },
   markRead: { data: (a) => ({ notificationId: a.matterId }), target: true },
   setChannelPrefs: { data: () => ({ channels: { in_app: true } }), target: false },
+  getDashboard: { data: () => ({}), target: false },
+  getOutstanding: { data: () => ({}), target: false },
+  getTomorrow: { data: () => ({}), target: false },
+  getRosterPanel: { data: () => ({}), target: false },
+  getLearningStats: { data: () => ({}), target: false },
   acknowledgeAlert: { data: (a) => ({ alertId: a.alertId }), target: true },
   resolveAlert: { data: (a) => ({ alertId: a.alertId }), target: true },
   operatorAlertAction: { data: (a) => ({ alertId: a.alertId, action: "resolve" }), target: false, firmless: true },
@@ -466,6 +472,7 @@ const HANDLER_MODULES = [
   argumentStrategyOps,
   courtPresenceOps,
   notifyOps,
+  dashboardOps,
   trialOps,
 ] as unknown as Record<string, unknown>[]
 function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {
