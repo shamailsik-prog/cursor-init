@@ -404,7 +404,7 @@ export default function ResearchWorkspacePage() {
           <Button type="button" size="sm" onClick={() => void runOpenNote()} disabled={busy} data-testid="research-run-note">
             Run research on note
           </Button>
-          {openNote && openNote.matterIds.length === 1 ? (
+          {openNote && Array.isArray(openNote.matterIds) && openNote.matterIds.length === 1 ? (
             <a
               className="text-sm text-primary underline"
               href={`/practice/matters/${openNote.matterIds[0]}/arguments?noteId=${encodeURIComponent(openNoteId)}`}
