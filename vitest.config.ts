@@ -116,6 +116,7 @@ export default defineConfig({
             "tests/citation-viewer.rules.test.ts",
             "tests/research-workspace.rules.test.ts",
             "tests/compendium.rules.test.ts",
+            "tests/p4-notify.rules.test.ts",
             "tests/style-learner.rules.test.ts",
             "tests/pr310-e003-resolve-workflow.two-next.test.ts",
             "tests/f42-r1-followup-next.e2e.firestore.test.ts",

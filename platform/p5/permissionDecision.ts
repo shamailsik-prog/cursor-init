@@ -329,6 +329,22 @@ export function isTemplateAction(action: string): action is TemplateAction {
   return TEMPLATE_ACTION_SET.has(action)
 }
 
+/**
+ * P4 Notification Centre (in-app). Firm staff read and mark their own notices and
+ * set in-app channel preferences. Firm-level: each row is still filtered by matter
+ * membership and clearance in the operation. Not in the frozen bb8fcc3f known-action
+ * fixture; covered by a dedicated permission suite.
+ */
+export const NOTIFY_ACTIONS = ["notify.read", "notify.mark_read", "notify.prefs"] as const
+export type NotifyAction = (typeof NOTIFY_ACTIONS)[number]
+const NOTIFY_ACTION_SET: ReadonlySet<string> = new Set(NOTIFY_ACTIONS)
+
+export function isNotifyAction(action: string): action is NotifyAction {
+  return NOTIFY_ACTION_SET.has(action)
+}
+
+const NOTIFY_ROLES: readonly string[] = ["partner", "associate", "clerk", "intern"]
+
 const DRAFT_ROLES: Record<DraftAction | DocTypeAction, readonly string[]> = {
   "draft.create": ["partner", "associate", "clerk"],
   "draft.edit": ["partner", "associate", "clerk"],
@@ -391,6 +407,7 @@ function isRegisteredAction(action: string): boolean {
     isDocTypeAction(action) ||
     isLibraryAction(action) ||
     isTemplateAction(action) ||
+    isNotifyAction(action) ||
     isGenericAction(action)
   )
 }
@@ -503,6 +520,12 @@ export function decide(
     if (caller.role === "client" || extra?.scope === "own_matters") return deny("client-denied")
     if (caller.role === "partner") return allow("ok")
     return deny(caller.role === "intern" ? "intern-channel-denied" : "role-not-permitted")
+  }
+
+  if (isNotifyAction(action)) {
+    if (caller.role === "client" || extra?.scope === "own_matters") return deny("client-denied")
+    if (NOTIFY_ROLES.includes(caller.role)) return allow("ok")
+    return deny("role-not-permitted")
   }
 
   // Non-accounts register row. firestore.rules /intimation_register (L17.6 #41): partner or
