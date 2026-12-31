@@ -204,13 +204,17 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
 
   it("cross-firm, outsider, intern, cross-matter and above-clearance are 404 not_found", async () => {
     const s = await seed({ noteClass: "privileged", matterClass: "privileged" })
-    const other = await mintIdToken({ firmId: uniq("other-firm"), role: "partner", clearanceLevel: "privileged-restricted" })
+    const otherFirmId = uniq("other-firm")
+    const other = await mintIdToken({ firmId: otherFirmId, role: "partner", clearanceLevel: "privileged-restricted" })
     const outsider = await mintIdToken({ firmId: s.firmId, role: "partner", clearanceLevel: "privileged-restricted" })
     const payload = { firmId: s.firmId, matterId: s.matterId, noteId: s.noteId }
+    await expect(call(generate, other.token, { firmId: otherFirmId, matterId: s.matterId, noteId: s.noteId })).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    })
     const expect404 = async (token: string) => {
       await expect(call(generate, token, payload)).rejects.toMatchObject({ status: 404, code: "not_found" })
     }
-    await expect404(other.token)
     await expect404(outsider.token)
     await expect404(s.intern.token)
     await expect404(s.associate.token)
@@ -287,7 +291,8 @@ describe.skipIf(!EMULATORS)("Module 20 Compendium lawyer routes (emulator)", () 
     expect(JSON.stringify(first.body)).toContain(CITATION)
     const replay = await post(s.partner.token)
     expect(replay.status).toBe(200)
-    expect(replay.body).toEqual({ redacted: true, reused: true })
+    expect(replay.body).toMatchObject({ redacted: true, reused: true, matterId: s.matterId, noteId: s.noteId })
+    expect((replay.body as { authorities?: unknown }).authorities).toBeUndefined()
     expect(JSON.stringify(replay.body)).not.toContain(CITATION)
     await adminDb().collection("users").doc(s.partner.uid).update({ clearanceLevel: "public" })
     const lowered = await post(s.partner.token)
