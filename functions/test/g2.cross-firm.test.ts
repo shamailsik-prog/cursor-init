@@ -36,6 +36,7 @@ import * as contractReviewOps from "../src/d4/contractReview/ops"
 import * as templateOps from "../src/d4/templatesEngine/ops"
 import * as ghostWriterOps from "../src/d4/ghostWriter/ops"
 import * as agreementOps from "../src/d4/corporateAgreements/ops"
+import * as researchOps from "../src/d5/researchOps"
 import * as retentionOps from "../src/retention/ops"
 import * as d5Ops from "../src/d5/ops"
 import * as alertOps from "../src/alerts/ops"
@@ -260,12 +261,24 @@ const PROBES: Record<string, Probe> = {
   // Module 22 / D5-2: corpus reads are not firm-scoped (target false so a same-firm probe
   // never reaches Postgres). pinStatuteSection names firm A's matter; the firm check runs
   // before the corpus reader, so a cross-firm pin is 404 not 503.
-  searchStatutes: { data: () => ({ act: "Synthetic Penal" }), target: false },
+  "GET /api/d5/library/searchStatutes": { data: () => ({ act: "Synthetic Penal" }), target: false },
   getStatute: { data: () => ({ statuteId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), target: false },
   getSection: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: false },
   getAmendments: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: false },
   diffSectionVersions: { data: () => ({ sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", fromVersion: "1", toVersion: "2" }), target: false },
   pinStatuteSection: { data: (a) => ({ matterId: a.matterId, sectionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" }), target: true },
+  // Module 18: corpus reads are not firm-scoped (target false). searchStatutes shares a
+  // path tail with the library route, so the research probe key is method + path.
+  search: { data: () => ({ q: "bail 497", k: "5" }), target: false },
+  "GET /api/d5/research/searchStatutes": { data: () => ({ act: "Synthetic Penal" }), target: false },
+  saveResearchSession: { data: (a) => ({ query: "bail", mode: "cases", items: [], matterId: a.matterId }), target: true },
+  subscribeTopic: { data: (a) => ({ topic: "bail updates", matterId: a.matterId }), target: true },
+  clarifyProposition: { data: (a) => ({ text: "Whether bail is grantable", mode: "cases", matterId: a.matterId }), target: true },
+  createResearchNote: { data: (a) => ({ proposition: "Whether bail is grantable under section 497", matterId: a.matterId }), target: true },
+  getResearchNote: { data: (a) => ({ noteId: a.matterId }), target: true },
+  listResearchNotes: { data: () => ({ limit: "10" }), target: false },
+  listResearchNoteVersions: { data: (a) => ({ noteId: a.matterId }), target: true },
+  runResearchNote: { data: (a) => ({ noteId: a.matterId, runNo: 1 }), target: true },
   // Audit F02: GET and POST share a path tail, so the key is method + path. Firm-B with
   // X-Firm-Id of firm A is refused at session bind, before the Next core (which is absent
   // here and would otherwise answer 503 authority_core_unconfigured).
@@ -336,11 +349,19 @@ const HANDLER_MODULES = [
   ghostWriterOps,
   agreementOps,
   libraryOps,
+  researchOps,
   courtPresenceOps,
 ] as unknown as Record<string, unknown>[]
-function opFor(name: string): Operation | undefined {
+function opFor(route: { method: string; path: string; handler: Operation }): Operation | undefined {
+  const tail = routeTail(route)
+  if (route.method === "GET" && route.path === "/api/d5/research/search") {
+    return researchOps.researchSearchOp
+  }
+  if (route.method === "GET" && route.path === "/api/d5/research/searchStatutes") {
+    return researchOps.researchSearchStatutesOp
+  }
   for (const mod of HANDLER_MODULES) {
-    const op = mod[`${name}Op`] as Operation | undefined
+    const op = mod[`${tail}Op`] as Operation | undefined
     if (op && typeof op === "object" && "run" in op) return op
   }
   return undefined
@@ -643,7 +664,7 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: the P5 HTTP api", () => {
     expect(OTHER_EXPORTS).toEqual([])
     expect(ROUTES.map((route) => probeKey(route)).sort()).toEqual(Object.keys(PROBES).sort())
     for (const route of ROUTES) {
-      const real = opFor(routeTail(route)) === route.handler || isF02AuthorityRoute(route)
+      const real = opFor(route) === route.handler || isF02AuthorityRoute(route)
       expect([route.method, route.path, real]).toEqual([route.method, route.path, true])
     }
   })
@@ -821,6 +842,9 @@ describe.skipIf(!EMULATORS)("G-2 cross-firm isolation: Firestore rules, every te
       ? { documentId: "g2-a-doc" }
       : {}),
     ...(name === "draft_template_analytics" ? { templateId: "g2_template" } : {}),
+    ...(name === "research_notes" ? { matterIds: [MATTER_A], createdBy: A_PARTNER } : {}),
+    ...(name === "research_note_versions" ? { noteId: "g2-a-doc" } : {}),
+    ...(name === "research_sessions" || name === "research_subscriptions" ? { createdBy: A_PARTNER } : {}),
   })
 
   beforeAll(async () => {
